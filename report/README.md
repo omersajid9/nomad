@@ -51,7 +51,8 @@ ran a few hundred words low; the figures below supersede them.
 | — | 15,652 | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
 | — | 15,668 | three stale tallies converted to quantifiers |
 | — | 15,552 | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
-| working tree | **body 12,594** | **E4 moved to the appendix in full**; body/appendix now counted separately |
+| — | body 12,594 | **E4 moved to the appendix in full**; body/appendix now counted separately |
+| working tree | **body 13,138** | the block's first G5 (admitted, timed on device) written into §5.4 and §6 |
 
 ### The count that matters is now the *body* count
 
@@ -136,7 +137,7 @@ target that is still **2.8× over**. Narration compression cannot close a 3× ov
 compressible subset it is a 6–7% lever on the whole paper.
 
 So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
-The rest is a scope decision. Note also that every one of the 142 checks mirrors a specific sentence,
+The rest is a scope decision. Note also that every one of the 143 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.
 
@@ -246,7 +247,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **142** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **143** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.
@@ -260,6 +261,22 @@ carries a quantifier, not a count** — a frozen population may be counted, and 
 keeps its counts because the movement is the point. The paper's own "N figures, all matching"
 sentence was the same bug one level up; it drifted 140 → 141 → 142 unnoticed, so `main()` now
 re-derives it from `len(CHECKS)` and fails on mismatch.
+
+**The block's first G5 is in, and the admission reproduces while the speedup does not.** Both
+committed sessions come back `admitted` at `timing` with a real device oracle and cuda-event timing,
+so E1's NOMAD column is no longer blocked on "no admitted workspace". It is still `unavailable`, for
+a *fourth* reason the artifact states itself: these are per-region speedups against each region's own
+`torch` equivalent, there is no whole-block aggregate anywhere in the report, and summing regions
+never timed end to end — with `split` missing from the sum — would manufacture the number.
+
+What the paper quotes is the figure that reproduced, and it is negative: **`qkv` at `D=1024` measures
+0.8432 and 0.8465 (0.4% apart across independent sessions) and `attn` 0.5574 and 0.6316 — two of the
+four timed regions are reproducibly slower than eager at the production binding.** The aggregate is
+given as two session values (1.2746, 1.1742) with its **8-of-12** coverage and the bias in the
+exclusion set named: `split`, a global round trip, is dropped while its twin `merge` is kept. The
+`D=1024` geomean moved 1.0057 → 0.8682 between sessions, so it is not quoted as a property of the
+block. `_block_g5` asserts the non-reproduction *as the expectation*, so a future session that made
+those two agree fails the check instead of quietly becoming the new headline.
 
 **The containment check has now fired three times, and the third is the instructive one.** Sessions
 13 and 17 each landed outside the GEMM range published before them (6% → 11% → 22%). Session **21**

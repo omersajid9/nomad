@@ -207,23 +207,27 @@ def rows_for(ws: Path, session: str) -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("session", help="a gpu/out/<id> directory containing blk* workspaces")
+    parser.add_argument(
+        "session",
+        nargs="+",
+        help="one or more gpu/out/<id> directories containing blk* workspaces",
+    )
     parser.add_argument("--out", required=True, help="CSV to write")
     args = parser.parse_args(argv)
 
-    session_dir = Path(args.session)
-    workspaces = sorted(p for p in session_dir.glob("blk*") if p.is_dir())
-    if not workspaces:
-        sys.stderr.write(f"no blk* workspaces under {session_dir}\n")
-        return 1
-
     rows: list[dict] = []
-    for ws in workspaces:
-        found = rows_for(ws, session_dir.name)
-        if not found:
-            # A workspace that reached no G4 is worth naming, not silently dropping.
-            sys.stderr.write(f"{ws.name}: no difftest metrics (did it reach G4?)\n")
-        rows.extend(found)
+    for name in args.session:
+        session_dir = Path(name)
+        workspaces = sorted(p for p in session_dir.glob("blk*") if p.is_dir())
+        if not workspaces:
+            sys.stderr.write(f"no blk* workspaces under {session_dir}\n")
+            return 1
+        for ws in workspaces:
+            found = rows_for(ws, session_dir.name)
+            if not found:
+                # A workspace that reached no G4 is worth naming, not silently dropping.
+                sys.stderr.write(f"{ws.name}: no difftest metrics (did it reach G4?)\n")
+            rows.extend(found)
 
     if not rows:
         sys.stderr.write("no G4 rows in any workspace: refusing to write an empty table\n")
@@ -243,6 +247,32 @@ def main(argv: list[str] | None = None) -> int:
         f"  at own binding: {tally['pass']} pass, {tally['mismatch']} mismatch, "
         f"{tally['refused']} refused"
     )
+
+    # **Bit-identity across sessions is the expectation here, and a difference must be loud.**
+    # G4 compares a deterministic computation against a deterministic oracle, so the same
+    # (workspace, region, shape) must give the same `max_abs_err` in every session; a repeat that
+    # *differed* would be a finding about the kernel, not noise to average away. This is the mirror
+    # of the G5 table, where the numbers are wall-clock and a repeat that *matched* to four digits
+    # would be the suspicious result -- so the two tables get opposite checks rather than one
+    # check applied to both. Construction borrowed from REPORT's `_block_g5`, which pins its
+    # non-reproduction as the expectation so a future agreement fails rather than slips through.
+    sessions = sorted({r["session"] for r in rows})
+    if len(sessions) > 1:
+        keyed: dict[tuple[str, str, str], set[str]] = {}
+        for r in rows:
+            keyed.setdefault((r["workspace"], r["region"], r["shape"]), set()).add(r["max_abs_err"])
+        unstable = {k: v for k, v in keyed.items() if len(v) > 1}
+        print(f"  across {len(sessions)} sessions: {len(keyed)} (workspace, region, shape) keys")
+        if unstable:
+            sys.stderr.write(
+                f"NOT BIT-IDENTICAL across sessions: {len(unstable)} key(s) disagree on "
+                "max_abs_err. G4 is deterministic, so this is a finding about the kernel or the "
+                "oracle, not run-to-run variation -- investigate before curating:\n"
+            )
+            for key, values in sorted(unstable.items()):
+                sys.stderr.write(f"  {'/'.join(key)}: {sorted(values)}\n")
+            return 1
+        print("  max_abs_err bit-identical on every repeated key, as a deterministic gate requires")
     return 0
 
 

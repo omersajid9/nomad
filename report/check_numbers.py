@@ -104,6 +104,8 @@ _ON_GPU_FILES = {
     "latency/on-gpu/qkv_baselines.csv",
     "latency/on-gpu/agent_g5.csv",
     "latency/on-gpu/compile_sessions.csv",
+    "latency/on-gpu/block_g5.csv",
+    "latency/on-gpu/block_g4.csv",
 }
 
 
@@ -210,22 +212,33 @@ _BLOCK_REASON_GEOMEAN_PREFIX = "no NOMAD measurement on any shape: "
 _BLOCK_REASON_BODY = (
     "As scaffolded the block is rejected over its RMSNorm mean divisor, a placeholder `div "
     "1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and "
-    "256, so no literal is right for the task and declaring the pin is the agent's edit. "
-    'That edit has now been made and run on a GPU (`assume: ["D == 1024"]` and a matching '
-    "1024.0 divisor, sm_86, run 20261215-050410, real device oracle): the block is admitted "
-    "at G3 with all six regions emitting CUDA, and is then REJECTED AT G4, so there is "
-    "still no admitted workspace and this column is still empty. Earlier copies of this "
-    "string said the column was fillable on a GPU host; G4 has now been measured and that "
-    "was wrong. UPDATED after run 20261215-062004 (both bindings, via the blk stage, real "
-    "device oracle): the two defects that rejection exposed are both FIXED and every region "
-    "now passes on silicon -- 12 of 12 own-binding verdicts, 0 mismatched, attn 0/157,696 "
-    "at D=1024 and 0/2,048 at D=256, atol=rtol=2e-2 unchanged. The workspace is STILL "
-    "rejected at G4 and metrics.timing is still null, because G4 evaluates every binding "
-    "the task declares while a workspace carries one document per region, so the other "
-    "binding's shapes refuse against the document's own assume. The blocker is no longer "
-    "the divisor, nor attn's numerics, nor head_dim == 32: it is that admission is "
-    "quantified over bindings and a per-binding document answers for one. See "
-    "nomad_candidate's docstring, corrections 4 and 5."
+    "256, so no literal is right for the task and declaring the pin is the agent's edit. That "
+    'edit has now been made and run on a GPU (`assume: ["D == 1024"]` and a matching 1024.0 '
+    "divisor, sm_86, run 20261215-050410, real device oracle): the block is admitted at G3 "
+    "with all six regions emitting CUDA, and is then REJECTED AT G4, so there is still no "
+    "admitted workspace and this column is still empty. Earlier copies of this string said "
+    "the column was fillable on a GPU host; G4 has now been measured and that was wrong. "
+    "UPDATED after run 20261215-062004 (both bindings, via the blk stage, real device "
+    "oracle): the two defects that rejection exposed are both FIXED and every region now "
+    "passes on silicon -- 12 of 12 own-binding verdicts, 0 mismatched, attn 0/157,696 at "
+    "D=1024 and 0/2,048 at D=256, atol=rtol=2e-2 unchanged. The workspace is STILL rejected "
+    "at G4 and metrics.timing is still null, because G4 evaluates every binding the task "
+    "declares while a workspace carries one document per region, so the other binding's "
+    "shapes refuse against the document's own assume. The blocker is no longer the divisor, "
+    "nor attn's numerics, nor head_dim == 32: it is that admission is quantified over "
+    "bindings and a per-binding document answers for one. RESOLVED in run 20261215-072005 "
+    "(--all-bindings, a document per region per binding): that workspace IS admitted at G5 "
+    "with measured cuda-event timing. Geomean 1.2746 over 8 of 12 rows -- norm has no torch "
+    "baseline, split raised TypeError in the timing path (fixed at c657920) -- and the "
+    "ADMISSION REPRODUCED in 20261215-073006 while the TIMING DID NOT: 1.1742 over the same 8 "
+    "rows, D=1024 geomean 0.8682 against 1.0057. Per region across both sessions, qkv at "
+    "D=1024 is 0.843/0.847 and attn is 0.557/0.632 -- reproducibly SLOWER than eager at the "
+    "large binding. This column is STILL unavailable, for a new reason: those are per-region "
+    "speedups against each region's own torch equivalent, the report carries no whole-block "
+    "aggregate, and summing regions that were never timed end to end -- with split missing "
+    "from the sum -- would manufacture the number rather than measure it. The block's timing "
+    "is in experiments/latency/on-gpu/block_g5.csv, keyed by region. See nomad_candidate's "
+    "docstring, corrections 4 through 6."
 )
 _BLOCK_REASON = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY
 _BLOCK_REASON_GEOMEAN = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON
@@ -1266,6 +1279,81 @@ def _block_g4_reproduces_since_repair() -> dict[str, object]:
     }
 
 
+def _block_g5() -> dict[str, object]:
+    """Sec.5.4: the block's first G5. The ADMISSION reproduces; the SPEEDUP does not.
+
+    Both halves are asserted because the paper makes both, and they are different kinds of claim.
+    G4 is bit-identical across sessions because it compares a deterministic computation to a
+    deterministic oracle; G5 is wall-clock on a desktop GPU, so a four-digit repeat would be
+    suspicious rather than reassuring. That asymmetry is why the aggregate is quoted as two session
+    values rather than a range, and why only the two sub-unity per-region figures are pinned as
+    points: they are the ones that reproduced (qkv at D=1024 to 0.4%).
+
+    The exclusion set is asserted explicitly -- 8 of 12 contributing, 2 norm rows with no torch
+    baseline, 2 split rows with a harness TypeError -- because the geomean is over a subset chosen
+    by which rows worked, and that subset is biased in our favour: it drops `split`, a global round
+    trip, while keeping its twin `merge`. A coverage figure that is not stated next to the ratio is
+    how a reader ends up reading 1.27 as the block's number.
+
+    EXPECTED TO FIRE on the next session, and that firing is correct rather than a false positive.
+    Both committed sessions predate the `split` timing fix (c657920), so both report 8 of 12. A
+    post-fix session reports **10**, not 12 -- `norm`'s two rows stay uncounted until someone adds
+    an rmsnorm entry to GROUP_BASELINES -- and the geomean will move, probably downward, because
+    `split` is one of the two round-trip regions. When it fires: re-derive the counts and the
+    per-region points from the artifact, and do NOT widen `qkv`/`attn` into ranges without checking
+    whether they still agree, since their agreeing to 0.4% is the whole reason they are quoted.
+    """
+    rows = _on_gpu("latency/on-gpu/block_g5.csv")
+    sessions: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        sessions.setdefault(row["session"][:15], []).append(row)
+
+    def geomean(values: list[float]) -> float:
+        return math.exp(sum(math.log(v) for v in values) / len(values))
+
+    per_session: dict[str, dict[str, object]] = {}
+    for name, group in sessions.items():
+        counted = [r for r in group if r["contributes_to_geomean"] == "yes"]
+        d1024 = [float(r["speedup"]) for r in counted if r["binding"] == "D=1024"]
+        d256 = [float(r["speedup"]) for r in counted if r["binding"] == "D=256"]
+        per_session[name] = {
+            "rows": len(group),
+            "counted": len(counted),
+            "d1024": round(geomean(d1024), 4),
+            "d256": round(geomean(d256), 4),
+        }
+    excluded = {r["excluded_because"].split("(")[0].strip() for r in rows if r["excluded_because"]}
+    qkv_large = sorted(
+        round(float(r["speedup"]), 4)
+        for r in rows
+        if r["region"] == "qkv" and r["binding"] == "D=1024" and r["speedup"]
+    )
+    attn_large = sorted(
+        round(float(r["speedup"]), 4)
+        for r in rows
+        if r["region"] == "attn" and r["binding"] == "D=1024" and r["speedup"]
+    )
+    return {
+        "every row admitted at timing on device": {
+            (r["verdict"], r["gate"], r["oracle_execution"], r["timing_measured"]) for r in rows
+        }
+        == {("admitted", "timing", "device", "True")},
+        "sessions": len(sessions),
+        "every session is 12 rows with 8 counted": {
+            (s["rows"], s["counted"]) for s in per_session.values()
+        }
+        == {(12, 8)},
+        "reasons rows are excluded": sorted(excluded),
+        "qkv at D=1024, every session": qkv_large,
+        "attn at D=1024, every session": attn_large,
+        "both regions below 1.0 in every session": max(qkv_large + attn_large) < 1.0,
+        "D=256 geomean stays in 1.58--1.62": all(
+            1.58 <= s["d256"] <= 1.62 for s in per_session.values()
+        ),
+        "D=1024 geomeans (they do NOT agree)": sorted(s["d1024"] for s in per_session.values()),
+    }
+
+
 def _block_latency_runner_declines() -> bool:
     """Sec.5.4 quotes the runner refusing to time a whole block; this pins the quote to its source.
 
@@ -2173,6 +2261,25 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "m11 worst": ["30.25"],
         },
         "Sec.5.2",
+    ),
+    (
+        "block G5: the ADMISSION reproduces, the SPEEDUP does not -- Sec.5.4",
+        _block_g5,
+        {
+            "every row admitted at timing on device": True,
+            "sessions": 2,
+            "every session is 12 rows with 8 counted": True,
+            "reasons rows are excluded": [
+                "no torch reference for this region",
+                "timing harness error",
+            ],
+            "qkv at D=1024, every session": [0.8432, 0.8465],
+            "attn at D=1024, every session": [0.5574, 0.6316],
+            "both regions below 1.0 in every session": True,
+            "D=256 geomean stays in 1.58--1.62": True,
+            "D=1024 geomeans (they do NOT agree)": [0.8682, 1.0057],
+        },
+        "Sec.5.4",
     ),
     (
         "block G4 reproduces in EVERY session since the attn repair (quantifier, not a tally)",

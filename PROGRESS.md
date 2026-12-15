@@ -87,9 +87,36 @@ G5 in the same run**, and the guard stayed silent because the arity resolves fin
 simply thrown away. `_arity_error` is deleted: a helper that answers half a question is what invited
 validating one call and making another. Three tests, each verified to fail with the fix reverted.
 
-**One pattern is now measured rather than argued:** across four regions the small shape beats torch
-and the large shape loses — `qkv` 0.846 at `154x1024x3072` vs 1.807 at `8x256x768`, `attn` 0.632 vs
-1.276. That is the launch-overhead contrast the cost model predicts, observed on the block.
+**CORRECTED — I wrote "consistently across four regions" and it is two of four.** The small-shape
+half holds everywhere: all four regions beat torch at `D=256`. The large-shape half does **not**: at
+`D=1024` `qkv` (0.843/0.847) and `attn` (0.557/0.632) lose, but `merge` (1.135/1.798) and `out`
+(1.064/1.065) **win**. The launch-overhead contrast is real and measured — on the two compute-heavy
+regions, not on the layout ones, which is a narrower and more plausible claim than the one I made.
+I published the wider version from a single session before a second existed to check it against.
+
+**And the geomean is not stable across sessions: 1.2746 (`072005`) → 1.1742 (`073006`)**, same
+hardware, same 8 rows, 8% apart. At `D=1024` specifically it went **1.0057 → 0.8682** — so "at
+`D=1024` this is parity" was written from one run and was 13% below parity in the next. What
+survives both sessions is the per-row range, not a point estimate, and the two tightest figures in
+it are both **negative results**: `qkv` at `D=1024` agrees to 0.4% (0.8432/0.8465) and `attn` at
+`D=1024` is below 1.0 in every session. `merge` is the volatile region (1.58–1.59x spread at both
+bindings) and the largest single contributor to the gap between the two session geomeans — which
+matters, because `merge` is counted in the geomean while `split`, its twin round-trip region, is the
+one excluded by the arity bug.
+
+**Two block tables, two different strengths, and they must not be cited at equal weight.** G4 is
+bit-identical in every session — deterministic computation against a deterministic oracle, where a
+repeat that *differed* would be the finding. G5 is wall-clock on a desktop GPU, where a repeat that
+*matched* to four digits would be suspicious.
+
+**`rows_counted` will read 12, not 10, at the next re-run.** `GROUP_BASELINES` had no `("rmsnorm",)`
+key, so the block's standalone `norm` region got `baseline=None` and both rows reported
+`torch_ms: null` — honest output, and the second reason coverage was 8 of 12. Added as a new
+`eager_rmsnorm` that computes **in the activation dtype**, deliberately *not* the existing
+`group_rmsnorm`: that one upcasts to fp32 and rounds once, so timing against it would hand the
+baseline roughly twice the arithmetic and inflate every `norm` speedup by exactly that much — which
+is what the table's own header forbids. A test asserts the registered callee is not the oracle and
+fails if the two ever agree bit-for-bit.
 
 **Still true and still to be stated:** these are per-region rows, not a whole-block time.
 `block_latency.py` cannot assemble a whole-block callable from per-group lowered regions, and that
@@ -112,7 +139,7 @@ gate are closed and reproduced on silicon**. One thing stands between us and sub
 | E2 gate study | **measured, reproduced** | 13/13 full vs 10/13 tests-only, on every sweep since `030008` |
 | E3 portability | **measured** | retarget matrix complete |
 | E4 agent ablation | **measured, null reported as a null** | 6 rows, one start state, reconciled 6/6; `plan.yaml` in 0 of 6, Fisher p = 1.000 |
-| E1 block latency | **measured on device** | block admitted at G5, cuda-events, geomean 1.27x over 8 of 12 rows |
+| E1 block latency | **measured on device, 2 sessions** | block admitted at G5 both times; geomean 1.27x / 1.17x over 8 of 12 rows — quote the range, not a point |
 | Agent loop + verifier feedback | **measured, significant** | 5/5 vs 0/5, Fisher p = 0.0079 |
 
 ### The three things that actually finish this
@@ -347,23 +374,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 13:46:43
+**Last watchdog poll:** 2026-12-15 13:52:36
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5790 |
+| REPORT | 5 | 5931 |
 | AGENT-EVAL | 14 | 2389 |
-| FUSED-G4 | 5 | 2332 |
+| FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 5674 |
+| GPU-LIAISON | 41 | 5740 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `559 passed, 92 deselected in 165.79s (0:02:45)`
+**CPU suite:** `561 passed, 92 deselected in 167.22s (0:02:47)`
 <!-- AUTO:END -->
 
 ---

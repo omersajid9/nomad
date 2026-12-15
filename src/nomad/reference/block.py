@@ -190,6 +190,19 @@ def eager_linear(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
     return F.linear(x, w)
 
 
+def eager_rmsnorm(x: torch.Tensor, g: torch.Tensor, *, eps: float = DEFAULT_EPS) -> torch.Tensor:
+    """Latency baseline for a `single` rmsnorm group: the same op in the input dtype.
+
+    **Not `group_rmsnorm`.** That one upcasts to fp32 and rounds once -- it is the correctness
+    oracle, and timing against it would hand the baseline twice the arithmetic and flatter our
+    kernel by exactly that much, which is what this table's own header forbids. Like `eager_layout`
+    and unlike `eager_sdpa` this is a soft baseline: eager RMSNorm is a reduction plus a scale, the
+    same algorithm the template emits, so a speedup here means the emitted kernel moves bytes
+    better, not that it found a better method.
+    """
+    return rmsnorm(x, g, eps=eps)
+
+
 def eager_norm_gemm(
     x: torch.Tensor, g: torch.Tensor, w: torch.Tensor, *, eps: float = DEFAULT_EPS
 ) -> torch.Tensor:
@@ -343,6 +356,11 @@ GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor | tuple[torch
 #: the fp32 oracle as a timing baseline would flatter every kernel measured against it.
 GROUP_BASELINES: dict[tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]] = {
     ("linear",): eager_linear,
+    # The block's `norm` region is a standalone `("rmsnorm",)`, and this key was missing -- so
+    # `_cases` set `baseline=None` and both `norm` rows reported `torch_ms: null`. That null was
+    # honest output, not a bug: the two rows were simply excluded from `geomean_speedup`, which is
+    # why the first whole-block G5 covered 8 of 12 rows. See `geomean_coverage` in `harness/check`.
+    ("rmsnorm",): eager_rmsnorm,
     ("rmsnorm", "linear"): eager_norm_gemm,
     ("sdpa",): eager_sdpa,
     ("layout",): eager_layout,

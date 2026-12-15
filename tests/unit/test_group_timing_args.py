@@ -119,3 +119,41 @@ def test_a_genuine_arity_mismatch_is_still_refused_rather_than_called(monkeypatc
     assert module.calls == [], "a kernel declaring too few inputs was called anyway"
     assert rows and "error" in rows[0]
     assert "wrong arity" in rows[0]["error"]
+
+
+def test_the_standalone_rmsnorm_group_has_a_latency_baseline():
+    """The block's `norm` region is a standalone `("rmsnorm",)`, and this key used to be absent.
+
+    `_cases` then set `baseline=None`, both `norm` rows reported `torch_ms: null`, and the two rows
+    dropped out of `geomean_speedup` -- which is why the first whole-block G5
+    (`20261215-072005`) covered 8 of 12 rows rather than 10.
+    """
+    from nomad.reference.block import GROUP_BASELINES
+
+    assert ("rmsnorm",) in GROUP_BASELINES, sorted(GROUP_BASELINES)
+
+
+def test_the_rmsnorm_latency_baseline_is_not_the_fp32_oracle():
+    """Timing against `group_rmsnorm` would flatter our own kernel, so the baseline must not be it.
+
+    `GROUP_BASELINES`'s own header says using the fp32 oracle as a timing baseline flatters every
+    kernel measured against it: `group_rmsnorm` upcasts to fp32 and rounds once, so it does roughly
+    twice the arithmetic the region does. This asserts the registered callee computes in the input
+    dtype and is a *different* computation from the oracle -- if the two ever agree bit-for-bit on
+    f16 input, the baseline has become the oracle and every `norm` speedup is inflated.
+    """
+    import torch
+
+    from nomad.reference.block import GROUP_BASELINES, group_rmsnorm
+
+    baseline = GROUP_BASELINES[("rmsnorm",)]
+    assert baseline is not group_rmsnorm
+
+    torch.manual_seed(0)
+    x = torch.randn(64, 128, dtype=torch.float16)
+    g = torch.randn(128, dtype=torch.float16)
+    timed, oracle = baseline(x, g), group_rmsnorm(x, g)
+
+    assert timed.dtype == x.dtype, "the latency baseline must stay in the activation dtype"
+    assert timed.shape == oracle.shape
+    assert not torch.equal(timed, oracle), "the latency baseline has become the correctness oracle"

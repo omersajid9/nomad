@@ -490,7 +490,8 @@ The project's first whole-block G4 result and the strongest block evidence we ha
 the committed table is the numbers the GPU host actually wrote.
 
 ```sh
-python experiments/latency/block_g4_rows.py gpu/out/<session> --out experiments/latency/on-gpu/block_g4.csv
+python experiments/latency/block_g4_rows.py gpu/out/<session> [gpu/out/<session> ...] \
+  --out experiments/latency/on-gpu/block_g4.csv
 ```
 
 **Read `own_binding` before reading anything else.** Each workspace pins one `D`, but G4 evaluates
@@ -510,10 +511,10 @@ refusal as a mismatch would manufacture a defect that does not exist.
 | D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
 | D=256 | the same six | **6/6 pass, 0 mismatched** |
 
-The committed file carries **two sessions, 60 rows**: `062004` (the first, two `per-binding`
-workspaces, 24 rows) and `072005` (the first session that also produced an `all-bindings`
-workspace, 36 rows). Across both: **36 `own_binding = yes`, all `pass`; 16 `refused`; 8
-off-binding passes.** Not one `mismatch` anywhere, in either session, at either binding.
+The committed file carries **three sessions, 96 rows**: `062004` (the first, two `per-binding`
+workspaces, 24 rows), then `072005` and `073006` (36 rows each — the two sessions that also produced
+an `all-bindings` workspace). Across all three: **60 `own_binding = yes`, all `pass`; 24 `refused`;
+12 off-binding passes.** Not one `mismatch` anywhere, in any session, at either binding.
 
 **If you tally this file a different way you get a different number, and the paper says 12 of 12.
 Both are right; here is the bridge, stated so nobody has to reconstruct it.** Per `per-binding`
@@ -526,12 +527,25 @@ raw difftest cases         24 = 12 regions x 2 declared bindings, across the two
 own-binding slice          12 = the verdicts that are about a document built for the shape it got
 ```
 
-`072005` adds a third workspace to the same arithmetic. Its `blkall` contributes **12 rows, all
-own-binding, all `pass`, 0 refused** — the per-binding pair reaches 12 own-binding verdicts by
-pinning twice and declining 8 shapes, and `blkall` reaches the same 12 in one run by resolving
-every binding to a covering document. **Same verdicts, no refusals needed**, which is the
-`--all-bindings` design claim and is now measured rather than argued. Whole file: 60 = 36 own-pass
-+ 8 off-pass + 16 refused.
+`072005` and `073006` each add a third workspace to the same arithmetic. Their `blkall`
+contributes **12 rows, all own-binding, all `pass`, 0 refused** — the per-binding pair reaches 12
+own-binding verdicts by pinning twice and declining 8 shapes, and `blkall` reaches the same 12 in one
+run by resolving every binding to a covering document. **Same verdicts, no refusals needed**, which
+is the `--all-bindings` design claim and is now measured rather than argued, twice. Whole file:
+96 = 60 own-pass + 12 off-pass + 24 refused.
+
+**The flattener now refuses to write a table whose numbers moved between sessions.** Given more than
+one session it groups every row by `(workspace, region, shape)` and requires `max_abs_err` to be
+**identical**, exiting 1 and naming the disagreeing keys if not. That is the right direction for
+*this* table and the wrong one for the G5 table below, which is the point: G4 compares a
+deterministic computation against a deterministic oracle, so a repeat that **differed** is a finding
+about the kernel; G5 measures wall-clock, so a repeat that **matched** to four digits would be the
+suspicious result. The two tables get opposite checks rather than one check applied to both. Across
+the three committed sessions the check passes on all 36 repeated keys. It was also verified to
+*fail*: perturbing one `attn` `max_abs_err` in a synthetic copy under `tmp/` made it exit 1 and name
+`blk1024/attn/2x16x77x64x2x2: [0.00048828125, 0.0009765625]`. **An assertion that has never fired is
+not known to work**, and this one has now fired on demand. (The synthetic tree goes in `tmp/`, never
+in `gpu/out/`, which is evidence.)
 
 The 4 off-binding passes are `qkv` and `out` in each workspace: they bake in nothing, so their one
 document covers both bindings and there is no "other" binding for them to refuse. **A raw-case tally
