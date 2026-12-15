@@ -70,6 +70,29 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## Fourth magnitude band widened by an arriving session — and the freeze does not cover it
+
+Session `154008` pushed the `compile`-vs-eager GEMM ratio to **0.3156**, below the published
+0.4107 floor, and the geomean to 0.5017 below 0.5354. Cause, again, is one side of the ratio: that
+session's **`compile_ms` ran 1.54× its 32-session median** (0.167072 ms, the highest of all 32 and
+well clear of the next at 0.114688) while `eager_ms` rose only 10%. Widened to 0.3156–0.5013
+(spread 22% → **59%**) and the geomean to 0.5017–0.6365; paper now says 2.0–3.2× slower.
+
+- **The quantifier is untouched** — compile is still slower than eager at every binding in every
+  session, since 0.3156 is far below 1.0. That is the fourth band to widen with its quantifier
+  intact, after `qkv` at D=1024 (0.4% → 5.0%) and `norm` at D=256 (0.1% → 9.9%). The paper now
+  takes **the pattern** as the finding rather than any one instance: on this host a ratio's *sign*
+  reproduces and its *magnitude* is a property of the sampling.
+- **Widening here is correct, not a concession.** This guard tests *containment*, and
+  `check_numbers.py:189-201` already argues the case: a band too wide is conservative and still
+  true, one too narrow is false. The error mode was the `qkv` 0.4% band, which asserted an
+  *attained* spread in prose.
+- **Important: the curation freeze does NOT cover this.** Four pin families glob `gpu/out/` directly
+  rather than reading the curated tables, so they keep seeing new sessions. They are safely shaped
+  (containment and quantifiers, so they widen rather than break silently) but they still fire and
+  still cost a constant plus prose per widening. The paper's hedge for this was already in place
+  before the freeze — "the sweep is still running, so read the quantifier rather than a tally".
+
 ## A guard that looked structural was three fitted constants
 
 - **`_gpu_parity_structure` hardcoded 0.0470 / 0.0485 / 0.0500 ms**, fitted to an observed gap, and

@@ -184,7 +184,7 @@ _SESSION_BLOCK_G4_PRE_REPAIR = "20261215-050410-DESKTOP-B4P9GC3"
 #:
 #: The count is now used only to support the n quoted in prose. What guards the numbers is the
 #: containment test below. Raise this floor only to quote a larger n.
-_N_QKV_BASELINE_SESSIONS_FLOOR = 25
+_N_QKV_BASELINE_SESSIONS_FLOOR = 32
 
 #: The ranges Sec.5.4 publishes. The check asserts CONTAINMENT against these -- every session's
 #: value falls inside -- rather than re-deriving them from a fixed session set.
@@ -213,12 +213,23 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 25
 #: whether a near-bound session passed because it was inside or because the slack was wide enough.
 #: Exact bounds need no slack. Sec.5.4 quotes these same four-decimal figures so the paper and the
 #: check say the same thing.
+#: THIRD widening of a magnitude band by an arriving session, after `qkv` at D=1024 (0.4% -> 5.0%)
+#: and `norm` at D=256 (0.1% -> 9.9%). The GEMM floor moved 0.4107 -> 0.3156 and the geomean floor
+#: 0.5354 -> 0.5017, both from session 154008 alone, and the cause is again one side of a ratio
+#: rather than a change in the thing being measured: at that session `compile_ms` ran 1.54x its
+#: 32-session median (0.167072 against 0.108336, the highest of all 32 and well clear of the next
+#: at 0.114688) while `eager_ms` rose only 10%. The quantifier the paper actually publishes --
+#: compile is slower than eager at every binding in every session -- is untouched, because 0.3156
+#: is still far below 1.0. Widening is the CORRECT response here and not a concession: containment
+#: is the test, and a band that fails to contain an observation is simply false. What would be
+#: wrong is re-deriving these endpoints from a fixed session set, which is the mistake the `qkv`
+#: 0.4% band made in prose.
 _QKV_PUBLISHED_RANGES = {
-    "M128-K1024-N3072": (0.4107, 0.5013),
+    "M128-K1024-N3072": (0.3156, 0.5013),
     "M1000-K1000-N3000": (1.0, 1.0),
     "M1-K64-N64": (0.3469, 0.5495),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.5354, 0.6365)
+_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6365)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
