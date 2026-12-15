@@ -131,7 +131,11 @@ class CheckOutcome:
     def status(self) -> str:
         if self.exit_code == 0:
             return "admitted"
-        if self.exit_code == 2:
+        if self.exit_code == 2 and not self.codes:
+            # Exit 2 with no report is a genuine harness refusal (a read-only file changed).
+            # Exit 2 WITH diagnostics is agent-contract §6's "a post-G2 lowering failure is charged
+            # to the compiler, not the agent" -- the bug was still caught by a gate, so it falls
+            # through to the normal classification below.
             return "harness_error"
         if self.exit_code == 3:
             return "budget_exhausted"
@@ -162,7 +166,12 @@ def run_check(run_dir: Path, upto: str, *, timeout: int = 1800) -> CheckOutcome:
     )
     report_path = run_dir / "diagnostics" / "latest.json"
     stderr = (proc.stderr or "").strip().splitlines()
-    if proc.returncode == 2 or not report_path.is_file():
+    # Exit 2 no longer means "the harness refused to run". Since agent-contract §6 landed, a G3
+    # rejection under `gates: full` also exits 2 (G1 and G2 passed, so lowering is at fault) and it
+    # DOES write a report. Treating that as a harness error loses a real gate catch: `m09` showed up
+    # as `harness_error` with "no report written" while its `latest.json` recorded a located
+    # `L-TEMPLATE`. So trust the report whenever one exists, whatever the exit code.
+    if not report_path.is_file():
         return CheckOutcome(
             exit_code=proc.returncode,
             gate_name="",

@@ -7,18 +7,20 @@ file, it must not be in the paper.
 **Snapshot:** E1/E2/E3 figures are pinned to the runner invocation of
 **2026-12-15T07:50–07:55Z** (`results/{bug_injection,portability}`); the **E4 agent matrix** is
 from **2026-12-15T08:16–08:25Z** (`results/ablation/`) and is **incomplete** — see §8b. All 60
-CSV-derived figures are re-derived by `report/check_numbers.py --source results` (60/60 match).
+CSV-derived figures are re-derived by `report/check_numbers.py` (**64/64 match against both the
+`experiments/` and the `results/` copy**, which agree again as of 08:32Z).
 Tool-derived figures were produced on `compute1-st-queue2-4` at git `fca7536`/`3b6dc54` on
 2026-12-15T08:00–08:25Z.
 
-> **Open issue — the curated tables are stale.** `experiments/README.md` §5 says
-> `experiments/<exp>/*.csv` is a copy of `results/<exp>/*.csv`. At 08:08Z the `experiments/` copy
-> was overwritten with an **earlier 07:29Z run** that predates two landed fixes, so it now reports
-> `m10-oob-tile` at G3 `L-TEMPLATE` instead of G1 `S-SLICE`, and the `portable` retarget arm
-> rejected at G1 with *"zero fill on an out-of-extent copy is not supported"* instead of admitted.
-> Both of those were re-verified against the live code by hand (see §6 and §7 below) and the newer
-> behaviour is correct. **Action: re-copy `results/{bug_injection,portability,ablation}/*.csv` over
-> `experiments/`.** `report/check_numbers.py` prints the divergence on every run.
+> **RESOLVED (08:32Z) — the curated tables were stale and have been refreshed.** Between 08:08Z and
+> 08:32Z, `experiments/**.csv` held an **earlier 07:29Z run** predating two landed fixes: it
+> reported `m10-oob-tile` at G3 `L-TEMPLATE` instead of G1 `S-SLICE`, and the `portable` retarget
+> arm rejecting at G1 with *"zero fill on an out-of-extent copy is not supported"* instead of
+> admitted. The orchestrator re-ran the `cp` step from `experiments/README.md` §5; I re-read the
+> files and confirm `host.json` is now stamped `07:50:44Z`, `m10` reads `G1 / S-SLICE / match`, and
+> the `portable` arm reads 1 file / 0 PKIR edits / G3. **`check_numbers.py` now exits clean against
+> either copy with no divergence warning (64/64).** Both corrected behaviours had independently
+> been re-verified by hand against the live code (§5a, §6a) before the refresh.
 
 ---
 
@@ -407,15 +409,53 @@ G0=admitted;G1=admitted;G2=admitted;G3=admitted;G4=undecided(D-UNAVAILABLE)
 YAML. So: **from an empty skeleton, under the full gate stack, the agent authored a PKIR region
 that was admitted through G3 in 2 of 3 seeds.**
 
-**Failure modes (the 6 `agent-error` rows), verbatim from the `reason` column:**
+### 8b-i. Where the runs are lost — three claims of three different strengths
+
+Of the 24 invocations, **16 reached the agent** (10 `admitted`, 6 `agent-error`); the other 8 died
+in the harness. Failure modes, verbatim from the `reason` column:
 
 | count | reason |
 |---:|---|
-| 4 | `agent returned invalid YAML for kernels/qkv_proj.pkir.yaml: mapping values are not allowed here` — the model emits `src: x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k ...]` **unquoted**, and the embedded `:` makes it an illegal YAML mapping. Rejected by the driver *before any gate runs*. |
+| 4 | `agent returned invalid YAML for kernels/qkv_proj.pkir.yaml: mapping values are not allowed here` — the model emits `src: x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k ...]` **unquoted**, and the embedded `:` makes it an illegal YAML mapping. Rejected by the driver *before G0*. |
 | 2 | `model returned no content (a reasoning-only response); raise max_tokens or use a content-first model` |
 
-Nothing was rejected for proposing an illegal *schedule*. The losses are serialization and a model
-that spends 96% of its output tokens on reasoning.
+**Claim 1 — robust (aggregate measurement).** Across all 23 API calls: 65,329 prompt tokens,
+343,302 completion tokens, of which **330,092 (96%) are reasoning tokens**. This is a sum over the
+whole matrix, not an inference from the 6 failures.
+
+**Claim 2 — strong (categorical, complete over the sample).** **None of the 16 agent-driven runs
+was rejected for the schedule it proposed.** All 6 failures are pre-gate (4 serialization, 2 empty
+response) and all 10 successes cleared G0–G3. This is a statement about *which stage* loses runs,
+checkable exhaustively over n=16 rather than a rate estimate — which is why it is the form the
+paper states. `check_numbers.py` enforces it: `_schedule_rejections()` counts any `agent-error`
+whose reason matches neither known pre-gate mode, and asserts it is **0**, so a future run with a
+schedule-level rejection falsifies the claim loudly.
+
+**Claim 3 — suggestive only, but with a mechanism.** The 4 YAML failures are **not** spread evenly:
+
+| start | invalid-YAML failures | agent-driven runs |
+|---|---:|---:|
+| `scratch` | **4** | 9 |
+| `unfused` | **0** | 7 |
+
+Fisher exact, two-tailed: **p = 0.0885** (one-tailed 0.0692) — suggestive, *not* significant at
+n=16. (Computed with `math.comb`; it is a derivation from the table above, not an artifact.) The
+mechanism is clear and is why we report the split at all: the `unfused` scaffold already contains
+a correctly quoted slice for the model to copy, while `scratch` makes it produce that syntax from
+nothing. The two no-content failures split 1 `scratch` / 1 `unfused`, i.e. unrelated to the start
+state, consistent with the known reasoning-token behaviour.
+
+**What we will not say.** We will not say "the bottleneck is output formatting, not kernel
+reasoning" as a general claim, and we will not quote "4 of 6" or "25% of runs" as a rate: n=6
+failures, one model, one prompt, one syntactic construct. A 95% interval on 4/6 is roughly
+[22%, 96%]. The paper instead names **one identified defect in the output contract** (quote slice
+scalars, or accept a block scalar) and leaves the proportion open.
+
+**Prior, non-poolable evidence for the no-content mode.** `docs/midterm-brief.md` §8.6 records the
+same behaviour from a different (local 2.9B) model, and `tmp/pilot0{1,2,3}.log` show three more —
+but those ran at `max_tokens 4096` against this matrix's 32768, so they are **not** poolable into a
+rate. The brief also records a *different* failure (a slice that parsed as YAML but was
+semantically wrong, rejected at G1 `S-SLICE`), which did **not** occur anywhere in this matrix.
 
 **The 8 `runner-error` rows all carry the same reason**, verbatim:
 
@@ -484,12 +524,27 @@ meaningless there. **This is a live bug in `src/nomad/cost/model.py` (`_occupanc
 another track**, reported in paper §6 rather than suppressed. The `sm86` value (2) is unaffected
 and still matches the worked example.
 
-### 9b. Documentation drift
+### 9b. Documentation drift — FIXED, and now quotable
 
-`nomad explain V-OOB` returns *"Verifier: a slot or operand names a buffer the region does not
-declare"* and `nomad explain V-DEADLOCK` returns *"slot cycle (reserved; the v0 slot verifier does
-not emit it yet)"* — both pre-implementation text. `src/nomad/harness/explain.py:53,58`. The
-verifier now emits both codes. Owned by another track.
+Previously `nomad explain V-OOB` returned *"a slot or operand names a buffer the region does not
+declare"* and `V-DEADLOCK` claimed to be *"reserved; the v0 slot verifier does not emit it yet"* —
+both pre-implementation text, while the verifier emitted both codes. **Fixed and re-read at
+08:33Z.** The paper's §6 claim of drift has been **deleted** (it is no longer true), and §3 now
+quotes the new strings instead, because the harness states the soundness posture better than our
+prose did:
+
+```
+$ nomad explain V-OOB
+V-OOB: Verifier: an index provably leaves the bounds of the buffer or tensor it
+addresses, or a slot or operand names a buffer the region does not declare. Buffer
+indexing is decided exactly; tensor indexing is checked against a bounded set of
+shape witnesses, so an absent diagnostic is not a proof of safety. Add the missing
+`pad`/`mask`, or fix the slice.
+
+$ nomad explain V-EQUIV
+V-EQUIV: Verifier: symbolic equivalence is reserved; G4 currently supplies the
+oracle check.
+```
 
 ---
 

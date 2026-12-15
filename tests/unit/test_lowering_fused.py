@@ -445,8 +445,35 @@ def test_a_pinned_scaffold_lowers() -> None:
 
 
 def test_an_unfused_group_still_scaffolds_the_skeleton() -> None:
-    """A pattern no template covers keeps its v0 behaviour: a schema-valid skeleton."""
-    graph, plan = fused_plan()
-    skeleton = kernel_doc_for_group(graph, plan, plan.groups[1], "sm86")
+    """An op kind no template covers keeps its v0 behaviour: a schema-valid skeleton.
+
+    This read `fused_plan()`'s `plan.groups[1]` -- the block's `split` -- while a `layout` group
+    had no template at all. It has one now (`harness/templates.py` emits the head split and merge
+    as index maps), so the case moved to an op kind the IR itself cannot spell. The point is
+    unchanged and still worth holding: a group the scaffolder declines gets a document that
+    *parses*, so the agent's first diagnostic is the honest one about the op kind
+    (`S-UNSUPPORTED`, pinned in `test_graph_open.py`) and never a schema error about the skeleton.
+    """
+    graph = GraphDoc.model_validate(
+        {
+            "graph": "activation",
+            "params": ["M", "K"],
+            "tensors": {
+                "x": {"shape": ["M", "K"], "dtype": "f16"},
+                "y": {"shape": ["M", "K"], "dtype": "f16", "out": True},
+            },
+            "ops": [{"id": "act", "kind": "gelu", "in": ["x"], "out": ["y"]}],
+        }
+    )
+    plan = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": "activation",
+            "groups": [
+                {"id": "act", "pattern": "single", "ops": ["act"], "pkir": "kernels/act.pkir.yaml"}
+            ],
+        }
+    )
+    skeleton = kernel_doc_for_group(graph, plan, plan.groups[0], "sm86")
     PkirDoc.model_validate(skeleton)
     assert skeleton["body"] == [] and skeleton["tensors"] == {}

@@ -45,7 +45,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from string import Template
-from typing import Any
+from typing import Any, ClassVar
 
 from nomad.lowering.common import LoweringError, const_int, to_cpp
 from nomad.lowering.cuda.tiled_gemm import (
@@ -481,6 +481,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
 
 class LoweredFusedKernel(LoweredKernel):
     """A `LoweredKernel` whose host entry takes the gain tensor as well."""
+
+    inputs: ClassVar[tuple[str, ...]] = ("x", "g", "w")
 
     def build(self):
         """Compile with nvcc and import; needs a CUDA toolchain, so tests call it on the GPU box."""

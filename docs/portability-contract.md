@@ -68,9 +68,9 @@ one-element `roles:`.
 
 ```python
 class DeviceSpec:
-    def tier(self, name: str) -> MemoryTier: ...          # existing, unchanged
-    def resolve_tier(self, ref: str) -> MemoryTier: ...    # NEW
-    def tier_name_for(self, ref: str) -> str: ...          # NEW: ref -> physical tier name
+    def tier(self, name: str) -> MemoryTier: ...  # existing, unchanged
+    def resolve_tier(self, ref: str) -> MemoryTier: ...  # NEW
+    def tier_name_for(self, ref: str) -> str: ...  # NEW: ref -> physical tier name
 ```
 
 `resolve_tier(ref)` resolution order, first match wins:
@@ -178,9 +178,11 @@ Diagnostics stay device-free: name `DeviceSpec` keys and PKIR pointers, never ve
 
 ```python
 def lower(doc, device) -> LoweredKernel | LoweredNkiKernel:
-    backend = device.backend            # 'cuda' | 'nki'
-    if backend == "cuda": return lower_cuda(data, target_for(device))
-    if backend == "nki":  return lower_nki(data, device)
+    backend = device.backend  # 'cuda' | 'nki'
+    if backend == "cuda":
+        return lower_cuda(data, target_for(device))
+    if backend == "nki":
+        return lower_nki(data, device)
     raise LoweringError("L-TARGET", "", f"no backend for arch {device.arch!r}")
 ```
 
@@ -192,19 +194,25 @@ def lower(doc, device) -> LoweredKernel | LoweredNkiKernel:
 # src/nomad/lowering/nki/__init__.py
 @dataclass(frozen=True)
 class LoweredNkiKernel:
-    name: str                 # generated module name, unique per source
-    function: str             # entry point == PKIR `kernel`
-    source: str               # generated NKI Python source
-    region: Any               # matched-region metadata (engine-agnostic)
-    meta: dict[str, Any]      # tiles, tiers, byte footprints -> lowered/GROUP.json
-    suffix: str = ".py"       # artifact extension
+    name: str  # generated module name, unique per source
+    function: str  # entry point == PKIR `kernel`
+    source: str  # generated NKI Python source
+    region: Any  # matched-region metadata (engine-agnostic)
+    meta: dict[str, Any]  # tiles, tiers, byte footprints -> lowered/GROUP.json
+    suffix: str = ".py"  # artifact extension
 
-    def build(self): ...
+    def build(self):
+        ...
         # exec the generated source, return the @nki.jit callable. Needs the nki package.
-    def simulate(self, *args): ...
+
+    def simulate(self, *args):
+        ...
         # run via nki.simulate (CPU, no device). THIS is the G4 oracle path.
-    def compile_neff(self, out: Path) -> Path: ...
+
+    def compile_neff(self, out: Path) -> Path:
+        ...
         # neuronx-cc -> .neff. G3 on trn2. Raise LoweringError('L-COMPILE', ...) on failure.
+
 
 def lower(doc, device: DeviceSpec) -> LoweredNkiKernel: ...
 ```
@@ -503,10 +511,17 @@ What a lowering actually receives, through `lowering_view` / `model_dump(by_alia
 exclude_none=True)` — these are the exact keys to match on:
 
 ```python
-{"tier": "shared", "shape": ["tile.m"], "dtype": "f32", "carry": True}      # buffers.m
+{"tier": "shared", "shape": ["tile.m"], "dtype": "f32", "carry": True}  # buffers.m
 {"rescale": {"role": "vec", "dst": "l", "factor": "alpha", "axis": "row", "op": "mul"}}
-{"mask": {"role": "vec", "dst": "Sc", "index": ["q_idx", "k_idx"],
-          "where": "bm*tile.m + q_idx >= kt*tile.n + k_idx", "value": float("-inf")}}
+{
+    "mask": {
+        "role": "vec",
+        "dst": "Sc",
+        "index": ["q_idx", "k_idx"],
+        "where": "bm*tile.m + q_idx >= kt*tile.n + k_idx",
+        "value": float("-inf"),
+    }
+}
 ```
 
 `carry` is present on **every** buffer (`False` when unwritten, since it is not `None`), `op`

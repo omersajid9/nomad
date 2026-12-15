@@ -215,8 +215,13 @@ def test_an_incomplete_estimate_never_reports_a_total(tmp_path) -> None:
     assert all(": " in reason for reason in rollup["missing"])  # every reason names its construct
 
 
-def test_v03_constructs_are_listed_as_uncosted_not_ignored() -> None:
-    """`rescale` and `mask` have no rule yet; silently dropping them would understate a region."""
+def test_layout_is_costed_and_v03_constructs_are_listed_as_uncosted() -> None:
+    """The fourth v0.2 construct, plus the rule for a construct this model has no rule for.
+
+    `layout` appears in no region the fused track owns, so it is exercised on the SDPA example --
+    which also carries the v0.3 `rescale`, whose absence from this model is *reported* rather than
+    silently dropped. Dropping it would understate the region while still printing a total.
+    """
     from nomad.cost.model import constructs as contributions
     from nomad.devicespec.spec import load_device
     from nomad.pkir.models import parse_pkir
@@ -227,9 +232,63 @@ def test_v03_constructs_are_listed_as_uncosted_not_ignored() -> None:
     doc, diags = parse_pkir(sdpa)
     assert diags == [] and doc is not None
     tile = {"tile.m": doc.tile.m, "tile.n": doc.tile.n, "tile.k": doc.tile.k}
-    _, rollup = contributions(doc, load_device("sm86"), tile, {**tile}, 1)
+    env = {**tile, "B": 2, "S": 128, "D": 1024, "H": 16}
+    blocks = 2 * 16 * (128 // tile["tile.m"])  # grid: bn = B * H, bm = ceil_div(S, tile.m)
+    reported, rollup = contributions(doc, load_device("sm86"), tile, env, blocks)
+
+    layout = reported["layout"]
+    assert layout["steps"] == 1 and layout["executions"] > 0
+    assert layout["flops"] == {} and layout["on_chip_bytes"] > 0  # a move, not arithmetic
+    assert layout["seconds"] is None  # on-chip movement, same gap as `broadcast`
     assert rollup["complete"] is False
-    assert any("no contribution rule" in reason for reason in rollup["missing"])
+    assert any("rescale: 3 step(s) have no contribution rule" in r for r in rollup["missing"])
+    # Each reason names its construct exactly once.
+    assert not any(
+        reason.startswith(("layout: layout:", "copy: copy:")) for reason in rollup["missing"]
+    )
+
+
+# ----------------------------------------------- occupancy propagates absence too (§7)
+
+
+def test_occupancy_is_null_on_a_device_without_block_residency(tmp_path) -> None:
+    """`trn2.yaml` omits `workers_per_unit_max` on purpose, so there is no occupancy to report.
+
+    The on-chip capacity ratio on its own -- `sbuf_capacity // footprint` -- is a footprint fact,
+    not an occupancy. Reported as one it put `occupancy_hint: 774` (29360128 // 37888) inside an
+    admitted trn2 report; a portable document is what surfaces it, because its `tier: scratch`
+    resolves onto SBUF where the legacy `tier: shared` simply fails to resolve.
+    """
+    run = init_run("qkv_proj", tmp_path / "trn2", start="unfused", device="trn2")
+    shutil.copy2(
+        ROOT / "examples" / "qkv_proj_trn2.pkir.yaml", run / "kernels" / "qkv_proj.pkir.yaml"
+    )
+    group = estimate(run, "qkv_proj")["groups"][0]
+
+    assert group["tier_bytes"] == {"sbuf": 37888, "psum": 16384}  # the footprint is still reported
+    assert group["occupancy_hint"] is None
+    assert fused_group(tmp_path, device="trn2")["occupancy_hint"] is None
+
+
+def test_occupancy_on_sm86_still_comes_from_both_declared_terms(tmp_path) -> None:
+    """sm86 declares `warps_per_sm_max: 48`; 48 // 4 warps = 12, capped by 102400 // 37888 = 2."""
+    assert qkv_group(tmp_path)["occupancy_hint"] == 2
+    assert fused_group(tmp_path)["occupancy_hint"] == 2
+
+
+def test_a_group_with_no_contraction_is_unshaped_not_a_crash(tmp_path) -> None:
+    """An `attention` region's first op is a one-input `layout`; costing must not index past it."""
+    from nomad.cost.model import gemm_op
+    from nomad.graph.plan import Group
+    from nomad.graph.schema import GraphDoc
+    from nomad.reference.block import graph_attention_block
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    group = Group(
+        id="attention", pattern="attention", ops=["split", "attn", "merge"], pkir="k.pkir.yaml"
+    )
+    op = gemm_op(graph, group)
+    assert op.id == "split" and len(op.in_) == 1  # no weight to read a contraction off
 
 
 # ------------------------------------------------- the unfused region must not move

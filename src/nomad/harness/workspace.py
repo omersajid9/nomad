@@ -17,7 +17,12 @@ from nomad.graph.ingest import graph_from_export, load_export
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.harness.templates import scaffold_group
-from nomad.reference.block import TASK_SHAPES, graph_attention_block, graph_qkv_proj
+from nomad.reference.block import (
+    TASK_SHAPES,
+    graph_attention_block,
+    graph_norm_qkv,
+    graph_qkv_proj,
+)
 from nomad.yaml_lines import load_yaml
 
 READ_ONLY = ["task.yaml", "devicespec.yaml", "graph.yaml", "catalog.yaml"]
@@ -39,7 +44,11 @@ def _builtin_graph(task: str) -> dict[str, Any]:
         return graph_qkv_proj()
     if task == "attention_block":
         return graph_attention_block()
-    raise ValueError(f"unknown task {task!r}; expected qkv_proj or attention_block")
+    if task == "norm_qkv":
+        # The attention block's first two ops as a standalone graph, so the fused RMSNorm->QKV
+        # region can be the subject of a run instead of only a hand-built workspace.
+        return graph_norm_qkv()
+    raise ValueError(f"unknown task {task!r}; expected qkv_proj, attention_block or norm_qkv")
 
 
 def _plan_unfused(graph: GraphDoc) -> dict[str, Any]:

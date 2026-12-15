@@ -584,18 +584,31 @@ stopping only at G4 \code{D-UNAVAILABLE}. It chose tile sizes, staged buffers, r
 affine slices, and the gates accepted all of it --- so the IR is authorable by a small model, which
 is the premise the whole design rests on.
 
-The failure mode is the second finding, and it is not a bad schedule. Four of the six agent errors
-are \emph{invalid YAML}: the model emits the slice \code{src: x[bm*tile.m : bm*tile.m + tile.m,
-\ldots]} unquoted, and the embedded colon makes it an illegal mapping. The driver rejects that
-before any gate runs. The other two are reasoning-only responses with no content. Nothing was
-rejected for proposing an illegal \emph{schedule}; the losses are to serialization and to a model
-that spends 96\% of its output on reasoning.
+\paragraph{Where the runs are actually lost.} Sixteen of the 24 invocations reached the agent
+(the other eight died in the harness). Of those 16, ten were admitted and six failed, and
+\textbf{not one of the 16 was rejected for the \emph{schedule} it proposed}. That is categorical
+over the whole sample rather than a rate, which is why we are willing to state it: all six failures
+are \emph{pre-gate}. Four are invalid YAML --- the model writes the slice
+\code{src: x[bm*tile.m : bm*tile.m + tile.m, \ldots]} unquoted and the embedded colon makes it an
+illegal mapping, so the driver rejects it before G0 --- and two are reasoning-only responses with
+no content at all. Across all 23 API calls, \textbf{330{,}092 of 343{,}302 completion tokens
+(96\%) were reasoning tokens}, against 65{,}329 prompt tokens; that ratio is an aggregate
+measurement, not an inference from six events.
+
+The YAML failures have a mechanism, not merely a rate: \textbf{all four occur with
+\code{start: scratch} and none with \code{start: unfused}} (4/9 versus 0/7; Fisher exact
+$p = 0.09$ --- suggestive, not significant at $n = 16$). The scaffold that \code{unfused} hands the
+agent already contains a correctly quoted slice to copy; \code{scratch} makes it produce that
+syntax from nothing. We therefore report this as \emph{one identified defect in the output
+contract} --- quote slice scalars, or accept a block scalar --- and not as an estimate of how often
+agents mis-serialize. The direction and the cause we believe; the proportion is not estimable from
+six events and one model.
 
 \textbf{Do not read a gates effect off Table~\ref{tab:agent}.} \code{graph/tests-only} +
 \code{unfused} is 3/3 and \code{graph/full} + \code{unfused} is 2/3, but $n = 3$ per cell and that
-one loss is a YAML error unrelated to gating. With two of eight cells empty, this table supports
-``the agent can author an admissible region'' and does not yet support any claim about kernel-level
-versus graph-level agents --- which is the proposal's experiment 4, and remains open.
+one loss is a no-content response unrelated to gating. With two of eight cells empty, this table
+supports ``the agent can author an admissible region'' and does not yet support any claim about
+kernel-level versus graph-level agents --- which is the proposal's experiment 4, and remains open.
 
 \section{Limitations}
 \label{sec:limits}

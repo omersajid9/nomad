@@ -86,14 +86,16 @@ def template_for(doc: Mapping) -> str:
     matmul = _declares(body, "matmul")
     reduce_ = _declares(body, "reduce")
     if matmul and reduce_:
-        # `cuda.fused_norm_gemm` covers this shape; the NKI backend does not. Saying so is the
-        # honest answer -- routing it to `tiled_gemm` would report a confusing step-order error.
+        # A fused norm+GEMM (`cuda.fused_norm_gemm`) or an SDPA region with an online softmax. The
+        # NKI backend covers neither, and saying so is the honest answer -- routing such a document
+        # to `tiled_gemm` would report a confusing complaint about its step order instead.
         raise LoweringError(
             "L-TEMPLATE",
             "/body",
-            "this region fuses a reduction into a matmul; the NKI backend has no fused norm+GEMM "
-            "template (the CUDA backend's `fused_norm_gemm` has no Trainium counterpart yet). Its "
-            "two halves lower separately as the `rmsnorm` and `tiled_gemm` regions",
+            "this region fuses a reduction into a matmul; the NKI backend covers the two only "
+            "separately (`tiled_gemm` for the matmul, `rmsnorm`/`softmax` for the reduction). "
+            "Neither the CUDA backend's `fused_norm_gemm` shape nor an SDPA region carrying online "
+            "softmax state has a Trainium template yet",
         )
     if matmul:
         return "tiled_gemm"

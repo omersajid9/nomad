@@ -4,7 +4,10 @@ patterns:
   - id: single
     ops: ["*"]
     supported: true
-    note: One op. A single linear is the only pattern PKIR v0.1 can lower.
+    note: >-
+      One op. Expressible for linear (PKIR v0.1), rmsnorm and layout (v0.2's
+      reduce/broadcast/elementwise/layout) and sdpa (v0.3's carry/rescale/mask).
+      Any other op kind is S-UNSUPPORTED.
   - id: norm_gemm
     ops: [rmsnorm, linear]
     supported: true
@@ -14,8 +17,13 @@ patterns:
       for it is a G3 question, not a G1 one.
   - id: attention
     ops: [layout, sdpa, layout]
-    supported: false
-    note: Needs register-resident running softmax state (pkir-spec §9).
+    supported: true
+    note: >-
+      Head split and merge folded into the attention region's index maps, with the
+      online softmax carried across K-trips. Expressible since PKIR v0.3 added
+      carry/rescale/mask (portability-contract §10); examples/sdpa.pkir.yaml is the
+      normative region. Whether a given backend has a template for it is a G3
+      question, not a G1 one.
   - id: attn_out
     ops: [layout, sdpa, layout, linear]
     supported: false

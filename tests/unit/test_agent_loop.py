@@ -112,9 +112,14 @@ def test_init_from_attention_export(tmp_path):
         "merge",
         "out",
     ]
+    # The ingested block is admitted at G1: every one of its six ops is expressible as a region.
+    # This assertion used to be `S-UNSUPPORTED`, which was right while `rmsnorm`, `layout` and
+    # `sdpa` had no PKIR spelling. They have one now (portability-contract §9, §10), so a refusal
+    # here would be G1 standing in for G3; `test_harness_workspace.py` pins that an op kind the IR
+    # genuinely cannot spell is still `S-UNSUPPORTED`.
     code, report = run_check(run, upto="G1")
-    assert code == 1
-    assert any(diag.code == "S-UNSUPPORTED" for diag in report.diagnostics)
+    assert code == 0, report.summary()
+    assert report.verdict == "admitted" and report.diagnostics == []
 
 
 def test_openrouter_defaults(monkeypatch):

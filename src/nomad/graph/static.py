@@ -59,17 +59,35 @@ def group_outputs(graph: GraphDoc, plan: PlanDoc, group: Group) -> list[str]:
     return outputs
 
 
+#: Op kinds a one-op group is expressible for, with the PKIR version that made it so:
+#: ``linear`` v0.1 (copy/matmul); ``rmsnorm`` and ``layout`` v0.2 (reduce/broadcast/elementwise/
+#: layout, contract §9); ``sdpa`` v0.3 (carry/rescale/mask, contract §10, and
+#: ``examples/sdpa.pkir.yaml`` as the normative region). The set is enumerated, not open: an op
+#: kind that is not in it has no PKIR spelling at all and is `S-UNSUPPORTED`.
+SINGLE_OP_KINDS: frozenset[str] = frozenset({"linear", "rmsnorm", "layout", "sdpa"})
+
+
 def is_supported_group(graph: GraphDoc, catalog: Catalog, group: Group) -> bool:
+    """Whether the IR can *express* this group, which is the only question G1 asks.
+
+    Whether a backend has a template for the region is G3's question and is reported there as
+    `L-TEMPLATE`; answering it here would refuse a portable document for a property of one device.
+    """
+
     kinds = group_kinds(graph, group)
     pattern = catalog.pattern(group.pattern)
     if not pattern.supported:
         return False
     if pattern.id == "single":
-        return kinds == ["linear"]
+        return len(kinds) == 1 and kinds[0] in SINGLE_OP_KINDS
     if pattern.id == "norm_gemm":
         # Expressible in PKIR v0.2 (reduce + broadcast + elementwise). Template
         # coverage is checked at G3 as L-TEMPLATE, not here.
         return kinds == ["rmsnorm", "linear"]
+    if pattern.id == "attention":
+        # Expressible in PKIR v0.3: the head split and merge are index maps inside the region
+        # (agent-contract §4) and the online softmax is carried state (contract §10.1).
+        return kinds == ["layout", "sdpa", "layout"]
     return False
 
 
@@ -295,15 +313,21 @@ def _check_supported(
         if is_supported_group(graph, catalog, group):
             continue
         kinds = group_kinds(graph, group)
+        pattern = catalog.pattern(group.pattern)
+        detail = (
+            f"PKIR can express a one-op group for {sorted(SINGLE_OP_KINDS)}"
+            if pattern.id == "single"
+            else f"pattern {pattern.id!r} is not marked supported in the catalog"
+        )
         diags.append(
             _diagnostic(
                 "S-UNSUPPORTED",
-                f"group {group.id!r} uses pattern {group.pattern!r} over {kinds}; "
-                "PKIR v0.1 can lower only single linear regions",
+                f"group {group.id!r} uses pattern {group.pattern!r} over {kinds}; {detail}",
                 lines,
                 ("groups", index),
                 group.id,
-                hint="reductions, online softmax and layout transforms are in pkir-spec §9",
+                hint="G1 asks whether the IR can express the region; a backend without a "
+                "template for it says so at G3",
             )
         )
     return diags

@@ -1,14 +1,40 @@
 """Scaffold PKIR documents for plan groups.
 
-A ``single`` linear group gets the v0 GEMM template from ``examples/qkv_proj.pkir.yaml`` with the
-group's boundary tensor names. A ``norm_gemm`` group (``rmsnorm`` -> ``linear``) gets the fused
-v0.2 template from ``examples/norm_qkv.pkir.yaml``, with the group's boundary tensor names and the
-graph's own ``eps``. Other groups get a schema-valid skeleton; G1 then reports ``S-UNSUPPORTED``
-until PKIR v0.2 can express them.
+One template per region shape the IR can express, each named after the normative example it is
+taken from, each emitting the *group's own* boundary tensors so a scaffold never fails G1 for
+bookkeeping:
+
+|group|template|example|
+|---|---|---|
+|``single`` over ``linear``|tiled GEMM|``examples/qkv_proj.pkir.yaml``|
+|``norm_gemm`` (``rmsnorm`` -> ``linear``)|fused RMSNorm -> GEMM|``examples/norm_qkv.pkir.yaml``|
+|``single`` over ``rmsnorm``|two-pass RMSNorm with the gain|``examples/rmsnorm.pkir.yaml``|
+|``single`` over ``layout``|staged head split / merge|index maps, agent-contract §4|
+|``single`` over ``sdpa``|online softmax|``examples/sdpa.pkir.yaml``|
+|``attention`` (``layout``->``sdpa``->``layout``)|online softmax, split/merge folded in|same|
+
+A pattern no template covers still gets the schema-valid skeleton.
+
+**What a scaffold is and is not.** It is a *starting point to edit*: a document that parses, that
+declares the group's boundary, and that G1 and G2 accept, so the first thing the agent sees is the
+region's real structure rather than a schema complaint. It is not a kernel claimed to be correct.
+Two gaps are deliberate and both are visible in the emitted document:
+
+* the RMSNorm mean divisor is a literal, which is only sound while ``assume`` pins the normalized
+  axis; when the graph states that axis symbolically the scaffold leaves it unpinned and G3 reports
+  a located ``L-TEMPLATE`` at the operand (same rule as the fused template);
+* the SDPA region scores ``Q.K^T`` **unscaled**, exactly as ``examples/sdpa.pkir.yaml`` does. The
+  reference ``sdpa`` op scales by ``1/sqrt(D/H)``, which is the catalog's ``fold_attn_scale``
+  rewrite (one weight transform at load) or an ``elementwise`` scale step the agent adds; with a
+  symbolic head dimension the scaffold cannot write the constant and does not invent one.
+
+The three v0.2/v0.3 templates are written device-independently -- portable tier *roles* and the
+reserved ``default`` placement key -- so retargeting them edits no PKIR (contract §3).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +44,10 @@ from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import group_inputs, group_outputs
 from nomad.pkir.models import PkirDoc
+
+#: dtypes a PKIR tensor can declare. A graph tensor outside this set has no PKIR spelling, so the
+#: templates decline the group rather than guess one.
+_PKIR_DTYPES = frozenset({"f16", "f32"})
 
 
 def _names(graph: GraphDoc, plan: PlanDoc, group: Group) -> tuple[str, str, str]:
@@ -441,6 +471,861 @@ def _norm_gemm_doc(
     }
 
 
+# --------------------------------------------------------------- v0.2 / v0.3 region templates
+
+
+def _boundary_tensors(graph: GraphDoc, plan: PlanDoc, group: Group) -> dict[str, Any] | None:
+    """The group's boundary tensors, with the graph's own shapes and dtypes.
+
+    ``None`` when the graph declares a dtype PKIR has no spelling for: a scaffold that renamed it
+    to ``f16`` would be a silent guess about the region's numerics. Inputs come first, in group
+    input order, and every group output carries ``out: true`` -- which is exactly what G1's
+    boundary check compares against (``pkir/static.py:_check_boundary``).
+    """
+
+    inputs = group_inputs(graph, plan, group)
+    outputs = group_outputs(graph, plan, group)
+    tensors: dict[str, Any] = {}
+    for name in inputs + [name for name in outputs if name not in inputs]:
+        decl = graph.tensors[name]
+        if decl.dtype not in _PKIR_DTYPES:
+            return None
+        tensors[name] = {"shape": list(decl.shape), "dtype": decl.dtype}
+        if name in outputs:
+            tensors[name]["out"] = True
+    return tensors
+
+
+def _int_or_none(value: Any) -> int | None:
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _tile_k(head_dim: Any) -> int | None:
+    """``tile.k`` for a head-dimension axis: the axis itself when the graph states it as an int.
+
+    ``None`` means "this template declines the group": a concrete head dimension that is not a
+    multiple of 8 would give the staged f16 tiles a row stride off ``copy_engines.chunk_bytes``,
+    and emitting a document G1 rejects for its padding is worse than emitting the skeleton. A
+    *symbolic* head dimension gets the normative example's own 64, which is a tile choice the agent
+    may change, not a claim about the shape.
+    """
+
+    extent = _int_or_none(head_dim)
+    if extent is None:
+        return 64
+    return extent if extent > 0 and extent % 8 == 0 else None
+
+
+@dataclass(frozen=True)
+class _HeadSpace:
+    """The four axes of a ``b h s d`` tensor, as PKIR expressions over the graph's own params.
+
+    The entries are whatever the graph wrote -- the names ``B``/``H``/``S``/``D / H`` for the
+    symbolic block graph, plain integers for a graph ingested at fixed shapes -- so every index map
+    below is built from the document and never from an assumed naming convention.
+    """
+
+    batch: str
+    heads: str
+    seq: str
+    head_dim: str
+    tile_k: int
+
+
+def _head_space(shape: list[Any]) -> _HeadSpace | None:
+    """Read a ``[batch, heads, seq, head_dim]`` tensor shape, or ``None`` if it is not one."""
+
+    if len(shape) != 4:
+        return None
+    tile_k = _tile_k(shape[3])
+    if tile_k is None:
+        return None
+    batch, heads, seq, head_dim = (str(part) for part in shape)
+    return _HeadSpace(batch, heads, seq, head_dim, tile_k)
+
+
+def _head_slice(space: _HeadSpace, tensor: str, rows: str, count: str) -> str:
+    """One (batch, head) plane's tile of a ``b h s d`` tensor, as ``examples/sdpa.pkir.yaml``.
+
+    ``bn`` indexes (batch, head) jointly, decoded as ``bn / H`` and ``bn % H``; the head dimension
+    is the whole ``tile.k``.
+    """
+
+    batch = f"bn / {space.heads}"
+    head = f"bn % {space.heads}"
+    return (
+        f"{tensor}[{batch} : {batch} + 1, {head} : {head} + 1, "
+        f"{rows} : {rows} + {count}, 0 : tile.k]"
+    )
+
+
+def _flat_slice(space: _HeadSpace, tensor: str, rows: str, count: str, part: int = 0) -> str:
+    """The same tile of a flattened ``(b s) (t h d)`` tensor: the head split as an index map.
+
+    Row ``(b, s)`` is ``b * S + s`` and column ``(t, h, d)`` is ``(t * H + h) * head_dim + d``, so
+    part ``t`` of head ``bn % H`` starts at ``(bn % H + t * H) * tile.k``. This is what
+    agent-contract §4 means by a boundary layout becoming an index map: the PKIR ``layout`` step
+    re-ranks a buffer's own axes, which cannot express a split whose parts are a whole ``D`` apart
+    in the source tensor.
+    """
+
+    row = f"(bn / {space.heads}) * {space.seq} + {rows}"
+    head = f"bn % {space.heads}" if part == 0 else f"bn % {space.heads} + {part} * {space.heads}"
+    col = f"({head}) * tile.k"
+    return f"{tensor}[{row} : {row} + {count}, {col} : {col} + tile.k]"
+
+
+def _rmsnorm_doc(
+    activation: str,
+    gain: str,
+    out: str,
+    kernel: str,
+    *,
+    tensors: dict[str, Any],
+    params: list[str],
+    assume: list[str],
+    rows: str,
+    cols: str,
+    eps: float,
+    extent: int | None,
+) -> dict[str, Any]:
+    """``examples/rmsnorm.pkir.yaml``, plus the gain the graph's ``rmsnorm`` op applies.
+
+    Two passes over the normalized axis: pass one accumulates the row sum of squares in f32, then
+    ``eps`` goes *inside* the ``rsqrt`` (the obligation the op reference states), and pass two
+    re-stages the activation, broadcasts the row scale and the gain over the tile, and stores the
+    product rounded to f16 exactly once. ``extent`` pins the mean divisor; see the module docstring
+    for why an unpinned one is left for G3 to locate.
+    """
+
+    tile_k = "tile.k"
+    trips = f"ceil_div({cols}, tile.k)"
+    return {
+        "pkir": 0,
+        "kernel": kernel,
+        "params": params,
+        "assume": assume,
+        "tensors": tensors,
+        "tile": {"m": 64, "n": 1, "k": 32},
+        "grid": {"bm": f"ceil_div({rows}, tile.m)", "bn": "1"},
+        "roles": {"load": {"kind": "move"}, "vec": {"kind": "vector"}},
+        "buffers": {
+            "Xs": {
+                "tier": "scratch",
+                "shape": ["tile.m", tile_k],
+                "dtype": tensors[activation]["dtype"],
+                "stages": 2,
+                "stride": ["tile.k + 8", 1],
+            },
+            "Gs": {"tier": "scratch", "shape": [tile_k], "dtype": tensors[gain]["dtype"]},
+            "Xsq": {"tier": "scratch", "shape": ["tile.m", tile_k], "dtype": "f32"},
+            "sqt": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "sq": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "inv": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "rs": {"tier": "scratch", "shape": ["tile.m", tile_k], "dtype": "f32"},
+            "gt": {"tier": "scratch", "shape": ["tile.m", tile_k], "dtype": "f32"},
+            "st": {"tier": "scratch", "shape": ["tile.m", tile_k], "dtype": "f32"},
+            "H": {"tier": "scratch", "shape": ["tile.m", tile_k], "dtype": "f32"},
+        },
+        # One worker: a chain of lane-wise ops over one tile has no parallel decomposition to
+        # place, and no matmul to give a worker tile. The agent widens it.
+        "placement": {"default": {"workers": 1, "specialize": False}},
+        "body": [
+            {"fill": {"role": "vec", "dst": "sq", "value": 0.0}},
+            {
+                "for": {
+                    "var": "ks",
+                    "trips": trips,
+                    "body": [
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": (
+                                    f"{activation}[bm*tile.m : bm*tile.m + tile.m, "
+                                    "ks*tile.k : ks*tile.k + tile.k]"
+                                ),
+                                "dst": "Xs[ks]",
+                                "pad": "zero",
+                                "async": True,
+                                "wait": ["Xs.free"],
+                                "signal": ["Xs.full"],
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "Xs[ks]",
+                                "dst": "Xsq",
+                                "op": "mul",
+                                "operand": "Xs[ks]",
+                                "wait": ["Xs.full"],
+                            }
+                        },
+                        {
+                            "reduce": {
+                                "role": "vec",
+                                "src": "Xsq",
+                                "dst": "sqt",
+                                "op": "add",
+                                "axis": "row",
+                                "init": 0.0,
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "sqt",
+                                "dst": "sq",
+                                "op": "add",
+                                "operand": "sq",
+                                "signal": ["Xs.free"],
+                            }
+                        },
+                    ],
+                }
+            },
+            {
+                "elementwise": {
+                    "role": "vec",
+                    "src": "sq",
+                    "dst": "sq",
+                    "op": "div",
+                    "operand": float(extent) if extent is not None else 1.0,
+                }
+            },
+            {
+                "elementwise": {
+                    "role": "vec",
+                    "src": "sq",
+                    "dst": "sq",
+                    "op": "add",
+                    "operand": eps,
+                }
+            },
+            {
+                "elementwise": {
+                    "role": "vec",
+                    "src": "sq",
+                    "dst": "inv",
+                    "op": "rsqrt",
+                    "signal": ["inv.full"],
+                }
+            },
+            {
+                "for": {
+                    "var": "kt",
+                    "trips": trips,
+                    "body": [
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": (
+                                    f"{activation}[bm*tile.m : bm*tile.m + tile.m, "
+                                    "kt*tile.k : kt*tile.k + tile.k]"
+                                ),
+                                "dst": "Xs[kt]",
+                                "pad": "zero",
+                                "async": True,
+                                "wait": ["Xs.free"],
+                                "signal": ["Xs.full"],
+                            }
+                        },
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": f"{gain}[kt*tile.k : kt*tile.k + tile.k]",
+                                "dst": "Gs",
+                                "pad": "zero",
+                                "signal": ["Gs.full"],
+                            }
+                        },
+                        {
+                            "broadcast": {
+                                "role": "vec",
+                                "src": "inv",
+                                "dst": "rs",
+                                "axis": "row",
+                                "wait": ["inv.full"],
+                            }
+                        },
+                        {
+                            "broadcast": {
+                                "role": "vec",
+                                "src": "Gs",
+                                "dst": "gt",
+                                "axis": "col",
+                                "wait": ["Gs.full"],
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "gt",
+                                "dst": "st",
+                                "op": "mul",
+                                "operand": "rs",
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "Xs[kt]",
+                                "dst": "H",
+                                "op": "mul",
+                                "operand": "st",
+                                "wait": ["Xs.full"],
+                            }
+                        },
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": "H",
+                                "dst": (
+                                    f"{out}[bm*tile.m : bm*tile.m + tile.m, "
+                                    "kt*tile.k : kt*tile.k + tile.k]"
+                                ),
+                                "cast": "f16",
+                                "mask": True,
+                                "signal": ["Xs.free"],
+                            }
+                        },
+                    ],
+                }
+            },
+        ],
+    }
+
+
+def _layout_doc(
+    space: _HeadSpace,
+    flat: str,
+    heads: list[str],
+    kernel: str,
+    *,
+    tensors: dict[str, Any],
+    params: list[str],
+    assume: list[str],
+    to_heads: bool,
+) -> dict[str, Any]:
+    """The head split (``to_heads``) or merge: one staged tile move per head tensor.
+
+    ``split`` reads part ``t`` of the flattened ``(b s) (t h d)`` tensor and writes the ``b h s d``
+    one; ``merge`` is the same move in reverse. Each pair stages through one scratch tile so the
+    move is a copy the backend can realize with its own engine, and the re-indexing lives entirely
+    in the two slices (``_flat_slice``). Reads ``pad: zero`` and writes ``mask: true``, so the
+    ragged last tile of a sequence is handled the way the IR handles every ragged edge.
+    """
+
+    rows, count = "bm*tile.m", "tile.m"
+    body: list[dict[str, Any]] = []
+    for part, head in enumerate(heads):
+        flat_ref = _flat_slice(space, flat, rows, count, part)
+        head_ref = _head_slice(space, head, rows, count)
+        src, dst = (flat_ref, head_ref) if to_heads else (head_ref, flat_ref)
+        body.append(
+            {
+                "copy": {
+                    "role": "load",
+                    "src": src,
+                    "dst": "Ts",
+                    "pad": "zero",
+                    "wait": ["Ts.free"],
+                    "signal": ["Ts.full"],
+                }
+            }
+        )
+        body.append(
+            {
+                "copy": {
+                    "role": "load",
+                    "src": "Ts",
+                    "dst": dst,
+                    "mask": True,
+                    "wait": ["Ts.full"],
+                    "signal": ["Ts.free"],
+                }
+            }
+        )
+    return {
+        "pkir": 0,
+        "kernel": kernel,
+        "params": params,
+        "assume": assume,
+        "tensors": tensors,
+        "tile": {"m": 64, "n": 1, "k": space.tile_k},
+        "grid": {
+            "bm": f"ceil_div({space.seq}, tile.m)",
+            "bn": f"{space.batch} * {space.heads}",
+        },
+        "roles": {"load": {"kind": "move"}},
+        "buffers": {
+            "Ts": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.k"],
+                "dtype": tensors[flat]["dtype"],
+                "stride": ["tile.k + 8", 1],
+            }
+        },
+        # A pure data movement: no matmul, so no worker tile to declare.
+        "placement": {"default": {"workers": 1, "specialize": False}},
+        "body": body,
+    }
+
+
+def _sdpa_doc(
+    kernel: str,
+    *,
+    tensors: dict[str, Any],
+    params: list[str],
+    assume: list[str],
+    space: _HeadSpace,
+    q_src: str,
+    k_src: str,
+    v_src: str,
+    o_dst: str,
+    causal: bool,
+) -> dict[str, Any]:
+    """``examples/sdpa.pkir.yaml``: online softmax in one pass over the keys.
+
+    The running row max ``m``, row sum ``l`` and output ``acc`` are ``carry: true`` and each trip
+    rescales them by ``alpha = exp(m_prev - m_new)`` (contract §10.1/§10.2). ``causal`` switches to
+    ``examples/sdpa_causal.pkir.yaml``: one ``mask`` step on the score tile, and a K-loop that
+    stops at the diagonal so no trip ever sees an entirely masked row.
+
+    The four slices are passed in because the same region serves two groups: a ``single`` ``sdpa``
+    group reads ``b h s d`` tensors, and an ``attention`` group reads the flattened ``qkv`` and
+    writes the flattened output -- the head split and merge folded into these index maps, which is
+    the whole content of the catalog's ``attention`` pattern.
+    """
+
+    trips = "(bm*tile.m + tile.m) / tile.n" if causal else f"ceil_div({space.seq}, tile.n)"
+    score_steps: list[dict[str, Any]] = [
+        {
+            "matmul": {
+                "role": "mma",
+                "acc": "Sc",
+                "a": "Qs",
+                "b": "Ks[kt]",
+                "transpose_b": True,
+                "wait": ["Qs.full", "Ks.full"],
+                "signal": ["Qs.free", "Ks.free"],
+            }
+        }
+    ]
+    if causal:
+        score_steps.append(
+            {
+                "mask": {
+                    "role": "vec",
+                    "dst": "Sc",
+                    "index": ["q_idx", "k_idx"],
+                    "where": "bm*tile.m + q_idx >= kt*tile.n + k_idx",
+                    "value": float("-inf"),
+                }
+            }
+        )
+    return {
+        "pkir": 0,
+        "kernel": kernel,
+        "params": params,
+        "assume": assume,
+        "tensors": tensors,
+        "tile": {"m": 64, "n": 32, "k": space.tile_k},
+        "grid": {
+            "bm": f"ceil_div({space.seq}, tile.m)",
+            "bn": f"{space.batch} * {space.heads}",
+        },
+        "roles": {
+            "load": {"kind": "move"},
+            "vec": {"kind": "vector"},
+            "mma": {"kind": "matrix"},
+        },
+        "buffers": {
+            "Qs": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.k"],
+                "dtype": "f16",
+                "stride": ["tile.k + 8", 1],
+            },
+            "Ks": {
+                "tier": "scratch",
+                "shape": ["tile.n", "tile.k"],
+                "dtype": "f16",
+                "stages": 2,
+                "stride": ["tile.k + 8", 1],
+            },
+            "Vs": {
+                "tier": "scratch",
+                "shape": ["tile.n", "tile.k"],
+                "dtype": "f16",
+                "stages": 2,
+                "stride": ["tile.k + 8", 1],
+            },
+            "Vt": {
+                "tier": "scratch",
+                "shape": ["tile.k", "tile.n"],
+                "dtype": "f16",
+                "stride": ["tile.n + 8", 1],
+            },
+            "Sc": {"tier": "accumulator", "shape": ["tile.m", "tile.n"], "dtype": "f32"},
+            "Pf": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.n"],
+                "dtype": "f32",
+                "stride": ["tile.n + 4", 1],
+            },
+            "Ph": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.n"],
+                "dtype": "f16",
+                "stride": ["tile.n + 8", 1],
+            },
+            "mt": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.n"],
+                "dtype": "f32",
+                "stride": ["tile.n + 4", 1],
+            },
+            "rmax": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "mnew": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "dmax": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "alpha": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "rsum": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+            "m": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32", "carry": True},
+            "l": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32", "carry": True},
+            "acc": {
+                "tier": "accumulator",
+                "shape": ["tile.m", "tile.k"],
+                "dtype": "f32",
+                "carry": True,
+            },
+            "C": {
+                "tier": "scratch",
+                "shape": ["tile.m", "tile.k"],
+                "dtype": "f32",
+                "stride": ["tile.k + 4", 1],
+            },
+        },
+        "placement": {
+            "default": {
+                "workers": 4,
+                "specialize": False,
+                "worker_tile": {"unit": ["tile.m / 2", "tile.n"]},
+            }
+        },
+        "body": [
+            {
+                "copy": {
+                    "role": "load",
+                    "src": q_src,
+                    "dst": "Qs",
+                    "pad": "zero",
+                    "async": True,
+                    "wait": ["Qs.free"],
+                    "signal": ["Qs.full"],
+                }
+            },
+            {"fill": {"role": "vec", "dst": "m", "value": float("-inf")}},
+            {"fill": {"role": "vec", "dst": "l", "value": 0.0}},
+            {"fill": {"role": "mma", "dst": "acc", "value": 0.0}},
+            {
+                "for": {
+                    "var": "kt",
+                    "trips": trips,
+                    "body": [
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": k_src,
+                                "dst": "Ks[kt]",
+                                "pad": "zero",
+                                "async": True,
+                                "wait": ["Ks.free"],
+                                "signal": ["Ks.full"],
+                            }
+                        },
+                        {
+                            "copy": {
+                                "role": "load",
+                                "src": v_src,
+                                "dst": "Vs[kt]",
+                                "pad": "zero",
+                                "async": True,
+                                "wait": ["Vs.free"],
+                                "signal": ["Vs.full"],
+                            }
+                        },
+                        {"fill": {"role": "mma", "dst": "Sc", "value": 0.0}},
+                        *score_steps,
+                        {
+                            "reduce": {
+                                "role": "vec",
+                                "src": "Sc",
+                                "dst": "rmax",
+                                "op": "max",
+                                "axis": "row",
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "rmax",
+                                "dst": "mnew",
+                                "op": "max",
+                                "operand": "m",
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "m",
+                                "dst": "dmax",
+                                "op": "sub",
+                                "operand": "mnew",
+                            }
+                        },
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "dmax",
+                                "dst": "alpha",
+                                "op": "exp",
+                            }
+                        },
+                        {"broadcast": {"role": "vec", "src": "mnew", "dst": "mt", "axis": "row"}},
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "Sc",
+                                "dst": "Pf",
+                                "op": "sub",
+                                "operand": "mt",
+                            }
+                        },
+                        {"elementwise": {"role": "vec", "src": "Pf", "dst": "Pf", "op": "exp"}},
+                        {
+                            "reduce": {
+                                "role": "vec",
+                                "src": "Pf",
+                                "dst": "rsum",
+                                "op": "add",
+                                "axis": "row",
+                            }
+                        },
+                        {"rescale": {"role": "vec", "dst": "l", "factor": "alpha", "axis": "row"}},
+                        {
+                            "elementwise": {
+                                "role": "vec",
+                                "src": "rsum",
+                                "dst": "l",
+                                "op": "add",
+                                "operand": "l",
+                            }
+                        },
+                        {
+                            "rescale": {
+                                "role": "mma",
+                                "dst": "acc",
+                                "factor": "alpha",
+                                "axis": "row",
+                            }
+                        },
+                        {
+                            "copy": {
+                                "role": "vec",
+                                "src": "Pf",
+                                "dst": "Ph",
+                                "cast": "f16",
+                                "wait": ["Ph.free"],
+                                "signal": ["Ph.full"],
+                            }
+                        },
+                        {
+                            "layout": {
+                                "role": "vec",
+                                "src": "Vs[kt]",
+                                "dst": "Vt",
+                                "kind": "transpose",
+                                "perm": [1, 0],
+                                "wait": ["Vs.full", "Vt.free"],
+                                "signal": ["Vt.full", "Vs.free"],
+                            }
+                        },
+                        {
+                            "matmul": {
+                                "role": "mma",
+                                "acc": "acc",
+                                "a": "Ph",
+                                "b": "Vt",
+                                "transpose_b": True,
+                                "wait": ["Ph.full", "Vt.full"],
+                                "signal": ["Ph.free", "Vt.free"],
+                            }
+                        },
+                        {"copy": {"role": "vec", "src": "mnew", "dst": "m"}},
+                    ],
+                }
+            },
+            {"rescale": {"role": "mma", "dst": "acc", "factor": "l", "axis": "row", "op": "div"}},
+            {"copy": {"role": "mma", "src": "acc", "dst": "C", "signal": ["C.full"]}},
+            {
+                "copy": {
+                    "role": "load",
+                    "src": "C",
+                    "dst": o_dst,
+                    "cast": "f16",
+                    "mask": True,
+                    "wait": ["C.full"],
+                }
+            },
+        ],
+    }
+
+
+def _rmsnorm_scaffold(
+    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A ``single`` ``rmsnorm`` group: ``(activation, gain) -> normalized``, both rank 2."""
+
+    inputs, outputs = group_inputs(graph, plan, group), group_outputs(graph, plan, group)
+    if len(inputs) != 2 or len(outputs) != 1:
+        return None
+    activation, gain, out = inputs[0], inputs[1], outputs[0]
+    shape = list(graph.tensors[activation].shape)
+    if len(shape) != 2 or len(graph.tensors[gain].shape) != 1:
+        return None
+    if list(graph.tensors[out].shape) != shape:
+        return None
+    if str(graph.tensors[gain].shape[0]) != str(shape[1]):
+        return None
+    return _rmsnorm_doc(
+        activation,
+        gain,
+        out,
+        group.id,
+        tensors=tensors,
+        params=list(graph.params),
+        assume=list(graph.assume),
+        rows=str(shape[0]),
+        cols=str(shape[1]),
+        eps=_norm_eps(graph, group),
+        extent=_int_or_none(shape[1]),
+    )
+
+
+def _layout_scaffold(
+    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A ``single`` ``layout`` group, when it is a head split or merge between ``(b s) (t h d)``
+    and ``b h s d``. Any other layout op declines: see the module docstring."""
+
+    inputs, outputs = group_inputs(graph, plan, group), group_outputs(graph, plan, group)
+
+    def flat_side(names: list[str]) -> bool:
+        return len(names) == 1 and len(graph.tensors[names[0]].shape) == 2
+
+    if flat_side(inputs) and outputs:
+        flat, heads, to_heads = inputs[0], outputs, True
+    elif flat_side(outputs) and inputs:
+        flat, heads, to_heads = outputs[0], inputs, False
+    else:
+        return None
+    spaces = [_head_space(list(graph.tensors[name].shape)) for name in heads]
+    if not spaces or any(space is None for space in spaces) or len(set(spaces)) != 1:
+        return None
+    space = spaces[0]
+    assert space is not None
+    if len({tensors[name]["dtype"] for name in [flat, *heads]}) != 1:
+        return None
+    return _layout_doc(
+        space,
+        flat,
+        list(heads),
+        group.id,
+        tensors=tensors,
+        params=list(graph.params),
+        assume=list(graph.assume),
+        to_heads=to_heads,
+    )
+
+
+def _sdpa_scaffold(
+    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A ``single`` ``sdpa`` group: ``(q, k, v) -> o``, all four ``b h s d``."""
+
+    inputs, outputs = group_inputs(graph, plan, group), group_outputs(graph, plan, group)
+    if len(inputs) != 3 or len(outputs) != 1:
+        return None
+    names = [*inputs, outputs[0]]
+    if any(tensors[name]["dtype"] != "f16" for name in names):
+        return None
+    spaces = [_head_space(list(graph.tensors[name].shape)) for name in names]
+    if any(space is None for space in spaces) or len(set(spaces)) != 1:
+        return None
+    space = spaces[0]
+    assert space is not None
+    q, k, v, out = names
+    return _sdpa_doc(
+        group.id,
+        tensors=tensors,
+        params=list(graph.params),
+        assume=list(graph.assume),
+        space=space,
+        q_src=_head_slice(space, q, "bm*tile.m", "tile.m"),
+        k_src=_head_slice(space, k, "kt*tile.n", "tile.n"),
+        v_src=_head_slice(space, v, "kt*tile.n", "tile.n"),
+        o_dst=_head_slice(space, out, "bm*tile.m", "tile.m"),
+        causal=_is_causal(graph, group),
+    )
+
+
+def _attention_scaffold(
+    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+) -> dict[str, Any] | None:
+    """An ``attention`` group (``layout`` -> ``sdpa`` -> ``layout``): one flattened in, one out.
+
+    The group's boundary is the *flattened* ``qkv`` and output, because the split and merge are
+    inside the region; the sdpa op's own ``q``/``k``/``v``/``o`` never cross it. The head geometry
+    therefore has to come from the sdpa op's tensors, which the graph still declares.
+    """
+
+    inputs, outputs = group_inputs(graph, plan, group), group_outputs(graph, plan, group)
+    if len(inputs) != 1 or len(outputs) != 1:
+        return None
+    qkv, out = inputs[0], outputs[0]
+    if len(graph.tensors[qkv].shape) != 2 or len(graph.tensors[out].shape) != 2:
+        return None
+    if any(tensors[name]["dtype"] != "f16" for name in (qkv, out)):
+        return None
+    attn = next((graph.op(op_id) for op_id in group.ops if graph.op(op_id).kind == "sdpa"), None)
+    if attn is None or len(attn.in_) != 3:
+        return None
+    spaces = [_head_space(list(graph.tensors[name].shape)) for name in attn.in_]
+    if any(space is None for space in spaces) or len(set(spaces)) != 1:
+        return None
+    space = spaces[0]
+    assert space is not None
+    return _sdpa_doc(
+        group.id,
+        tensors=tensors,
+        params=list(graph.params),
+        assume=list(graph.assume),
+        space=space,
+        q_src=_flat_slice(space, qkv, "bm*tile.m", "tile.m", 0),
+        k_src=_flat_slice(space, qkv, "kt*tile.n", "tile.n", 1),
+        v_src=_flat_slice(space, qkv, "kt*tile.n", "tile.n", 2),
+        o_dst=_flat_slice(space, out, "bm*tile.m", "tile.m", 0),
+        causal=_is_causal(graph, group),
+    )
+
+
+def _is_causal(graph: GraphDoc, group: Group) -> bool:
+    """Whether the group's ``sdpa`` op asks for a causal mask (graph.yaml's own ``causal`` key)."""
+
+    return any(bool(getattr(graph.op(op_id), "causal", False)) for op_id in group.ops)
+
+
 def _skeleton_doc(kernel: str, device: str) -> dict[str, Any]:
     return {
         "pkir": 0,
@@ -463,6 +1348,17 @@ def _skeleton_doc(kernel: str, device: str) -> dict[str, Any]:
     }
 
 
+#: ``(pattern, op kinds)`` -> the builder for that region shape. Each builder returns ``None`` when
+#: the group's declared shapes are not the form it covers, and the caller falls back to the
+#: skeleton: a template that guessed instead would emit a document claiming a region it cannot know.
+_TEMPLATES = {
+    ("single", ("rmsnorm",)): _rmsnorm_scaffold,
+    ("single", ("layout",)): _layout_scaffold,
+    ("single", ("sdpa",)): _sdpa_scaffold,
+    ("attention", ("layout", "sdpa", "layout")): _attention_scaffold,
+}
+
+
 def kernel_doc_for_group(
     graph: GraphDoc, plan: PlanDoc, group: Group, device: str, *, template: bool = True
 ) -> dict[str, Any]:
@@ -482,6 +1378,12 @@ def kernel_doc_for_group(
             eps=_norm_eps(graph, group),
             extent=_norm_extent(graph, activation),
         )
+    builder = _TEMPLATES.get((group.pattern, tuple(kinds))) if template else None
+    if builder is not None:
+        tensors = _boundary_tensors(graph, plan, group)
+        doc = builder(graph, plan, group, tensors) if tensors is not None else None
+        if doc is not None:
+            return doc
     return _skeleton_doc(group.id, device)
 
 

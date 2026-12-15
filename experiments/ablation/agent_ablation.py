@@ -89,6 +89,9 @@ FIELDS = [
     "device",
     "seed",
     "model",
+    "prompt_arm",
+    "driver_sha256",
+    "tag",
     "target_gate",
     "max_steps",
     "max_tokens",
@@ -99,12 +102,15 @@ FIELDS = [
     "agent_status",
     "steps_used",
     "submissions_used",
+    "loop_admissions",
     "files_written",
+    "ladder_status",
     "deepest_gate_admitted",
     "first_rejecting_gate",
     "first_rejecting_gate_name",
     "first_rejecting_codes",
     "gate_ladder",
+    "ladder_error",
     "g4_status",
     "g4_codes",
     "g4_reason",
@@ -133,6 +139,7 @@ SUMMARY_FIELDS = [
     "task",
     "start",
     "device",
+    "prompt_arm",
     "runs",
     "admitted",
     "admitted_pct",
@@ -155,6 +162,72 @@ SUMMARY_FIELDS = [
     "wall_clock_s_min",
     "wall_clock_s_max",
 ]
+
+
+def prompt_arm() -> str:
+    """Which version of the driver's prompt this process is about to use, read from the prompt.
+
+    The cheat-sheet in `render_prompt` showed affine slices unquoted until 2026-12-15T08:42:24Z. A
+    slice contains `: `, which YAML reads as a mapping key, so an unquoted slice is a parse error
+    before any gate runs - the single largest failure class in the first matrix. The fixed prompt
+    states the quoting rule, and this function detects which of the two is in the tree by looking
+    at the text itself rather than at a flag someone typed.
+    """
+    from nomad.agent.driver import PKIR_CHEATSHEET
+
+    return "v2-measured" if "QUOTED YAML string" in PKIR_CHEATSHEET else "v1-measured"
+
+
+def inferred_prompt_arm(run_dir: Path, root: Path) -> str:
+    """Prompt version of a run measured before `prompt_arm` was recorded in-process.
+
+    A child process imports the driver once, at start, so the prompt a run used is the one in the
+    tree when its workspace was created. This compares `run.json: created` against the mtime of
+    the slice-quoting edit, which `prompt_versions.json` records next to the run trees along with
+    both file digests. The result is suffixed `-inferred`: it is a timestamp comparison, not the
+    in-process observation that `prompt_arm()` makes for every run from here on.
+    """
+    meta_path = root / "prompt_versions.json"
+    state_path = run_dir / "run.json"
+    if not meta_path.is_file() or not state_path.is_file():
+        return ""
+    try:
+        cutoff = datetime.fromisoformat(
+            json.loads(meta_path.read_text(encoding="utf-8"))["v2_mtime_utc"].replace("Z", "+00:00")
+        )
+        created = datetime.fromisoformat(
+            json.loads(state_path.read_text(encoding="utf-8"))["created"]
+        )
+    except (KeyError, ValueError, json.JSONDecodeError):
+        return ""
+    return "v1-inferred" if created < cutoff else "v2-inferred"
+
+
+def driver_sha256() -> str:
+    """Digest of the agent loop's own source, so a row names the code that produced it."""
+    import nomad.agent.driver as driver
+
+    return hashlib.sha256(Path(driver.__file__).read_bytes()).hexdigest()[:16]
+
+
+def loop_admissions(run_dir: Path, submissions: Any) -> Any:
+    """How many of the agent loop's own submissions were admitted (agent-contract §8).
+
+    Read from `log.jsonl` rather than `run.json`, because the post-run gate probes admit snapshots
+    too: the loop's submissions are the first `submissions` check events in the log, in order.
+    """
+    path = run_dir / "log.jsonl"
+    if not isinstance(submissions, int) or not path.is_file():
+        return ""
+    checks = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("cmd") == "check":
+            checks.append(event)
+    return sum(1 for event in checks[:submissions] if event.get("exit") == 0)
 
 
 def enabled_gates(gates: str) -> tuple[str, ...]:
@@ -307,20 +380,38 @@ def gate_ladder(run_dir: Path, gates: str, *, upto: str = "G4") -> list[dict[str
 
 
 def ladder_summary(ladder: list[dict[str, Any]], gates: str) -> dict[str, Any]:
+    """Collapse the probes into "how deep did this document get", or say the probe could not run.
+
+    A probe that the harness refused to start (`harness_error`: a changed read-only file, a broken
+    import in the tree) did **not** reject the document - it never judged it. Calling that a
+    rejection at G0 produced rows that read as self-contradictory (`admitted` from the agent loop
+    beside `first_rejecting_gate=G0` with no codes), so it gets its own `ladder_status` and leaves
+    the deepest/first-rejecting columns `unknown` / empty rather than asserting a verdict.
+    """
     admitted = [row["gate"] for row in ladder if row["status"] == "admitted"]
-    rejecting = next((row for row in ladder if row["status"] != "admitted"), None)
+    judged = [row for row in ladder if row["status"] != "harness_error"]
+    rejecting = next((row for row in judged if row["status"] != "admitted"), None)
+    unavailable = [row for row in ladder if row["status"] == "harness_error"]
     pretty = []
     for row in ladder:
         codes = "|".join(row.get("codes") or [])
         pretty.append(f"{row['gate']}={row['status']}" + (f"({codes})" if codes else ""))
     skipped = [gate for gate in GATES if gate not in enabled_gates(gates)]
     g4 = next((row for row in ladder if row["gate"] == "G4"), None)
+    if unavailable and not admitted:
+        deepest = "unknown"
+    elif admitted:
+        deepest = admitted[-1]
+    else:
+        deepest = "none"
     return {
-        "deepest_gate_admitted": admitted[-1] if admitted else "none",
+        "ladder_status": "incomplete" if unavailable else "ok",
+        "deepest_gate_admitted": deepest,
         "first_rejecting_gate": rejecting["gate"] if rejecting else "",
         "first_rejecting_gate_name": (rejecting or {}).get("report_gate", ""),
         "first_rejecting_codes": "|".join((rejecting or {}).get("codes") or []),
         "gate_ladder": ";".join(pretty + [f"{gate}=disabled" for gate in skipped]),
+        "ladder_error": (unavailable[0].get("reason", "") if unavailable else ""),
         "g4_status": (g4 or {}).get("status", "not-probed"),
         "g4_codes": "|".join((g4 or {}).get("codes") or []),
         "g4_reason": (g4 or {}).get("reason", ""),
@@ -411,10 +502,19 @@ def resume(spec: dict[str, Any], root: Path) -> dict[str, Any] | None:
         return None
     record = json.loads(record_path.read_text(encoding="utf-8"))
     row = record.get("row") or {}
-    # Columns added after the row was written are recomputed from the usage this run recorded,
-    # never left blank and never guessed.
+    # Columns added, or summary rules changed, after the row was written are recomputed from the
+    # raw material this run already recorded - the provider's usage objects and the gate probes -
+    # never left blank and never guessed. Everything else is exactly what was measured.
     for key, value in totals(record.get("usage_per_call") or []).items():
         row.setdefault(key, value)
+    if record.get("gate_ladder") is not None:
+        row.update(ladder_summary(record["gate_ladder"], str(row.get("gates", "full"))))
+    row.setdefault(
+        "loop_admissions", loop_admissions(record_path.parent, row.get("submissions_used"))
+    )
+    row.setdefault("prompt_arm", inferred_prompt_arm(record_path.parent, root))
+    row.setdefault("driver_sha256", "")
+    row.setdefault("tag", "")
     pinned = ("cell", "mode", "gates", "task", "start", "device", "model", "target_gate")
     mismatched = [key for key in pinned if str(row.get(key, "")) != str(spec[key])]
     if mismatched:
@@ -438,6 +538,9 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
     row: dict[str, Any] = {
         **{key: spec[key] for key in ("run_id", "cell", "mode", "gates", "task", "device", "seed")},
         "start": spec["start"],
+        "prompt_arm": prompt_arm(),
+        "driver_sha256": driver_sha256(),
+        "tag": spec.get("tag", ""),
         "target_gate": spec["target_gate"],
         "max_steps": spec["max_steps"],
         "max_tokens": spec["max_tokens"],
@@ -497,6 +600,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
             "agent_status": status,
             "steps_used": result.steps if result else len(usages),
             "submissions_used": state.get("checks_used", ""),
+            "loop_admissions": loop_admissions(run_dir, state.get("checks_used")),
             "files_written": ";".join(dict.fromkeys(result.files)) if result else "",
             "final_verdict": str(report.get("verdict") or ""),
             "final_gate": str(report.get("gate") or ""),
@@ -520,7 +624,9 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
 
 
 def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    keys = ("cell", "mode", "gates", "task", "start", "device")
+    # `prompt_arm` is a grouping key, not a column to average over: the two prompt versions are
+    # different conditions and pooling them would hide the thing they were measured to show.
+    keys = ("cell", "mode", "gates", "task", "start", "device", "prompt_arm")
     out: list[dict[str, Any]] = []
     for group in dict.fromkeys(tuple(row[key] for key in keys) for row in rows):
         cell_rows = [row for row in rows if tuple(row[key] for key in keys) == group]
@@ -625,9 +731,11 @@ def specs(args: argparse.Namespace) -> list[dict[str, Any]]:
         for start in args.starts:
             for device in args.devices:
                 for seed in range(1, args.seeds + 1):
+                    suffix = f"--{args.tag}" if args.tag else ""
                     out.append(
                         {
-                            "run_id": f"{mode}-{gates}-{start}-{device}-s{seed}",
+                            "run_id": f"{mode}-{gates}-{start}-{device}-s{seed}{suffix}",
+                            "tag": args.tag,
                             "cell": cell,
                             "mode": mode,
                             "gates": gates,
@@ -683,6 +791,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="re-measure a run whose workspace already holds a record.json (it is kept otherwise)",
     )
+    parser.add_argument(
+        "--tag",
+        default="",
+        help="suffix for every run_id, so a second arm (e.g. a changed prompt) lives beside the "
+        "first instead of overwriting it",
+    )
+    parser.add_argument(
+        "--assemble",
+        action="store_true",
+        help="write the CSVs from every run tree already under --workdir and exit; no model calls",
+    )
     parser.add_argument("--one", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.cells = [cell.strip() for cell in args.cells.split(",") if cell.strip()]
@@ -695,6 +814,28 @@ def main(argv: list[str] | None = None) -> int:
         spec = json.loads(Path(args.one).read_text(encoding="utf-8"))
         row = one_run(spec, root)
         print(json.dumps(row))
+        return 0
+
+    if args.assemble:
+        rows = []
+        for record_path in sorted(root.glob("*/record.json")):
+            if record_path.parent.name.startswith(("_", "ws-")):
+                continue
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            spec = {key: (record.get("row") or {}).get(key) for key in ("cell", "mode", "gates")}
+            spec.update(
+                {
+                    key: (record.get("row") or {}).get(key)
+                    for key in ("task", "start", "device", "model", "target_gate")
+                }
+            )
+            spec["run_id"] = record_path.parent.name
+            rows.append(resume(spec, root) or {})
+        out_dir = Path(args.out) if args.out else root
+        text = write_csv(out_dir / "ablation.csv", FIELDS, rows)
+        write_csv(out_dir / "ablation_summary.csv", SUMMARY_FIELDS, summarize(rows))
+        print(text, end="")
+        print(f"# assembled {len(rows)} run(s) into {out_dir / 'ablation.csv'}")
         return 0
 
     plan = specs(args)

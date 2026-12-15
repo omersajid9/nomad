@@ -294,3 +294,110 @@ in CI as a smoke test.
 The committed tables were produced on a host with **no CUDA runtime** — see
 `bug_injection/host.json`. Re-run them on the GPU box to fill the `G4`/`G5` rows; nothing in any
 runner needs to change to do that.
+
+---
+
+## 6. `ablation/agent_ablation.py` — experiment 4 with the agent actually in the loop
+
+`run_ablation.py` (§4) measures what each cell *permits*, with no model. This runner measures what
+`src/nomad/agent/driver.py` *does* in each cell against the pinned model, and `crosscheck.py` asks
+what the other `gates` setting would have said about the document each run ended on.
+
+```sh
+export TMPDIR=/fsx/mosajid/projects/nomad/tmp
+# one cell, one seed: the cost probe to run before any matrix (spends tokens)
+uv run python experiments/ablation/agent_ablation.py --cells graph/full --seeds 1 --out results/ablation
+# the matrix: 4 cells x {scratch, unfused} x {sm86, trn2} x 3 seeds
+uv run python experiments/ablation/agent_ablation.py --seeds 3 --starts scratch,unfused \
+    --devices sm86,trn2 --jobs 8 --credits --out results/ablation
+# free, no model: re-gate every finished run's final document under `gates: full`
+uv run python experiments/ablation/crosscheck.py --runs results/ablation --out results/ablation
+```
+
+A finished run's workspace is never re-measured: `agent_ablation.py` reuses the `record.json` the
+run wrote, so the matrix is resumable and a crash costs only the run it happened in. `--force`
+re-measures.
+
+### Which file carries which arm
+
+| file | arm | one row is |
+|---|---|---|
+| `ablation.csv` | **agent**, `agent_ablation.py` | one agent run (cell x start x device x seed) |
+| `ablation_summary.csv` | agent, aggregated | one cell x start x device |
+| `ablation_config.csv` | **configuration**, `run_ablation.py` (§4 documents its columns) | one gate probe in one cell |
+| `ablation_crosscheck.csv` | **re-gating**, `crosscheck.py` | one finished run, re-judged under `gates: full` |
+
+### What the numbers are, and are not
+
+- **Tokens are the provider's, not an estimate.** Each row sums the `usage` object of every
+  `/chat/completions` response. `OpenAICompleter` keeps only `total_tokens`, and input is ~11x
+  cheaper than output here, so `agent_ablation._record_usage` tees the driver's own HTTP response
+  to recover the split. It changes neither the request nor the response. A field the provider
+  omits is empty, never filled in.
+- **Two cost columns, because they disagree.** `cost_usd` is computed from `rate_in_usd_per_mtok`
+  and `rate_out_usd_per_mtok`, both carried in every row. `provider_cost_usd` is what OpenRouter
+  says it charged (`usage.cost`). OpenRouter routes one model id to several upstream providers at
+  different unit prices, so the implied rate in `usage.cost_details` is not constant across calls
+  and the two columns differ. Neither is dropped in favour of the other.
+- **G4 and G5 cannot run here** (no NVIDIA driver for `cuda`, no `nki` package in `.conda/nomad`
+  for the Neuron simulator). An `sm86` run admitted at G3 is therefore *rejected* at G4 with
+  `D-UNAVAILABLE` — undecided, not failed — and `g4_reason` carries the harness's own sentence.
+  On `trn2`, G3 writes NKI source but `compiled: false`: `neuronx-cc` is not on `PATH` in this
+  environment, so the NEFF compile did not run and is not claimed.
+- **Seeds are repeats, not seeded sampling.** The driver calls the model at `temperature: 0.0` and
+  `init_run` writes `seed: 0` unconditionally, so the spread across seeds is provider
+  nondeterminism at fixed inputs.
+- **`wall_clock_s` includes provider queueing** and was measured with `jobs` runs in flight; the
+  `jobs` column records how many.
+
+### `ablation.csv`
+
+| column | meaning |
+|---|---|
+| `run_id` | `<mode>-<gates>-<start>-<device>-s<seed>`, and the directory name under `results/ablation/` |
+| `cell` | `<mode>/<gates>` |
+| `mode`, `gates`, `task`, `start`, `device`, `seed` | the knobs under test; `seed` is the repeat index |
+| `model`, `target_gate`, `max_steps`, `max_tokens` | what the loop was run with. `target_gate` is G3: the deepest gate this host can admit. `max_tokens` is 32768 — at 4096 this model returns reasoning and no content |
+| `start_sha256` | digest of `plan.yaml` + every `kernels/*.pkir.yaml` **before** the agent ran. Equal digests across two cells is the *measurement* that both arms started from the same document |
+| `start_first_rejecting_gate`, `start_codes` | where the start state itself lands, from a throwaway workspace of the same (task, start, device, gates) — the baseline the agent is improving on |
+| `admitted`, `agent_status` | `admitted` / `max-steps` / `no-updates` / `agent-error` (the driver raised: bad YAML, unsafe path, no content) / `harness-error` / `budget-exhausted` / `error` / `runner-error` (the child process itself died) / `unavailable` (no API key) |
+| `steps_used`, `submissions_used` | model calls, and `nomad check` submissions the loop spent (`run.json: checks_used`, excluding the probes below) |
+| `files_written` | which editable files the agent actually rewrote, in order, deduplicated |
+| `ladder_status` | `ok`, or `incomplete` when a probe could not be started at all. **A probe that could not run did not reject anything**, so an `incomplete` ladder leaves the next three columns `unknown`/empty instead of asserting a verdict |
+| `deepest_gate_admitted` | deepest gate that *admitted* the final document, from the probes; `none`, or `unknown` when `ladder_status=incomplete` |
+| `first_rejecting_gate`, `first_rejecting_gate_name`, `first_rejecting_codes` | the first probe that judged and rejected, the harness's own gate word, and its codes |
+| `gate_ladder` | the whole probe sweep in one cell, e.g. `G0=admitted;G1=admitted;G2=admitted;G3=admitted;G4=undecided(D-UNAVAILABLE);G5=…`; `disabled` marks a gate this `gates` setting never runs |
+| `ladder_error` | why a probe could not run, when `ladder_status=incomplete` |
+| `g4_status`, `g4_codes`, `g4_reason` | the G4 probe on its own, because "stopped at G3 because this host has no GPU" is the single most misreadable row in the table |
+| `api_calls`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_prompt_tokens`, `total_tokens` | summed from the provider's `usage`. `reasoning_tokens` is part of `completion_tokens`, and is where nearly all of it goes. `cached_prompt_tokens` is 0 on every call here: `render_prompt` puts the static context first so a provider *can* prefix-cache it, but this one did not |
+| `rate_in_usd_per_mtok`, `rate_out_usd_per_mtok`, `cost_usd`, `provider_cost_usd` | the two rates, the cost computed from them, and the provider's own charge |
+| `wall_clock_s`, `jobs` | seconds for the agent loop (not the probes), and how many runs were in flight |
+| `final_verdict`, `final_gate` | the verdict and gate of the last report the loop itself saw |
+| `reason` | the driver's or harness's own message for a non-admitted status |
+| `workspace` | the run tree: `log.jsonl`, `snapshots/<n>/`, `diagnostics/latest.json`, `lowered/`, and `record.json` (this row plus the per-call usage it was computed from) |
+
+### `ablation_summary.csv`
+
+One row per (cell, start, device): `runs`, `admitted`, `admitted_pct`, then `agent_statuses`,
+`deepest_gate_admitted` and `first_rejecting_gates` as `value xN` tallies — a tally, not a mode, so
+a 2-1 split cannot be read as unanimity. Then mean/min/max of `steps_used`, `wall_clock_s` and
+`cost_usd`, the token means, `cost_usd_total` and `provider_cost_usd_total`. `credits.json` next to
+the CSVs records the run's totals and, with `--credits`, OpenRouter's account usage before and
+after — account-wide, so it bounds this matrix's spend rather than attributing it.
+
+### `ablation_crosscheck.csv`
+
+Every `gates: tests-only` run's **final document**, copied, flipped to `gates: full` with the hash
+set re-pinned through the harness's own library call, and probed G0-G2. This is what makes the
+gates claim decidable on a GPU-less host: it needs no G4.
+
+| column | meaning |
+|---|---|
+| `run_id` … `agent_status` | identify the run, from its `record.json` |
+| `document_changed` | `yes` / `no`: did the agent produce a document at all, or is this re-gating the start state? |
+| `as_run_deepest_gate_admitted`, `as_run_first_rejecting_codes` | what the run's own `gates` setting concluded |
+| `crosscheck_gates` | `full`, or `not-applicable` for a run that already used the full stack |
+| `crosscheck_deepest_gate_admitted`, `crosscheck_first_rejecting_gate`, `crosscheck_first_rejecting_codes`, `crosscheck_ladder` | what the full stack concludes about that same document |
+| `delta` | the disagreement in words, e.g. `admitted at G3 by tests-only, rejected at G1 by the full stack` |
+| `reason` | the full stack's first diagnostic message |
+| `workspace` | the re-gated copy, under `results/ablation/_crosscheck/<run_id>/` |

@@ -285,7 +285,9 @@ def _ops(
     return 0, None
 
 
-def _account(kind: str, payload: Any, doc: PkirDoc, tile: dict[str, int], count: int, work: _Work):
+def _account(
+    kind: str, payload: Any, doc: PkirDoc, tile: dict[str, int], count: int, work: _Work
+) -> None:
     """Add ``count`` executions of one step to ``work``."""
 
     read_refs, write_refs = _step_refs(kind, payload)
@@ -296,7 +298,7 @@ def _account(kind: str, payload: Any, doc: PkirDoc, tile: dict[str, int], count:
     # same copy fixes it, which is the only shape a template realizes (pkir-spec §8).
     extent = max(known) if known else None
     if extent is None:
-        work.symbolic.append(f"{kind}: no buffer extent to size {[r.name for r in writes]}")
+        work.symbolic.append(f"no buffer extent to size {[ref.name for ref in writes]}")
         work.steps += 1
         return
 
@@ -345,7 +347,7 @@ def _walk(
         if count is None:
             work.steps += 1
             work.symbolic.append(
-                f"{kind}: the grid's block count or an enclosing `for.trips` does not evaluate"
+                "the grid's block count or an enclosing `for.trips` does not evaluate"
             )
             continue
         _account(kind, payload, doc, tile, count, work)

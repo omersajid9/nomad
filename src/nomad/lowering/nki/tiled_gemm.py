@@ -40,6 +40,10 @@ Three honest caveats, recorded in `meta` rather than hidden:
 * The legacy tier spellings `shared` and `register` are accepted as aliases of the roles `scratch`
   and -- because `register` is `capabilities.matmul.accumulate_in`'s documented default -- of
   whichever role this device accumulates in. See `_resolve_tier`.
+
+`NkiTarget`, `LoweredNkiKernel`, `find_neuronx_cc` and the dtype/tier helpers now live in
+`nomad.lowering.nki.kernel`, so the v0.2 region templates share them instead of re-deriving the
+same DeviceSpec reads; they are re-imported here, and the source this module emits is unchanged.
 """
 
 from __future__ import annotations
@@ -439,6 +443,9 @@ def lower(doc: Mapping, device: DeviceSpec) -> LoweredNkiKernel:
         "backend": "nki",
         "device": device.name,
         "nki_target": target.nki_target,
+        # Which region shape this artifact is, so `lowered/GROUP.json` reads the same across the
+        # backend's templates (`rmsnorm`, `softmax`) rather than leaving the v0.1 one anonymous.
+        "template": "tiled_gemm",
         "kernel": region.kernel,
         "tile": list(region.tile),
         "stages": region.stages,

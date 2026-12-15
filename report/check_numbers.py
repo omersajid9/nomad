@@ -180,6 +180,56 @@ def _agent_totals() -> tuple[int, int, int, float]:
     return len(rows), calls, tokens, round(cost, 6)
 
 
+def _agent_token_sums() -> tuple[int, int, int]:
+    """(prompt, completion, reasoning) tokens summed over the agent matrix."""
+    rows = _rows("ablation/ablation.csv")
+
+    def total(column: str) -> int:
+        return sum(int(r[column]) for r in rows if r[column])
+
+    return total("prompt_tokens"), total("completion_tokens"), total("reasoning_tokens")
+
+
+def _agent_reached() -> tuple[int, int, int]:
+    """(runs that drove the agent, admitted, agent-error) -- excludes harness failures."""
+    rows = [
+        r
+        for r in _rows("ablation/ablation.csv")
+        if r["agent_status"] in ("admitted", "agent-error")
+    ]
+    admitted = sum(1 for r in rows if r["agent_status"] == "admitted")
+    return len(rows), admitted, len(rows) - admitted
+
+
+def _yaml_failures_by_start() -> dict[str, tuple[int, int]]:
+    """start -> (invalid-YAML failures, runs that drove the agent)."""
+    rows = [
+        r
+        for r in _rows("ablation/ablation.csv")
+        if r["agent_status"] in ("admitted", "agent-error")
+    ]
+    out: dict[str, tuple[int, int]] = {}
+    for start in sorted({r["start"] for r in rows}):
+        same = [r for r in rows if r["start"] == start]
+        bad = sum(1 for r in same if "invalid YAML" in r["reason"])
+        out[start] = (bad, len(same))
+    return out
+
+
+def _schedule_rejections() -> int:
+    """Agent failures attributable to the proposed schedule rather than to serialization.
+
+    Every `agent-error` reason is matched against the two known pre-gate modes. Anything else is a
+    schedule-level rejection and would falsify the paper's categorical claim, so it counts here.
+    """
+    pre_gate = ("invalid YAML", "no content")
+    return sum(
+        1
+        for r in _rows("ablation/ablation.csv")
+        if r["agent_status"] == "agent-error" and not any(m in r["reason"] for m in pre_gate)
+    )
+
+
 def _agent_reasoning_share() -> int:
     """Reasoning tokens as a whole-percent share of completion tokens."""
     rows = _rows("ablation/ablation.csv")
@@ -535,6 +585,30 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Tab.6, Sec.5.5",
     ),
     ("agent reasoning share of completion tokens (%)", _agent_reasoning_share, 96, "Sec.5.5"),
+    (
+        "agent runs that reached the agent (total, admitted, failed)",
+        _agent_reached,
+        (16, 10, 6),
+        "Sec.5.5",
+    ),
+    (
+        "agent token sums (prompt, completion, reasoning)",
+        _agent_token_sums,
+        (65329, 343302, 330092),
+        "Sec.5.5",
+    ),
+    (
+        "invalid-YAML failures by start state (bad, n)",
+        _yaml_failures_by_start,
+        {"scratch": (4, 9), "unfused": (0, 7)},
+        "Sec.5.5",
+    ),
+    (
+        "agent failures attributable to the proposed schedule",
+        _schedule_rejections,
+        0,
+        "Sec.5.5 (the categorical claim)",
+    ),
     # ---- DeviceSpec honesty markers ------------------------------------------------
     ("trn2 fields marked UNVERIFIED", _unverified_fields, 3, "Sec.2.3, Sec.6"),
     (
@@ -609,6 +683,15 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "pilot-03 admitted G0/G1/G2 with 0 diagnostics, rejected at G3 L-TEMPLATE "
         "'expected fill, for, copy, copy'",
         "cat results/runs/pilot-03/log.jsonl results/runs/pilot-03/diagnostics/latest.json",
+    ),
+    (
+        "Fisher exact p = 0.0885 two-tailed (4/9 scratch vs 0/7 unfused YAML failures)",
+        "derived from the 'invalid-YAML failures by start state' check above with math.comb; "
+        "a derivation, not an artifact -- re-derive if the matrix is re-run",
+    ),
+    (
+        "nomad explain V-OOB / V-EQUIV strings quoted in Sec.3 (fixed 2026-12-15T08:33Z)",
+        "nomad explain V-OOB ; nomad explain V-EQUIV ; nomad explain V-DEADLOCK",
     ),
     (
         "25 diagnostic codes",

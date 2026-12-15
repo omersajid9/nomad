@@ -186,14 +186,90 @@ def test_submit_chooses_admitted_snapshot(tmp_path):
     assert result["snapshot"] == "snapshots/001"
 
 
-def test_attention_block_unfused_reports_capability_gap(tmp_path):
+def test_attention_block_unfused_is_admitted_at_g1(tmp_path):
+    """All six regions of the unfused block are expressible, so G1 admits the start state.
+
+    This assertion used to be its opposite -- `set(codes) == {"S-UNSUPPORTED"}` with
+    norm/split/attn/merge among the rejected groups -- and that was right while PKIR could spell
+    only a linear region. `rmsnorm` and `layout` became expressible with contract §9's
+    reduce/broadcast/elementwise/layout and `sdpa` with §10's carry/rescale/mask, so refusing them
+    here would now be G1 answering a question it does not own: whether a *backend* has a template
+    is G3's, and `test_attention_block_unfused_reaches_the_lowering` pins that it is still asked
+    there.
+    """
+
     run = block_run(tmp_path)
     code, report = run_check(run, upto="G1")
+    assert code == 0, report.summary()
+    assert report.verdict == "admitted" and report.diagnostics == []
+    scaffolds = sorted(path.name for path in (run / "kernels").glob("*.pkir.yaml"))
+    assert scaffolds == [
+        "attn.pkir.yaml",
+        "merge.pkir.yaml",
+        "norm.pkir.yaml",
+        "out.pkir.yaml",
+        "qkv.pkir.yaml",
+        "split.pkir.yaml",
+    ]
+    # Each scaffold declares its own group boundary: that is what G1 just checked for all six.
+    boundaries = {
+        path.stem.removesuffix(".pkir"): sorted(load_yaml(path)["tensors"])
+        for path in (run / "kernels").glob("*.pkir.yaml")
+    }
+    assert boundaries["norm"] == ["g", "h", "x"]
+    assert boundaries["split"] == ["k", "q", "qkv", "v"]
+    assert boundaries["attn"] == ["k", "o", "q", "v"]
+    assert boundaries["merge"] == ["o", "o2"]
+
+
+def test_attention_block_unfused_reaches_the_lowering(tmp_path):
+    """G3 is where "no template for this region" is answered, and it answers it, located.
+
+    The four regions the sm86 backend has no template for are rejected with `L-TEMPLATE` naming
+    their own file; the two linear ones lower. Nothing here runs a kernel: this host has no GPU,
+    and `nomad check --upto G4` on a region that does lower returns `D-UNAVAILABLE`.
+    """
+
+    run = block_run(tmp_path)
+    code, report = run_check(run, upto="G3")
+    assert code == 2, report.summary()  # §6: a G3 refusal after G1+G2 passed is charged to us
+    assert report.gate == "lower"
+    assert {d.code for d in report.bounded()} == {"L-TEMPLATE"}
+    assert {d.file for d in report.bounded()} == {
+        "kernels/norm.pkir.yaml",
+        "kernels/split.pkir.yaml",
+        "kernels/attn.pkir.yaml",
+        "kernels/merge.pkir.yaml",
+    }
+    assert all(d.line > 0 for d in report.bounded())
+    assert (run / "lowered" / "qkv.cu").is_file() and (run / "lowered" / "out.cu").is_file()
+    assert not (run / "lowered" / "attn.cu").exists()
+
+
+def test_an_unknown_op_kind_is_still_unsupported(tmp_path):
+    """The coverage the rewrite above must not lose: an op kind PKIR cannot spell is refused.
+
+    `SINGLE_OP_KINDS` is enumerated, not open. A graph whose op is not in it reaches
+    `S-UNSUPPORTED` at the plan check, before any PKIR document is examined.
+    """
+
+    graph = {
+        "graph": "gelu_only",
+        "params": ["M", "K"],
+        "tensors": {
+            "x": {"shape": ["M", "K"], "dtype": "f16"},
+            "y": {"shape": ["M", "K"], "dtype": "f16", "out": True},
+        },
+        "ops": [{"id": "act", "kind": "gelu", "in": ["x"], "out": ["y"]}],
+    }
+    path = tmp_path / "graph.yaml"
+    dump_yaml(path, graph)
+    run = init_run("gelu_only", tmp_path / "gelu", start="unfused", graph_path=path)
+    code, report = run_check(run, upto="G1")
     assert code == 1
-    codes = [d.code for d in report.bounded()]
-    assert codes and set(codes) == {"S-UNSUPPORTED"}
-    groups = {d.group for d in report.bounded()}
-    assert {"norm", "split", "attn", "merge"} <= groups
+    assert [d.code for d in report.bounded()] == ["S-UNSUPPORTED"]
+    assert report.bounded()[0].group == "act"
+    assert "'gelu'" in report.bounded()[0].message
 
 
 def test_attention_target_plan_still_unsupported(tmp_path):

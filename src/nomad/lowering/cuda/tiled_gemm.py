@@ -17,7 +17,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from string import Template
-from typing import Any
+from typing import Any, ClassVar
 
 from nomad.devicespec.spec import DeviceSpec
 from nomad.lowering.common import LoweringError, const_int, to_cpp
@@ -387,6 +387,9 @@ class LoweredKernel:
     source: str  # CUDA C++
     region: GemmRegion
     cuda_cflags: tuple[str, ...]
+    # Declared arity of the generated host entry. The difftest harness asks the artifact rather
+    # than regex-ing the emitted C++; this is a class attribute, so the emitted source is unchanged.
+    inputs: ClassVar[tuple[str, ...]] = ("x", "w")
 
     def build(self):
         """Compile with nvcc and import; needs a CUDA toolchain, so tests call it on the GPU box."""

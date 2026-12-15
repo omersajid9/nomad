@@ -358,7 +358,6 @@ class VectorReader:
         self.scratch: list[Scratch] = []
         self.slot_edges: dict[str, list[str]] = {}
         self.axis_cover: dict[str, tuple[str, str]] = {}
-        self.notes: dict[str, Any] = {}
         self._div_realization: dict[str, str] = {}
         self._transcendental: list[str] = []
         self.grid_keys = tuple(doc.get("grid") or {})
@@ -407,7 +406,9 @@ class VectorReader:
         assert first is not None
         raise first
 
-    def buffer(self, name: str, pointer: str | None = None, *, role: str | None = None):
+    def buffer(
+        self, name: str, pointer: str | None = None, *, role: str | None = None
+    ) -> TileBuffer:
         """Resolve one declared buffer into a tile, or reject a shape this template cannot hold."""
         declared = self.doc["buffers"]
         pointer = pointer or f"/buffers/{name}"
@@ -1154,17 +1155,19 @@ def _emit_step(step: TileStep, region: VectorRegion) -> list[str]:
         return lines
     if step.kind == "load":
         dst = buffers[step.dst]
-        note = "clipped to the tensor extent" + (" (`pad: zero` needs no fill)" if step.pad else "")
-        lines.append(f"# {step.pointer}: copy {_tensor_slice(step)} -> {step.dst}, {note}")
+        pad = " (`pad: zero` needs no fill)" if step.pad else ""
+        lines.append(f"# {step.pointer}: copy {_tensor_slice(step)} -> {step.dst}")
+        lines.append(f"#   clipped to the tensor extent{pad}")
         lines.append(
             f"nisa.dma_copy(dst={_tile_slice(dst, step.dst_stage)}, src={_tensor_slice(step)})"
         )
         return lines
     if step.kind == "store":
         src = buffers[step.src]
-        cast = f", converting to {NL_DTYPE[step.cast]} in flight" if step.cast else ""
+        cast = f"converting to {NL_DTYPE[step.cast]} in flight" if step.cast else "no conversion"
         mask = " (`mask: true`)" if step.mask else ""
-        lines.append(f"# {step.pointer}: copy {step.src} -> {_tensor_slice(step)}{cast}{mask}")
+        lines.append(f"# {step.pointer}: copy {step.src} -> {_tensor_slice(step)}")
+        lines.append(f"#   the store's DMA is {cast}; the slice is clipped{mask}")
         lines.append(f"nl.store({_tensor_slice(step)}, value={_tile_slice(src, step.src_stage)})")
         return lines
     if step.kind == "reduce":
@@ -1269,7 +1272,8 @@ def _emit_transpose(step: TileStep, region: VectorRegion) -> list[str]:
     src, dst = region.buffers[step.src], region.buffers[step.dst]
     lines = [
         f"# {step.pointer}: layout transpose perm {list(step.perm)}: {step.src} {list(src.axes)} "
-        f"-> {step.dst} {list(dst.axes)}, an identity nc_matmul on the Tensor Engine"
+        f"-> {step.dst} {list(dst.axes)}",
+        "#   an identity nc_matmul on the Tensor Engine, which writes PSUM",
     ]
     staging = _scratch_for(region, step)
     if not staging:
@@ -1386,9 +1390,10 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
         params.append(f"    {param} = {source[0]}.shape[{source[1]}]")
     constants = ", ".join(f"B{axis.upper()}" for axis in TILE_AXES)
     values = ", ".join(str(extent) for extent in region.tile)
-    scratch_note = "; ".join(
-        f"{s.name} {list(s.extents)} {s.dtype} in {s.role} for {s.purpose}" for s in region.scratch
-    )
+    scratch_note = "\n".join(
+        _wrap(f"{s.name} {list(s.extents)} {s.dtype} in {s.role}, for {s.purpose}")
+        for s in region.scratch
+    ) or _wrap("none: every tile this region uses is declared in the PKIR")
     return _PY.substitute(
         kernel=region.kernel,
         template=region.template,
@@ -1407,10 +1412,13 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
         summary=_summary(region),
         realization="\n".join(_wrap(note) for note in _realization_notes(region)),
         scratch_note=scratch_note or "none: every tile this region uses is declared in the PKIR",
-        footprint=", ".join(
-            f"{used} B of {role}" for role, used in sorted(region.footprint.items())
+        footprint=textwrap.fill(
+            "Footprint per region instance: "
+            + ", ".join(f"{used} B of {role}" for role, used in sorted(region.footprint.items()))
+            + f". A tile's axis 0 lands on the {target.partitions} SBUF partitions. Nothing in "
+            "this file has run on silicon: `nki.simulate` is a CPU interpreter.",
+            width=98,
         ),
-        partitions=target.partitions,
     )
 
 
@@ -1523,9 +1531,10 @@ Region: $summary.
 Realization of the declared semantics (pkir-spec §8, portability contract §9):
 $realization
 
-Tiles the realization needs beyond the declared buffers: $scratch_note.
-Footprint per region instance: $footprint. A tile's axis 0 lands on the $partitions SBUF
-partitions. Nothing in this file has run on silicon: `nki.simulate` is a CPU interpreter.
+Tiles the realization needs beyond the declared buffers:
+$scratch_note
+
+$footprint
 """
 
 import nki

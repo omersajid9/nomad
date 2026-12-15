@@ -118,8 +118,15 @@ body is an ordered list of steps. Allowed step kinds: __STEPS__
   elementwise: {role, src, dst, op: exp|rsqrt|mul|add|sub|div|scale|max, operand: ref|float?}
   layout:      {role, src, dst, kind: split|merge|transpose, parts|axis|perm}
 
-Slices are affine: `X[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]`.
-A staged buffer is indexed `A[kt]`. Rules the gates enforce:
+Slices are affine, and **every slice must be a QUOTED YAML string**. A slice contains `: `
+(colon-space), which YAML reads as a mapping key, so an unquoted slice is a parse error -
+this is the single most common way a submission is thrown out before any gate runs:
+
+  src: "X[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"   # correct
+  src: X[bm*tile.m : bm*tile.m + tile.m]                                     # PARSE ERROR
+
+Quote every `src`, `dst`, `a`, `b` and `acc` value. A staged buffer is indexed `"A[kt]"`.
+Rules the gates enforce:
   - a copy's src and dst must move the SAME rectangle (extents from `shape`, not `stride`);
     `pad: zero` / `mask: true` change which values move, never the size.
   - every read waits `full`, every write waits `free`; an async copy must `signal` the slot

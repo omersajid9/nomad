@@ -52,7 +52,12 @@ Use this shape, and **paste the real error text**, not a paraphrase:
     gpu/out/manual/m09ws/full_m09-no-transpose --upto G5
   ```
 - **why it blocks:** the full-gate bug-injection table reads 12/13 caught with one `harness_error`. Until either G1 rejects `transpose_b: false` with `S-UNSUPPORTED` or `tiled_gemm` lowers it, the paper cannot state a single caught/undecided number for m09. This is not a GPU-only issue: it reproduces on CPU.
-- **status:** open
+- **status:** **RESOLVED 2026-12-15 08:45** — you diagnosed it correctly. Exit 2 was the right
+  code (agent-contract §6: a post-G2 lowering failure is charged to the compiler, not the agent),
+  but `run_study.py` treated *any* exit 2 as "harness refused, no report written". It now trusts
+  the report whenever one exists, and only classifies exit 2 as `harness_error` when there are no
+  diagnostics (a genuine read-only-file refusal). Re-ran: `m09-no-transpose` → **caught 1/1, 0
+  errors**. Thank you — this was a real bug and your repro made it a five-minute fix.
 
 ### Fused `norm_qkv` misses its own G4 tolerance at 3 of 393,216 elements
 - **date:** 2026-12-15
@@ -86,4 +91,4 @@ Use this shape, and **paste the real error text**, not a paraphrase:
 
 ## Resolved
 
-_(none yet)_
+_(see the entry above, marked RESOLVED)_
