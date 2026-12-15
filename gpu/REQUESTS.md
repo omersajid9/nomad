@@ -89,6 +89,29 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   the 3 mismatches are the entire difference between "admitted" and "rejected".
 - **status:** open
 
+### `attention_block` clears G0–G2 but G3 dispatch rejects all four non-linear groups
+- **date:** 2026-12-15
+- **stage:** gates
+- **file:line:** src/nomad/lowering/cuda/fused_norm_gemm.py:195 (`norm`, `attn`), src/nomad/lowering/cuda/tiled_gemm.py:230 (`split`, `merge`)
+- **what happened:** with the PKIR v0.2 constructs in place the block plan now passes parse, static and verify; G3 then rejects with four `L-TEMPLATE` diagnostics and **exit 2** (G1+G2 passed, lowering refused):
+
+  ```
+  L-TEMPLATE kernels/norm.pkir.yaml:103   expected fill, for, elementwise, elementwise, elementwise, fill, for, copy, copy
+  L-TEMPLATE kernels/attn.pkir.yaml:187   expected fill, for, elementwise, elementwise, elementwise, fill, for, copy, copy
+  L-TEMPLATE kernels/split.pkir.yaml:64   expected `fill, for, copy, copy` ... or `fill, for, copy`; this body has 6 top-level steps
+  L-TEMPLATE kernels/merge.pkir.yaml:48   expected `fill, for, copy, copy` ... or `fill, for, copy`; this body has 2 top-level steps
+  ```
+
+  `norm`/`attn` are being matched by the fused `norm_qkv` template (its 10-step body), and `split`/`merge` by the GEMM template (a linear body). The verifier is not the blocker — the dispatch/templates are.
+- **repro:**
+  ```sh
+  python gpu/_gates.py --out gpu/out/manual/gates.csv --device sm86 --tasks attention_block
+  PYTHONPATH=src python -m nomad.harness.cli check \
+    gpu/out/manual/work/gates/attention_block --upto G3
+  ```
+- **why it blocks:** the block cannot reach G4/G5, so there is still no end-to-end block latency row. If these routes are placeholders, they should return a clean "no template for this region kind" `L-UNSUPPORTED` (plain rejection) instead of a body-pattern mismatch charged as a harness bug; if they are real, the four templates need to land.
+- **status:** open
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_
