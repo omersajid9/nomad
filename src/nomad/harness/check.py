@@ -291,6 +291,308 @@ def _oracle_unavailable(backend: str) -> Diagnostic | None:
     )
 
 
+# ------------------------------------------------------------------------------------------
+# Binding selection: which of a group's documents answers for which of the task's shape bindings.
+#
+# A PKIR document can be pinned to one shape binding -- `assume: ["D == 1024"]` -- while the task
+# binds several (`block_v0` binds D to 1024 *and* 256). The pin is frequently forced rather than
+# chosen: PKIR v0.3's `elementwise` operand must be a literal, so an RMSNorm mean divisor cannot be
+# the symbol it divides by, and in the head templates `tile.k` *is* the head dimension
+# (docs/blockers.md B13). A group may therefore name one document per binding, and the gates have to
+# decide which document answers for which binding. The information is already in the documents: each
+# one's `assume` states the bindings it is valid for. These helpers read it.
+#
+# The one rule that matters: a binding is NEVER dropped. A binding no document covers, and a binding
+# two documents cover, are both loud located failures naming the binding and what each candidate
+# assumes -- never a pass, never an omission, never a guess at which document was meant.
+# ------------------------------------------------------------------------------------------
+
+#: How many candidate documents a refusal names before it elides the rest. A diagnostic message is
+#: capped at 300 characters (`diagnostics.MAX_MESSAGE`) and the binding has to fit in it too.
+_MAX_NAMED_CANDIDATES = 3
+
+
+def _binding_label(binding: Mapping[str, int]) -> str:
+    """`{B: 1, S: 8, D: 256, H: 8}` -- the binding as the task spells it, for a diagnostic."""
+    return "{" + ", ".join(f"{name}: {value}" for name, value in binding.items()) + "}"
+
+
+def _document_env(
+    doc: PkirDoc, graph: GraphDoc, binding: Mapping[str, int]
+) -> dict[str, int | float]:
+    """The environment a region's own expressions are read in at one of the task's shape bindings.
+
+    A region's `params` are its own namespace, not the graph's: `attention_block` declares
+    `B, S, D, H` while every tiled region declares `M, N, K` (`verifier/equiv.py::_declared_shape`
+    makes the same point). A shape binding is in the *graph's* namespace, so it cannot simply be
+    handed to a region's `assume`. Two sources bridge the gap, and the order between them is the
+    honest part:
+
+    1. **The document's own tensor declarations.** G1 has already checked that a region declares
+       exactly its group's boundary tensors, by the graph's names (see `_check_boundary` in
+       `pkir/static.py`),
+       so a document axis that is a bare param name is *determined* by the graph's extent for the
+       same tensor and axis: `qkv`'s `h: [M, K]` against the graph's `h: [B * S, D]` gives
+       `M = B * S` and `K = D` at this binding. This is evidence from the document, and it wins.
+    2. **The graph's params, by name.** `norm` declares `B, S, D, H` and uses `H` in no tensor
+       shape at all, so nothing in rule 1 determines it; the scaffolder writes a region's params
+       from the graph's, so taking the graph's value for a name the graph also binds is right for
+       every document this harness generates. It is a naming convention rather than a derivation,
+       which is exactly why rule 1 overrides it.
+
+    A param two tensors determine *differently* is dropped rather than guessed at: the document's
+    declarations are then not simultaneously satisfiable here, and leaving the param unbound makes
+    the predicates that mention it undecidable, which `_covers` treats as "do not rule this document
+    out" -- the conservative direction, since an unsound call still fails loudly at G4 while a
+    dropped binding would not fail at all.
+    """
+    outer = {str(name): int(value) for name, value in binding.items()}
+    env: dict[str, int | float] = {**tile_env(doc), **outer}
+    params = {str(name) for name in doc.params if isinstance(name, str)}
+    solved: dict[str, int] = {}
+    conflicting: set[str] = set()
+    for name, tensor in doc.tensors.items():
+        declared = graph.tensors.get(name)
+        if declared is None or len(declared.shape) != len(tensor.shape):
+            continue
+        for part, extent in zip(tensor.shape, declared.shape, strict=True):
+            key = str(part).strip()
+            if key not in params:
+                continue
+            value = try_eval(str(extent), dict(outer))
+            if value is None or int(value) != value:
+                continue
+            if solved.setdefault(key, int(value)) != int(value):
+                conflicting.add(key)
+    for key in conflicting:
+        solved.pop(key, None)
+    env.update(solved)
+    return env
+
+
+def _covers(doc: PkirDoc, env: Mapping[str, int | float]) -> tuple[bool, str | None, list[str]]:
+    """Does this document's `assume` admit this binding? `(covers, refusing predicate, undecided)`.
+
+    Three outcomes per predicate, and keeping the third apart from the second is the whole point:
+
+    * **false** -- the binding violates the region's own stated precondition, so this document does
+      not cover it. The predicate is returned, because that sentence is the diagnostic.
+    * **true** -- this predicate admits the binding.
+    * **undecidable** -- the predicate names something this binding does not bind, or does not
+      evaluate (`try_eval` returns `None` for an unbound name, an unparsable expression and a
+      division by zero alike). It is recorded and the document is *not* ruled out.
+
+    `verifier/shapes.py::satisfies` is the same evaluation with the third case folded into the
+    second, which is right for a witness search -- a witness it cannot verify is a witness it should
+    not use -- and wrong here: folding it in would let an unevaluable `assume` silently remove a
+    binding from the run, and a dropped binding is the one outcome this mechanism must never have.
+    The evaluator itself (`pkir.expr`) is the same one, and is not reimplemented.
+    """
+    undecided: list[str] = []
+    for predicate in doc.assume:
+        text = str(predicate)
+        value = try_eval(text, dict(env))
+        if value is None:
+            undecided.append(text)
+        elif not value:
+            return False, text, undecided
+    return True, None, undecided
+
+
+@dataclass(frozen=True)
+class BindingChoice:
+    """The document chosen for one shape binding, or why no single one could be."""
+
+    binding: dict[str, int]
+    #: Index into the group's `documents`, or `None` when selection refused this binding.
+    index: int | None
+    #: The sentence a G1 diagnostic and a G4 result row carry when `index` is `None`.
+    refusal: str | None = None
+    #: `assume` predicates of the candidates that this binding could not decide, as
+    #: `"<document>: <predicate>"`. Carried into the metrics so that a selection which was not
+    #: decided by evidence is distinguishable from one that was.
+    undecided: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"binding": dict(self.binding), "document_index": self.index}
+        if self.refusal is not None:
+            out["refused"] = self.refusal
+        if self.undecided:
+            out["undecided"] = list(self.undecided)
+        return out
+
+
+@dataclass(frozen=True)
+class GroupSelection:
+    """Which of one group's documents answers for each of the task's shape bindings."""
+
+    group: str
+    documents: tuple[str, ...]
+    choices: tuple[BindingChoice, ...]  # one per shape binding, in the task's order
+    unused: tuple[str, ...] = ()  # documents no binding selected
+    problems: tuple[str, ...] = field(default_factory=tuple)
+
+    def document_for(self, position: int) -> str | None:
+        index = self.choices[position].index
+        return None if index is None else self.documents[index]
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "documents": list(self.documents),
+            "bindings": [choice.as_dict() for choice in self.choices],
+        }
+        if self.unused:
+            out["unused"] = list(self.unused)
+        if self.problems:
+            out["problems"] = list(self.problems)
+        return out
+
+
+def group_selection(
+    group: Group,
+    parsed: Sequence[PkirDoc],
+    graph: GraphDoc,
+    bindings: Sequence[Mapping[str, int]],
+) -> GroupSelection:
+    """Select one document per shape binding for `group`, or refuse, naming the binding.
+
+    A group naming a **single** document is returned unchanged: that document answers for every
+    binding, exactly as it did before a group could name several. There is nothing to select
+    between, and its `assume` is still enforced -- by the lowering, which emits the pin as a runtime
+    check, so a binding the document does not fit is already a loud per-binding G4 failure quoting
+    the violated predicate (`gpu/out/*/blk1024`: "assume violated: D == 1024"). Refusing it here
+    instead would change the verdict of every single-document plan in the repo, which is a policy
+    change and not this mechanism.
+
+    With two or more documents there *is* a choice, and the rules are:
+
+    * exactly one covering document -- selected;
+    * **none** -- refused, naming the binding and what each candidate assumes. Never skipped: a
+      skipped binding is a silent omission, which this project holds to be strictly worse than the
+      crash it would replace, since a crash is at least visible;
+    * **more than one** -- refused, naming both. Not the first, not the most specific: two documents
+      that both claim a binding is a plan the author has to disambiguate, and picking one would mean
+      the admitted result depends on document order.
+
+    A document no binding selects is also reported. It lowers and verifies but is never
+    differentially tested, so leaving it silent would admit an untested artifact.
+    """
+    documents = group.documents
+    if len(documents) == 1:
+        return GroupSelection(
+            group=group.id,
+            documents=documents,
+            choices=tuple(BindingChoice(dict(binding), 0) for binding in bindings),
+        )
+
+    choices: list[BindingChoice] = []
+    problems: list[str] = []
+    for binding in bindings:
+        label = _binding_label(binding)
+        covering: list[int] = []
+        refusals: list[str] = []
+        undecided: list[str] = []
+        for index, (display, doc) in enumerate(zip(documents, parsed, strict=True)):
+            covers, refused, unknown = _covers(doc, _document_env(doc, graph, binding))
+            undecided.extend(f"{display}: {text}" for text in unknown)
+            if covers:
+                covering.append(index)
+            else:
+                refusals.append(f"{display} assumes {refused}")
+        if len(covering) == 1:
+            choices.append(BindingChoice(dict(binding), covering[0], None, tuple(undecided)))
+            continue
+        if not covering:
+            named = "; ".join(refusals[:_MAX_NAMED_CANDIDATES])
+            elided = len(refusals) - _MAX_NAMED_CANDIDATES
+            refusal = f"no document of group {group.id!r} covers shape binding {label}: {named}" + (
+                f"; and {elided} more" if elided > 0 else ""
+            )
+        else:
+            named = ", ".join(documents[index] for index in covering[:_MAX_NAMED_CANDIDATES])
+            refusal = (
+                f"shape binding {label} is covered by {len(covering)} documents of group "
+                f"{group.id!r} ({named}); selection will not guess between them -- narrow one "
+                f"document's assume so that exactly one covers it"
+            )
+        problems.append(refusal)
+        choices.append(BindingChoice(dict(binding), None, refusal, tuple(undecided)))
+
+    selected = {choice.index for choice in choices}
+    unused = tuple(path for index, path in enumerate(documents) if index not in selected)
+    if unused and bindings:
+        problems.append(
+            f"group {group.id!r} names {len(unused)} document(s) no shape binding selects "
+            f"({', '.join(unused[:_MAX_NAMED_CANDIDATES])}); they would be lowered and verified "
+            f"but never differentially tested"
+        )
+    return GroupSelection(
+        group=group.id,
+        documents=documents,
+        choices=tuple(choices),
+        unused=unused,
+        problems=tuple(problems),
+    )
+
+
+def select_documents(
+    plan: PlanDoc,
+    docs: Mapping[str, Sequence[PkirDoc]],
+    graph: GraphDoc,
+    bindings: Sequence[Mapping[str, int]],
+) -> dict[str, GroupSelection]:
+    """`group_selection` for every group of the plan, keyed by group id."""
+    return {
+        group.id: group_selection(group, docs[group.id], graph, bindings) for group in plan.groups
+    }
+
+
+def _selection_diagnostics(
+    plan: PlanDoc, selection: Mapping[str, GroupSelection], lines: LineMap
+) -> list[Diagnostic]:
+    """G1's view of selection: the plan's documents must cover the task's bindings, one each.
+
+    Reported as `S-PARTITION`, the static code for "the plan does not partition what it must" --
+    today the graph's ops over the groups, here the task's shape bindings over a group's documents.
+    It is a **static** property of plan plus task plus `assume`, decidable before anything is
+    lowered, so it is answered at G1 where a rejection costs the agent one check and exits 1. G3
+    deliberately does not select: it lowers *every* document a group names, because selection is per
+    binding and G3 has no bindings, so no selection failure is reachable there and §6's exit rule
+    for a post-G2 G3 refusal is untouched.
+    """
+    diags: list[Diagnostic] = []
+    for index, group in enumerate(plan.groups):
+        for problem in selection[group.id].problems:
+            diags.append(
+                Diagnostic(
+                    code="S-PARTITION",
+                    message=problem,
+                    file="plan.yaml",
+                    line=loc_line(lines, ("groups", index, "pkir")),
+                    pointer=f"/groups/{index}/pkir",
+                    group=group.id,
+                    hint=(
+                        "each binding of task.shapes needs exactly one document whose assume holds"
+                    ),
+                )
+            )
+    return diags
+
+
+def _task_for_bindings(task: Mapping[str, Any], bindings: Sequence[Mapping[str, int]]) -> dict:
+    """`task` with its active shape set narrowed to `bindings`, in that order.
+
+    How one document is run over only the bindings it was selected for, without teaching
+    `difftest/groups.py` about documents: `run_group`, `run_group_nki` and `time_group` all read
+    their shapes through `shape_bindings(task)`, so narrowing the set narrows the loop, and every
+    result still comes back as one row per binding -- which is what keeps `_run_case`'s "a crash is
+    a result, not an error" true per binding rather than per document.
+    """
+    name = task.get("shapes")
+    shape_sets = {**(task.get("shape_sets") or {}), name: [dict(binding) for binding in bindings]}
+    return {**task, "shape_sets": shape_sets}
+
+
 def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     """Run the ordered gate stack through ``upto``.
 
@@ -354,29 +656,35 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         )
 
     assert plan is not None
-    docs: dict[str, PkirDoc] = {}
+    #: Group id -> the group's documents, **in plan order**. The list is only ever read once G0 has
+    #: passed, which is what keeps it aligned with `group.documents`: a document that is missing or
+    #: unparsable adds a diagnostic and no entry, and any G0 diagnostic rejects below.
+    docs: dict[str, list[PkirDoc]] = {}
     g0: list[Diagnostic] = []
-    for group in plan.groups:
-        path = run_dir / group.pkir
-        if not path.is_file():
-            g0.append(
-                Diagnostic(
-                    code="P-SCHEMA",
-                    message=f"group {group.id!r} names missing PKIR file {group.pkir!r}",
-                    file="plan.yaml",
-                    line=loc_line(plan_lines, ("groups", plan.groups.index(group))),
-                    pointer=f"/groups/{plan.groups.index(group)}/pkir",
-                    group=group.id,
-                    hint=f"run `nomad scaffold {group.id}`",
+    for index, group in enumerate(plan.groups):
+        parsed: list[PkirDoc] = []
+        for display in group.documents:
+            path = run_dir / display
+            if not path.is_file():
+                g0.append(
+                    Diagnostic(
+                        code="P-SCHEMA",
+                        message=f"group {group.id!r} names missing PKIR file {display!r}",
+                        file="plan.yaml",
+                        line=loc_line(plan_lines, ("groups", index)),
+                        pointer=f"/groups/{index}/pkir",
+                        group=group.id,
+                        hint=f"run `nomad scaffold {group.id}`",
+                    )
                 )
-            )
-            continue
-        doc, diags = parse_pkir(path, display=group.pkir)
-        g0.extend(diags)
-        if doc is not None:
-            docs[group.id] = doc
+                continue
+            doc, diags = parse_pkir(path, display=display)
+            g0.extend(diags)
+            if doc is not None:
+                parsed.append(doc)
+        docs[group.id] = parsed
 
-    referenced = {group.pkir for group in plan.groups}
+    referenced = set(plan.documents())
     for path in sorted((run_dir / "kernels").glob("*.pkir.yaml")):
         relative = str(path.relative_to(run_dir))
         if relative in referenced:
@@ -404,16 +712,26 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     #: un-instantiated check is never indistinguishable from a passing one (agent-contract §7).
     verify_metrics: dict[str, Any] = {}
 
+    #: Which document answers for which shape binding, per group. Computed once and used by G1 (as a
+    #: static property of plan + task) and by G4 (to run each document over its own bindings), so
+    #: the gate that reports the problem and the gate that would trip over it never disagree.
+    bindings = shape_bindings(task)
+    selection = select_documents(plan, docs, graph, bindings)
+    selection_metrics = {name: choice.as_dict() for name, choice in selection.items()}
+
     if gates_mode == "full":
-        # G1: plan legality, then supported PKIR regions.
+        # G1: plan legality, then supported PKIR regions, then document/binding coverage.
         g1 = check_plan(plan, graph, catalog, run_dir, plan_lines)
         if not g1:
             for group in plan.groups:
                 if not is_supported_group(graph, catalog, group):
                     continue
-                doc = docs[group.id]
-                _, lines = load_yaml(run_dir / group.pkir)
-                g1.extend(check_pkir(doc, device, group, graph, plan, group.pkir, lines))
+                # Every document of the group, not just the first: a document that is never checked
+                # here but is lowered at G3 and run at G4 would be admitted unverified.
+                for display, doc in zip(group.documents, docs[group.id], strict=True):
+                    _, lines = load_yaml(run_dir / display)
+                    g1.extend(check_pkir(doc, device, group, graph, plan, display, lines))
+            g1.extend(_selection_diagnostics(plan, selection, plan_lines))
 
         if g1:
             return _reject(
@@ -437,13 +755,22 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         for group in plan.groups:
             if not is_supported_group(graph, catalog, group):
                 continue
-            doc = docs[group.id]
-            _, lines = load_yaml(run_dir / group.pkir)
-            detail = verify_region_detail(doc, group, group.pkir, lines)
-            equivalence = equivalence_report(doc, group, graph, plan, group.pkir, lines)
-            g2.extend(detail.diagnostics)
-            g2.extend(equivalence.diagnostics)
-            verify_metrics[group.id] = {**detail.as_dict(), "equivalence": equivalence.as_dict()}
+            # Per document, for the same reason as G1: an unverified document must not reach G4.
+            per_document: dict[str, Any] = {}
+            for display, doc in zip(group.documents, docs[group.id], strict=True):
+                _, lines = load_yaml(run_dir / display)
+                detail = verify_region_detail(doc, group, display, lines)
+                equivalence = equivalence_report(doc, group, graph, plan, display, lines)
+                g2.extend(detail.diagnostics)
+                g2.extend(equivalence.diagnostics)
+                per_document[display] = {**detail.as_dict(), "equivalence": equivalence.as_dict()}
+            # One document: the group's entry is that document's report, as it has always been.
+            # Several: the entry is the map, so no document's verdict is hidden behind another's.
+            verify_metrics[group.id] = (
+                next(iter(per_document.values()))
+                if len(per_document) == 1
+                else {"documents": per_document}
+            )
         if g2:
             return _reject(
                 run_dir,
@@ -452,7 +779,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 g2,
                 checks_left=checks_left,
                 tokens_used=tokens_used,
-                metrics={"verify": verify_metrics},
+                metrics={"verify": verify_metrics, "selection": selection_metrics},
             )
         if upto == "G2":
             return _admit(
@@ -461,7 +788,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 "verify",
                 checks_left=checks_left,
                 tokens_used=tokens_used,
-                metrics={"verify": verify_metrics},
+                metrics={"verify": verify_metrics, "selection": selection_metrics},
             )
 
     # G3: lower every region for the device's backend and write its source artifact (+ the compiled
@@ -505,7 +832,11 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             tokens_used=tokens_used,
             exit_code=_lower_exit_code(g3, gates_mode),
         )
-    lower_metrics = {**artifact_metrics(artifacts, run_dir), "verify": verify_metrics}
+    lower_metrics = {
+        **artifact_metrics(artifacts, run_dir),
+        "verify": verify_metrics,
+        "selection": selection_metrics,
+    }
     if upto == "G3":
         return _admit(
             run_dir,
@@ -543,19 +874,19 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     built: dict[str, Any] = {}
     g4: list[Diagnostic] = []
     if backend == "cuda":
-        for group, artifact in artifacts.items():
+        for name, artifact in artifacts.items():
             try:
-                built[group] = artifact.kernel.build()
+                built[name] = artifact.kernel.build()
             except Exception as exc:  # external compiler output; keep the diagnostic bounded
-                detail = f"cannot build lowered {group!r}: {type(exc).__name__}: {exc}"
+                detail = f"cannot build lowered {name!r}: {type(exc).__name__}: {exc}"
                 g4.append(
                     Diagnostic(
                         code="D-CRASH",
                         message=detail[:300],
-                        file=group,
+                        file=name,
                         line=1,
                         pointer="/kernel",
-                        group=group,
+                        group=artifact.group,
                     )
                 )
         if g4:
@@ -570,49 +901,93 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             )
 
     difftest_metrics: dict[str, Any] = {}
-    for group, artifact in artifacts.items():
-        try:
-            if backend == "cuda":
-                results = run_group(
-                    built[group],
-                    artifact.kernel.function,
-                    graph,
-                    plan,
-                    plan.group(group),
-                    task,
-                    lowered=artifact.kernel,
+    for group in plan.groups:
+        chosen = selection[group.id]
+        #: One row per shape binding, in the task's order, each produced by the document that
+        #: binding selected. The results stay **per binding**, not per document: that is what keeps
+        #: `difftest/groups.py::_run_case`'s "a crash is a result, not an error" true of a binding,
+        #: and what keeps `metrics.difftest[region]` the one-row-per-shape table it has always been.
+        rows: list[tuple[ShapeResult, str] | None] = [None] * len(bindings)
+        for index, document in enumerate(chosen.documents):
+            positions = [at for at, choice in enumerate(chosen.choices) if choice.index == index]
+            name = artifact_name(group.id, document, only=len(chosen.documents) == 1)
+            artifact = artifacts.get(name)
+            if not positions or artifact is None:
+                continue  # no binding selected it, or G3 did not produce it and already rejected
+            # Each document sees only the bindings it was selected for. `run_group` reads its
+            # shapes through `shape_bindings(task)`, so narrowing the task narrows the loop.
+            narrowed = _task_for_bindings(task, [bindings[at] for at in positions])
+            try:
+                if backend == "cuda":
+                    results = run_group(
+                        built[name],
+                        artifact.kernel.function,
+                        graph,
+                        plan,
+                        group,
+                        narrowed,
+                        lowered=artifact.kernel,
+                    )
+                else:
+                    results = run_group_nki(
+                        nki_candidates.get(name, artifact.kernel),
+                        graph,
+                        plan,
+                        group,
+                        narrowed,
+                    )
+            except Exception as exc:
+                g4.append(
+                    Diagnostic(
+                        code="D-CRASH",
+                        message=f"{type(exc).__name__}: {exc}"[:300],
+                        file=document,
+                        line=1,
+                        pointer="/kernel",
+                        group=group.id,
+                    )
                 )
-            else:
-                results = run_group_nki(
-                    nki_candidates.get(group, artifact.kernel),
-                    graph,
-                    plan,
-                    plan.group(group),
-                    task,
-                )
-        except Exception as exc:
-            g4.append(
-                Diagnostic(
-                    code="D-CRASH",
-                    message=f"{type(exc).__name__}: {exc}"[:300],
-                    file=plan.group(group).pkir,
-                    line=1,
-                    pointer="/kernel",
-                    group=group,
-                )
+                continue
+            for at, result in zip(positions, results, strict=True):
+                rows[at] = (result, document)
+        for at, choice in enumerate(chosen.choices):
+            if choice.index is not None:
+                continue
+            # A binding selection refused. It becomes a failing **row**, exactly as an artifact
+            # whose declared arity cannot be supplied already does (`groups.py::_call_args`), so it
+            # reaches the agent as a located per-binding `D-CRASH` naming the binding and what each
+            # candidate document assumes. In `gates: full` this is unreachable -- G1 rejected the
+            # same selection as `S-PARTITION` before anything was lowered -- and under
+            # `gates: tests-only`, where G1 never ran, it is the only place the fact can be told.
+            # What it must never be is absent: a binding missing from the table is the silent
+            # omission the whole gate stack exists to prevent.
+            refusal = (
+                choice.refusal
+                or f"no document covers shape binding {_binding_label(choice.binding)}"
             )
-            continue
-        difftest_metrics[group] = [result.__dict__ for result in results]
-        for result in results:
+            rows[at] = (ShapeResult(_binding_label(choice.binding), ok=False, error=refusal), "")
+        produced = [pair for pair in rows if pair is not None]
+        if produced:
+            difftest_metrics[group.id] = [
+                # `document` is added only for a group that names several, so every row a
+                # single-document group has ever recorded keeps exactly the keys it had.
+                (
+                    {**result.__dict__, "document": document}
+                    if len(chosen.documents) > 1
+                    else result.__dict__
+                )
+                for result, document in produced
+            ]
+        for result, document in produced:
             if result.error:
                 g4.append(
                     Diagnostic(
                         code="D-CRASH",
                         message=f"{result.shape}: {result.error}"[:300],
-                        file=plan.group(group).pkir,
+                        file=document or group.pkir,
                         line=1,
                         pointer="/body",
-                        group=group,
+                        group=group.id,
                     )
                 )
             elif not result.ok:
@@ -624,10 +999,10 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                             f"{result.shape}: {result.mismatched} of {result.numel} elements "
                             f"differ; worst |err| {result.max_abs_err:.4g} at {worst}"
                         )[:300],
-                        file=plan.group(group).pkir,
+                        file=document or group.pkir,
                         line=1,
                         pointer="/body",
-                        group=group,
+                        group=group.id,
                         where={"shape": result.shape, "index": worst},
                     )
                 )
@@ -690,17 +1065,30 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         # eager baseline would not be a Trainium number -- so `speedup` stays null rather than
         # becoming a ratio against something that never ran here.
         device_timing: dict[str, Any] = {}
-        for group in artifacts:
-            rows: list[dict[str, Any]] = []
-            for binding in shape_bindings(task):
-                try:
-                    case = group_case(graph, plan, plan.group(group), binding, device="cpu")
-                    measured = nki_candidates[group].benchmark(*case.inputs)
-                except Exception as exc:
-                    rows.append({"shape": str(binding), "error": f"{type(exc).__name__}: {exc}"})
+        for group in plan.groups:
+            chosen = selection[group.id]
+            timing_rows: list[dict[str, Any]] = []
+            # One row per binding, from the document that binding selected -- a binding no document
+            # covers is timed by none of them and says so, rather than going missing from the table.
+            for at, choice in enumerate(chosen.choices):
+                binding = bindings[at]
+                if choice.index is None:
+                    timing_rows.append({"shape": _binding_label(binding), "error": choice.refusal})
                     continue
-                rows.append({"shape": case.shape_id, **measured, "torch_ms": None, "speedup": None})
-            device_timing[group] = rows
+                document = chosen.documents[choice.index]
+                name = artifact_name(group.id, document, only=len(chosen.documents) == 1)
+                try:
+                    case = group_case(graph, plan, group, binding, device="cpu")
+                    measured = nki_candidates[name].benchmark(*case.inputs)
+                except Exception as exc:
+                    timing_rows.append(
+                        {"shape": str(binding), "error": f"{type(exc).__name__}: {exc}"}
+                    )
+                    continue
+                timing_rows.append(
+                    {"shape": case.shape_id, **measured, "torch_ms": None, "speedup": None}
+                )
+            device_timing[group.id] = timing_rows
         return _admit(
             run_dir,
             state,
@@ -753,21 +1141,47 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     # G5: measured timing for each group; never rejects.
     timing: dict[str, Any] = {}
     speedups: list[float] = []
-    for group, artifact in artifacts.items():
-        try:
-            rows = time_group(
-                built[group],
-                artifact.kernel.function,
-                graph,
-                plan,
-                plan.group(group),
-                task,
-                lowered=artifact.kernel,
-            )
-        except Exception as exc:
-            timing[group] = {"error": f"{type(exc).__name__}: {exc}"}
+    for group in plan.groups:
+        chosen = selection[group.id]
+        # One row per binding again, each timed by the document that binding selected, and a
+        # binding no document covers carries its refusal instead of disappearing from the table.
+        measured_rows: list[dict[str, Any] | None] = [
+            None
+            if choice.index is not None
+            else {"shape": _binding_label(choice.binding), "error": choice.refusal}
+            for choice in chosen.choices
+        ]
+        only = len(chosen.documents) == 1
+        failed: str | None = None
+        for index, document in enumerate(chosen.documents):
+            positions = [at for at, choice in enumerate(chosen.choices) if choice.index == index]
+            name = artifact_name(group.id, document, only=only)
+            artifact = artifacts.get(name)
+            if not positions or artifact is None:
+                continue
+            try:
+                rows = time_group(
+                    built[name],
+                    artifact.kernel.function,
+                    graph,
+                    plan,
+                    group,
+                    _task_for_bindings(task, [bindings[at] for at in positions]),
+                    lowered=artifact.kernel,
+                )
+            except Exception as exc:
+                failed = f"{type(exc).__name__}: {exc}"
+                for at in positions:  # this document's bindings are not timed, and say so
+                    measured_rows[at] = {"shape": _binding_label(bindings[at]), "error": failed}
+                continue
+            for at, row in zip(positions, rows, strict=True):
+                measured_rows[at] = row
+        if only and failed is not None:
+            # A one-document group that raised keeps the whole-group error entry it always had.
+            timing[group.id] = {"error": failed}
             continue
-        timing[group] = rows
+        rows = [row for row in measured_rows if row is not None]
+        timing[group.id] = rows
         speedups.extend(
             float(row["speedup"])
             for row in rows

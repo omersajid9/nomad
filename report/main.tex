@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{136 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{137 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -1255,9 +1255,13 @@ none}: it sets \code{attn\_scale\_folded} and nothing anywhere reads it. So the 
 the root cause that failed \code{attn} in \S\ref{sec:e1} --- a missing score scale --- and no part of
 the toolchain said so. A transform was admitted on the strength of a declaration nobody checked,
 which is the failure class this paper exists to argue against, inside our own action space. The rule
-has been withdrawn from the catalog. We record it rather than deleting it quietly, because a paper
-whose thesis is that declarations must be checked has no standing to hide an unchecked one of its
-own.
+has been withdrawn from the catalog, and the withdrawal carries a standing condition, because the
+hazard has since \emph{inverted}: the scaffold now applies $1/\sqrt{\code{tile.k}}$ to the scores
+explicitly, so a consumer written to honour the flag would scale \emph{twice}, and re-adding the
+rule means removing the scaffold's step in the same change. A declaration that was inert became a
+latent double-scale the moment the transform it claimed was implemented somewhere else. We record it
+rather than deleting it quietly, because a paper whose thesis is that declarations must be checked
+has no standing to hide an unchecked one of its own.
 
 The same test applied to the retry policy of \S\ref{sec:agent} passes, and the boundary is worth
 stating because it is the same question. The driver retries only a call that produced \emph{zero

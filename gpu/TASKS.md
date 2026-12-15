@@ -227,20 +227,21 @@ success, was never going to pass G4 either, for the same root cause: **one defec
 The rule is being withdrawn from the catalog rather than fixed, because a rule advertising a
 transform it does not perform is the exact "admitted ≠ correct" failure the paper is about — and with
 the scaffold now emitting the scale, a later consumer folding into `w_qkv` would **double-scale**.
-**Status of that withdrawal, checked at `HEAD` and NOT yet done — this matters for which plan you
-run.** The scale commit landed; the `fold_attn_scale` withdrawal did not. `fold_attn_scale` is still
-in `src/nomad/graph/catalog/v0.yaml` at `HEAD`. Consequences, stated precisely so you can pick:
+**Status of that withdrawal: DONE, verified at `HEAD`. The restriction below is LIFTED.** I checked
+the rule ids rather than grepping the file, because the string survives in a comment explaining the
+removal: the catalog is now `single norm_gemm attention attn_out fold_norm_gain norm_as_row_scale` —
+no `fold_attn_scale`.
 
-- **The unfused block plan — the one this task asks for — is unaffected.** It does not apply the
-  rule, the scaffold now emits the scale exactly once, and that is the configuration I verified to
-  G3 above. **Run this one.**
-- **The three-region fused plan is now riskier than it was, not safer.** Before the scale landed the
-  rule was a harmless no-op (`attn_scale_folded` set, never consumed) and the fused plan was merely
-  *unverified* at G4. Now that the scaffold scales, any consumer that later starts honouring the flag
-  by folding into `w_qkv` would **double-scale**. Nothing consumes it today, so this is a latent
-  hazard rather than a live wrong answer — but do not spend a session on the fused arm until the
-  withdrawal lands, and if you do run it, report it as a separate row and do not let a pass there be
-  read as the unfused block passing.
+So **both plans are safe to run** and the earlier double-scale hazard is closed. For one cycle this
+entry said not to spend a session on the fused arm: that was right while the scaffold scaled and the
+rule still existed (a consumer honouring `attn_scale_folded` would have scaled twice), and it is no
+longer true. The rule was withdrawn rather than fixed because a rule that advertises a numerical
+transform and performs none is the exact "admitted ≠ correct" failure this project exists to argue
+against — `attn_scale_folded` was set and never consumed, which is why the fused three-region plan
+was never going to pass G4 either. **One defect behind two plans.**
+
+Still worth keeping the arms separate when you report: a pass on the fused plan is not a pass on the
+unfused block, and the unfused one is what the §3(1) table needs.
 
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`

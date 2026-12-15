@@ -55,6 +55,7 @@ command that produces them: they come from running a tool, not from a committed 
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 import json
 import math
@@ -701,6 +702,39 @@ def _compile_tie_is_an_identity() -> tuple[str, str, bool]:
         if row["shape"] == "M1000-K1000-N3000":
             return row["eager_ms"], row["compile_ms"], row["eager_ms"] == row["compile_ms"]
     raise KeyError("M1000-K1000-N3000")
+
+
+def _fold_attn_scale_is_withdrawn() -> tuple[tuple[str, ...], bool, bool]:
+    """(catalog rewrite ids, is fold_attn_scale among them, does anything read its flag).
+
+    Sec.6 says the rule is withdrawn from the catalog and that its flag still has no consumer, and
+    a peer reading the same tree reported the opposite -- so the claim is pinned rather than left
+    as an assertion about a moving tree. ``rewrites.py`` still carries an ``apply_rule`` branch for
+    the id, but ``feasible_sequences`` draws its rules from ``catalog.rewrites``, so a rule absent
+    from the catalog is absent from the agent's action space, which is what the paper claims.
+
+    The consumer half matters more now than when the rule was live: the scaffold applies the score
+    scale itself, so a consumer added later would double-scale. If this check ever reports a reader,
+    Sec.6's "inverted hazard" sentence has become a real bug and must be rewritten as one.
+    """
+    catalog = (ROOT / "src/nomad/graph/catalog/v0.yaml").read_text()
+    # Scope to the `rewrites:` block: `groups:` uses the same `- id:` shape, so an unscoped
+    # regex reports group names as rewrite rules.
+    section = catalog.split("\nrewrites:\n", 1)[1].split("\nlayouts:", 1)[0]
+    ids = tuple(re.findall(r"^  - id: (\S+)", section, flags=re.M))
+    # Attribute *access*, via the AST, so that the many prose mentions of the flag in docstrings
+    # and comments -- including this file's -- are not miscounted as consumers.
+    readers = []
+    for path in sorted((ROOT / "src/nomad").rglob("*.py")):
+        if path.name == "rewrites.py":
+            continue  # declares the field and sets it; the claim is that nothing *else* reads it
+        tree = ast.parse(path.read_text())
+        if any(
+            isinstance(node, ast.Attribute) and node.attr == "attn_scale_folded"
+            for node in ast.walk(tree)
+        ):
+            readers.append(path.name)
+    return ids, "fold_attn_scale" in ids, bool(readers)
 
 
 def _crosscheck_rows() -> list[dict[str, str]]:
@@ -2001,6 +2035,12 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.4",
     ),
     (
+        "fold_attn_scale is out of the catalog and its flag still has no consumer",
+        _fold_attn_scale_is_withdrawn,
+        (("fold_norm_gain", "norm_as_row_scale"), False, False),
+        "Sec.6",
+    ),
+    (
         "the in-loop diagnostic tally over the 96 runs: runs, in-loop checks, all checks, codes",
         _in_loop_tally,
         (96, 152, 536, {"S-CAPABILITY": 74, "L-TEMPLATE": 65, "V-RACE": 28, "P-UNKNOWN-KEY": 2}),
@@ -2409,9 +2449,12 @@ def main() -> int:
         for relative in diverged:
             print(f"  - {relative}")
         print(
-            "  experiments/README.md §5 says experiments/ is a copy of results/. Re-copy, or\n"
-            "  re-run the runner, before trusting either. Checking the "
-            f"{args.source!r} copy.\n"
+            "  This is INFORMATIONAL and never fails the run. results/ is git-ignored scratch\n"
+            "  (.gitignore:15, experiments/README.md §2; `git ls-files results/` is empty), so\n"
+            "  experiments/ is the authoritative committed copy and a divergence is staleness in\n"
+            "  the untracked side, not a conflict between artifacts. Pin against experiments/.\n"
+            "  It is still printed because it is how a half-finished re-copy becomes visible.\n"
+            f"  Checking the {args.source!r} copy.\n"
         )
 
     failures: list[str] = []

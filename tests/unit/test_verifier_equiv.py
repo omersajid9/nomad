@@ -97,12 +97,24 @@ ROWWISE_GRAPH: dict[str, Any] = {
     "ops": [{"id": "rows", "kind": "softmax", "in": ["s"], "out": ["r"]}],
 }
 
+SOFTMAX_GRAPH: dict[str, Any] = {
+    "graph": "sm",
+    "params": ["M", "N"],
+    "tensors": {
+        "s": {"shape": ["M", "N"], "dtype": "f16"},
+        "p": {"shape": ["M", "N"], "dtype": "f16", "out": True},
+    },
+    "ops": [{"id": "sm", "kind": "softmax", "in": ["s"], "out": ["p"]}],
+}
+
 CASES = {
     "qkv_proj": (LINEAR_GRAPH, "single", ["qkv"]),
     "norm_qkv": (NORM_GEMM_GRAPH, "norm_gemm", ["norm", "qkv"]),
     "sdpa": (SDPA_GRAPH, "single", ["attn"]),
     "sdpa_causal": (SDPA_GRAPH, "single", ["attn"]),
     "rowwise": (ROWWISE_GRAPH, "single", ["rows"]),
+    "softmax": (SOFTMAX_GRAPH, "single", ["sm"]),
+    "softmax_col": (SOFTMAX_GRAPH, "single", ["sm"]),
 }
 
 
@@ -625,6 +637,34 @@ def test_a_mask_on_the_ragged_edge_launders_the_padding() -> None:
         # ... while the narrower question that *is* decidable was decided.
         assert result.pad_neutral is not None, result.declined
         assert "no `pad: zero` lane reaches an additive accumulation" in result.reason
+
+
+@pytest.mark.parametrize("example", ["softmax", "softmax_col"])
+def test_the_pad_the_softmax_regions_are_missing_is_not_a_pad_they_should_have(example) -> None:
+    """Adding `pad: zero` to silence these documents' `V-OOB` is itself a reportable defect.
+
+    `tests/unit/test_lowering_block_regions.py` refuses that repair for three measured reasons; this
+    is the same conclusion reached symbolically rather than by replay, which is why it is worth
+    having twice. The decisive one is that `pad` is one `Literal["zero"] | None` per `copy`, not one
+    per axis: licensing the ragged *strided* axis -- where zero is neutral, because the padded lanes
+    are whole fictitious rows, each its own softmax, that no valid row's reduction ever reads --
+    also licenses the ragged *reduced* axis, where a zero lane enters a valid row's sum as
+    `exp(0 - m)`. That is the `examples/sdpa.pkir.yaml` key-edge defect exactly.
+
+    Note *where* the blame lands: the denominator, not the row max, which is contaminated too and
+    deliberately exempt.
+    """
+
+    def add_the_pad(data: dict) -> None:
+        assert "pad" not in data["body"][0]["copy"], "the document is supposed to lack it"
+        data["body"][0]["copy"]["pad"] = "zero"
+
+    result = report(example, add_the_pad)
+    assert result.status == "differs", result.reason
+    where = result.diagnostics[0].where
+    assert where["tensor"] == "p"
+    assert "reduce op: add" in where["absorbed_at"], where
+    assert where["contributes"].startswith("exp("), where
 
 
 def test_an_instance_that_never_pads_does_not_claim_the_padding_is_sound() -> None:

@@ -97,6 +97,41 @@ load-bearing constraints that must not be lost.
 - Volta third device (proposal *stretch*).
 - Artifact / reproducibility README — deliberately deferred until the numbers stop moving.
 
+## Hard-won facts a replacement would otherwise re-derive
+
+Each of these cost real time or real money to establish. None is obvious from the code.
+
+- **Budget ceiling is $4.00** (raised from $0.25 on 2026-12-15 by the user), spend to date ~$0.23.
+  List rate is a **floor**: measured account delta ran **1.60–1.82x** list. The account key is
+  **shared across tracks**, so an account delta is an upper bound and never a per-run attribution —
+  $0.022913 of another track's spend was once measured landing inside one track's bracket.
+- **`driver_sha256`**: `a913070cbb60e2fa` = no retry policy (all T8/T9 rows). `c9e85fe119f17ca7` =
+  with it. **Runs across the two cannot be pooled.** `--max-retries 0` reproduces the pre-retry loop
+  call-for-call and is a *better* control than T8/T9, because it holds every other driver edit fixed.
+- **The `attn` G4 defect was a missing `1/sqrt(Dh)` score scale**, not layout. Diagnosed by modelling
+  the document as written and reproducing **153,543** against the measured **153,435** on 157,696
+  elements — 108 apart. A layout bug cannot match a count to four significant figures.
+- **Five of six block regions pass G4 on real silicon** at `D=1024`; the two layout regions are
+  **bit-exact**. Every `D=256` failure is a loud host refusal, not a wrong answer.
+- **`run_gpu.sh` had no invocable block stage** — `ALL_STAGES` never contained one, which is why
+  three sweeps passed without a `blk/` directory. That was our bug, not the box ignoring the task.
+  `experiments/latency/block_g4.py` now exists so the stage body is one line.
+- **Three results that read as findings about the agent are one finding about our driver**: 0-of-7
+  mismatch repairs, 12-of-12 E4 reasoning-only aborts, and 12-of-12 on the block all trace to the
+  same empty-completion seam. On `attention_block` the per-call abort rate is **54.5%**, so two
+  retries still leave ~16% of steps lost — retries narrow the seam, they do not close it.
+- **`pad: zero` is not a generic fix for a `V-OOB` overhang.** It is safe exactly when the padded
+  lane is never read by a reduction a valid element depends on. The NKI lowering **refuses it
+  outright** and clips instead.
+- **The witness generator prefers boundary values.** For `assume: ["N <= 128"]` it picks `N = 128`,
+  the one value where a reduced-axis defect cannot appear. It is a false-clean machine for
+  inequality assumes — the same shape as the deadlock the `K == 1024` pin used to hide.
+- **Verify from the *pushed* tree before dispatching to the GPU box.** A dispatch was once written
+  saying "pull to current HEAD" while the fix was still uncommitted; checking `git show HEAD:<file>`
+  first is what prevented a third wasted session on one region.
+- **Any CI-red reading more than a couple of minutes old is stale.** Nine tracks land concurrently
+  and the poll pushes red with the state in the commit message. Re-run before attributing.
+
 ## Invariants any replacement must not break
 
 - **Frozen hashes:** `examples/qkv_proj.pkir.yaml` → `7e58cd27f888da60`,

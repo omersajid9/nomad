@@ -99,39 +99,60 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 11:30:51
+**Last watchdog poll:** 2026-12-15 11:36:00
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 6592 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4758 |
+| REPORT | 5 | 4869 |
 | AGENT-EVAL | 11 | 2195 |
-| FUSED-G4 | 5 | 1755 |
+| FUSED-G4 | 5 | 2285 |
 | GRAPH-OPEN | 5 | 1737 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 34 | 4301 |
+| GPU-LIAISON | 36 | 4510 |
 | CUDA-SDPA | 2 | 2143 |
 
-**CPU suite:** `497 passed, 92 deselected in 115.90s (0:01:55)`
+**CPU suite:** `2 failed, 497 passed, 92 deselected in 122.27s (0:02:02)`
 <!-- AUTO:END -->
 
 ---
 
-## Running now (6 parallel tracks)
+## Running now (9 parallel tracks, file-disjoint)
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
-| 16 | Pad-neutrality taint check at G2 | V-EQUIV | 15% | ~60 min | Makes the **attention** padded-key defect class statically decidable with **no softmax reference**. The one region class symbolic equivalence proper cannot reach. |
-| 17 | `attn` G4 numeric defect + `tile.k: 32` document | CUDA-SDPA | 20% | ~60 min | **The blocker for a passing block G4.** 97.3% of elements wrong at `head_dim=64`; mask confirmed present in the emitted source. |
-| 18 | Cut the paper to 5 pages; land T9 + 2 false claims | REPORT | 60% | ~60 min | Restructure, not a trim. `check_numbers.py` must stay at **0 drifts** and no limitation may be dropped — only moved. |
-| 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Dispatches `gpu/TASKS.md`, answers `gpu/REQUESTS.md`. Awaiting the whole-block G4 per-region run. |
-| 20 | `L-UNSUPPORTED` + manifest + B13 | CUDA-BLOCK | 95% | ~10 min | 6 new tests; pins that a softmax is refused as *uncovered* rather than accused of being malformed. |
-| 21 | Ablation artifact gaps | E4-BLOCK | 10% | ~40 min | In-loop code tally as a CSV column (pins the 536-check baseline, currently committed nowhere), the runner's missing `env.json`, and a `summarize()` crash. |
+| 16 | Pad-neutrality taint check at G2 | V-EQUIV | 40% | ~45 min | Makes the **attention** padded-key defect class statically decidable with **no softmax reference** — the one region class symbolic equivalence proper cannot reach. Also owns the clip-vs-pad ruling. |
+| 17 | `attn` score scale + examples + catalog withdrawal | CUDA-SDPA | **done, pushed** | — | Diagnosed 97.3%-wrong as a **missing `1/sqrt(Dh)` score scale**, verified at three layers, landed in `f622b90`. |
+| 18 | Cut the paper to 5 pages; land T9 + corrections | REPORT | 65% | ~60 min | Restructure, not a trim. 0 drifts, and no limitation dropped — only moved. |
+| 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Block G4 **dispatched** against the pushed fix. Built `block_g4.py` after finding `run_gpu.sh` had no invocable block stage — our bug, not the box's. |
+| 20 | Per-binding documents (`norm` D=256, `tile.k: 32`) | CUDA-BLOCK | 20% | ~50 min | Closes the four binding-2 refusals. Also refused `pad: zero` on three counts — see below. |
+| 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | 70% | gated on green | Stage 1 = 6 runs, **$0.76 authorised**. Pre-registered criteria A–D; caught two bugs in its own accounting before spending. |
+| 22 | Bounded retry on unusable completions | AGENT-RETRY | **done** | — | `driver_sha256` → `c9e85fe119f17ca7`. 11 stubbed tests, zero spend. |
+| 23 | Per-binding document *selection* at G3/G4 | BINDING-SELECT | 25% | ~60 min | The enabler: a group may name several documents; gates pick the one whose `assume` the binding satisfies. **Never silently skip a binding.** |
+| 24 | Artifact README + scripts | ARTIFACT | 30% | ~45 min | A *budgeted* proposal deliverable that was unstarted. Must be exact about which of three hardware situations reproduces what. |
 
 **Not started, deliberately:** Volta third device — a proposal *stretch*, explicitly unbudgeted.
+
+### Two refusals worth more than the features they replaced
+
+**`pad: zero` on the three softmax documents — refused, on three measured grounds.** The reported
+`V-OOB` is on the *strided* axis, where padded lanes are whole fictitious rows already dropped by the
+store's `mask: true` (replayed: valid rows return at max|err| **1.9e-09**). But `pad` is one flag per
+`copy` with no per-axis form, so the same flag licenses the **reduced** axis, where it measures
+**8192 of 8192** valid elements out of tolerance. And decisively: **the Trainium lowering refuses
+`pad: zero` outright**, clipping instead — so adding it would trade a G2 diagnostic for a G3 refusal
+on the device those documents exist to demonstrate. The rule now carried as a test: *`pad: zero` is
+safe exactly when the padded lane is never read by a reduction a valid element depends on.*
+
+**`fold_attn_scale` — withdrawn from the catalog.** It set `attn_scale_folded` and **nothing
+consumed it**: a rewrite rule that advertised a numerical transform and performed none. So the
+three-region "efficient" plan was never going to pass G4 either, for the identical root cause, and
+no gate said so. We had shipped, inside our own action space, the exact defect class the paper is
+about. The hazard then *inverted* once the scaffold started scaling — any later consumer folding
+into `w_qkv` would have double-scaled.
 
 ## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
 

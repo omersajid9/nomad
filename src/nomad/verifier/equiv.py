@@ -57,8 +57,15 @@ marker keeps a shortened residual honest about how much it elided.
 
 **Pad neutrality, which needs no reference.** `V-EQUIV` reports a second, narrower fact that is
 decided without comparing anything to a group reference: *a valid output element must not depend on
-a source position the caller never supplied.* `pad: zero` is sound exactly while the padded lane is
-**still zero where it is additively accumulated** -- reducing `0` into a sum adds nothing and
+a source position the caller never supplied.* Or, in the form the CUDA-BLOCK track arrived at from
+measurement rather than from symbols --
+
+    `pad: zero` is safe exactly when the padded lane is never read by a reduction that a valid
+    element depends on.
+
+-- which is the same rule, and this module is its decision procedure. `pad: zero` is sound exactly
+while the padded lane is **still zero where it is additively accumulated** -- reducing `0` into a
+sum adds nothing and
 multiplying by it contributes nothing, which is why padding a ragged contracted axis is correct and
 common. It stops being sound the moment a function with `f(0) != 0` comes between the pad and the
 sum: `exp(0 - m)` is a large term, and a padded key carrying it into a softmax denominator corrupts
@@ -81,6 +88,14 @@ chose that lane's value, so it is no longer the image of anything. That is how a
 ragged edge, and recognizing it is what makes the check verify the `sdpa` fix instead of nagging
 about it. `EquivalenceResult.pad_neutral` records the shape at which neutrality was shown, and is
 `None` when the instance never read outside an extent -- never-padded is not known-sound.
+
+The rule also decides a question about documents that do *not* pad. Adding `pad: zero` to the
+loading copy of `examples/softmax.pkir.yaml` or `softmax_col.pkir.yaml` -- which would silence their
+`V-OOB`, and which those documents' own headers refuse -- is reported here, at the denominator sum,
+because `pad` is one flag per `copy` rather than one per axis: licensing the ragged *strided* axis,
+where zero is neutral because no valid row's reduction sees it, also licenses the ragged *reduced*
+axis, where it is the `sdpa` key-edge defect exactly. So the pad those regions are missing is not a
+pad they should have, and this check says so rather than only the `V-OOB` that asked for it.
 
 Covered today:
 

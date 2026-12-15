@@ -32,23 +32,34 @@ two `Table~\ref{tab:agent}a` references in §5.5.
 
 ## Length — the cut was made, it did not work, and the remaining lever is structural
 
-| | words |
-|---|---:|
-| start of this draft | 8,925 |
-| after the day's new results | 12,263 |
-| after the authorised cut | 12,282 |
-| after the in-loop tally, m09/m11 and B13 | 12,901 |
-| **after the block G4 rewrite, `fold_attn_scale` and E4-on-the-block** | **13,083** |
+Measured per commit with one script, so the series is comparable (`\begin{document}` onward, floats
+and the bibliography excluded, macros stripped). Earlier rows of this table were counted by hand and
+ran a few hundred words low; the figures below supersede them.
+
+| commit | words | what landed |
+|---|---:|---|
+| — | 8,925 | start of this draft |
+| `a686db4` | 12,800 | the day's new results, then the authorised cut |
+| `eebd4d4` | 12,980 | in-loop tally |
+| `568c714` | 13,305 | m09/m11 migration, B13 |
+| `6fe7142` | 13,597 | block G2 rejection |
+| `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
+| `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
+| working tree | **14,393** | inverted-hazard clause |
+
+The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
+authorised cut so far has been swamped within a day**, which is the number that matters for planning:
+compression is running at roughly an eighth of the rate of accrual.
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
-and the three passages added today (§3's `V-EQUIV`, §5.4's block G4, §6's ragged-key counterexample)
-were each compressed. That removed ~690 words. In the same window the day's results *added* ~3,700:
-`V-EQUIV` landing (§3, and it falsified three "unimplemented" claims), the block's G2 rejection and
-its first G4, the 12-run agent session, three provenance gaps, and `m11` migrating G4 → G2.
+and §3's `V-EQUIV`, §5.4's block G4 and §6's ragged-key counterexample were each compressed. What
+arrived in the same window: `V-EQUIV` landing (and falsifying three "unimplemented" claims), the
+block's G2 rejection and its first G4, the 12-run agent session, three provenance gaps, `m11`
+migrating G4 → G2, the retry projection, and the Host B re-stamp.
 
-**At ~1,050 words/page that is ~11.7 pages of text plus ~1.2 of tables and ~0.55 of bibliography:
-roughly 13–14 pages against a 5-page target.** The conclusion to draw is not "cut harder". Prose
+**At ~1,050 words/page that is ~13.7 pages of text plus ~1.2 of tables and ~0.55 of bibliography:
+roughly 15 pages against a 5-page target.** The conclusion to draw is not "cut harder". Prose
 compression at this density starts costing located diagnostics and reason strings, which are the
 evidence. **The remaining lever is structural, and it is a scope decision rather than an editing
 one.** Three options, in increasing order of what they cost the argument:
@@ -144,7 +155,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **136** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **137** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

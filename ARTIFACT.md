@@ -103,11 +103,16 @@ written: the collected total went 556 → 580 → 581 within half an hour, and t
 `bash tmp/ci_gate.sh` (ruff check + ruff format + pytest, exactly what `.github/workflows/ci.yml`
 runs) exiting 0.
 
-**It was not green in every run we took.** Over the window this file was written the same command
-returned `32 failed`, then `10 failed`, then `3 failed`, then clean — every failure in
-`tests/unit/test_lowering_sdpa.py` or `tests/unit/test_graph_open.py`, from another track's
-in-flight edit to the SDPA region (`assert 0.125 is None` on `SdpaRegion.scale`). If you clone a
-commit mid-landing you may see the same; `git log --oneline -5` and a re-run tell you which.
+**It was not green in every run we took, and that is worth being specific about.** Over the
+half-hour this file was written, the same command returned `32 failed`
+(`tests/unit/test_verifier_equiv.py`), then `2 failed` (`test_graph_open`), then `10 failed` and
+`3 failed` (`test_lowering_sdpa`, e.g. `assert 0.125 is None` on `SdpaRegion.scale`), then
+`3 failed` (`test_cli`, `test_rewrites`), then `2 failed` (`test_backend_dispatch`) — a different
+set each time, each from a different track's in-flight edit to a file under `src/nomad/`. For about
+thirty seconds `nomad check` did not run at all
+(`AttributeError: 'list' object has no attribute 'params'` from `src/nomad/pkir/static.py`). **If
+you clone a commit taken mid-landing you may see any of these.** Check `git log --oneline -5`,
+re-run, and treat a failure in a file you did not touch as a tree problem, not a result.
 
 Of the ~580 tests collected, **22 are `gpu`-marked and have never run on this node** (they need
 Host B), and the `nki`-marked tests need the Neuron environment:
@@ -174,7 +179,7 @@ device on a box that has sixteen.**
 CPU-only   uv sync --locked
            bash scripts/repro_cpu.sh          # E2 'full', E3, cost model, block lowering, G0-G3
            bash scripts/agent_dryrun.sh       # the agent path, no spend
-           .conda/nomad/bin/python report/check_numbers.py
+           uv run python report/check_numbers.py              # every paper number, re-derived
            OMITS: every CUDA G4/G5 row (D-UNAVAILABLE), the E2 tests-only verdicts,
                   all of E1's baselines, and the sanitizer arm.
 
@@ -195,7 +200,8 @@ Trainium   everything in the CPU-only block, plus:
 
 The only commands in that block **not executed while writing this file** are the four
 `gpu/run_gpu.sh --only …` lines, for the obvious reason — only `bash gpu/run_gpu.sh --list` was
-run, which prints the nine stage names above and exits before creating anything. The runner's
+run, which prints its nine stage names (`env tests gates qkvcompile latency mutants portability
+cost sanitizer`) and exits before creating anything. The runner's
 GPU-less behaviour is legible in the script itself (every GPU stage takes a
 `skip <stage> "<reason>"` branch when `HAS_CUDA != yes`, and `env.json` records
 `cuda_unavailable_reason`), and `PROGRESS.md` records the GPU-LIAISON track verifying it on this
@@ -547,7 +553,7 @@ Stated against the proposal, so a reader does not go looking.
 | `gpu/out/<session-id>/` | raw GPU sessions, including two the paper cites directly |
 | `mutants/manifest.yaml` | the 13 injected bugs and the predictions written before the run |
 | `results/` | **gitignored** — raw run trees; see §8 |
-| `report/check_numbers.py` | re-derives every artifact-backed number in `main.tex` (128, 129 and 130 within one hour as the REPORT track landed); exits non-zero on drift |
+| `report/check_numbers.py` | re-derives every artifact-backed number in `main.tex` and exits non-zero on drift. **Do not quote the count**: it read 128, then 129, 130 and 137 within the hour this file was written, as the REPORT track landed. Run it and read the line it prints |
 | `docs/blockers.md` | B1–B13, every external blocker with its measured evidence |
 
 **The one rule, inherited from `report/README.md`:** a cell that could not be measured says

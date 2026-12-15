@@ -1692,7 +1692,7 @@ def kernel_doc_for_binding(
     """
 
     axes = _axes_the_document_pins(graph, plan, group)
-    unresolved = [str(axis) for axis in axes if _extent(axis, binding) is None]
+    unresolved = sorted({str(axis) for axis in axes if _extent(axis, binding) is None})
     if unresolved:
         # The one silent path there could be: the tile falls back to its default while the `assume`
         # pins a different axis, and the document then claims a binding it was not built for. A

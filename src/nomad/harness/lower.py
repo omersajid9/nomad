@@ -245,7 +245,6 @@ def _region_meta(region: Any) -> dict[str, Any]:
 def _artifact_meta(
     *,
     group: str,
-    document: str,
     backend: str,
     kernel: Any,
     run_dir: Path,
@@ -254,6 +253,7 @@ def _artifact_meta(
     compiled: bool,
     compile_error: str | None,
     binary_error: str | None,
+    document: str = "",
 ) -> dict[str, Any]:
     """Build `lowered/GROUP.json` for either backend."""
     binary = str(binary_path.relative_to(run_dir)) if binary_path is not None else None

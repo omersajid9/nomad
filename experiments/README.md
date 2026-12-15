@@ -240,6 +240,48 @@ keeps them apart. The `oracle` field is absent whenever G4 never reached an orac
 host that absence is the correct answer rather than a reporting gap, because `check.py` returns at
 the `D-UNAVAILABLE` branch before any oracle metadata is constructed.
 
+### `on-gpu/block_g4.csv` — the whole block at G4, on silicon, per region
+
+The project's first whole-block G4 result and the strongest block evidence we have. Produced by
+`block_g4_rows.py`, which flattens a session's `blk*/diagnostics/latest.json` into one row per
+(binding, region, shape). It performs **no arithmetic** — curation must never re-run anything, so
+the committed table is the numbers the GPU host actually wrote.
+
+```sh
+python experiments/latency/block_g4_rows.py gpu/out/<session> --out experiments/latency/on-gpu/block_g4.csv
+```
+
+**Read `own_binding` before reading anything else.** Each workspace pins one `D`, but G4 evaluates
+*every* shape the task binds, so each report also contains the other binding's rows — which are
+`assume violated` by construction and are not findings. Only `own_binding = yes` rows are verdicts
+about the kernel. Counting the rest as failures roughly doubles the apparent failure count.
+
+**`outcome` has three values, not two**, because a refusal and a wrong answer are different claims:
+`pass`, `mismatch` (ran, elements outside tolerance), and `refused` (`numel == 0` with an `error` —
+the host entry declined a shape it was not lowered for, which is correct behaviour). Recording a
+refusal as a mismatch would manufacture a defect that does not exist.
+
+What the committed copy says, at each region's own binding — **8 pass, 1 mismatch, 3 refused**:
+
+| binding | pass | not pass |
+|---|---|---|
+| D=1024 (`B2 S77 H16`) | `norm`, `split`, `merge`, `qkv`, `out` | **`attn` mismatch**, 153,435/157,696, max err 4.048 |
+| D=256 (`B1 S8 H8`) | `norm`, `out`, `qkv` | `attn`, `split`, `merge` **refused** on `head_dim == 32` |
+
+`oracle_execution = device` and `oracle_simulated = False` on every row, so these are real device
+measurements rather than simulator output, and `start = unfused` confirms the plan is the unfused one
+rather than the fused three-region arm. Those three columns are carried per row precisely so that a
+later reader does not have to take any of it on trust.
+
+**Provenance, stated rather than filled in.** This is the one `on-gpu/` artifact that does **not**
+carry its session's `env.json`, because the session does not have one: `gpu/out/20261215-050410-*`
+contains only the two workspaces, having been assembled by hand rather than by `gpu/run_gpu.sh`
+(which writes `env.json` and `summary.csv`, but has no block stage to invoke). What *is* recoverable
+from the artifacts is in the table: `start`, `created`, and the oracle fields. The commit is **not**
+recoverable from the session — it is attested by the GPU box in `gpu/TASKS.md` and commit `313b5e8`
+as `1fa3a29`, which is a weaker kind of evidence than a self-recorded `env.json` and is labelled
+that way here rather than promoted to one. Rule 3 below: do not invent provenance.
+
 ### `cost_model.csv`
 
 `nomad cost` output as a table — a **formula**, not a measurement. Every row carries
