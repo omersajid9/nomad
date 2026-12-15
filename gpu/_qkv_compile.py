@@ -28,7 +28,17 @@ from block_latency import time_cuda  # noqa: E402
 
 from nomad.reference.block import TASK_SHAPES  # noqa: E402
 
-FIELDS = ["shape", "eager_ms", "compile_ms", "compile_vs_eager", "max_abs_err", "device", "dtype"]
+FIELDS = [
+    "shape",
+    "eager_ms",
+    "compile_ms",
+    "compile_vs_eager",
+    "eager_loop_mean",
+    "compile_loop_mean",
+    "max_abs_err",
+    "device",
+    "dtype",
+]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
                 "eager_ms": round(t_eager["median"], 6),
                 "compile_ms": round(t_comp["median"], 6),
                 "compile_vs_eager": round(ratio, 4) if ratio == ratio else "",
+                "eager_loop_mean": round(t_eager["loop_mean"], 6),
+                "compile_loop_mean": round(t_comp["loop_mean"], 6),
                 "max_abs_err": max_abs_err,
                 "device": torch.cuda.get_device_name(0),
                 "dtype": "float16",
@@ -84,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
         "# QKV linear reference: eager vs torch.compile\n",
         f"Device `{rows[0]['device']}`, fp16. Median of per-call CUDA events (ms); "
         f"{args.iters} iters, {args.warmup} warmups. Not a NOMAD measurement.\n",
+        "Per-call event timing carries ~0.05–0.09 ms of event overhead, so for the tiny shape read "
+        "the ratio, not the absolute value. G5's `torch_ms` is a loop mean and is not directly "
+        "comparable to these medians; the CSV also carries `eager_loop_mean` / "
+        "`compile_loop_mean`.\n",
         "| shape | eager ms | torch.compile ms | compile / eager | max_abs_err |",
         "|---|---:|---:|---:|---:|",
     ]

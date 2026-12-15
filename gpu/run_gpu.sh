@@ -22,7 +22,7 @@ export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
 
 # ---------------------------------------------------------------- stages
-ALL_STAGES="env tests gates latency mutants portability cost sanitizer"
+ALL_STAGES="env tests gates qkvcompile latency mutants portability cost sanitizer"
 ONLY=""
 ITERS=100
 WARMUP=20
@@ -191,12 +191,26 @@ if wants gates; then
   fi
 fi
 
+if wants qkvcompile; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    # Reference only: eager F.linear vs torch.compile on the same qkv_v0 shapes as G5.
+    stage qkvcompile qkv_baselines.csv run_py gpu/_qkv_compile.py \
+      --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/qkv_baselines.csv"
+  else
+    skip qkvcompile "needs a GPU: torch.compile CUDA timing"
+  fi
+fi
+
 if wants latency; then
   if [ "$HAS_CUDA" = "yes" ]; then
     stage latency block_latency.csv run_py experiments/latency/block_latency.py \
       --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/block_latency.csv"
     stage baselines baselines.csv run_py experiments/latency/baselines.py \
       --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/baselines.csv"
+    if [ -f "$OUT/baselines.csv" ]; then
+      run_py gpu/_baselines_md.py "$OUT/baselines.csv" > "$OUT/baselines.md" \
+        2>"$OUT/baselines_md.err" || true
+    fi
   else
     skip latency "needs a GPU"
     skip baselines "needs a GPU"

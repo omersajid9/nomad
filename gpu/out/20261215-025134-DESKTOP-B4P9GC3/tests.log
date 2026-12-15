@@ -1,4 +1,4 @@
-# 2026-12-15T02:50:09-06:00
+# 2026-12-15T02:51:36-06:00
 # cmd: run_py -m pytest tests -m not nki -q
 
 ........................................................................ [ 23%]
@@ -9,7 +9,7 @@
 =================================== FAILURES ===================================
 ____________ test_the_fused_kernel_matches_its_reference_on_the_gpu ____________
 
-tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-4/test_the_fused_kernel_matches_0')
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-5/test_the_fused_kernel_matches_0')
 
     @pytest.mark.gpu
     def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
@@ -42,9 +42,23 @@ E       AssertionError: [{'shape': '128x1024x1024x3072', 'ok': False, 'error': N
 E       assert [False] == [True]
 E         
 E         At index 0 diff: False != True
-E         Use -v to get more diff
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E           [
+E         -     True,
+E         +     False,
+E           ]
 
 tests/unit/test_fused_difftest.py:391: AssertionError
 =========================== short test summary info ============================
-FAILED tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu
-1 failed, 307 passed, 2 skipped, 61 deselected in 17.84s
+FAILED tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu - AssertionError: [{'shape': '128x1024x1024x3072', 'ok': False, 'error': None, 'max_abs_err': 0.125, ...}]
+assert [False] == [True]
+  
+  At index 0 diff: False != True
+  
+  Full diff: (-: missing in left side, +: extra in left side)
+    [
+  -     True,
+  +     False,
+    ]
+1 failed, 307 passed, 2 skipped, 61 deselected in 17.53s
