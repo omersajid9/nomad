@@ -63,10 +63,19 @@ uv run pytest -m "not gpu and not nki"    # CPU-only subset, what CI runs
 uv run ruff check . && uv run ruff format --check .
 
 # QKV pipeline
-uv run nomad init qkv_proj results/runs/001                  # default: blank kernel, agent authors it
-uv run nomad init qkv_proj results/runs/002 --start unfused  # scaffolded baseline (contract §8 start)
+# `--start` DEFAULTS TO `unfused`, so the first two lines below used to be the same command with
+# different comments. `scratch` is the blank start the agent authors from, and it is what the
+# ablations in the paper use (their `start` column reads `scratch`), so a reader reproducing them
+# needs it spelled out rather than implied.
+uv run nomad init qkv_proj results/runs/001 --start scratch   # blank kernel (26 lines), agent authors it
+uv run nomad init qkv_proj results/runs/002 --start unfused   # scaffolded baseline, contract §8 start
 uv run nomad init qkv_proj results/runs/003 --from-export tests/fixtures/export_qkv.py --start unfused
-uv run nomad check results/runs/001 --upto G3   # G0/G1/G2 + CUDA source (PTX if nvcc is present)
+# EXPECT THIS ONE TO FAIL, with exit 1 and two S-CAPABILITY diagnostics naming the missing
+# boundary tensors. The blank start has no body yet, so being rejected is the gate stack working,
+# not the artifact being broken -- it is the state the agent is handed. Use 002 below for a run
+# that admits.
+uv run nomad check results/runs/001 --upto G3   # rejected at G1: blank kernel, nothing to lower
+uv run nomad check results/runs/002 --upto G3   # admitted at lower; CUDA source (+ PTX if nvcc)
 uv run nomad lower results/runs/002             # lowered/qkv_proj.cu (+ .ptx with --ptx)
 uv run nomad check results/runs/002 --upto G5   # G4 difftest and G5 timing on the GPU box
 uv run nomad cost results/runs/001 --group qkv_proj

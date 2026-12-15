@@ -70,6 +70,34 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## Ran the README quickstart instead of just reading it — two of its lines were the same command
+
+The proposal's deliverable is "Final report (ASPLOS acmart, 5 pp.) + **artifact README/scripts**". I
+had confirmed the README *exists*; a grader will *run* it. So I ran every CPU-safe command in it
+(`NOMAD_NO_DOTENV=1`, into `tmp/` rather than `results/` which holds real run trees).
+
+**`--start` defaults to `unfused`, so these two lines were byte-identical:**
+
+```text
+nomad init qkv_proj results/runs/001                  # "default: blank kernel, agent authors it"
+nomad init qkv_proj results/runs/002 --start unfused  # "scaffolded baseline"
+```
+
+Verified rather than inferred: `run.json` reads `start: unfused` for both, and the two
+`qkv_proj.pkir.yaml` files `diff` clean. The blank start is `scratch` — 26 lines against unfused's
+136 — and **it is what the paper's ablations use** (their `start` column reads `scratch`), so a
+reader reproducing them from the README would have been on the wrong start state entirely.
+
+- Fixed to `--start scratch` with the distinction spelled out.
+- **The fix exposed a second problem**: with a genuinely blank kernel the next quickstart line exits
+  1 with two `S-CAPABILITY` diagnostics. That is the gate stack working — there is no body to lower
+  — but a reader going top-to-bottom reads a non-zero exit as a broken artifact. The line now says
+  to expect it and why, and a `check 002` line was added that does admit.
+- **Replayed the corrected sequence in order against expected exit codes: 8 of 8 match**, including
+  the deliberate `rc=1`.
+- `ARTIFACT.md` (the real reproduction entry point) has no `nomad init` lines at all — it drives the
+  experiment scripts directly — so the defect was confined to the README quickstart.
+
 ## The harness itself is fail-closed — and that is now a paper claim with a guard
 
 Swept `gpu/` and the `src/nomad/` report-writing path for the same pattern. The narrow question was
