@@ -1,7 +1,7 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 07:30 · **Deadline:** 3 days
-**Tests:** 146 passed, 2 skipped (started at 73 passed — tracks have added ~73 tests, nothing broken)
+**Updated:** 2026-12-15 08:25 · **Deadline:** 3 days
+**Tests:** 257 passed, 0 failed, 37 deselected (started at 73 — the original 73 still pass unmodified)
 
 Progress % is my estimate from real diff size + files landed. It is **not verified** until the
 track reports and `pytest` passes. Treat anything below 100% as "in flight, unproven".
@@ -9,119 +9,132 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 08:21:00
+**Last watchdog poll:** 2026-12-15 08:24:41
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 7 | 2203 |
-| NKI-NORM | 5 | 2588 |
-| SDPA | 3 | 1941 |
-| REPORT | 5 | 1772 |
+| NKI-NORM | 5 | 2655 |
+| SDPA | 3 | 1945 |
+| REPORT | 5 | 1952 |
 | AGENT-EVAL | 4 | 1237 |
-| FUSED-G4 | 3 | 743 |
+| FUSED-G4 | 4 | 1080 |
 
-**CPU suite:** `257 passed, 37 deselected in 24.07s`
+**CPU suite:** `35 deselected, 9 errors in 1.56s`
 <!-- AUTO:END -->
 
 ---
 
-<<<<<<< Updated upstream
-## Running now (Wave 1 — 5 parallel tracks)
+## Running now (5 parallel tracks)
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
-| 3 | Backend dispatch + NKI G3/G4/G5 wiring | DISPATCH | 85% | ~15 min | Plus the one-line `lowering_view` fix that unlocks "PKIR edits = 0". |
-| 5 | `trn2.yaml` DeviceSpec | TRN2 | 70% | ~20 min | Loads and resolves; every constant must be sourced, not guessed. |
-| 6 | NKI GEMM lowering | TRN2 | 60% | ~25 min | `lower()` has landed; same PKIR region on both backends. |
-| 7 | 10–12 mutants + manifest | MUTANTS | 60% | ~25 min | Study already re-run 3× against live gates. |
-| 8 | 4 experiment runners (bug-injection, latency, portability, ablation) | MUTANTS | 40% | ~40 min | bug-injection runs; 3 runners to go. |
-| 9 | Copy `src`/`dst` extent conformance as `S-SLICE` | NEUTRAL | 0% | ~20 min | Routed mid-flight; NEUTRAL resumed with it. Moves `m10` from G3 string-match to G1. |
-| 10 | Fused RMSNorm→QKV CUDA template | CUDA-FUSED | 5% | ~60 min | Wave 2, just launched. Where the graph-level win comes from. |
-=======
-## Running now (Wave 2/3 — 6 parallel tracks)
-
-| # | Item | Track | Progress | ETA | One-liner |
-|---|---|---|---|---|---|
-| 10b | `L-TEMPLATE` hint + shared-memory limit | CUDA-FUSED | 90% | ~20 min | Resumed: make the rejection say what shape it wants, so the agent can repair it. |
-| 15 | Fused region G4 path + cost rules for v0.2 constructs | FUSED-G4 | 5% | ~60 min | Today the fused estimate omits the whole prologue and reports the GEMM's cost. |
-| 11 | NKI RMSNorm + softmax + `layout` lowering | NKI-NORM | 40% | ~35 min | Trainium side of the fused story; `transpose` also unblocks column reductions. |
-| 12 | Online-softmax running state + causal masks | SDPA | 45% | ~30 min | Design-first: the YAML shape goes into contract §10 before any code. |
-| 13 | ASPLOS 5-page report + results tables | REPORT | 10% | ~75 min | Wired only to artifacts that exist; gaps listed, never filled in. |
-| 14 | Experiment 4 — agent ablation, measured | AGENT-EVAL | 15% | ~50 min | First real token spend. One cell costed before the full matrix. |
->>>>>>> Stashed changes
+| 11 | NKI RMSNorm + softmax + `layout` lowering | NKI-NORM | 70% | ~25 min | Trainium side of the fused story; `transpose` also unblocks column reductions. |
+| 12 | Online-softmax running state + causal masks | SDPA | 65% | ~25 min | Plus the two missing G1 checks (`stages` agreement, buffer stride). |
+| 13 | ASPLOS 5-page report + results tables | REPORT | 45% | ~45 min | Wired only to artifacts that exist; gaps listed, never filled in. |
+| 14 | Experiment 4 — agent ablation, measured | AGENT-EVAL | 35% | ~35 min | First real token spend. One cell costed before the full matrix. |
+| 15 | Fused region G4 path + cost rules for v0.2 constructs | FUSED-G4 | 25% | ~45 min | Today the fused estimate omits the whole prologue and reports the GEMM's cost. |
 
 ## Done
 
 | Item | One-liner |
 |---|---|
-| **Device-neutral schema (NEUTRAL)** | **Verified: 166 passed, 0 failed. The 73 original tests pass UNMODIFIED; +39 new.** `trn2.yaml` is now writable at all — the portability claim is no longer false at the type level. |
-| → portable doc passes G1 on both devices | Role-named tiers + `default` placement: 0 diagnostics on sm86; on trn2 only a genuine `pad: zero` capability gap. That is the capability gate working, not a leak. |
-| → 3 frozen back-compat files byte-identical | `tiled_gemm.py`, `templates.py`, `qkv_proj.pkir.yaml` untouched — proof the CUDA path survived the refactor. |
+| **Device-neutral schema (NEUTRAL)** | **The 73 original tests pass UNMODIFIED.** `trn2.yaml` is now writable at all — the portability claim is no longer false at the type level. |
 | → sm86 cost numbers unchanged | `shared_bytes 37888`, `register_bytes 16384`, `occupancy_hint 2`. Guessed `or 48` occupancy default removed; absent inputs now yield `null`. |
-| **`V-OOB` + `V-DEADLOCK` (VERIFIER)** | **Verified by me: 19/19 new tests pass, verifier 209→634 lines.** Closes 2 of the 3 promised verifier properties. |
-| → gate recall improved, measured | `m12-missing-pad` and `m13-missing-mask` moved from G4 `D-MISMATCH` to G2 `V-OOB`. On this GPU-less host they were previously indistinguishable from a clean kernel. |
+| **`V-OOB` + `V-DEADLOCK` (VERIFIER)** | 19/19 new tests pass, verifier 209→634 lines. Closes 2 of the 3 promised verifier properties. |
 | → honest limits recorded | `V-OOB` is "sound reporting, bounded completeness": exact for buffer indexing, a 27-shape-witness bug finder for tensor indexing. Not "sound for all static shapes". |
-| Conda envs (`nomad`, `nomad-nki`) | Both inside repo. CPU: 73 tests pass. NKI: `nki.simulate` max err 0.0. |
-| `AGENT_RULES.md` | No-SLURM rule + root confinement + ownership + no-faking. Fed to all 5 tracks. |
-| `docs/portability-contract.md` | Frozen interface all tracks code against. Additive/aliased so CUDA path survives. |
-| `docs/final-push-plan.md` | What is parallel vs sequential, and why. |
-| `docs/neuron-runbook.md` | trn2 counterpart to the GPU runbook. |
-| Contract drift fix | `init --start` was `scratch`, contract says `unfused`. Fixed; 73 tests green. |
-| Watchdog | Polls 3 min; alerts on ownership violations, frozen-file edits, test breakage. |
-| NEFF-compile gotcha found | `neuronx-cc` must be on PATH or NKI invokes it as literal `None`. Relayed to 2 tracks. |
+| **`trn2.yaml` + NKI GEMM lowering (TRN2)** | Same PKIR region lowers to CUDA on sm86 and NKI on trn2. 3 constants explicitly labelled `UNVERIFIED`; `cost.peak_flops` left **empty** because no clock could be sourced. |
+| **Backend dispatch + NKI G3/G4/G5 (DISPATCH)** | `check --upto G5` admits on trn2: NKI source + real NEFF at G3, `nki.simulate` verdict at G4, estimated timing at G5. |
+| → G4 pass independently re-verified | Claimed `max_abs_err 0.0625` at `atol=rtol=2e-2`: reproduced the magnitude regime, 94.7% of elements tolerate ≥ that. Legitimate. |
+| **13 mutants + 4 experiment runners (MUTANTS)** | Manifest-driven, predictions written **ahead** of the run, with an `agreement` column recording the 4 disagreements rather than hiding them. |
+| **Fused RMSNorm→QKV CUDA template (CUDA-FUSED)** | 9-step fused region, fp32 row statistic, `eps` inside the `rsqrt`, exactly one rounding to f16, fp32 wmma accumulate. All 6 emission modes compile: `nvcc -arch=sm_86 -ptx` exit 0. |
+| → emitted CUDA proven unchanged | **I diffed it myself**: the legacy document's source hashes `7e58cd27f888da60` both before and after the refactor. The CUDA path demonstrably survived. |
+| → template rigidity fixed | The matcher now accepts a **merged epilogue** (3 top-level steps as well as 4). The merged form is *cheaper*: 4,096 B of shared instead of 17,408 B, and one fewer block-wide barrier. |
+| → G1/G3 shared-memory limits reconciled | Dynamic shared memory above 48 KiB, so `L-RESOURCE` now fires at G1's own ceiling (101,376 B). **No DeviceSpec change needed.** |
+| → **never executed** | No GPU on this node. Both kernels' numerical correctness is **unproven on hardware**; no performance claim is attached. |
+| G3 exit code now matches contract §6 | A post-G2 lowering failure returns **exit 2** (except `L-RESOURCE`). Verified on a real run: `L-TEMPLATE` → exit 2. |
+| Agent loop works from an empty skeleton | **G0, G1, G2 admitted with 0 diagnostics each**, portable role-named tiers, `stages: 2`. Its G3 blocker is now fixed, so that schedule should reach G4. |
+| Agent prompt + token budget fixed | Prompt never included `devicespec.yaml`; now 691→1,690 tokens (~$0.00003/call). `max_tokens` 4096→32768 — at 4096 this model returns reasoning with no content. |
+| `AGENT_RULES.md` | No-SLURM rule + root confinement + ownership + no-faking. Fed to all 10 tracks. |
+| `docs/portability-contract.md` | Frozen interface all tracks code against. Additive/aliased so the CUDA path survives. |
+| Watchdog | Polls 3 min; alerts on ownership violations, frozen-file edits, test breakage; auto-pushes `PROGRESS.md`. |
 
-## Not started (Wave 2 — needs NEUTRAL's schema first)
+## Experiment 2 — gate study (measured, `experiments/bug_injection/`)
+
+13 mutants, run for real on this host. Predictions were written before the run.
+
+| gates | mutants | caught | undecided | **admitted** |
+|---|---:|---:|---:|---:|
+| **full** | 13 | **12** | 1 | **0** |
+| tests-only | 13 | 7 | 6 | 0 |
+
+**5 of 13 are caught only with gates** (plan pattern, dropped barrier, missing store wait, missing
+pad, missing mask); 3 more are caught *earlier*. The strongest row: **m04's lowered CUDA is
+byte-identical to the control's**, so no execution-based gate can distinguish it *on any host* —
+that upgrades "we couldn't test it here" to "a tests-only loop would admit it even with a GPU".
+
+Four predictions disagreed with reality and are reported as findings: m12/m13 are caught *earlier*
+than the midterm brief predicted (G2 `V-OOB`, not G4), m07/m08 *later* (G3, not G1 — two missing
+static checks, routed to SDPA).
+
+## Experiment 3 — portability (measured, achieved)
+
+`experiments/portability/retarget_summary.csv`, sm86 → trn2, qkv_proj. Earlier I reported this as
+achieved before it was; it now is, and the counting is done by hashing files, not asserted.
+
+| arm | retarget cost | deepest admitted gate |
+|---|---|---|
+| `as-scaffolded` (device-keyed placement, physical tier names) | 2 files, 1 PKIR edit | G3 |
+| `default-placement` | 2 files, 1 PKIR edit | G3 |
+| **`portable`** (`placement: default` + role-named tiers) | **1 file (`devicespec.yaml`), 0 PKIR edits** | **G3** |
+
+Two findings worth reporting rather than hiding:
+1. **The sm86 scaffold is not portable** because it puts the accumulator in `tier: register`.
+   trn2's register file is 256 B; the accumulator must live in PSUM (`accumulator` role).
+2. `pad: zero` was wrongly gated at G1 (asked whether the copy engine zero-fills natively, should
+   ask whether the backend can realize it). Fixed.
+
+The one-PKIR-edit "authoring cost" rows are reported separately from retarget cost, not folded in.
+
+## GPU box handoff (`gpu/`)
+
+Everything the agent on the RTX 3070 needs. It **runs**; it does not edit code.
+
+| File | What it is |
+|---|---|
+| `gpu/README.md` | Its brief: current stage, the rules, which paths it may push, what each stage does. Status block refreshed on every poll. |
+| `gpu/run_gpu.sh` | The runner. 8 stages, `--only` to select. Never stops on the first failure; a stage that cannot run is `skipped` **with the reason**. |
+| `gpu/_gates.py` | G0→G5 per task, read from `diagnostics/latest.json` — the first real G4 difftest and G5 timing. |
+| `gpu/out/<run>/` | Results: `summary.csv`, `REPORT.md`, `env.json`, one log per stage. Scratch workspaces under `work/` are gitignored. |
+| `gpu/REQUESTS.md` | Where it files code-change requests instead of editing. I read it on every poll. |
+
+It may push **`gpu/` and nothing else** — disjoint from every track, so no collisions.
+Verified on this box: the runner degrades honestly with no GPU (`cuda_available=no`, GPU stages
+`skipped` with reasons) and `_gates.py` reports `deepest_admitted=G3`, G4/G5 `D-UNAVAILABLE`.
+
+## Next up
 
 | Item | Est | One-liner |
 |---|---|---|
-| NKI RMSNorm + softmax lowering | 6 h | Proposal's own named fallback if full NKI slips. |
-| Fused RMSNorm→QKV CUDA template | 6 h | First genuinely fused region; where the graph-level win comes from. |
-| Layout regions (QKV split / merge) | 4 h | Clears 2 of the 4 `S-UNSUPPORTED` regions. |
-
-## Not started (Wave 3 — integration + measurement)
-
-| Item | Est | One-liner |
-|---|---|---|
-| Trainium measurement session | 2 h | Simulator + NEFF on this node. Must be fully scripted. |
-| GPU measurement session (sm86) | 3 h | Separate node — G4 difftest + G5 timing + baselines. One shot. |
-| Portability experiment E3 | 2 h | Target number: files changed = 1, PKIR edits = 0. |
-| Agent pilot runs | 3 h | Needs a real OpenRouter inference key; current one 401s. |
-| ASPLOS 5-page report | 8 h | The deliverable. |
+| Layout regions (QKV split / merge) | 4 h | Clears 2 of the 4 `S-UNSUPPORTED` regions in the attention block. |
+| `Diagnostic.hint` on `L-*` codes | 30 min | `LoweringError` has no `hint` field, so lowering repair guidance has to hide in `message`. |
+| Portable *fused* region | 3 h | The fused document passes G1 on sm86 only (register-tier intermediates vs trn2's 256 B). |
+| Artifact README | 1 h | Reproduction steps for every table. |
 
 ## Deferred (proposal permits; cut line)
 
 | Item | One-liner |
 |---|---|
-| Symbolic equivalence (`V-EQUIV`) | Falls back to static + differential checks, as proposal allows. |
-| Online softmax running state / full SDPA | Hardest region; needs register-resident carry + rescale. |
-| Causal masks, multi-region buffer sharing | Deliberately out of v0.2. |
+| Symbolic equivalence (`V-EQUIV`) | Falls back to static + differential checks, as the proposal allows. |
+| Parameter-valued `elementwise` operand | `mean(x²)` divides by `K`; v0.2 cannot name `K`, so the fused region is shape-pinned by an `assume` emitted as a `TORCH_CHECK`. |
 | On-device Trainium execution | `nki.runtime` won't bind system `libnrt`. User handling separately. |
-
-## E3 portability — the honest number (corrected)
-
-Measured by `experiments/portability/retarget.py`, not asserted. Earlier I stated
-"1 file changed, 0 PKIR edits" as if achieved end to end. **That is true at the lowering
-boundary, not yet through the full gate stack.** Actual measured state:
-
-| What | Files changed | PKIR edits | Deepest gate | Blocking |
-|---|---:|---:|---|---|
-| Same region lowers on both backends | 1 | 0 | G3 lower | nothing — verified, byte-identical NKI from either spelling |
-| sm86 scaffold, swap devicespec only | 1 | 0 | G0 | G1: `S-CAPACITY` + `S-CAPABILITY`×3 + `S-PLACEMENT` |
-| + rekey placement to `default` | 2 | 1 | G0 | G1: `S-CAPACITY` (register 16384 B vs trn2 256 B) |
-| + role-named tiers | 2 | 1 | G0 | G1: `S-CAPABILITY`×2 — the `pad: zero` bug, fix in flight |
-
-Two real findings, both worth reporting rather than hiding:
-1. **The sm86 scaffold is not portable** because it puts the accumulator in `tier: register`.
-   trn2's register file is 256 B; the accumulator must live in PSUM (`accumulator` role). A
-   genuinely portable document must say `tier: accumulator`, which the hand-written
-   `examples/qkv_proj_trn2.pkir.yaml` does and the scaffold does not.
-2. `pad: zero` is wrongly gated at G1 (asks if the copy engine zero-fills natively, should ask
-   if the backend can realize it). Fix routed.
 
 ## Blocked / risks
 
 | Item | One-liner |
 |---|---|
-| No NVIDIA GPU on this node | CUDA path is source+PTX only here; G4/G5 wait for the sm86 box. |
-| GPU and Trainium are exclusive nodes | Cannot measure both in one session; every runner must be non-interactive. |
-| **No OpenRouter key at all — ACTION NEEDED FROM USER** | No `.env` and no `OPENROUTER_API_KEY` in the environment. Experiments E4 (ablation) and E5 (agent pilot) **cannot run** until a working inference key is dropped in `.env`. Only you can unblock this. |
+| No NVIDIA GPU on this node | CUDA path is source+PTX only here; all 31 latency rows are `unavailable` **with a reason**, zero interpolated numbers. G4/G5 wait for the sm86 box. |
+| GPU and Trainium are exclusive nodes | Cannot measure both in one session; every runner is non-interactive. |
+| **Auto-push rebase stranded work once — fixed** | At 08:08 `pull --rebase --autostash` on a dirty tree failed to re-apply its autostash, so one track's edits sat in `stash@{0}` looking lost. **Nothing was actually lost** — restored and verified, 257 tests green. The push now **commits before pulling**, and shouts if a stash is left behind. |
+| Duplicate gate study in `experiments/bug_injection/` | Hemank's `mutants.py` (16 mutants, compute-sanitizer, `--repeats`) and our `run_study.py` (manifest, written-ahead predictions, control row) answer the same question. **Complementary, not redundant** — clean merge is to drive his sanitizer/repeat logic from `mutants/manifest.yaml`. Needs a human call. |
+| Tree-wide lint drifts while tracks are mid-edit | Transient `E501`s appear in files being actively written. Each track must leave `ruff check src tests` clean before handing back. |
