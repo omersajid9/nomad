@@ -1,0 +1,18 @@
+{
+  "run_id": "blk1024",
+  "task": "attention_block",
+  "mode": "graph",
+  "start": "unfused",
+  "created": "2026-12-15T23:23:26.647992+00:00",
+  "closed": false,
+  "submission": 1,
+  "checks_used": 1,
+  "tokens_used": null,
+  "admitted_snapshots": [],
+  "hashes": {
+    "task.yaml": "d9a85f0a444486e2186b83565fd9c1e7d314cc192a952dd97ece86c7766bf5bf",
+    "devicespec.yaml": "0f0c923c45b9c3045d33822d79adacf953f872d4ad72066f4359095eef06c9e9",
+    "graph.yaml": "eba2c29736cb1bfbca2818e3ea3a835909f27f9b79a937625547c4982cb7909a",
+    "catalog.yaml": "d9cbe20fd9b1f16eed7f55039f3d9955ceba3ab43b57a2eae372dc1268fd2ee9"
+  }
+}
