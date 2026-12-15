@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,9 @@ from nomad.devicespec.spec import load_device
 from nomad.lowering import lower as lower_for_device
 from nomad.lowering.cuda import fused_norm_gemm, rmsnorm, sdpa, split_merge
 from nomad.lowering.cuda.tiled_gemm import SM86, UnguardedRead, lower, match
+from nomad.pkir.models import parse_pkir
+from nomad.verifier import verify_region_detail
+from nomad.yaml_lines import load_yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples"
@@ -312,21 +316,40 @@ def test_the_gain_vector_is_decided_by_the_pin_the_template_already_demands(
     assert reads == ([("the gain", "K")] if reported else [])
 
 
-def test_a_compound_extent_is_declined_rather_than_guessed() -> None:
-    """The documented coverage gap, kept visible instead of silent.
+def test_a_compound_extent_is_declined_here_and_decided_by_the_gate_above() -> None:
+    """Not a coverage gap: the division of labour, with both halves asserted together.
 
     The block's `norm` region strides `ceil_div(B * S, tile.m)`. Whether `B * S` can be a
-    non-multiple of 64 needs the shape bindings, which G2's witness search has and a template does
-    not -- so this check says nothing, even with the padding removed. Deciding it here would mean
-    putting shape reasoning in the lowering, and a warning that fires on an unproven case is worse
-    than a missing one. The *pinned* axis of the same region is decided, which is the contrast.
+    non-multiple of 64 needs the shape bindings, which a template does not hold -- so the lowering
+    declines, because a warning that fires on a case it cannot prove is worse than a missing one.
+    G2 *does* hold the bindings, and on the same document it finds the witness and reports `V-OOB`
+    at both activation copies. The layer that can answer soundly is the layer that answers.
     """
     doc = block_region("norm")
     assert doc["grid"]["bm"] == "ceil_div(B * S, tile.m)"
     for step in (doc["body"][5]["for"]["body"][0], doc["body"][1]["for"]["body"][0]):
         step["copy"].pop("pad", None)
-    assert rmsnorm.match(doc, SM86).unguarded == ()  # the compound axis: declined
-    # ... while `assume: ["D == 1024"]` with `tile.k = 32` proves the normalized axis is safe.
+
+    assert rmsnorm.match(doc, SM86).unguarded == ()  # the compound axis: declined at G3 ...
+
+    scratch = Path(tempfile.mkdtemp(dir=ROOT / "tmp")) / "norm.pkir.yaml"
+    scratch.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    parsed, errors = parse_pkir(scratch, display="norm.pkir.yaml")
+    assert parsed is not None and not errors
+    _, lines = load_yaml(scratch)
+    diagnostics = verify_region_detail(parsed, None, parsed, lines).diagnostics
+    assert [d.code for d in diagnostics] == ["V-OOB", "V-OOB"]  # ... and decided at G2
+    assert {d.pointer for d in diagnostics} == {
+        "/body/1/for/body/0/copy/src",
+        "/body/5/for/body/0/copy/src",
+    }
+    # The witness is the thing a template cannot construct: a shape where `B * S` is ragged.
+    assert "B = 136, S = 129" in diagnostics[0].message  # 136 * 129 == 17544, not a multiple of 64
+
+
+def test_the_pinned_axis_of_that_same_region_is_decided_by_the_pin() -> None:
+    """The contrast that makes the division of labour legible rather than arbitrary."""
+    doc = block_region("norm")
     assert "D == 1024" in doc["assume"] and 1024 % doc["tile"]["k"] == 0
 
 

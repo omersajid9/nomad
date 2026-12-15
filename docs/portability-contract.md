@@ -686,12 +686,36 @@ Two structural results fell out of doing all five, both worth keeping:
   `assume: ["K == <length>"]` — they refuse the region otherwise, because the mean's divisor is a
   literal — so the pin always settles whether the tile divides the extent. `K == 1024` with
   `tile.k = 32` proves the rank-1 `[K]` gain is safe; `K == 1000` proves it reads 24 elements past
-  the end;
-- **a compound extent is declined.** The block's `norm` region strides `ceil_div(B * S, tile.m)`,
-  and proving whether `B * S` can be a non-multiple of 64 needs the shape bindings — which G2's
-  witness search has and a template does not. Nothing is reported there even with the padding
-  removed. That is the rule working, not failing: a warning that fires on a case it cannot prove is
-  worse than a missing one.
+  the end. Worth naming as a design observation rather than a coincidence: **a pin introduced for
+  arithmetic soundness also buys decidability for an unrelated check.** Nothing about the mean's
+  divisor has anything to do with memory safety, yet requiring it is what makes this axis always
+  answerable;
+- **a compound extent is declined by the template and decided by the gate above it.** The block's
+  `norm` region strides `ceil_div(B * S, tile.m)`, and proving whether `B * S` can be a non-multiple
+  of 64 needs the shape bindings, which a template does not hold. So the lowering says nothing
+  there. **G2 does**, on the same region, with the witness the template could not construct:
+
+  ```text
+  V-OOB /body/1/for/body/0/copy/src
+    copy src slice 'x[bm*tile.m : bm*tile.m + tile.m, ks*tile.k : ks*tile.k + tile.k]' leaves the
+    tensor extent of 'x': axis 0 upper bound 'bm*tile.m + tile.m' reaches 17600 against extent
+    17544 at bm = 274, B = 136, S = 129
+  ```
+
+  This is the layering working as designed, not a hole: the layer that holds the bindings decides
+  what the layer that does not must decline. It is the same division of labour as `pad: zero` being
+  refused by `lowering/nki/softmax.py` at G3 while `V-EQUIV` reports the resulting contamination at
+  G2 — each check answers where it has the information to answer soundly.
+
+That raises the obvious follow-up — if `V-OOB` decides *every* unpadded overhang, compound or
+simple, what is the G3 warning for? **The arm where G2 is switched off.** `m12-missing-pad` is
+caught by `V-OOB` under `full` and admitted at G5 with exit 0 under `tests-only`, and measured
+end to end on this host the mutated region under `tests-only` produces a diagnostic set
+*byte-identical to the control's* — no `V-OOB`, because G2 never ran. The warning in the emitted
+kernel and in `unguarded_reads` is the only thing that arm says about a read that leaves the
+tensor, and it says it without changing the arm's verdict. The two layers are not redundant; they
+cover different gate configurations, and the weaker configuration is the one a reader of this
+contract is most likely to be running.
 
 It is a warning and **not** an `L-*` refusal, and the measurement is what settles it.
 `m12-missing-pad` is precisely this edit, and `experiments/bug_injection/on-gpu/mutants.csv`

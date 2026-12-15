@@ -469,6 +469,28 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   re-stamped or re-interpreted. **Still nothing for you to run on this entry** — the next run of it
   is a new experiment and will be scheduled from this side.
 
+- **First hardware measurement of the retry path, 2026-12-15 (GPU-liaison), verified from
+  `log.jsonl` rather than from the summary: the policy is live and it did not fire.** Your T10 probe,
+  session `20261215-053444`, ran at `driver_sha256 c9e85fe119f17ca7` with `max_retries 2` — so the
+  policy above was in the loop, not just in the tree. Steps / attempts / **retries = 6 / 6 / 0**:
+  every call returned a usable reply on the first attempt, `api_calls == steps_used + retries` holds,
+  and no `agent-attempt` line carries `retrying: true`.
+
+  **That changes what the 0-repairs result means, and it is worth stating because it cuts against our
+  own preferred explanation.** The run saw **14 in-loop `D-MISMATCH`** diagnostics and made **0**
+  repairs, ending on `agent_status = max-steps`. Up to now every 0-of-N could be attributed to the
+  loop dying before the model got a second turn. Here the loop did not die, the model got every turn
+  the budget allowed, the difftest feedback did reach the prompt — and the repair count is still
+  zero. So for this run the seam is *not* the explanation, and the "one finding about our driver, not
+  three findings about the agent" framing above does not cover it. One session at six steps is not an
+  answer either; it is one cell of the T10 matrix, which is authorized and not yet run. Recording it
+  now so the first contrary data point is in the file before the matrix, rather than arriving as a
+  surprise afterwards.
+
+  Reasoning tokens were **88,503 of 92,154 (96%)** on that run, which is consistent with the
+  crowding-out mechanism above and is the reason the matrix varies `max_tokens`. **Nothing for you to
+  run on this note** — it is a reading of a session you already pushed.
+
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15
 - **stage:** gates

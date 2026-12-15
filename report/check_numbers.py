@@ -77,6 +77,10 @@ _EXPERIMENT_FILES = {
     "bug_injection/summary.csv",
     "bug_injection/mutants.csv",
     "bug_injection/gate_delta.csv",
+    # Measured directly on the trn2 host at a stated HEAD rather than produced by the mutant
+    # runner, so it has no results/ counterpart and _divergence skips it. Declared here anyway so
+    # the file is not invisible to a reader auditing which tables the paper reads.
+    "bug_injection/m12_cross_device.csv",
     "portability/retarget_summary.csv",
     "latency/block_latency.csv",
     "latency/cost_model.csv",
@@ -956,6 +960,89 @@ def _m12_is_indistinguishable_from_control() -> dict[str, object]:
     }
 
 
+def _m04_shares_the_control_digest() -> dict[str, bool]:
+    """m04's lowered artifact is byte-identical to the control's -- the EQUALITY, not the digest.
+
+    Sec.5.2's claim is that a plan-level defect leaves the generated code untouched, so a difftest
+    cannot see it. That claim is relational. The digest value is incidental and NOT a constant: it
+    tracks the emitter, and it has already moved once -- a 22-line PORTABILITY WARNING comment block
+    landed in ``lowering/cuda/tiled_gemm.py`` after these rows were produced, which changes every
+    digest in the next sweep while changing no verdict, gate, code or classification.
+
+    Pinning the hex would therefore have scheduled a drift that says nothing is wrong, which is the
+    same brittleness the torch.compile single-session pin had. So this asserts what the paper
+    claims: the two digests are equal, on both hosts, and non-empty (a pair of blank strings would
+    satisfy equality while meaning the artifact was never produced). The paper no longer quotes the
+    hex either, for the same reason -- it carried no information a reader could use and one more
+    stale number if the emitter moved.
+    """
+    pairs = {}
+    for label, fetch in (("cpu", _mutant_field), ("gpu", _gpu_mutant_field)):
+        pairs[label] = (
+            fetch("m04-plan-pattern", "tests-only", "lowered_sha256"),
+            fetch("m00-control-no-mutation", "tests-only", "lowered_sha256"),
+        )
+    return {
+        "equal": all(a == b for a, b in pairs.values()),
+        "non-empty": all(a and b for a, b in pairs.values()),
+        "hosts agree": pairs["cpu"][0] == pairs["gpu"][0],
+    }
+
+
+def _m12_across_devices() -> dict[str, object]:
+    """m12 on both devices: the verifier is device-independent, the code generators are not.
+
+    Sec.5.2 claims (a) trn2's full stack rejects it at G2 with a witness byte-identical to sm86's,
+    (b) with G2 off the two backends diverge -- sm86 emits a real unguarded out-of-extent load while
+    trn2's executable body is unchanged, and (c) the trn2 difference is nonetheless VISIBLE, being
+    prose and metadata. All three are pinned, because (b) and (c) pull against each other and the
+    paragraph is only honest if both hold.
+
+    ``executable_body_identical`` is the field that carries (b) and ``lowered_vs_control`` carries
+    (c). Reporting only the first would license "the mutant is a no-op on trn2", which is false --
+    an earlier version of this claim said exactly that, sourced from a comment the CUDA backend
+    emits ABOUT the Trainium backend rather than from running it. A generated comment in one
+    backend is not a measurement of another, so this reads the measured rows.
+
+    The G1 row is included deliberately: a plain trn2 init fails for both arms, so it carries no
+    information about m12, and Sec.5.2 must cite the portable-arm provenance rather than let a
+    reader assume "qkv_proj on trn2".
+    """
+    rows = _rows("bug_injection/m12_cross_device.csv")
+
+    def row(device: str, gates: str, origin: str) -> dict[str, str]:
+        for r in rows:
+            if r["device"] == device and r["gates"] == gates and origin in r["workspace_origin"]:
+                return r
+        raise KeyError((device, gates, origin))
+
+    trn2_full = row("trn2", "full", "retarget.py")
+    sm86_full = row("sm86", "full", "init")
+    trn2_tests = row("trn2", "tests-only", "retarget.py")
+    sm86_tests = row("sm86", "tests-only", "init")
+    return {
+        "witness identical across devices": trn2_full["witness"] == sm86_full["witness"],
+        "trn2 full": (
+            trn2_full["observed_gate"],
+            trn2_full["observed_codes"],
+            trn2_full["exit_code"],
+        ),
+        "trn2 tests-only body unchanged": trn2_tests["executable_body_identical"],
+        "trn2 tests-only still differs": trn2_tests["lowered_vs_control"],
+        "trn2 lines control/mutant": (
+            trn2_tests["artifact_lines_control"],
+            trn2_tests["artifact_lines_mutant"],
+        ),
+        "sm86 tests-only body unchanged": sm86_tests["executable_body_identical"],
+        "sm86 lines control/mutant": (
+            sm86_tests["artifact_lines_control"],
+            sm86_tests["artifact_lines_mutant"],
+        ),
+        "plain trn2 init rejecting gate": row("trn2", "full", "init qkv_proj")["observed_gate"],
+        "no row reaches G4": all(r["observed_gate"] in {"G1", "G2", "G3"} for r in rows),
+    }
+
+
 def _crosscheck_rows() -> list[dict[str, str]]:
     return _rows("ablation/ablation_crosscheck.csv")
 
@@ -1624,12 +1711,9 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Tab.3, Sec.5.2",
     ),
     (
-        "m04 lowered sha == control sha",
-        lambda: (
-            _mutant_field("m04-plan-pattern", "tests-only", "lowered_sha256"),
-            _mutant_field("m00-control-no-mutation", "tests-only", "lowered_sha256"),
-        ),
-        ("e45f3f1dceddc91a", "e45f3f1dceddc91a"),
+        "m04 lowered sha == control sha (the EQUALITY, not the digest)",
+        _m04_shares_the_control_digest,
+        {"equal": True, "non-empty": True, "hosts agree": True},
         "Sec.5.2",
     ),
     (
@@ -1822,12 +1906,8 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ),
     (
         "m04 on sm86: admitted, and byte-identical to the control",
-        lambda: (
-            _gpu_mutant_field("m04-plan-pattern", "tests-only", "status"),
-            _gpu_mutant_field("m04-plan-pattern", "tests-only", "lowered_sha256"),
-            _gpu_mutant_field("m00-control-no-mutation", "tests-only", "lowered_sha256"),
-        ),
-        ("admitted", "e45f3f1dceddc91a", "e45f3f1dceddc91a"),
+        lambda: _gpu_mutant_field("m04-plan-pattern", "tests-only", "status"),
+        "admitted",
         "Tab.3, abstract, Sec.5.2",
     ),
     (
@@ -2229,6 +2309,22 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "records match": True,
             "m12 full": ("G2", "V-OOB", "1", "caught"),
             "visible to execution": "yes (lowered artifact differs from control)",
+        },
+        "Sec.5.2",
+    ),
+    (
+        "m12 across devices: one witness, two code generators, and the trn2 diff is prose",
+        _m12_across_devices,
+        {
+            "witness identical across devices": True,
+            "trn2 full": ("G2", "V-OOB", "1"),
+            "trn2 tests-only body unchanged": "yes",
+            "trn2 tests-only still differs": "differs",
+            "trn2 lines control/mutant": ("72", "72"),
+            "sm86 tests-only body unchanged": "no",
+            "sm86 lines control/mutant": ("156", "178"),
+            "plain trn2 init rejecting gate": "G1",
+            "no row reaches G4": True,
         },
         "Sec.5.2",
     ),

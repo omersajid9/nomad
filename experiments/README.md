@@ -167,10 +167,83 @@ Three things make it the sharpest case rather than merely a bad one:
   precisely when verification is on and invisible when it is off. This is the pair, not two
   anecdotes.
 - **It is one document, not two analogues.** `examples/qkv_proj.pkir.yaml` lowers on both backends,
-  and on `trn2` the same deletion changes **no instruction at all** — the clipping bindings are
-  emitted unconditionally, so the mutant is a no-op there. The same source defect is a silent
-  out-of-bounds read on one target and nothing on the other, which is the portability argument and
-  the verification argument in a single row.
+  and with verification off the same deletion changes **no executable instruction** on `trn2` while
+  producing a genuine unguarded out-of-bounds global load on `sm86`. The same source defect is a
+  silent out-of-bounds read on one target and an unchanged kernel on the other, which is the
+  portability argument and the verification argument in a single row. **Measured, per
+  `m12_cross_device.csv` — the two corrections below matter.**
+
+#### Correction 2026-12-15: the `trn2` half of that bullet was asserted before it was run
+
+The bullet above used to read *"on `trn2` the same deletion changes no instruction at all — the
+clipping bindings are emitted unconditionally, so **the mutant is a no-op there**."* I wrote that
+from reading the emitter, never from a run. It has now been run, on this `trn2` host, and it was
+wrong twice — once in a way that weakens the row and once in a way that strengthens it. Both are in
+`m12_cross_device.csv`.
+
+**Wrong, and it weakens nothing but the wording: the mutant is not a no-op on `trn2`. It is
+caught.** With the full gate set, `trn2` rejects the mutated document at **G2 with `V-OOB`, exit 1**
+— at `kernels/qkv_proj.pkir.yaml:93`, with a witness string **byte-identical** to `sm86`'s, down to
+`reaches 192 against extent 136 at bm = 2, M = 136`. G2 reasons over the document and the declared
+extents, so it does not care which device it is pointed at. "A no-op" described the *codegen*, and I
+let it stand as a description of the *outcome*.
+
+**Right, and sharper than the original wording: with G2 off, the emitted `trn2` kernel is
+executably identical.** Both arms emit a 72-line `lowered/qkv_proj.py`; exactly **one** line differs,
+and it is inside the module docstring (`clipped to the tensor extent` becomes `NOT clipped on both
+operands`). With the module docstring node removed, the unparsed AST is identical at 1,347
+characters. `qkv_proj.json` flips `pad_zero` from `true` to `false` and the derived module name
+changes, because the name is a digest of the source. So the artifact `differs` — **not**
+`identical` — but every difference is prose or metadata, and NKI realizes `pad: zero` through slice
+clipping the language performs whether or not the document asked for it.
+
+The contrast is what the row is for. On `sm86`, the same arm goes from 156 to 178 lines: the guarded
+read `const bool ok = m0 + r < M && k0 + col < K;  // pad: zero` becomes an unguarded
+`cp_async_16(..., X + ..., true)`, plus a 22-line `PORTABILITY WARNING` block and an `#warning`
+directive. The CUDA emitter states the `trn2` behaviour itself, in generated text — *"the Trainium
+lowering realizes that overhang by CLIPPING the slice and never touches the absent lanes… One
+document, an intersection on trn2 and a fault on sm86."* **That generated comment is almost certainly
+where I first read the claim, and a comment the compiler writes about another backend is not a
+measurement of that backend.**
+
+**Provenance caveat that must travel with these rows.** A plain `nomad init qkv_proj --device trn2`
+does **not** reach G3 at all — it is rejected at **G1** with `S-CAPACITY` (register footprint
+16,384 B against `memory_tiers.register.capacity_bytes` 256 B) and four `S-CAPABILITY` findings.
+*Both* arms are rejected there, so that row carries no information about `m12`; it is the
+as-scaffolded baseline experiment 3 exists to repair. The `trn2` rows above come from experiment 3's
+**`portable` arm** (`retarget.py --arm portable --to trn2 --keep`), which is admitted at G3 after
+devicespec-only swap. Cite them as "the portable-authored `trn2` workspace", never as "`qkv_proj` on
+`trn2`".
+
+### `m12_cross_device.csv` — the same mutant on both backends, measured
+
+Five rows, `device` × `gates`, all measured **on this `trn2.48xlarge` (no NVIDIA GPU)** at `HEAD`
+`6842899` — so `upto_requested` is `G3` everywhere and **no row here reaches G4 or G5**. The
+GPU box's `G5 / exit 0 / admitted` result for `sm86 tests-only` lives in `on-gpu/mutants.csv` and is
+a different and stronger claim; the two tables are deliberately separate and must not be merged.
+`measured_on` and `provenance` are columns precisely so a reader cannot lose that.
+
+Reproduce:
+
+```sh
+python experiments/portability/retarget.py --arm portable --to trn2 \
+  --workdir tmp/trn2-m12/ws --out tmp/trn2-m12/out --keep
+cp -r tmp/trn2-m12/ws/portable_sm86_to_trn2 tmp/trn2-m12/m12
+rm -rf tmp/trn2-m12/m12/lowered tmp/trn2-m12/m12/diagnostics tmp/trn2-m12/m12/log.jsonl
+python experiments/bug_injection/mutate.py --id m12-missing-pad --run-dir tmp/trn2-m12/m12
+python -m nomad.harness.cli check tmp/trn2-m12/m12 --upto G3        # -> G2 V-OOB, exit 1
+```
+
+For the `tests-only` arms, call `run_study.set_gates(run_dir, "tests-only")` **before** mutating —
+it is a harness operation and it refreshes the workspace's read-only hashes, which a hand-edit of
+`task.yaml` would not.
+
+**`lowered_sha256` in this file is not comparable to `on-gpu/mutants.csv`'s.** The on-GPU digest
+`8082a176fea51372` was produced at `df30b75` (04:44), and the `PORTABILITY WARNING` block landed at
+`80f60d9` (11:57): `git show df30b75:src/nomad/lowering/cuda/tiled_gemm.py` contains that string
+**zero** times against **three** at `HEAD`. Every `lowered_sha256` in the pushed on-GPU table
+therefore predates a change to what this mutant emits. No verdict, gate or classification moves with
+it.
 
 **Pinning note.** `m12`'s `lowered_sha256` is currently `8082a176fea51372` and **will change on the
 next study re-run**, because an advisory banner now goes into the emitted `.cu`. No verdict, gate or
@@ -1014,6 +1087,57 @@ re-measured once the import was restored, and the first attempt's workspaces are
 `results/ablation/_broken-ladder/` rather than deleted. `results/runs/pilot-0{1,2,3}` are **not**
 pooled with anything here: they ran at `max_tokens: 4096`, where this model returns reasoning and
 no content.
+
+### Precondition: is `mode: graph`'s action space non-empty?
+
+Experiment 4 compares a graph-level agent against a kernel-only one. **The comparison is only
+decidable if the moves `graph` mode exclusively owns are reachable at all** — and the 96-run
+`qkv_proj` matrix is the cautionary case: its graph has one op, so regroup/fuse/re-plan had nothing
+to act on, `plan.yaml` was written in 0 of 96 runs, and the null measured nothing about agents.
+"The agent never fused" is a finding only against "fusing was possible". So this is checked by
+execution before tokens are spent, and it belongs with the result rather than under it.
+
+`attention_block`'s catalog advertises two fusions over its six regions, both `supported: true`.
+Both were built through `harness/templates.py::kernel_doc_for_binding` — the function that file's
+own docstring calls "the single function the binding-selection wiring should call", so a pass here
+is a pass on the harness's own path — and then run through the real gate ladder
+(`tmp/e4-block/fusion_reachable.py`, free, no model):
+
+| fusion | pattern | ops | deepest admitted | first rejecting |
+|---|---|---|---|---|
+| `split`+`attn`+`merge` | `attention` | `layout, sdpa, layout` | **G1** | G2 `V-EQUIV` |
+| `norm`+`qkv` | `norm_gemm` | `rmsnorm, linear` | **G2** | G3 `L-TEMPLATE` |
+
+Both are reachable, and the two rejections are benign for different reasons:
+
+* The `attention` row's `V-EQUIV` **is not against the fused region**. It names `h[0, 0]` and the
+  `rmsnorm` reference, i.e. the *untouched* `norm.pkir.yaml` that the pristine tree also carries —
+  the same `V-EQUIV` the unfused start state rejects on. The three-region fused document itself
+  clears G1 and is not the blocker.
+* The `norm_gemm` row reaches G3 only after one line is removed, and the line is a **harness
+  defect, not an agent-facing one**. `kernel_doc_for_binding` injects a pin on the *graph* axis
+  name while that group's document declares the GEMM's namespace, so G1 correctly rejects an
+  `assume` naming something undeclared:
+
+  ```text
+  params : ['M', 'N', 'K']
+  assume : ['D == 1024', 'K == 1024', 'K % 8 == 0']
+           ^^^^^^^^^^^ undeclared in this document, and redundant with `K == 1024`
+  G1 -> S-CAPABILITY "expression 'D == 1024' uses undeclared name(s) ['D']"
+  ```
+
+  Deleting that one line moves the workspace from G1 `S-CAPABILITY` to **G2 admitted, G3
+  `L-TEMPLATE`**, so the single pin is the whole defect.
+
+**Two limits on that defect, which are why no measured row is affected.** The shipped scaffold is
+clean: all ten documents of the `per_binding=True` tree declare every name they pin, and the
+shape-general GEMMs (`qkv`, `out`) correctly carry no pin at all. And **the agent in the loop never
+calls that function** — it writes documents itself, which is why a hand-written `norm_gemm` with
+`assume: ["K == 1024"]` and a matching `1024.0` divisor reaches `admitted at lower`. The defect
+would bite binding-selection the moment it scaffolds a fused group; it does not reach any row here.
+
+The remaining `L-TEMPLATE` in both cases is the ordinary scaffold marker the agent is expected to
+repair, not a wall: the same two-line repair clears it on the unfused start state.
 
 ### What `ablation_block.csv` says
 

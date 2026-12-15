@@ -554,7 +554,11 @@ correct for a post-G2 lowering refusal and is the precedent the `m09` resolution
 (agent-contract §6 — a lowering failure is charged to the compiler, not to the agent). The fix is to
 the diagnostic code and message, not to the exit code; changing the exit code would reopen `m09`.
 
-## 7b. One error, five costumes: facts about the wrong layer or the wrong moment
+## 7b. One error in many costumes: facts about the wrong layer or the wrong moment
+
+> Retitled 2026-12-15. This was "One error, five costumes" and the table had five rows; it now has
+> nine and the count was going stale every couple of hours, which is the same failure the heading is
+> about. The number of rows is not the finding.
 
 Every wrong claim this track has made or caught today has the same shape — **a verified fact about
 one layer, one moment or one method, restated as a fact about a neighbouring one.** Collecting them
@@ -572,6 +576,7 @@ declaration nobody re-checked at the level it was being used.
 | `cached_prompt_tokens` is 0 on all 96 runs | it was, when first read | it is a constant | a false explanation built on top |
 | the rewrite list is `single norm_gemm attention attn_out …` | those are `patterns:` ids | they are `rewrites:` ids | a wrong list in a dispatched file |
 | the `blk` stage body works at both bindings | `block_g4.py` does | the stage that calls it does | a seventh failed T5 attempt, plus four lost stages |
+| "on trn2 the same deletion changes no instruction at all" | a comment the **sm86** backend generates says so | trn2 had been run | a false claim in a dispatched paragraph; refused by REPORT, then measured |
 
 The last row is the same error in its most literal form. The stage body was verified by invoking
 `block_g4.py` directly at both bindings — correctly, and deliberately not by running the runner, to
@@ -592,6 +597,28 @@ Seven attempts at this single task now, and the mechanism has failed in a differ
 a hand-edit that broke the parse, a reference gap, an uncommitted fix, a missing stage, an unwired
 function, and now an unbound variable in the stage wrapper. None of them was the same mistake twice,
 which is why no single fix ever finished it.
+
+**The general statement, which is worth more than any row above.** Every one of these is evidence
+that a *part* works, read as evidence that the *path* works. A module exists / it is wired. A
+function is at HEAD / it is called. A stage body runs / its wrapper runs. G3 admits / G4 executes. A
+comment describes a backend / that backend was run. The parts were genuinely verified every time —
+the error is never sloppiness about the part, it is the unexamined step from the part to the path,
+and that step is invisible precisely because the part-level check *passed*. The next instance will
+be in a tenth place, so the rule has to be about the step and not the places: **name the path, then
+ask what the check you just ran would still have said if the path were broken.** Where that answer is
+"the same thing", the check did not test what you think it tested.
+
+The last row has a second lesson specific to this track's position. The claim that trn2 emits
+clipping unconditionally came from a `PORTABILITY WARNING` block that `lowering/cuda/tiled_gemm.py`
+writes into the generated `.cu` — *"the Trainium lowering realizes that overhang by CLIPPING the
+slice and never touches the absent lanes"*. That text is in an artifact, in the repo, produced by
+the build. It is still not a measurement: it is the sm86 backend's assertion about the trn2 backend,
+and nothing re-derives it when either changes. **A generated artifact is evidence about the
+generator, not about whatever the generator talks about.** When measured here, the sentence turned
+out to be true of trn2's instruction stream and false of its gate outcome — trn2 rejects the mutant
+at G2 with a witness byte-identical to sm86's — so quoting it would have shipped one right half and
+one wrong half with no way for a reader to tell which was which. See `experiments/README.md`
+("Correction 2026-12-15") and `experiments/bug_injection/m12_cross_device.csv`.
 
 The checks that actually caught these were all of one kind too: **ask the neighbouring layer
 directly.** Not "is the symbol present" but "who calls it"; not "does G3 admit" but "run G4"; not

@@ -1721,6 +1721,17 @@ def kernel_doc_for_binding(
     doc = kernel_doc_for_group(graph, plan, group, device, template=template, binding=binding)
     pins = _pins_for(axes, binding)
     if pins:
+        # Pin only names the document itself declares. The axes come from the *graph*, but a fused
+        # group's document can be written in a different namespace: a fused `norm_gemm` declares the
+        # GEMM's `['M', 'N', 'K']`, so injecting the graph's `D == 1024` emitted
+        # `S-CAPABILITY: expression 'D == 1024' uses undeclared name(s) ['D']` and the whole
+        # workspace failed at G1. In that case the pin is also redundant -- `K == 1024` already says
+        # the same thing in the namespace the document does declare. Dropping an undeclared pin is
+        # therefore sound rather than merely convenient; a pin that cannot be *expressed* here
+        # cannot be the only thing making a literal sound.
+        declared = {str(name) for name in (doc.get("params") or [])}
+        pins = [pin for pin in pins if expr_names(pin) <= declared]
+    if pins:
         existing = list(doc.get("assume") or [])
         doc["assume"] = [pin for pin in pins if pin not in existing] + existing
     return worker_unit_repaired(doc)

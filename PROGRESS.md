@@ -1,7 +1,7 @@
 # NOMAD — Progress
 
 **Updated:** 2026-12-15 11:55 · **Deadline:** 2026-12-18
-**Tests:** 499 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
+**Tests:** 554 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **If you pull and it is red, read the clock before you read the failure** — two tracks are
 usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
@@ -188,23 +188,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:28:27
+**Last watchdog poll:** 2026-12-15 12:34:39
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 7053 |
+| CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5129 |
+| REPORT | 5 | 5246 |
 | AGENT-EVAL | 11 | 2284 |
 | FUSED-G4 | 5 | 2286 |
-| GRAPH-OPEN | 5 | 1753 |
+| GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 4888 |
+| GPU-LIAISON | 39 | 4915 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `554 passed, 92 deselected in 167.45s (0:02:47)`
+**CPU suite:** `554 passed, 92 deselected in 184.98s (0:03:04)`
 <!-- AUTO:END -->
 
 ---
@@ -347,6 +347,31 @@ produces it without moving the arm's verdict. It is carried four ways: at the lo
 `namespace {` (so `nvcc -ptx` keeps it), as a real `#warning` so **nvcc itself** reports it, and as
 `unguarded_reads: [...]` in `lowered/<group>.json` — **written even when empty**, so a reader can tell
 "checked, found none" from "never looked".
+
+**The honesty property now holds end to end, and that — not the warning — is the deliverable.** All
+five sm86 templates judge their own copies (`tiled_gemm`, `fused_norm_gemm`, `rmsnorm`, `sdpa`,
+`split_merge`), so all six of the block's lowered artifacts carry `unguarded_reads` (all `[]`).
+Before the port, **four of the six were silent**, which made an absent key ambiguous — *the property
+is worth nothing while it holds for one template of five*. Each template supplies its own copies,
+since only it knows which loop or grid index covers which axis, but the *decision* is one shared
+function so the five cannot drift on what counts as an overhang.
+
+Two structural findings came out of the port:
+
+- **The gain vector is the *decidable* case, not the simpler one.** `rmsnorm` and `fused_norm_gemm`
+  already *require* `assume: ["K == <length>"]` — the mean's divisor is a literal that is only sound
+  while `K` is pinned — so the gain's axis is never undecided. Measured on `norm_qkv` with the gain's
+  `pad: zero` deleted: `K == 1024` with `tile.k = 32` **proves safe**, `K == 1000` **reports** the
+  24-element overrun. A pin introduced for arithmetic soundness turns out to buy decidability for an
+  unrelated check.
+- **A compound extent is declined rather than guessed.** The block's `norm` region strides
+  `ceil_div(B * S, tile.m)`; proving whether `B * S` can be a non-multiple of 64 needs the shape
+  bindings, which G2's witness search holds and a template does not. So nothing is reported there
+  even though an overhang is likely. Left declined and made *visible* by
+  `test_a_compound_extent_is_declined_rather_than_guessed`, which asserts both halves on one region:
+  the compound axis says nothing while `assume: ["D == 1024"]` proves the normalized axis safe.
+  Deciding it in the lowering would mean putting shape reasoning there, and **a wrong warning is
+  worse than a missing one.**
 
 Reported only where the overhang is **provable**: the covering span must literally be
 `ceil_div(<axis>, tile.<t>)` and the document must not `assume` the axis is a tile multiple —

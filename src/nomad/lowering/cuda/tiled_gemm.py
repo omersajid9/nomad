@@ -138,12 +138,13 @@ class UnguardedRead:
 
     Two consequences of that rule, both of which decline rather than guess:
 
-    * an axis whose extent is a *compound expression* is never reported. The block's `norm` region
-      strides `ceil_div(B * S, tile.m)`, and proving whether `B * S` can be a non-multiple of 64
-      needs the shape bindings -- which G2's witness search has and a template does not. So this
-      check is silent there even though the overhang is likely. Deciding it here would mean putting
-      shape reasoning in the lowering, and a warning that fires on an unproven case is worse than a
-      missing one;
+    * an axis whose extent is a *compound expression* is never reported here, and is reported one
+      layer up instead. The block's `norm` region strides `ceil_div(B * S, tile.m)`, and proving
+      whether `B * S` can be a non-multiple of 64 needs the shape bindings, which a template does
+      not hold; G2's witness search does, and reports `V-OOB` on that same region at
+      `B = 136, S = 129`. So this is the division of labour rather than a hole -- the check that can
+      answer soundly is the one that answers. What the G3 warning adds is the `tests-only` arm,
+      where G2 does not run at all and `m12-missing-pad` is admitted at G5 with exit 0;
     * conversely, a pin settles it outright: that same region's `assume: ["D == 1024"]` with
       `tile.k = 32` *proves* the normalized axis never overhangs, so there is nothing to report on
       the axis that would otherwise be the dangerous one.

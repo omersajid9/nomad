@@ -56,6 +56,7 @@ from nomad.lowering.cuda import lower as lower_cuda
 from nomad.lowering.cuda import template_for
 from nomad.lowering.cuda.rmsnorm import lower as lower_rmsnorm
 from nomad.lowering.cuda.split_merge import lower as lower_layout
+from nomad.pkir.expr import names as expr_names
 from nomad.pkir.models import parse_pkir
 from nomad.reference.block import TASK_SHAPES, BlockShape, graph_attention_block, make_inputs
 
@@ -347,6 +348,37 @@ def test_a_shape_general_region_is_not_given_a_needless_second_document() -> Non
         ]
         assert docs[0] == docs[1], group_id
         assert not any("D ==" in pin for pin in docs[0].get("assume", [])), group_id
+
+
+def test_a_pin_the_document_cannot_declare_is_dropped_rather_than_emitted() -> None:
+    """A fused group's document may be written in a different namespace from the graph.
+
+    `_axes_the_document_pins` reads axes off the **graph**, but a fused `norm_gemm` declares the
+    GEMM's `['M', 'N', 'K']` -- it has no `D`. Injecting the graph's `D == 1024` there emitted
+    `S-CAPABILITY: expression 'D == 1024' uses undeclared name(s) ['D']` and failed the whole
+    workspace at G1, on the function whose own docstring calls it "the single function the
+    binding-selection wiring should call".
+
+    Dropping an undeclared pin is sound rather than merely convenient: the same fact is already
+    expressible in the namespace the document *does* declare (`K == 1024`), and a pin that cannot
+    be written here cannot be the only thing making a literal inside it sound. Asserted as a
+    property over every group of the real block rather than only the fused case, so no future
+    template can reintroduce a pin its own document would reject.
+    """
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = unfused_plan(graph)
+    for binding in TASK_SHAPES["block_v0"]:
+        for group in plan.groups:
+            doc = kernel_doc_for_binding(graph, plan, group, "sm86", binding)
+            declared = {str(name) for name in (doc.get("params") or [])}
+            for pin in doc.get("assume") or []:
+                undeclared = sorted(expr_names(pin) - declared)
+                assert not undeclared, (
+                    f"group {group.id!r} at binding {dict(binding)} assumes {pin!r}, which names "
+                    f"{undeclared} that its own `params` {sorted(declared)} does not declare; "
+                    "G1 would reject this with S-CAPABILITY"
+                )
 
 
 def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:

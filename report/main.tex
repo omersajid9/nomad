@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{137 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{138 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -478,8 +478,28 @@ and passed it: an out-of-bounds load is not obliged to produce a wrong number, a
 So the row is not ``execution is weaker than static analysis in general''; it is that \emph{for the
 defect class execution is supposed to be best at, the artifact a reader would trust most was the one
 that said nothing}. The generated code does differ from the control here
-(\code{visible\_to\_execution: yes}), so this is not a defect execution could not in principle
-see --- it is one that a passing difftest reported as fine.
+(\code{visible\_to\_execution: yes}): the guarded read \code{const bool ok = m0 + r < M \&\& k0 +
+col < K;~~// pad: zero} becomes an unguarded \code{cp\_async\_16(\ldots, true)}, 156 lines to 178.
+So the emitted kernel performs a real out-of-extent global read, and the gate built to catch wrong
+results reported nothing.
+
+\textbf{The same mutant across devices separates the verifier from the code generator.} On
+\code{trn2} the full stack rejects it at \textbf{G2 \code{V-OOB}, exit 1}, with a witness
+\emph{byte-identical} to \code{sm86}'s --- same file, same line 93, same ``\code{reaches 192 against
+extent 136 at bm = 2}''. G2 reasons over declared extents and does not consult the device at all.
+With G2 switched off the two backends diverge completely: \code{sm86} emits the unguarded load above,
+while \code{trn2} emits 72 lines in \emph{both} arms with \textbf{one} differing line, and that line
+is inside the module docstring --- strip the docstring node and the bodies are identical at 1{,}347
+characters each, because NKI realizes \code{pad: zero} through slice clipping the language performs
+whether or not the document declares it. The deletion is still \emph{visible}
+(\code{lowered\_vs\_control: differs}), but every difference is prose or metadata: the docstring
+line, the module name that digests it, and \code{pad\_zero} flipping in the sidecar JSON. One
+document, one static diagnostic, and two code generators of which only one would have miscompiled
+it. \emph{Provenance, because it changes what the rows mean:} the \code{trn2} rows come from
+E3's \code{portable} arm, not from \code{nomad init --device trn2}, which both arms fail at G1
+(\code{S-CAPACITY}, 16{,}384\,B of register footprint against a 256\,B tier) and which therefore
+says nothing about this mutant. These five rows reach G3 only; no \code{trn2} row here has ever
+reached G4 or G5. Source: \code{experiments/bug\_injection/m12\_cross\_device.csv}.
 
 \paragraph{\code{m06}: a race differential testing cannot see at any tolerance.} This is the single
 best argument for G2 \code{V-RACE} in the project, and it needs stating precisely, because the
@@ -504,7 +524,8 @@ a 50\% miss rate on the defect class this project cares most about.
 \paragraph{\code{m04}: invisible to execution on any host, now proven by executing it.}
 \code{m04-plan-pattern} mislabels a group's fusion pattern (\emph{``group `qkv\_proj' has ops
 ['linear'] but pattern `norm\_gemm' expects rmsnorm $\rightarrow$ linear''}). Its generated CUDA is
-byte-identical to the control's (\code{lowered\_sha256 = e45f3f1dceddc91a} for both), so a difftest,
+byte-identical to the control's --- the two share one \code{lowered\_sha256}, on both hosts and in
+every sweep we have run, though the digest itself tracks the emitter and so is not a constant --- so a difftest,
 a timing loop and Compute Sanitizer must all admit it even with a working GPU. The GPU-less table
 argued that from a hash; the GPU proved it by admitting the kernel. It is a plan-level defect and
 only a plan-level gate can see it.
