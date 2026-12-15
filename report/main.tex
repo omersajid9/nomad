@@ -828,7 +828,7 @@ be read differently:
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
-GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in all \textbf{thirteen}
+GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in all \textbf{fourteen}
 sessions that ran this comparison, with a geomean in \textbf{0.54--0.59$\times$} --- that is
 \textbf{1.7--1.8$\times$ slower}, which we state inverted as well because a ``0.59$\times$ speedup''
 reads as a win. We quote ranges because one session's triple cannot say whether it reproduces, and
@@ -836,12 +836,17 @@ reads as a win. We quote ranges because one session's triple cannot say whether 
 the ratio is 0.411--0.457 --- stable to 11\%, with compile \textbf{2.2--2.4$\times$ slower}; at
 $1\times64\times64$ it swings 0.355--0.468, a \textbf{32\%} spread across identical runs that
 independently confirms this binding measures launch overhead rather than arithmetic; and at
-$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in all thirteen, bit-identical
-rather than close. That last is the
-same cuBLAS kernel with the timer quantizing, so it is not a binding where compile ties but one with
-nothing to compare, contributing an exact 1.000 that pulls the geomean toward parity for a reason
-unrelated to \code{torch.compile}. An earlier draft of ours quoted a flat 0.44$\times$; that is one
-shape, and averaging it across this binding overstated our own favourable comparison.
+$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in all fourteen, bit-identical
+rather than close. The ranges look converged rather than merely wide: the thirteenth session moved
+the GEMM's spread from 6\% to 11\%, and the fourteenth moved nothing, landing inside both. The
+identity is the same cuBLAS kernel with the timer quantizing, so it is not a binding where compile
+ties but one with nothing to compare, contributing an exact 1.000 that pulls the geomean toward
+parity for a reason unrelated to \code{torch.compile}. Fourteen byte-identical runs are strong
+evidence for \emph{that mechanism} and not for a general claim: this is one host, one driver and one
+\code{torch} build, so what the artifact supports is that these two paths are the same call here,
+not that \code{torch.compile} ties eager on large GEMMs. An earlier draft of ours quoted a flat
+0.44$\times$; that is one shape, and averaging it across this binding overstated our own favourable
+comparison.
 
 What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
 For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B

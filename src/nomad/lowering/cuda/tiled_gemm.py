@@ -25,7 +25,7 @@ import functools
 import hashlib
 import re
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from string import Template
 from typing import Any, ClassVar
@@ -154,7 +154,7 @@ class UnguardedRead:
         )
 
 
-def _proves_multiple(assume: tuple[tuple[str, str], ...], axis: str, tile: int) -> str | None:
+def _proves_multiple(assume: Sequence[tuple[str, str]], axis: str, tile: int) -> str | None:
     """The `assume` clause proving `axis % tile == 0`, or None when the document proves nothing.
 
     Exactly two forms prove it and both are checked literally: `AXIS % n == 0` where `tile` divides
@@ -213,26 +213,27 @@ def _covers(span: str, axis: str) -> bool:
     return False
 
 
-def _unguarded_reads(
-    *,
-    operands: tuple[tuple[str, str, str, str, int], ...],
-    pad: tuple[bool, bool],
-    contracted: tuple[str, str, int],
-    assume: tuple[tuple[str, str], ...],
-) -> tuple[UnguardedRead, ...]:
-    """Every provable out-of-extent read in the two operand copies, in document order.
+#: One tensor-reading `copy` to judge: (label, JSON Pointer, declares `pad: zero`, axes), where
+#: each axis is (declared extent name, the PKIR text covering it, the tile extent along it).
+Copy = tuple[str, str, bool, tuple[tuple[str, str, int], ...]]
 
-    `operands` is (label, pointer, row axis, row span, row tile) per copy; `contracted` is the
-    (axis, trip expression, tile) the two copies share.
+
+def unguarded_reads(
+    copies: Iterable[Copy], assume: Sequence[tuple[str, str]]
+) -> tuple[UnguardedRead, ...]:
+    """Every provable out-of-extent read among `copies`, in the order given.
+
+    Shared by all five CUDA templates. Each supplies its own `copies` because only its `match` knows
+    which axes a copy reads and which loop or grid index covers each one -- but the *decision* is
+    one rule in one place, so the five cannot drift apart on what counts as an overhang.
     """
-    k_axis, trips, bk = contracted
     out: list[UnguardedRead] = []
-    for (label, pointer, axis, span, extent), padded in zip(operands, pad, strict=True):
+    for label, pointer, padded, axes in copies:
         if padded:  # the copy declares the zero-fill predicate; the template emits it
             continue
-        for name, text, width in ((axis, span, extent), (k_axis, trips, bk)):
-            if _covers(text, name) and not _proves_multiple(assume, name, width):
-                out.append(UnguardedRead(label, pointer, name, width, text))
+        for axis, span, tile in axes:
+            if _covers(span, axis) and not _proves_multiple(assume, axis, tile):
+                out.append(UnguardedRead(label, pointer, axis, tile, span))
     return tuple(out)
 
 
@@ -476,15 +477,15 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
     )
     # Decided here, where the PKIR spelling of the grid and the trip count is still in hand: the
-    # C++ the region carries has already lost `ceil_div` to its expansion.
-    unguarded = _unguarded_reads(
-        operands=(
-            ("A", f"{_LOOP}/0/copy", m, str(doc["grid"]["bm"]), bm),
-            ("B", f"{_LOOP}/1/copy", n, str(doc["grid"]["bn"]), bn),
+    # C++ the region carries has already lost `ceil_div` to its expansion. Each operand copy reads
+    # its own row axis and the contracted axis the two share.
+    trips = str(loop["trips"])
+    unguarded = unguarded_reads(
+        (
+            ("A", f"{_LOOP}/0/copy", pad[0], ((m, str(doc["grid"]["bm"]), bm), (k, trips, bk))),
+            ("B", f"{_LOOP}/1/copy", pad[1], ((n, str(doc["grid"]["bn"]), bn), (k, trips, bk))),
         ),
-        pad=pad,
-        contracted=(k, str(loop["trips"]), bk),
-        assume=assume,
+        assume,
     )
     region = GemmRegion(
         kernel=kernel,
@@ -764,6 +765,24 @@ def overhang_banner(reads: tuple[UnguardedRead, ...]) -> str:
     return Template(_OVERHANG_BANNER).substitute(reads=listed)
 
 
+def overhang_notes(reads: tuple[UnguardedRead, ...], *labels: str) -> dict[str, str]:
+    """Per-copy comment suffixes naming the axes each `label`'s read overruns.
+
+    A label with nothing to report maps to `""`, so a template can interpolate the note
+    unconditionally and still emit exactly the bytes it emitted before.
+    """
+    axes: dict[str, list[str]] = {label: [] for label in labels}
+    for read in reads:
+        if read.operand in axes:
+            axes[read.operand].append(read.axis)
+    return {
+        label: f" -- READS PAST {', '.join(found)} (see the PORTABILITY WARNING above)"
+        if found
+        else ""
+        for label, found in axes.items()
+    }
+
+
 def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
     any_async = any(r.async_copy)
     full = "__syncthreads();  // operand `full`: stage s is visible to every warp"
@@ -779,15 +798,7 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
     # Which axes each unpadded copy provably overruns, named at the load itself.
-    overrun: dict[str, list[str]] = {"A": [], "B": []}
-    for read in r.unguarded:
-        overrun[read.operand].append(read.axis)
-    notes = {
-        operand: f" -- READS PAST {', '.join(axes)} (see the PORTABILITY WARNING above)"
-        if axes
-        else ""
-        for operand, axes in overrun.items()
-    }
+    notes = overhang_notes(r.unguarded, "A", "B")
     epilogue: SmemDecl = (
         ("float", "Fs", "[WARPS_M * WARPS_N][MMA_M][LDC]", r.epilogue_bytes, 16)
         if r.merged_epilogue

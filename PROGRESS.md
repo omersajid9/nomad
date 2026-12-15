@@ -188,23 +188,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:08:31
+**Last watchdog poll:** 2026-12-15 12:14:10
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6876 |
+| CUDA-FUSED | 10 | 6928 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4982 |
-| AGENT-EVAL | 11 | 2195 |
+| REPORT | 5 | 4999 |
+| AGENT-EVAL | 11 | 2229 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1753 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 38 | 4858 |
+| GPU-LIAISON | 38 | 4861 |
 | CUDA-SDPA | 2 | 2157 |
 
-**CPU suite:** `534 passed, 92 deselected in 167.95s (0:02:47)`
+**CPU suite:** `11 failed, 523 passed, 92 deselected in 153.51s (0:02:33)`
 <!-- AUTO:END -->
 
 ---
@@ -224,6 +224,31 @@ The block below is refreshed automatically by the watchdog on every poll.
 | 24 | Artifact README + scripts | ARTIFACT | 30% | ~45 min | A *budgeted* proposal deliverable that was unstarted. Must be exact about which of three hardware situations reproduces what. |
 
 **Not started, deliberately:** Volta third device — a proposal *stretch*, explicitly unbudgeted.
+
+### FROZEN: do not change what `nomad init attention_block` emits
+
+**In force from 2026-12-15 12:30 until E4's matrix is written.** The start tree at HEAD (`4058b58`) is
+six documents, `per_binding` defaulting to `False`, and the unedited scaffold rejecting at G2 with
+`V-EQUIV kernels/norm.pkir.yaml:216`. Anything that changes those bytes — `harness/templates.py`,
+`harness/workspace.py`, the region documents — goes through the orchestrator first.
+
+**Why, measured rather than precautionary.** Every agent-ablation row records `start_sha256`. The
+scaffold moved mid-stage today (the SDPA score-scale repair rewrote `attn.pkir.yaml`) and stage 1's
+six runs came back spanning **two** start states — four on one, two on another, and neither matching
+the banked generation-1 digest `4f98df5574e30c2a`. Those six rows were **discarded and re-run**
+rather than patched around: four rows on one start state are worth more than six spanning two.
+
+**The part that would have been invisible:** the two arms drift *asymmetrically*. `graph` mode calls
+`init_run(start='unfused')` and picks up the current scaffold; `kernel` mode uses `pristine_start()`,
+which caches `_start/<task>-<start>-<device>` per workdir and keeps the **old** tree. So a scaffold
+change moves one arm and not the other, and `start_sha256` — the column whose whole purpose is to
+prove both arms began from byte-identical documents — would have quietly proved the opposite. A
+reader comparing *within* an arm would have seen nothing wrong. Caught only because the digest is
+recorded per row rather than once per stage.
+
+Note the start state moved in **verdict** too, not just bytes: `full` cells now begin at G2
+`V-EQUIV` where generation 1 began at G3 `L-TEMPLATE`. The two generations are not poolable — for a
+good reason, since what changed was a real numerical defect being repaired.
 
 ### Two refusals worth more than the features they replaced
 
@@ -293,17 +318,46 @@ equivalence** — that one needed G4, and must not be read as covered.
 The method was the same in both cases and is worth more than either fix: **someone compared a
 generated summary against raw numbers they had read themselves.**
 
-### Latent, filed rather than fixed: CUDA emits an unguarded out-of-bounds read
+### An out-of-bounds read that ran, was admitted, and nothing reported — now loud
 
-`lowering/nki/vector_region.py:1324` clips (`mh = min(BM, M - m0)`, clipped extent threaded
-downstream); `lowering/cuda/tiled_gemm.py:446,450` emit, verbatim, `// no pad declared: unguarded`.
-**One document is an intersection on trn2 and a memory fault on sm86** — under contract §3 ("one
-document retargets with zero PKIR edits") that is a portability defect in the IR, not in the document
-or the checker. It is **not reachable from any committed document today** (there is no CUDA softmax
-template), so this is filed, not urgent — but "unreachable" is a property of our example set, not of
-the compiler. Being made loud now; `clip: true` is the v0.4 schema item, because the two realizations
-are *observably different*: clipping shortens a reduction's trip count and zero-filling does not.
-**A flag correct for one region shape and catastrophic for another cannot have a silent default.**
+**Not latent after all, and this is the sharpest single result we have for the paper's thesis.**
+One committed document, `examples/qkv_proj.pkir.yaml`, lowers on *both* backends. Delete `pad: zero`
+from its A-operand copy — which is exactly the committed mutant `m12-missing-pad` — and:
+
+- **trn2: every instruction is unchanged.** `mh, nh = min(BM, M - m0), min(BN, N - n0)` and
+  `kh = min(BK, K - k0)` are emitted *unconditionally*, so the clipping happens whether or not the
+  document asks for it. On Trainium the mutant is a **no-op**.
+- **sm86: a literal out-of-bounds global load.**
+
+One key deleted: a no-op on one device, a memory fault on the other. Under contract §3 ("one document
+retargets with zero PKIR edits") that is a portability defect **in the IR**, not in the document or
+the checker. Pinned by `test_the_same_document_clips_on_trainium_and_reads_out_of_bounds_on_sm86` so
+neither half can flip quietly.
+
+**And on sm86 that read ran and was admitted.** It did not fault, and whatever it read past the end
+of `x` left the result inside G4's tolerance: in the `tests-only` arm `m12` is **admitted at G5,
+exit 0**. The diagnostic set is byte-identical with and without the mutation — no new diagnostic, no
+verdict change. An out-of-bounds read in a kernel that passes.
+
+**Reported, deliberately not refused**, and the measurement decides it rather than taste: in the
+`full` arm G2 `V-OOB` already fires, so a G3 refusal buys *nothing*; in `tests-only` it would pull one
+of the three admitted kernels out of that column and rebook it as a harness **error** (`L-TEMPLATE` is
+exit 2), damaging the headline result. So the warning is now the only signal that arm produces, and it
+produces it without moving the arm's verdict. It is carried four ways: at the load, as a banner inside
+`namespace {` (so `nvcc -ptx` keeps it), as a real `#warning` so **nvcc itself** reports it, and as
+`unguarded_reads: [...]` in `lowered/<group>.json` — **written even when empty**, so a reader can tell
+"checked, found none" from "never looked".
+
+Reported only where the overhang is **provable**: the covering span must literally be
+`ceil_div(<axis>, tile.<t>)` and the document must not `assume` the axis is a tile multiple —
+`K % 8 == 0` does not license `K % 32 == 0`. `m11` reads *fewer* tiles and is not accused. The clean
+path is **byte-identical** (`7e58cd27f888da60` holds), because the banner is inserted
+post-substitution rather than templated.
+
+`clip: true` is the v0.4 schema item (contract §10.7): clipping shortens a reduction's trip count and
+zero-filling does not, so for a softmax denominator clip is right and zero-fill is wrong, while for a
+GEMM operand tile zero-fill is right and clip is *unexpressible* — it would change `K`. **A flag
+correct for one region shape and catastrophic for another cannot have a silent default.**
 
 ## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
 

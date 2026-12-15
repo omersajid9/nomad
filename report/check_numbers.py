@@ -125,12 +125,24 @@ _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 #: the measurement -- the real GEMM holds to ~11% while the 64-element binding swings 32%, which is
 #: what shows the small one is timing launch overhead rather than arithmetic.
 #:
-#: ``_qkv_baselines_across_sessions`` GLOBS for these rather than listing ids, and asserts this
-#: count. Globbing means a new session cannot be silently *excluded* from a published range;
-#: asserting the count means it cannot be silently *included* either -- a thirteenth session fails
-#: this check and forces a deliberate re-stamp, which is the behaviour the range needs. The newest
-#: of the twelve, 20261215-044007, is the one curated as ``latency/on-gpu/qkv_baselines.csv``.
-_N_QKV_BASELINE_SESSIONS = 13
+#: ``_qkv_baselines_across_sessions`` GLOBS for these rather than listing ids, so a new session
+#: cannot be silently excluded from a published range.
+#:
+#: This is a FLOOR, not an equality. It was an equality for two sessions' worth of history, and it
+#: fired on both -- correctly on the 13th, which pushed the GEMM's floor from 0.430 to 0.411 and
+#: made the published range false, and pointlessly on the 14th, which landed inside both ranges and
+#: changed nothing. Sessions arrive about every 15 minutes, so an equality costs a round trip per
+#: session to re-stamp a number that is not moving.
+#:
+#: The equality was never what guarded the range: the per-shape (min, max) below is re-derived from
+#: every session on every run, so a session landing OUTSIDE a published range still moves min or max
+#: and still fails, while a session landing inside leaves them untouched and passes silently. That is
+#: exactly the wanted behaviour, and it was already there -- the count assertion was duplicating the
+#: alarm and adding a false one. Keeping the exact (min, max) rather than a containment test also
+#: keeps Sec.5.4's *spread* claim honest: "stable to 11%" needs the endpoints to be attained, not
+#: merely not exceeded, and it is the 11%-against-32% contrast that carries the launch-overhead
+#: argument. Raise this floor only to quote a larger n in prose.
+_N_QKV_BASELINE_SESSIONS_FLOOR = 14
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -2098,7 +2110,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "compile-vs-eager ACROSS all committed sessions: per-shape range, geomean range, identity",
         _qkv_baselines_across_sessions,
         {
-            "sessions": 13,
+            "sessions": 14,
             "per_shape": {
                 "M1-K64-N64": (0.355, 0.468),
                 "M1000-K1000-N3000": (1.0, 1.0),

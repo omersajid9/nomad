@@ -138,6 +138,46 @@ mutant's generated source is **byte-identical to the control's**, then G4, G5, a
 - `admitted` — the gate stack accepted a known-broken submission. This is the failure the whole
   project exists to prevent; the runner exits non-zero if any row says this.
 
+### `m12-missing-pad`: the row to read first
+
+Of the 26 rows in `on-gpu/mutants.csv`, this one is the clearest statement of what the whole project
+is arguing, and it is easy to miss because it looks like any other `admitted` row. Read the two arms
+together:
+
+| arm | deepest gate | codes | exit | status |
+|---|---|---|---|---|
+| `full` | **verify (G2)** | **`V-OOB`** | 1 | caught |
+| `tests-only` | **timing (G5)** | **none** | **0** | **admitted** |
+| `m00-control-no-mutation`, `tests-only` | timing (G5) | none | 0 | — |
+
+The mutation deletes `pad: zero`. On `sm86` that produces a **literal out-of-bounds global load**:
+the kernel reads past the end of a tensor. In the `tests-only` arm that kernel **ran on real
+hardware, was timed, and was admitted with exit 0** — and its diagnostic record is **identical to the
+unmutated control's**. Not similar: the same deepest gate, the same empty code list, the same exit
+code. Nothing anywhere in the stack reported it, and no amount of staring at the output would
+distinguish the broken kernel from the correct one.
+
+Three things make it the sharpest case rather than merely a bad one:
+
+- **The defect is not subtle and not numerical.** It is an illegal memory access, the category a
+  reader most expects a toolchain to catch. Differential testing did not catch it because the read
+  happened to land on mapped memory and the output stayed inside tolerance.
+- **The `full` arm catches the identical document at G2 by name.** `V-OOB` is a static,
+  shape-reasoned refusal, so the contrast isolates exactly one variable: the same mutation is named
+  precisely when verification is on and invisible when it is off. This is the pair, not two
+  anecdotes.
+- **It is one document, not two analogues.** `examples/qkv_proj.pkir.yaml` lowers on both backends,
+  and on `trn2` the same deletion changes **no instruction at all** — the clipping bindings are
+  emitted unconditionally, so the mutant is a no-op there. The same source defect is a silent
+  out-of-bounds read on one target and nothing on the other, which is the portability argument and
+  the verification argument in a single row.
+
+**Pinning note.** `m12`'s `lowered_sha256` is currently `8082a176fea51372` and **will change on the
+next study re-run**, because an advisory banner now goes into the emitted `.cu`. No verdict, gate or
+classification changes with it. If anything pins that digest it needs a deliberate re-stamp rather
+than being allowed to surface as drift. `m04`'s separate "byte-identical to the control" result is
+unaffected.
+
 ### `summary.csv`
 
 `gates`, `class`, `mutants`, `caught`, `undecided`, `admitted`, `error`, `caught_pct` — counts per
@@ -250,19 +290,20 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **13 sessions** on the same host:
+Across **14 sessions** on the same host:
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
-| `M128-K1024-N3072` | 13 | 0.411 – 0.457 | compile is ~2.2–2.4x **slower**; spread 11% |
-| `M1000-K1000-N3000` | 13 | 1.000 – 1.000 | **identical in 13 of 13** — see below |
-| `M1-K64-N64` | 13 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; spread 32%, the widest |
+| `M128-K1024-N3072` | 14 | 0.411 – 0.457 | compile is ~2.2–2.4x **slower**; spread 11% |
+| `M1000-K1000-N3000` | 14 | 1.000 – 1.000 | **identical in 14 of 14** — see below |
+| `M1-K64-N64` | 14 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; spread 32%, the widest |
 
-**Re-run this whenever a session lands; the ranges move.** At twelve sessions the GEMM read
-0.430–0.457, a 6% spread, which supported a clean contrast against the small shape's 32%. The
-thirteenth session came in at **0.4107** and widened it to 11% — so the contrast is a factor of three,
-not five. The launch-overhead argument survives; the specific multiple did not, and the paper was
-corrected downward rather than keeping the better number.
+**Re-run this whenever a session lands.** At twelve sessions the GEMM read 0.430–0.457, a 6% spread,
+which supported a clean contrast against the small shape's 32%. The thirteenth came in at **0.4107**
+and widened it to 11%, so the contrast is a factor of three rather than five — the launch-overhead
+argument survives but the specific multiple did not, and it was corrected downward rather than kept.
+The fourteenth landed inside the existing ranges and moved nothing except the identity count, which
+is the first evidence that these ranges are converging rather than simply growing with n.
 
 Three things this settles that one session could not:
 

@@ -80,17 +80,23 @@ from nomad.lowering.common import LoweringError, const_int, to_cpp
 from nomad.lowering.cuda.fused_norm_gemm import _float, _pinned_extent, _staged
 from nomad.lowering.cuda.tiled_gemm import (
     SM86,
+    Copy,
     CudaTarget,
     LoweredKernel,
     SmemDecl,
+    UnguardedRead,
     _expect,
     _flat,
     _load,
     _placement,
     _slots,
     _step,
+    overhang_banner,
+    overhang_notes,
     smem_block,
     smem_setup,
+    unguarded_meta,
+    unguarded_reads,
 )
 
 #: The region's name in `TEMPLATES` and in `meta["template"]`.
@@ -134,6 +140,9 @@ class RmsNormRegion:
     assume: tuple[tuple[str, str], ...]  # (C++ predicate, PKIR text)
     unchecked_assume: tuple[str, ...]  # predicates over symbols this host entry cannot bind
     lifted: tuple[str, ...] = ()  # buffers declared `scratch` and realized in registers
+    #: Reads this template must emit unguarded even though they provably leave the tensor
+    #: (`tiled_gemm.UnguardedRead`). Empty is an answer, not an absence.
+    unguarded: tuple[UnguardedRead, ...] = ()
 
     @property
     def threads(self) -> int:
@@ -451,6 +460,30 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         except LoweringError:
             unchecked.append(str(predicate))
 
+    # Provable out-of-extent reads (tiled_gemm.UnguardedRead). Both loops are pinned to
+    # `ceil_div(K, tile.k)` and the grid to `ceil_div(M, tile.m)` by the checks above, so the spans
+    # are the template's own and not the document's choice. A *declared* `assume` counts here even
+    # when this host entry cannot bind its symbols, so `unchecked` is offered alongside `checked`:
+    # the question is what the document promised, not what the generated host can re-check.
+    promised = [*checked, *((" ", text) for text in unchecked)]
+    # The template stages the activation with ONE emitted copy that both passes call, so it guards
+    # that read only when both declare `pad: zero` -- and when either omits it, the emitted read is
+    # unguarded for both passes. The conjunction is therefore what decides, and both pointers are
+    # named, because both of those reads are the ones the kernel actually performs unguarded.
+    pad_x = load_x.get("pad") == "zero" and stat_copy.get("pad") == "zero"
+    pad_g = load_g is not None and load_g.get("pad") == "zero"
+    x_axes = ((m, f"ceil_div({m}, tile.m)", tile["m"]), (k, f"ceil_div({k}, tile.k)", tile["k"]))
+    copies: list[Copy] = [
+        ("the activation", f"{_NORM}/0/copy", pad_x, x_axes),
+        ("the activation", f"{_STAT}/0/copy", pad_x, x_axes),
+    ]
+    if load_g is not None:
+        # The gain is the rank-1 `[K]` tensor, so the normalized axis is the only one it reads.
+        copies.append(
+            ("the gain", f"{_NORM}/1/copy", pad_g, ((k, f"ceil_div({k}, tile.k)", tile["k"]),))
+        )
+    unguarded = unguarded_reads(copies, promised)
+
     region = RmsNormRegion(
         kernel=kernel,
         tile=(tile["m"], tile["n"], tile["k"]),
@@ -465,10 +498,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         pinned_k=int(pinned),
         eps=eps,
         async_copy=load_x.get("async") is True and stat_copy.get("async") is True,
-        pad=(
-            load_x.get("pad") == "zero" and stat_copy.get("pad") == "zero",
-            load_g is not None and load_g.get("pad") == "zero",
-        ),
+        pad=(pad_x, pad_g),
         mask=store.get("mask") is True,
         stat_full_edge=f"{xs_buf}.full" in _slots(square, "wait") | _slots(rows, "wait"),
         stat_free_edge=f"{xs_buf}.free" in _slots(stat_copy, "wait"),
@@ -484,6 +514,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         assume=tuple(checked),
         unchecked_assume=tuple(unchecked),
         lifted=tuple(lifted),
+        unguarded=unguarded,
     )
     _expect(
         region.threads <= target.max_threads_per_block,
@@ -549,6 +580,7 @@ def region_meta(r: RmsNormRegion) -> dict[str, Any]:
         "h_roundings_to_f16": 1,
         "registers_realized_from_scratch": list(r.lifted),
         "assume_not_checked_on_the_host": list(r.unchecked_assume),
+        **unguarded_meta(r.unguarded),
     }
 
 
@@ -578,14 +610,14 @@ _GAIN_CHECKS = """  TORCH_CHECK(g.is_cuda() && g.scalar_type() == torch::kHalf,
 """
 
 
-def _gain(pad: bool) -> str:
+def _gain(pad: bool, note: str = "") -> str:
     """One element of the per-K-tile gain copy, zero-filled past the tensor extent under `pad`."""
     if pad:
         return (
             "const bool ok = k0 + c < K;  // pad: zero\n      "
             "Gs[c] = ok ? G[k0 + c] : __float2half(0.0f);"
         )
-    return "Gs[c] = G[k0 + c];  // no pad declared: unguarded"
+    return f"Gs[c] = G[k0 + c];  // no pad declared: unguarded{note}"
 
 
 def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
@@ -616,7 +648,8 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         if r.lifted
         else "// Every per-element temporary of the chain is declared `register`."
     )
-    return _CU.substitute(
+    notes = overhang_notes(r.unguarded, "the activation", "the gain")
+    source = _CU.substitute(
         smem=smem_block(decls, dynamic),
         smem_setup=setup,
         smem_arg=smem_arg,
@@ -630,7 +663,9 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         ldx=r.ldx,
         chunk=target.chunk_bytes // 2,
         eps=f"{r.eps!r}f",
-        load_x=_load("Xs_st", "LDX", "X", "M", "m0", r.async_copy, r.pad[0]),
+        load_x=_load(
+            "Xs_st", "LDX", "X", "M", "m0", r.async_copy, r.pad[0], notes["the activation"]
+        ),
         gain_param=", const half* __restrict__ G" if r.gained else "",
         gain_arg="\n      reinterpret_cast<const half*>(g.data_ptr<at::Half>()),"
         if r.gained
@@ -638,7 +673,7 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         gain_entry=", torch::Tensor g" if r.gained else "",
         gain_checks=_GAIN_CHECKS if r.gained else "",
         load_g=f"""    for (int c = tid; c < BK; c += THREADS) {{
-      {_gain(r.pad[1])}
+      {_gain(r.pad[1], notes["the gain"])}
     }}
 """
         if r.gained
@@ -671,6 +706,10 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         store=f"if (m0 + r < M && k0 + c < K) {store}" if r.mask else store,
         assume_checks=checks,
     )
+    # Inserted rather than templated, so a region with nothing to warn about lowers to exactly the
+    # bytes it did before (`tiled_gemm.overhang_banner`).
+    banner = overhang_banner(r.unguarded)
+    return source.replace("namespace {\n", f"namespace {{\n\n{banner}", 1) if banner else source
 
 
 _CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.

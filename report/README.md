@@ -45,7 +45,7 @@ ran a few hundred words low; the figures below supersede them.
 | `6fe7142` | 13,597 | block G2 rejection |
 | `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
-| working tree | **14,350** | cross-session `torch.compile`; Tab.3 + Tab.6a moved to an appendix |
+| working tree | **14,427** | 14-session `torch.compile` + scoping; Tab.3 + Tab.6a moved to an appendix |
 
 The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
 authorised cut so far has been swamped within a day**, which is the number that matters for planning:
