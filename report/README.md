@@ -53,7 +53,23 @@ ran a few hundred words low; the figures below supersede them.
 | — | 15,552 | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
 | — | body 12,594 | **E4 moved to the appendix in full**; body/appendix now counted separately |
 | — | body 13,138 | the block's first G5 (admitted, timed on device) written into §5.4 and §6 |
-| working tree | **body 13,160** | G5 figures converted to cross-session ranges; Tab.5 caption re-quoted |
+| — | body 13,160 | G5 figures converted to cross-session ranges; Tab.5 caption re-quoted |
+| working tree | **body 11,789** | **§6 Limitations moved to the appendix**, every caveat still named in the body |
+
+### Limitations moved, not cut — and the distinction is the point
+
+§6's 1,921 words of discussion are now `\subsection{Limitations in full}` (`\label{sec:limitsfull}`).
+The body keeps a ~430-word §6 that **names every single limitation** with its key figure: the
+`occupancy_hint: 774` bug we shipped against our own rule, the block's scope (two regions slower than
+eager at `D=1024`, coverage that never reaches 12 and changes between sessions, no whole-block time),
+`V-EQUIV`'s three incompletenesses and `V-OOB`'s 32-witness bound, the `sdpa.pkir.yaml`
+counterexample (202 of 616), the arithmetic defect hardware found and no gate did (153,543 vs
+153,435), the unrun Compute Sanitizer, and the agent matrix's four separate weaknesses.
+
+**A body that carried the claims while the caveats sat in an appendix would be the inversion this
+whole paper argues against.** Moving the *discussion* is fine; moving the *statement* is not. Anyone
+compressing further should preserve that split: `sec:limits` stays in the body and keeps every
+caveat in one clause each.
 
 ### The count that matters is now the *body* count
 
@@ -66,8 +82,14 @@ device contrast (24/27 vs 17/29, p = 0.015), both halves of the prompt fix (6/22
 
 | | excl. floats | incl. floats (PDF-comparable) |
 |---|---:|---:|
-| **body** (counts against the limit) | **12,594** | **13,553** |
-| appendix (does not) | 3,393 | 3,825 |
+| **body** (counts against the limit) | **11,789** | **12,825** |
+| appendix (does not) | 5,316 | 5,748 |
+
+Against the coordinator's ~3,650-word calibration the body is still **~3.5× over**, so the structural
+lever remains the binding one. **No page count in this project is measured** — there is no LaTeX on
+this host and `acmart.cls` is not in the repo — so ~3,650 is a calibration from one six-page acmart
+sample with a different float density, and should be quoted as an estimate wherever it appears.
+Next candidates by evidence-to-words: the E2 prose the tables already state.
 
 Checker stayed at exit 0 across the move, which was the risk worth naming: the checks compare
 artifact values against expectations held in `CHECKS`, not against text scraped from `main.tex`, so

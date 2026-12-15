@@ -230,32 +230,44 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        document answers for one" -- was the right diagnosis, and supplying a document per binding
        was the fix.
 
-       **The admission reproduced; the timing did not.** `20261215-073006` admitted the same way
-       and gave different numbers (`experiments/latency/on-gpu/block_g5.csv` carries both):
+       **The admission reproduces in every sweep since; the timing does not.** Over the four
+       sessions in `experiments/latency/on-gpu/block_g5.csv`, all four admitted at `timing` with 0
+       diagnostics and all four report a different speedup. Per-binding geomeans below are taken
+       over the **four regions timed in every session** (`qkv`, `attn`, `merge`, `out`), because the
+       reported `geomean_speedup` changed denominator mid-series:
 
-       | | `072005` | `073006` |
-       |---|---|---|
-       | `geomean_speedup`, over 8 of 12 rows | 1.2746 | 1.1742 |
-       | D=1024 geomean | 1.0057 | **0.8682** |
-       | D=256 geomean | 1.6155 | 1.5880 |
+       | | `072005` | `073006` | `074007` | `075008` |
+       |---|---|---|---|---|
+       | reported `geomean_speedup` | 1.2746 | 1.1742 | 1.2943 | 1.7427 |
+       | rows counted / total | 8/12 | 8/12 | 8/12 | 10/12 |
+       | D=1024, common four | 1.0057 | 0.8682 | 0.9751 | 1.0319 |
+       | D=256, common four | 1.6155 | 1.5880 | 1.7181 | 1.8087 |
 
-       **Never quote the geomean without its denominator.** It covers 8 of 12 rows in both
-       sessions: both `norm` rows have no torch baseline (`GROUP_BASELINES` has no `("rmsnorm",)`
-       entry) and both `split` rows raised `TypeError` in the timing path. The `split` half is
-       fixed at `c657920` and the `norm` half at `786f8e3`, so a post-fix session reports 12 of 12.
-       The dropped rows are not a random sample -- `split` and `merge` are the two layout regions
-       doing a global round trip, and `split` is dropped while `merge` is kept.
+       **Never quote the geomean without its denominator**, and never compare two of them across a
+       change of denominator. `norm` had no torch baseline (fixed at `786f8e3`) and `split` raised
+       `TypeError` in the timing path (fixed at `c657920`); `075008` is the first sweep carrying the
+       `split` half, which is why its reported figure is over 10 rows and is **not** comparable to
+       the three before it.
+
+       **A prediction this file got wrong, in the direction that flatters us.** I wrote that timing
+       `split` would push the geomean *down*, because `split` is one of the two regions doing a full
+       round trip through global memory. It came back at **4.7668 and 4.4667, the two fastest rows
+       in the table.** The reasoning confused an absolute cost with a ratio: `split`'s baseline,
+       `eager_layout`, is a reshape/permute/contiguous and pays the same round trip, so the number
+       compares our copy kernel against torch's copy kernel. That is precisely what the
+       `speedup_is_vs` column of the curated table exists to warn about, and the warning was already
+       written when the prediction was made.
 
        **What survives every session is per region, and it is not the geomean.** At D=1024 `qkv` is
-       0.8432-0.8465 (agreeing to 0.4% across three independent sessions, the tightest figure in the
-       table and a negative one) and `attn` is 0.5574-0.6454 -- **both reproducibly slower than
-       eager** -- while `out` is 1.0484-1.0652 and `merge` swings 1.13-1.80. At D=256 every timed
-       region is faster in every session. So at the
-       binding this block's shape table is written over, two of four timed regions are reproducibly
-       slower, one is at parity, and the aggregate straddles 1.0. Every speedup is also a region
-       against its own torch equivalent -- there is **no whole-block aggregate in the report at
-       all**, so none of it is comparable to the ~0.24 ms fused `sdpa` / `compile` rows in this
-       very file.
+       0.8432-0.8465 -- agreeing to 0.4% across four independent sessions, the tightest figure in
+       the table and a negative one -- and `out` is 1.0484-1.0652. **Both held through the harness
+       fix that moved everything else.** `attn` at D=1024 is below 1.0 in every session but spans
+       0.5574-0.8012, a 1.44x spread: its *sign* is quotable, its magnitude is not. At D=256 every
+       timed region is faster in every session. So at the binding this block's shape table is
+       written over, two of four common regions are reproducibly slower than eager, one is just
+       above parity, and the aggregate straddles 1.0. Every speedup is also a region against its own
+       torch equivalent -- there is **no whole-block aggregate in the report at all**, so none of it
+       is comparable to the ~0.24 ms fused `sdpa` / `compile` rows in this very file.
 
        **This still does not fill the `nomad` column of `block_latency.csv`, and the reason is now a
        different one.** The numbers exist, they are measured, and they are per region; this table's
@@ -309,7 +321,9 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "that workspace IS admitted at G5 with measured cuda-event timing. THE ADMISSION "
             "REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP DOES NOT -- every blkall session is "
             "admitted at gate timing with 0 diagnostics, and every one reports a different geomean "
-            "(always over 8 of its 12 rows: norm has no torch baseline, split raised TypeError in "
+            "(over 8 of its 12 rows before c657920 and 10 of 12 after, so two reported geomeans "
+            "are comparable only at equal coverage: norm had no torch baseline, split raised "
+            "TypeError in "
             "the timing path, fixed at c657920). Per-session geomeans and the per-region spread "
             "are in experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure "
             "as a property of the block. What holds in every session is per region, at the large "

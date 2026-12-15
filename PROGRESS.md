@@ -705,14 +705,19 @@ implementation item is built and every §3 measurement is taken.** One named ite
 
 Two things this pass turned up that were not on any list:
 
-- **Fusion is verified *reachable*; whether it is verified *correct on silicon* is being confirmed,
-  not assumed.** `20261215-031522/fused-difftest-evidence.log` has the fused `norm_qkv` at G4 on a
-  real device — `ok: True`, 0 mismatched of 393,216, `max_abs_err 0.125` against a derived
-  `atol_floor 0.3466`. The `tests` stage runs `-m "not nki"`, so the gpu-marked tests run every
-  session (576 passed, 2 skipped). **But `-q` hides which tests those are and one of the two skips
-  is inside `test_fused_difftest.py`**, so a `-v -s` run is out with the box. This matters because
-  E4's null gets its force from the precondition: "the agent declines a move that works on the
-  device" is a much stronger claim than "declines a move that type-checks."
+- **RESOLVED: fusion is verified correct on silicon, in every sweep.** The fused `norm_qkv` passes
+  G4 on a real device — `ok: True`, 0 mismatched of 393,216, `max_abs_err 0.125` against a derived
+  `atol_floor 0.3466`. The doubt was whether the gpu-marked test actually runs, since `-q` hides
+  which two tests the box skips. Settled from source, not inference: the **only** skip mechanisms
+  that can fire on a CUDA host are `test_fused_difftest.py:460`
+  (`pytest.skip("CUDA is available here, so G4 runs for real")`) and `test_pipeline.py:53`
+  (`skipif(torch.cuda.is_available())`) — **both are no-GPU assertions that skip *because* there is
+  a GPU**, and `importorskip("yaml")` never fires. Two skips, both accounted for, 0 failures. So the
+  real device test runs and passes every session. **This gives E4's null its strong precondition: the
+  agent declines a move that is known to work on the device, not merely one that type-checks.**
+  (Correction to a supporting figure that was circulating: there are **22** gpu-marked tests across
+  five files, not two — three `tests/gpu/*` files carry the marker as module-level `pytestmark`,
+  which a grep counts once per file.)
 - **The admitted G5 workspace is entirely unfused** — every group in `blkall/plan.yaml` is
   `pattern: single`. The headline block result exercises no fusion at all, which is consistent with
   E4 (the agent never wrote a `plan.yaml`) but should not be glossed over when the two are cited

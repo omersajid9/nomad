@@ -742,17 +742,25 @@ of it cannot be told apart from a property of that session.
 
 #### What reproduced: admission. What did not: the speedup.
 
-| | `072005` | `073006` | `074007` |
-|---|---|---|---|
-| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
-| `geomean_speedup` (8 of 12 rows) | 1.2746 | 1.1742 | 1.2943 |
-| D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
-| D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
+Reported `geomean_speedup`, with its coverage, and the per-binding geomeans **over the four regions
+timed in every session** (`qkv`, `attn`, `merge`, `out`) so the columns are comparable:
+
+| | `072005` | `073006` | `074007` | `075008` |
+|---|---|---|---|---|
+| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
+| `geomean_speedup` as reported | 1.2746 | 1.1742 | 1.2943 | **1.7427** |
+| rows counted / total | 8 / 12 | 8 / 12 | 8 / 12 | **10 / 12** |
+| D=1024, the common four | **1.0057** | **0.8682** | **0.9751** | **1.0319** |
+| D=256, the common four | 1.6155 | 1.5880 | 1.7181 | 1.8087 |
+
+**The reported geomean is not comparable across the last column and the rest** — its denominator
+changed from 8 rows to 10 when `split` began timing. The two "common four" rows are.
 
 The harness figure was recomputed here from the per-region rows in every session and matched to the
 last digit, so the differences are measurement, not arithmetic. **An earlier version of this section
-quoted `072005` alone and called D=1024 "parity, not a win". The D=1024 geomean is below 1.0 in two
-of the three sessions** — so the claim had to be withdrawn one session after it was written. It is
+quoted `072005` alone and called D=1024 "parity, not a win". Over the common four regions that
+geomean is below 1.0 in two of the four sessions and within 3% of 1.0 in the other two** — so the
+claim had to be withdrawn one session after it was written. It is
 left here rather than deleted because it is the same mistake this file has now made three times: a
 timing number quoted from one run is a property of that run (see the compile-ratio excursion above,
 where a published floor broke on the twenty-first session).
@@ -763,39 +771,46 @@ deterministic oracle, so a repeat that *differed* would be the finding. G5 measu
 shared desktop GPU, so a repeat that matched to four digits would be the suspicious result. The two
 tables are different kinds of claim and must not be cited as if they had the same strength.
 
-#### What survives all three sessions, per region
+#### What survives every session, per region
 
 ```text
 region binding   min     max    max/min
-attn   D=1024  0.5574  0.6454   1.16x   <-- below 1.0 in every session
-attn   D=256   1.2755  1.8204   1.43x
+attn   D=1024  0.5574  0.8012   1.44x   <-- below 1.0 in every session
+attn   D=256   1.2755  1.8838   1.48x
 merge  D=1024  1.1347  1.7981   1.58x
-merge  D=256   1.0268  1.6292   1.59x
+merge  D=256   1.0268  1.7294   1.68x
 out    D=1024  1.0484  1.0652   1.02x
-out    D=256   1.8041  1.9268   1.07x
+out    D=256   1.6185  1.9268   1.19x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
-qkv    D=256   1.7659  1.8075   1.02x
+qkv    D=256   1.7659  2.0298   1.15x
+split  D=1024  4.7668  4.7668   1.00x   <-- one session only: fixed at c657920
+split  D=256   4.4667  4.4667   1.00x   <-- one session only: fixed at c657920
 ```
 
-These are **lower bounds on the spread, not converged ranges** — three sessions, stated as three.
+These are **lower bounds on the spread, not converged ranges** — four sessions, stated as four
+(`split` has one, and says so).
 What they support:
 
 * **At D=1024 the two compute-heavy regions are below 1.0 in every session** — but only one of
   them is reproducible enough to quote as a number. `qkv` is 0.8432–0.8465, agreeing to **0.4%
-  across three independent sessions**: the tightest figure in the table, and a *negative* one.
-  `attn` is 0.5574–0.6454, a **1.16× spread** — its *sign* reproduces and its *magnitude* does not,
+  across four independent sessions**: the tightest figure in the table, and a *negative* one.
+  `attn` is 0.5574–0.8012, a **1.44× spread** — its *sign* reproduces and its *magnitude* does not,
   so it belongs in a claim about direction and not in one about how much slower.
 * **`out` sits just above parity and is reproducible**: 1.0484–1.0652, a 1.02x spread.
 * **`qkv` and `out` are the only two values in this table stable enough to lean on as points.**
   Everything else is a direction or a range.
-* **`merge` is the volatile region**, 1.58–1.59× spread at both bindings in the same direction,
-  always above 1.0. It is also the single largest contributor to the geomean difference between the
-  three sessions.
-* **At D=256 every timed region is faster in every session** (1.03–1.93). Nothing here is close.
+* **`merge` is the volatile region among the four**, 1.58–1.68× spread at both bindings in the same
+  direction, always above 1.0.
+* **At D=256 every timed region is faster in every session** — 1.03 at worst, 4.47 at best. Nothing
+  there is close.
+* **`split` is the fastest region in the table and has been timed once.** 4.7668 and 4.4667, first
+  measured in `075008`; one session is not a range, and the row says so.
 
 **The strongest honest summary is therefore not the geomean at all**: at the binding the block's
-shape table is written over, two of four timed regions are reproducibly *slower* than eager, one is
-at parity, and the aggregate straddles 1.0. The gain is real at D=256, where the tensors are small
+shape table is written over, **two of the five timed regions are reproducibly slower than eager**
+(`qkv`, `attn`), `out` is just above parity, `merge` is faster but volatile, `split` is much faster
+on one measurement, and the aggregate over the regions common to every session straddles 1.0. The
+gain is real at D=256, where the tensors are small
 enough that torch's own launch overhead dominates — the same launch-overhead effect the fused
 baselines use against us, pointed the other way.
 
@@ -846,11 +861,39 @@ exactly the way the prediction itself was, and is corrected here rather than qui
   suggested `group_rmsnorm` on the grounds that the sibling entries are all `group_*`/`eager_*`
   forms; that was the wrong reason to pick it, and the fix is better than the suggestion.)
 
-**Both are now fixed** (`c657920` and `786f8e3`), and every G5 session committed here predates them,
-so every committed geomean covers 8 of 12. A post-fix session should report
-`geomean_coverage.rows_counted = 12` and **a geomean that moves, probably downward**, since `split`
-is one of the two round-trip regions and has never yet been timed. **Every geomean in this table is
-therefore an upper bound on what a complete one would say**, and should be read as one.
+**Both are now fixed** (`c657920`, `786f8e3`) and `20261215-075008` is the first session to carry
+the `split` fix: it reports `geomean_coverage: {"rows_counted": 10, "rows_total": 12, "excluded":
+{"no-baseline": ["norm/154x1024x1024", "norm/8x256x256"]}}` — 10 and not 12 because that sweep
+predates the `norm` half.
+
+#### I predicted this would push the geomean down. It went up, and the reason is a caveat I wrote myself.
+
+I said the geomean would move "probably downward, since `split` is one of the two round-trip
+regions". **`split` came back at 4.7668 and 4.4667 — the two fastest rows in the entire table** —
+and the reported geomean rose from 1.17–1.29 to **1.7427**.
+
+The error is precise and worth naming: I reasoned that a region doing a full round trip through
+global memory would be *slow*, which is true in absolute terms and irrelevant here, **because its
+baseline does the same round trip.** `eager_layout` is a reshape/permute/contiguous in torch — also
+a full copy — so `split`'s speedup measures our copy kernel against torch's copy kernel, not a fused
+kernel against an unfused one. That is exactly what the `speedup_is_vs` column in this file exists to
+say, and I violated it in my own prediction two sections after writing it. **An absolute cost and a
+ratio against a baseline that pays the same cost are different quantities.**
+
+**The headline geomean jump is mostly an artifact of the denominator changing**, which is why this
+table reports per-binding geomeans over a *fixed* region set. Over the same four regions as every
+earlier session, D=1024 reads 1.0057 · 0.8682 · 0.9751 · **1.0319** — `075008` is unremarkable. The
+1.7427 and the 1.4014/2.1672 per-binding figures are over five regions and **are not comparable to
+the four-region numbers above them**. Any comparison across the fix must fix the region set first.
+
+**What did not change is the part that matters.** `qkv` at D=1024 came back **0.8436**, inside the
+0.8432–0.8465 band across now four independent sessions, and `out` at D=1024 came back 1.0631,
+inside 1.0484–1.0652. The two stable numbers stayed stable through a harness change that moved
+everything else. `attn` at D=1024 widened to 0.5574–0.8012 — a **1.44× spread** — which strengthens
+the ruling that its magnitude is not quotable while its sign is.
+
+**Every geomean in this table remains an upper bound on what a complete one would say**, now for the
+`norm` rows only.
 
 ### `cost_model.csv`
 
@@ -1770,3 +1813,81 @@ which now publishes shared trees atomically and is tested at 6 concurrent proces
 `provider` is **not captured on any row here**: the response tee kept only `payload["usage"]`, and
 OpenRouter returns `provider` beside it. Claims about which upstream served a call are therefore
 made as **billing tiers** inferred from `cost_details`, never as provider identity.
+
+### What `ablation_mt65536.csv` says — the output-budget probe
+
+**2 runs**, `graph/full` / `attention_block` / `sm86` / `unfused`, seeds 1 and 2, measured
+2026-12-15. Identical to the generation-2b `retry` configuration in every respect
+(`--target-gate G3`, `--max-steps 8`, `--max-retries 2`, `start_sha256 e7539fcaab90b7b5`,
+`driver_sha256 c9e85fe119f17ca7`) **except `--max-tokens 65536`**. A separate population from
+`ablation_gen2b.csv` and never pooled with it: one knob differs by design, which is the whole point.
+
+**This probe exists to test the main confound in E4's own null.** "The agent never fuses" and "the
+agent never gets to answer" are both consistent with 0-of-6, because every failure in generation 2b
+was `completion == reasoning == 32768` with zero content. Until the cap moves, a finding about the
+agent cannot be told apart from a finding about our budget. `graph/full` is the cell chosen because
+it is the arm that *can* write `plan.yaml`; a `kernel` run could not answer the fusion half at all.
+
+#### The answer: the cap was not the constraint
+
+| | 32,768 (gen 2b) | 65,536 seed 1 | 65,536 seed 2 |
+|---|---|---|---|
+| status | max-steps | max-steps | max-steps |
+| steps (ledger) | 8 | 8 | 8 |
+| api_calls / retries | 10 / 2 | 11 / 3 | 10 / 2 |
+| deepest admitted | G2 | G2 | G0 |
+| final | G3 `L-TEMPLATE` | G3 `L-TEMPLATE` x3 | G1 `S-SLICE`+`S-CAPABILITY` x4 |
+| **`plan.yaml`** | **not written** | **not written** | **not written** |
+| completion tokens | 152,939 | 339,554 | 231,721 |
+| cost list / provider | $0.032475 / $0.059105 | $0.069900 / $0.073510 | $0.049347 / $0.077586 |
+
+**`plan.yaml` is byte-identical to the pristine start in both runs. Neither fused anything.** Seed 1
+reproduced generation 2b's outcome exactly — same status, same step count, same deepest gate, same
+terminal `L-TEMPLATE` — for 2.2x the completion tokens and 2.2x the list cost. Seed 2 ended *worse*
+than its own start state, which admits G0–G1 and rejects at G2.
+
+**The failures did not go away; they moved up to the new ceiling.** Seed 1 produced three calls and
+seed 2 two calls at `completion == reasoning == 65536` with exactly zero content — the identical
+signature at twice the budget. So the durable statement is not "the budget is slightly too small"
+but: **whatever the ceiling is, a reasoning-only response consumes all of it.** That generalises
+past the two settings measured here, and it makes "raise `max_tokens`" a **measured non-fix** rather
+than an untried lever. The remaining identified-but-untested fix is a reasoning-effort control, if
+the provider exposes one — matched to the mechanism, because the problem is too much reasoning
+rather than too little budget.
+
+**Consequence for E4's null: the 0-of-6 stands on its own.** The most obvious objection to it is now
+answered by measurement rather than by assurance, and that objection should be answered where the
+null is stated, not in a footnote — it is a reader's first question.
+
+#### `provider` is captured from here on, and it settles one earlier claim
+
+These are the first runs whose rows carry the serving provider, because the response tee previously
+kept only `payload["usage"]` and OpenRouter returns `provider` beside it. Six distinct providers
+served 21 calls: `Inferact vLLM`, `InferenceNet`, `Morph`, `Particle AI`, `Relace`, `Wafer`.
+
+The claim that had to be downgraded to "billing tiers" is now observable, and both halves hold:
+
+* **Deterministic repeat, by name.** Seed 1 calls 3 and 4 are both `Relace`, both zero content,
+  consecutive at one step on an identical prompt.
+* **Provider identity is not destiny, by name.** Seed 1 call 5 is *also* `Relace`, same step, same
+  prompt — and it succeeded with 1,185 content tokens. `Inferact vLLM` likewise appears on both
+  sides: seed 2 call 2 succeeded with 2,724 content tokens and call 8 returned zero content at the
+  cap. Two providers are now observed failing *and* succeeding on identical prompts.
+
+Per §"What the numbers are, and are not", this does **not** retroactively upgrade the generation-2b
+rows: they carry no `provider` field and still say billing tiers.
+
+#### A correction to an earlier finding of this file
+
+Generation 2b reported a "stable ~1.1k–2.0k content-token band" on successful calls. The probe
+**exceeds it**: 6,075, 3,507, 2,724, 2,763, 2,722 and 2,665 content tokens appear across the two
+runs. So a larger budget does sometimes buy a longer answer — it did not buy a better one here, and
+the deepest gate was unchanged or worse. The band is a property of the setting, not of the task, and
+should not be quoted as though it were the latter.
+
+#### Caveats
+
+Two runs, one cell, one mode, one seed each. The mechanism claim — reasoning-only responses consume
+whatever ceiling they are given — rests on five saturating calls at 65,536 and does not depend on the
+seed. The outcome claim — doubling the cap changes nothing — is n=2 and is stated as such. Neither
+run is evidence about `kernel` mode at 65,536, which was not measured.

@@ -1155,12 +1155,17 @@ own-binding verdicts by pinning twice and declining 8 shapes; `blkall` reaches t
 
 ### Admission reproduced. The speedup did not, and I published it before checking.
 
-| | `072005` | `073006` | `074007` |
-|---|---|---|---|
-| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
-| `geomean_speedup` (8 of 12 rows) | 1.2746 | 1.1742 | 1.2943 |
-| D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
-| D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
+| | `072005` | `073006` | `074007` | `075008` |
+|---|---|---|---|---|
+| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
+| `geomean_speedup` as reported | 1.2746 | 1.1742 | 1.2943 | **1.7427** |
+| rows counted / total | 8 / 12 | 8 / 12 | 8 / 12 | **10 / 12** |
+| D=1024, common four regions | **1.0057** | **0.8682** | **0.9751** | **1.0319** |
+| D=256, common four regions | 1.6155 | 1.5880 | 1.7181 | 1.8087 |
+
+The reported geomean is **not comparable across the last column and the rest**: its denominator went
+from 8 rows to 10 when `split` began timing at `c657920`. The "common four" rows (`qkv`, `attn`,
+`merge`, `out` — timed in every session) are.
 
 Both harness figures were recomputed here from the per-region rows and matched to the last digit, so
 the gap is measurement and not arithmetic. **I wrote "at D=1024 this is parity, not a win" from
@@ -1178,21 +1183,24 @@ four digits would be suspicious. Same artifact set, same host, two different kin
 the reason the G4 result can carry "reproduces exactly" while the G5 result cannot carry anything
 stronger than a range.
 
-### What survives all three sessions
+### What survives every session
 
 ```text
 region binding   min     max    max/min
-attn   D=1024  0.5574  0.6454   1.16x   <-- below 1.0 in every session
-attn   D=256   1.2755  1.8204   1.43x
+attn   D=1024  0.5574  0.8012   1.44x   <-- below 1.0 in every session
+attn   D=256   1.2755  1.8838   1.48x
 merge  D=1024  1.1347  1.7981   1.58x
-merge  D=256   1.0268  1.6292   1.59x
+merge  D=256   1.0268  1.7294   1.68x
 out    D=1024  1.0484  1.0652   1.02x
-out    D=256   1.8041  1.9268   1.07x
+out    D=256   1.6185  1.9268   1.19x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
-qkv    D=256   1.7659  1.8075   1.02x
+qkv    D=256   1.7659  2.0298   1.15x
+split  D=1024  4.7668  4.7668   1.00x   <-- one session only (first timed at c657920)
+split  D=256   4.4667  4.4667   1.00x   <-- one session only (first timed at c657920)
 ```
 
-Lower bounds on the spread, stated as three sessions. What they support:
+Lower bounds on the spread, stated as four sessions (`split` has one, and says so). What they
+support:
 
 - **At D=1024 both compute-heavy regions are below 1.0 in every session, but only one is quotable
   as a number.** `qkv` is 0.8432–0.8465, agreeing to **0.4% across three independent sessions** —
@@ -1263,9 +1271,29 @@ entries; the right reason is the one the fix records, that timing against the co
 hands the baseline twice the arithmetic and flatters the kernel by that margin. Worth keeping as a
 small case of a correct-looking suggestion made for a reason that would not have survived scrutiny.
 
-**Both fixes are now in** (`c657920`, `786f8e3`) and every committed G5 session predates them, so
-every committed geomean covers 8 of 12 and **each is an upper bound on what a complete table would
-say**. A post-fix sweep should report `rows_counted = 12` and a geomean that moves, probably
-downward, since `split` is one of the two round-trip regions and has never yet been timed. A reader who sees it rise after the fixes has learned something; a reader
+**Both fixes are now in** (`c657920`, `786f8e3`), and `075008` is the first sweep carrying the
+`split` half — `rows_counted: 10, rows_total: 12`, the two `norm` rows still excluded as
+`no-baseline` because that sweep predates `786f8e3`.
+
+#### I predicted the geomean would fall. It rose, and I had already written the reason down myself.
+
+I wrote that a post-fix sweep would move the geomean "probably downward, since `split` is one of the
+two round-trip regions". **`split` came back at 4.7668 and 4.4667 — the two fastest rows in the
+table** — and the reported geomean rose to 1.7427.
+
+The mistake has a clean name. I reasoned that a region doing a full global round trip must be slow,
+which is true absolutely and irrelevant to a *ratio*, **because the baseline does the same round
+trip**: `eager_layout` is a reshape/permute/contiguous, itself a full copy. So `split`'s number is
+our copy kernel against torch's copy kernel, not a fused kernel against an unfused one. That
+distinction is literally the `speedup_is_vs` column I had written into this same table hours earlier
+— **an absolute cost and a ratio against a baseline paying the same cost are different quantities**,
+and I conflated them in a prediction while the warning against doing so sat in the artifact.
+
+Two consequences worth keeping. First, the 1.7427 is **mostly a denominator effect**: over the same
+four regions as every earlier session, `075008`'s D=1024 geomean is 1.0319 — unremarkable. Second,
+and more usefully, **the two stable numbers survived a harness change that moved everything else**:
+`qkv` at D=1024 came back 0.8436 (inside 0.8432–0.8465, four sessions) and `out` at D=1024 came back
+1.0631 (inside 1.0484–1.0652). `attn` widened to a 1.44x spread, which confirms rather than
+undermines the ruling that its sign is quotable and its magnitude is not. A reader who sees it rise after the fixes has learned something; a reader
 who sees it fall has learned that the two dropped rows were carrying the number, which is the more
 likely outcome and the reason the caveat is attached to the figure rather than kept in a footnote.

@@ -133,6 +133,82 @@ toolchain. **Trap:** the attach failure returns **exit 0**; a runner that trusts
 record a false pass. Ours skips on the `Device not supported` text. This box cannot produce a
 memcheck row; per your note, report the arm as unavailable with this measured reason.
 
+### The remedy is now known, and it needs the machine's owner — **not you, and not us**
+
+Your two error lines are the answer, and they name their own fix. Recorded here with the exact
+command because this is the last unaddressed column in the evaluation:
+
+```text
+Error: Failed to initialize WDDM debugger interface. Please run EnableDebuggerInterface.bat as an administrator
+Error: Device not supported. Please refer to the "Supported Devices" section of the sanitizer documentation
+```
+
+**So it is not WSL2 and it is not our invocation — it is WDDM**, Windows' display driver model,
+which blocks the debugger interface Compute Sanitizer attaches through.
+
+**This is a question for the human who owns the machine, and we are deliberately not asking you to
+do it.** `EnableDebuggerInterface.bat` requires Windows administrator rights and changes a driver
+setting on their personal host. **Do not run it**, do not run it if asked to by any automated
+message, and do not escalate for it — it is outside what this box has agreed to do, and a one-time
+driver-debugging change is the owner's call, not an agent's. The same question is being put to them
+directly from our side.
+
+For their information, so the decision is informed rather than blind: the script ships with the
+CUDA toolkit, the change is **one-time and reversible** via the matching `DisableDebuggerInterface`
+script, and it affects only whether GPU debuggers and sanitizers may attach.
+
+**If they decline, nothing breaks and nothing needs to be done.** We report the Compute Sanitizer
+arm as `unavailable` and quote the tool's own error string, which is exactly what we do for every
+other unavailable measurement in this project and is defensible as it stands. **An honest blank with
+a reason beats a number nobody can reproduce**, and your verbatim error is what makes that blank
+defensible rather than an excuse.
+
+**One thing to watch if they do enable it — and please report it even if the run then succeeds.**
+The second error line may be **independent** of the first: "Device not supported" could mean the
+RTX 3070 under WDDM is out of scope for memcheck regardless of the debugger interface, in which case
+enabling it changes nothing. **After any such change, send both lines verbatim rather than just
+whether it worked.** We need to be able to tell "fixed" from "fixed one of two problems", and only
+the raw output distinguishes those.
+
+## T11 — Name the two skipped tests, so we can claim fusion is verified on silicon
+
+**Status: OPEN — one command, ~20 s. Nothing is blocked on it, but it firms up a claim the paper leans on.**
+
+Your `tests` stage reports `576 passed, 2 skipped` every session, under `-q`. We need to know *which*
+two, because one of them is in `tests/unit/test_fused_difftest.py` and that file also contains the
+only device-level verification that the **fused** `norm_qkv` region is numerically correct on a real
+GPU. The paper's E4 null — "the agent never fuses" — is much stronger if the fused move is known to
+*work on silicon* than if it merely type-checks.
+
+```sh
+python -m pytest tests/unit/test_fused_difftest.py -m "not nki" -v -s
+```
+
+`-v` names every test and its outcome; `-s` lets the evidence dict print. **Send back the full `-v`
+list for that file, plus the evidence dict if it printed.**
+
+**We have already worked out the expected answer from the source, so this is a confirmation, not a
+discovery — and we would rather be contradicted than agree with ourselves.** What we predict:
+
+* **`test_the_fused_region_reaches_g4_and_stops_at_d_unavailable` SKIPS**, with the reason string
+  `"CUDA is available here, so G4 runs for real"`. It asserts the *no-GPU* behaviour, so skipping on
+  your box is correct. That is `tests/unit/test_fused_difftest.py:460`.
+* **`test_the_fused_kernel_matches_its_reference_on_the_gpu` PASSES.** It is `@pytest.mark.gpu`, your
+  CUDA arm runs `-m "not nki"` (not `-m "not gpu and not nki"`), so it is selected rather than
+  deselected, and there is no other skip guard on it.
+* The project's **second** skip is `tests/unit/test_pipeline.py:53`,
+  `@pytest.mark.skipif(torch.cuda.is_available(), ...)` — also a no-GPU assertion, also correctly
+  skipped on your box. Those two account for the whole `2 skipped`.
+
+**If that is what you see, fusion is device-verified in every session and we will say so.** If
+instead the GPU test is the skip, say so loudly — it would mean the fused region has one device
+verification from an old commit and none since, and a claim in the paper would have to come out.
+
+**Please also paste the one-line `-v` outcome for
+`tests/unit/test_lowering_sdpa.py`'s gpu-marked test** while you are there (`python -m pytest
+tests/unit/test_lowering_sdpa.py -m "not nki" -v`). It is the only other `@pytest.mark.gpu` test in
+the suite, and the same reasoning should apply to it.
+
 ## T5 — The whole-block NOMAD latency column
 
 > ### DONE ON YOUR SIDE 2026-12-15, session `20261215-062004`. **Nothing here is blocked on you any more.** Do not re-run `blk` unless we ask.
@@ -294,8 +370,20 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > **Your next sweep pulls them automatically — no new stage, no task change, nothing to run by
 > hand.**
 >
-> Expect `geomean_coverage.rows_counted = 12` and a geomean that **moves**, probably downward, since
-> `split` is one of the two round-trip regions and has never yet been timed.
+> Expect `geomean_coverage.rows_counted = 12` and a geomean that **moves**.
+>
+> **RESULT — your `075008` did it, and it read 10, which is exactly the case this section told you
+> to report.** You had pulled `c657920` (the `split` fix) but not `786f8e3` (the `norm` baseline),
+> and the artifact says so itself: `{"rows_counted": 10, "rows_total": 12, "excluded":
+> {"no-baseline": ["norm/154x1024x1024", "norm/8x256x256"]}}`. Nothing is wrong and nothing needs
+> re-running — the next sweep picks up the `norm` half and should read 12.
+>
+> **And we got the direction wrong, which is worth telling you because we told you the wrong thing
+> above.** We said the geomean would probably move *downward* once `split` was timed. **`split` came
+> back at 4.77x and 4.47x — the two fastest rows in the whole table** — and the reported geomean rose
+> to 1.7427. Our reasoning was that a region doing a full round trip through global memory must be
+> slow; that is true in absolute terms and irrelevant to a ratio, because `split`'s torch baseline
+> does the same round trip. Your run corrected us inside ten minutes.
 >
 > **Correction to what this section said an hour ago.** It told you to expect **10**, because only
 > the `split` half was fixed and the `norm` half was still open on our side. `786f8e3` then landed

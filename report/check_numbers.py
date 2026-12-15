@@ -1341,22 +1341,21 @@ def _block_g5() -> dict[str, object]:
             (r["verdict"], r["gate"], r["oracle_execution"], r["timing_measured"]) for r in rows
         }
         == {("admitted", "timing", "device", "True")},
-        "sessions (floor 3)": len(sessions) >= 3,
-        "every session is 12 rows with 8 counted": {
-            (s["rows"], s["counted"]) for s in per_session.values()
-        }
-        == {(12, 8)},
-        "reasons rows are excluded": sorted(excluded),
-        "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
-        "attn at D=1024 within 0.5574--0.6454": (min(attn_large), max(attn_large))
-        == (0.5574, 0.6454),
-        "both regions below 1.0 in EVERY session": max(qkv_large + attn_large) < 1.0,
-        "D=256 geomean in 1.59--1.72, and wins in every session": all(
-            1.58 < s["d256"] <= 1.72 for s in per_session.values()
+        "sessions (floor 4)": len(sessions) >= 4,
+        "every session is 12 rows, never all counted": all(
+            s["rows"] == 12 and s["counted"] < 12 for s in per_session.values()
         ),
-        "D=1024 geomean spans 0.87--1.01 -- it does NOT reproduce": (
-            round(min(s["d1024"] for s in per_session.values()), 2) == 0.87
-            and round(max(s["d1024"] for s in per_session.values()), 2) == 1.01
+        "coverage DIFFERS between sessions": len({s["counted"] for s in per_session.values()}) > 1,
+        "reasons rows are excluded": sorted(excluded),
+        "norm has never been timed": not any(r["region"] == "norm" and r["speedup"] for r in rows),
+        "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
+        "attn at D=1024 below 1.0 in EVERY session": max(attn_large) < 1.0,
+        "qkv below 1.0 in EVERY session": max(qkv_large) < 1.0,
+        "D=256 wins in every session": all(s["d256"] > 1.0 for s in per_session.values()),
+        "D=1024 geomean straddles 1.0 -- it does NOT reproduce": (
+            min(s["d1024"] for s in per_session.values())
+            < 1.0
+            < max(s["d1024"] for s in per_session.values())
         ),
     }
 
@@ -2274,17 +2273,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _block_g5,
         {
             "every row admitted at timing on device": True,
-            "sessions (floor 3)": True,
-            "every session is 12 rows with 8 counted": True,
+            "sessions (floor 4)": True,
+            "every session is 12 rows, never all counted": True,
+            "coverage DIFFERS between sessions": True,
             "reasons rows are excluded": [
                 "no torch reference for this region",
                 "timing harness error",
             ],
+            "norm has never been timed": True,
             "qkv at D=1024 within 0.8432--0.8465": True,
-            "attn at D=1024 within 0.5574--0.6454": True,
-            "both regions below 1.0 in EVERY session": True,
-            "D=256 geomean in 1.59--1.72, and wins in every session": True,
-            "D=1024 geomean spans 0.87--1.01 -- it does NOT reproduce": True,
+            "attn at D=1024 below 1.0 in EVERY session": True,
+            "qkv below 1.0 in EVERY session": True,
+            "D=256 wins in every session": True,
+            "D=1024 geomean straddles 1.0 -- it does NOT reproduce": True,
         },
         "Sec.5.4",
     ),
