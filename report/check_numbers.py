@@ -1948,6 +1948,59 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.5",
     ),
     (
+        "...and how many of those 12 died on step 1 (NOT read off the cleared files_written)",
+        _ablation_block_steps,
+        (10, 12),
+        "Sec.5.5",
+    ),
+    (
+        "reasoning tokens per API call by arm over BOTH committed matrices (1.46x, 206 calls)",
+        _reasoning_per_call_matrix,
+        {"full": 11691, "tests-only": 17074},
+        "Sec.5.5 (the confound, the reproducible half)",
+    ),
+    (
+        "the empty-content abort rate PER MODEL CALL that the retry bound was derived from",
+        _abort_rate_per_call,
+        {"qkv_proj": (26, 184), "attention_block": (12, 22)},
+        "Sec.5.5",
+    ),
+    (
+        "the retry policy has NOT run: pre-retry digest everywhere, all four retry columns empty",
+        _retry_policy_has_not_run,
+        ({"", "a913070cbb60e2fa"}, {""}),
+        "Sec.5.5",
+    ),
+    (
+        "Host B's block-latency reason strings, which Table 5 also quotes verbatim",
+        _latency_reasons_on_gpu,
+        {
+            "fastest of eager, sdpa, compile: compile",
+            "fastest of eager, sdpa, compile: sdpa",
+            "no --run-dir given: there is no admitted attention_block workspace to time. "
+            "The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` "
+            "is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a "
+            "placeholder and `assume` does not pin D, which is the agent's edit to make "
+            "(block_v0 binds D to both 1024 and 256, so no literal is right for the task). "
+            "With that one edit the whole block lowers and this column can be filled; "
+            "without it there is no implementation to time.",
+            "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
+            "attention_block workspace to time. The block passes G0-G2 and five of its six "
+            "regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because "
+            "the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is "
+            "the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal "
+            "is right for the task). With that one edit the whole block lowers and this "
+            "column can be filled; without it there is no implementation to time.",
+        },
+        "Sec.5.4, Table 5 caption",
+    ),
+    (
+        "the 1.000 binding is an IDENTITY, not a tie: eager and compile agree to the last digit",
+        _compile_tie_is_an_identity,
+        ("0.243712", "0.243712", True),
+        "Sec.5.4",
+    ),
+    (
         "the in-loop diagnostic tally over the 96 runs: runs, in-loop checks, all checks, codes",
         _in_loop_tally,
         (96, 152, 536, {"S-CAPABILITY": 74, "L-TEMPLATE": 65, "V-RACE": 28, "P-UNKNOWN-KEY": 2}),

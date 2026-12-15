@@ -202,6 +202,44 @@ inside the correctness check, before the timed region.
 
 `baselines.csv` is the same minus `impl`/speedup/geomean, with a `baseline` column instead.
 
+### `block_g4.py` — the whole-block G4 run, per region
+
+The `nomad` rows above are `unavailable` because the scaffolded block has no admitted workspace to
+time. Getting one takes a document edit the scaffold deliberately does not make: `block_v0` binds `D`
+to **both** 1024 and 256, so the RMSNorm mean divisor is left a placeholder `div 1.0` with `D`
+unpinned, because no literal is right at both bindings. Declaring the pin is the caller's edit, and
+the G2 `V-EQUIV` diagnostic asks for it by name.
+
+This script makes that edit mechanically and runs the block, so nobody hand-edits YAML:
+
+```sh
+python experiments/latency/block_g4.py --run-dir <ws> --d 1024 --upto G4 --out <ws>.json
+```
+
+`--d` takes `1024` (the `B=2, S=77, H=16` binding, head_dim 64) or `256` (`B=1, S=8, H=8`, head_dim
+32). **One binding per workspace**, so a full two-shape row needs two runs — a property of the task,
+not of the script. It is idempotent: an existing `D == <n>` is stripped before the new one is
+written, so re-running with a different `--d` is not a contradiction.
+
+It exists because the manual version was tried by hand at least twice on this project and broke the
+YAML parse both times, which is a bad way to lose a GPU session. It refuses loudly if
+`body[2].elementwise` is not where it expects rather than guessing at a changed scaffold.
+
+Output is **per region**, which is the entire point — a bare block-level pass/fail discards the one
+thing per-group difftest is for. Each region's diagnostics, its difftest rows with the `atol`/`rtol`
+that judged them, the count of emitted `.cu` files (excluding the `*.ptx.cu` halves, or an unfiltered
+glob reports 12 files for 6 regions), and the `oracle` field. `--out` writes the report JSON tagged
+with its binding, because a D=1024 report and a D=256 report are otherwise indistinguishable once
+they are off the host that produced them.
+
+**Reading the exit code and the oracle honestly.** A non-zero exit here is usually information, not
+breakage: on a host without CUDA the run stops at `D-UNAVAILABLE` with its reason intact, and at
+D=256 several regions refuse by name at the host entry (`TORCH_CHECK(HD == BK)`) rather than compute
+a wrong answer. A refusal and a wrong answer are different kinds of claim and the per-region table
+keeps them apart. The `oracle` field is absent whenever G4 never reached an oracle — on a GPU-less
+host that absence is the correct answer rather than a reporting gap, because `check.py` returns at
+the `D-UNAVAILABLE` branch before any oracle metadata is constructed.
+
 ### `cost_model.csv`
 
 `nomad cost` output as a table — a **formula**, not a measurement. Every row carries

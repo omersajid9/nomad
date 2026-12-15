@@ -53,8 +53,16 @@ if [ -z "$PY" ]; then
   exit 2
 fi
 RUFF="$(dirname "$PY")/ruff"
-NOMAD="$(dirname "$PY")/nomad"
 export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+
+# `nomad` is a console script beside the interpreter; with NOMAD_PY pointed at a bare interpreter
+# it may not exist, so fall back to the module, which is the same entry point.
+if [ -x "$(dirname "$PY")/nomad" ]; then
+  nomad() { "$(dirname "$PY")/nomad" "$@"; }
+else
+  nomad() { "$PY" -m nomad.harness.cli "$@"; }
+fi
+NOMAD=nomad
 
 PASSED=0; FAILED=0; SKIPPED=0
 verdict() { # claim verdict detail

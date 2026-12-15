@@ -32,9 +32,11 @@ from nomad.harness.workspace import (
     write_state,
 )
 from nomad.lowering import LoweringError, backend_for
+from nomad.pkir.expr import try_eval
 from nomad.pkir.models import PkirDoc, parse_pkir
 from nomad.pkir.static import check_pkir
 from nomad.verifier import equivalence_report, verify_region_detail
+from nomad.verifier.shapes import tile_env
 from nomad.yaml_lines import LineMap, YamlLoadError, load_yaml, loc_line, loc_pointer, normalize_loc
 
 GATES = ("G0", "G1", "G2", "G3", "G4", "G5")
