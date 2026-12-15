@@ -565,12 +565,17 @@ attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
 attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 ```
 
-**It has reproduced exactly in every session since.** `20261215-064005`, `20261215-065008` and
-`20261215-070009` each give the same 12/12 and the same `attn` figures to the last bit — `0.00048828125` and
+**It has reproduced exactly in every session since** — every sweep carrying `blk*` workspaces gives
+the same 12/12 own-binding verdicts and the same `attn` figures to the last bit, `0.00048828125` and
 `0.0009765625`. Worth stating because the mutation study's own counts do *not* reproduce (see "Which
 mismatch counts are reproducible" above): these regions are deterministic computations, so a
-bit-identical repeat is the expected result and its absence would have been a finding. The committed
-table is `062004`, the first of them.
+bit-identical repeat is the expected result and its absence would have been a finding. **Three of
+those sessions are committed here and the flattener now enforces the bit-identity rather than
+asserting it** (above), so this sentence is checked by the tool that writes the table.
+
+An earlier version of this paragraph named three sessions individually. That is the enumeration
+rule 4 exists to remove: the list was correct when written and stale two sweeps later, while the
+claim it was making — *every* such session — needed no revision at all.
 
 #### Reproducibility across independent sessions, stated as its own claim
 
@@ -721,7 +726,7 @@ that way here rather than promoted to one. Rule 3 below: do not invent provenanc
 ### `on-gpu/block_g5.csv` — the whole block **admitted**, timed on silicon
 
 Session `20261215-072005` produced the project's **first admitted whole-block workspace**, and
-`20261215-073006` reproduced it: both are `verdict: admitted`, `gate: timing`, **0 diagnostics**,
+`20261215-073006` and `20261215-074007` reproduced it: all three are `verdict: admitted`, `gate: timing`, **0 diagnostics**,
 oracle `{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated":
 false}`, and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`.
 Flattened by `block_g5_rows.py`, which performs no arithmetic beyond copying fields:
@@ -736,17 +741,17 @@ of it cannot be told apart from a property of that session.
 
 #### What reproduced: admission. What did not: the speedup.
 
-| | `072005` | `073006` |
-|---|---|---|
-| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 |
-| `geomean_speedup` (8 of 12 rows) | 1.2746 | **1.1742** |
-| D=1024 geomean | **1.0057** | **0.8682** |
-| D=256 geomean | 1.6155 | 1.5880 |
+| | `072005` | `073006` | `074007` |
+|---|---|---|---|
+| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
+| `geomean_speedup` (8 of 12 rows) | 1.2746 | 1.1742 | 1.2943 |
+| D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
+| D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
 
-The harness figure was recomputed here from the per-region rows in both sessions and matched to the
-last digit, so the difference is measurement, not arithmetic. **An earlier version of this section
-quoted `072005` alone and called D=1024 "parity, not a win". Two sessions straddle 1.0, and the
-second is 13% below it** — so the claim had to be withdrawn one session after it was written. It is
+The harness figure was recomputed here from the per-region rows in every session and matched to the
+last digit, so the differences are measurement, not arithmetic. **An earlier version of this section
+quoted `072005` alone and called D=1024 "parity, not a win". The D=1024 geomean is below 1.0 in two
+of the three sessions** — so the claim had to be withdrawn one session after it was written. It is
 left here rather than deleted because it is the same mistake this file has now made three times: a
 timing number quoted from one run is a property of that run (see the compile-ratio excursion above,
 where a published floor broke on the twenty-first session).
@@ -757,31 +762,31 @@ deterministic oracle, so a repeat that *differed* would be the finding. G5 measu
 shared desktop GPU, so a repeat that matched to four digits would be the suspicious result. The two
 tables are different kinds of claim and must not be cited as if they had the same strength.
 
-#### What survives both sessions, per region
+#### What survives all three sessions, per region
 
 ```text
 region binding   min     max    max/min
-attn   D=1024  0.5574  0.6316   1.13x   <-- below 1.0 in every session
+attn   D=1024  0.5574  0.6454   1.16x   <-- below 1.0 in every session
 attn   D=256   1.2755  1.8204   1.43x
 merge  D=1024  1.1347  1.7981   1.58x
 merge  D=256   1.0268  1.6292   1.59x
-out    D=1024  1.0640  1.0652   1.00x
-out    D=256   1.8135  1.9268   1.06x
+out    D=1024  1.0484  1.0652   1.02x
+out    D=256   1.8041  1.9268   1.07x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
 qkv    D=256   1.7659  1.8075   1.02x
 ```
 
-These are **lower bounds on the spread, not converged ranges** — two sessions, stated as two.
+These are **lower bounds on the spread, not converged ranges** — three sessions, stated as three.
 What they support:
 
 * **At D=1024 the two compute-heavy regions are reproducibly slower than eager.** `qkv` is
-  0.8432/0.8465 — agreeing to 0.4% across sessions, which is the tightest number in the table and it
-  is a *negative* one — and `attn` is 0.5574/0.6316, below 1.0 both times and worse the second time.
-* **`out` sits just above parity and is reproducible**: 1.0640/1.0652, agreeing to 0.1%.
+  0.8432–0.8465 — agreeing to **0.4% across three independent sessions**, the tightest number in the
+  table and a *negative* one — and `attn` is 0.5574–0.6454, below 1.0 in all three.
+* **`out` sits just above parity and is reproducible**: 1.0484–1.0652, a 1.02x spread.
 * **`merge` is the volatile region**, 1.58–1.59× spread at both bindings in the same direction,
   always above 1.0. It is also the single largest contributor to the geomean difference between the
-  two sessions.
-* **At D=256 every timed region is faster in both sessions** (1.03–1.93). Nothing here is close.
+  three sessions.
+* **At D=256 every timed region is faster in every session** (1.03–1.93). Nothing here is close.
 
 **The strongest honest summary is therefore not the geomean at all**: at the binding the block's
 shape table is written over, two of four timed regions are reproducibly *slower* than eager, one is
@@ -791,7 +796,7 @@ baselines use against us, pointed the other way.
 
 #### The two remaining caveats
 
-**The geomean covers 8 of 12 rows** (`contributes_to_geomean`), in both sessions. Both `norm` rows
+**The geomean covers 8 of 12 rows** (`contributes_to_geomean`), in every session so far. Both `norm` rows
 carry `torch_ms: null` and both `split` rows carry a `TypeError`. **The exclusions are not a random
 sample and they are biased toward us**: `split` and `merge` are the two layout regions that do a full
 round trip through global memory, so they are among the rows most likely to be slow — and `split` is

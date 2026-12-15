@@ -1155,12 +1155,12 @@ own-binding verdicts by pinning twice and declining 8 shapes; `blkall` reaches t
 
 ### Admission reproduced. The speedup did not, and I published it before checking.
 
-| | `072005` | `073006` |
-|---|---|---|
-| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 |
-| `geomean_speedup` (8 of 12 rows) | 1.2746 | **1.1742** |
-| D=1024 geomean | **1.0057** | **0.8682** |
-| D=256 geomean | 1.6155 | 1.5880 |
+| | `072005` | `073006` | `074007` |
+|---|---|---|---|
+| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
+| `geomean_speedup` (8 of 12 rows) | 1.2746 | 1.1742 | 1.2943 |
+| D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
+| D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
 
 Both harness figures were recomputed here from the per-region rows and matched to the last digit, so
 the gap is measurement and not arithmetic. **I wrote "at D=1024 this is parity, not a win" from
@@ -1178,29 +1178,29 @@ four digits would be suspicious. Same artifact set, same host, two different kin
 the reason the G4 result can carry "reproduces exactly" while the G5 result cannot carry anything
 stronger than a range.
 
-### What survives both sessions
+### What survives all three sessions
 
 ```text
 region binding   min     max    max/min
-attn   D=1024  0.5574  0.6316   1.13x   <-- below 1.0 in every session
+attn   D=1024  0.5574  0.6454   1.16x   <-- below 1.0 in every session
 attn   D=256   1.2755  1.8204   1.43x
 merge  D=1024  1.1347  1.7981   1.58x
 merge  D=256   1.0268  1.6292   1.59x
-out    D=1024  1.0640  1.0652   1.00x
-out    D=256   1.8135  1.9268   1.06x
+out    D=1024  1.0484  1.0652   1.02x
+out    D=256   1.8041  1.9268   1.07x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
 qkv    D=256   1.7659  1.8075   1.02x
 ```
 
-Lower bounds on the spread, stated as two sessions. What they support:
+Lower bounds on the spread, stated as three sessions. What they support:
 
 - **At D=1024 the two compute-heavy regions are reproducibly slower than eager.** `qkv` is
-  0.8432/0.8465, agreeing to **0.4%** — the tightest figure in the table, and a negative one — and
-  `attn` is 0.5574/0.6316, below 1.0 both times and worse the second time.
-- **`out` is just above parity and reproducible**: 1.0640/1.0652, agreeing to 0.1%.
+  0.8432–0.8465, agreeing to **0.4% across three independent sessions** — the tightest figure in the
+  table, and a negative one — and `attn` is 0.5574–0.6454, below 1.0 in all three.
+- **`out` is just above parity and reproducible**: 1.0484–1.0652, a 1.02x spread.
 - **`merge` is the volatile region** (1.58–1.59× at both bindings, same direction, always >1.0) and
   is the largest single contributor to the difference between the two session geomeans.
-- **At D=256 every timed region is faster in both sessions**, 1.03–1.93. Nothing there is close.
+- **At D=256 every timed region is faster in every session**, 1.03–1.93. Nothing there is close.
 
 So the defensible summary is not the geomean: **at the binding the block's shape table is written
 over, two of four timed regions are reproducibly slower than eager, one is at parity, and the
@@ -1208,7 +1208,7 @@ aggregate straddles 1.0.**
 
 ### The caveat that does not change, and the prediction that half-survived
 
-**The geomean covers 8 of its 12 rows in both sessions**, and the 4 it drops are not a random
+**The geomean covers 8 of its 12 rows in every session so far**, and the 4 it drops are not a random
 sample: both `norm` rows have `torch_ms: null`, both `split` rows carry a `TypeError`, and `split`
 and `merge` are the two layout regions doing a full round trip through global memory — the rows most
 likely to be slow. `split` is dropped; `merge`, which carries the headline, is kept. **The exclusions

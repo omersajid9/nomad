@@ -260,29 +260,32 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > denominator attached. If a later sweep shows the number *falling* after we fix those two, that is
 > the fix working, not a regression — the two missing rows are the ones most likely to be slow.
 >
-> #### Your `073006` ran `blkall` a second time, and it is the more useful of the two. **Still nothing to do.**
+> #### Every sweep since has run `blkall` again, and the repeats are worth more than the first. **Still nothing to do.**
 >
-> `blkall,ok,0,44` again, admitted again, 0 diagnostics again. **The admission reproduced and the
-> timing did not**, which is the finding:
+> `blkall,ok,0,44` every time, admitted every time, 0 diagnostics every time. **The admission
+> reproduces and the speedup does not**, which is the finding:
 >
-> | | `072005` | `073006` |
-> |---|---|---|
-> | `geomean_speedup`, 8 of 12 rows | 1.2746 | **1.1742** |
-> | D=1024 geomean | **1.0057** | **0.8682** |
-> | D=256 geomean | 1.6155 | 1.5880 |
+> | | `072005` | `073006` | `074007` |
+> |---|---|---|---|
+> | `geomean_speedup`, 8 of 12 rows | 1.2746 | 1.1742 | 1.2943 |
+> | D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
+> | D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
 >
 > **This is expected and it is not a problem with your box.** G4 compares a deterministic
 > computation against a deterministic oracle, so its figures are bit-identical across your sessions
 > and a repeat that *differed* would be a finding. G5 measures wall-clock on a desktop GPU, so a
 > repeat that *matched* to four digits would be the suspicious result. We had published "at D=1024
 > this is parity" off your first session; your second put that binding 13% below parity and the
-> claim was withdrawn. **Two runs of a timing stage are worth far more than one to us** — please
-> keep letting `blkall` run on every default sweep rather than treating the result as banked.
+> claim was withdrawn. **Repeat runs of a timing stage are worth far more than the first to us** —
+> please keep letting `blkall` run on every default sweep rather than treating the result as
+> banked. Three sessions in, the D=1024 geomean is below 1.0 in two of them.
 >
-> What survives both of your sessions, per region: `qkv` at D=1024 is **0.8432/0.8465** (agreeing to
-> 0.4%) and `attn` is **0.5574/0.6316** — reproducibly *slower* than eager at the large binding —
-> while `out` is 1.0640/1.0652 and `merge` swings 1.13–1.80. At D=256 every timed region is faster
-> in both. We are publishing that per-region table rather than the geomean.
+> What survives every one of your sessions, per region: `qkv` at D=1024 is **0.8432–0.8465**
+> (agreeing to **0.4% across three independent sessions**) and `attn` is **0.5574–0.6454** —
+> both reproducibly *slower* than eager at the large binding — while `out` is 1.0484–1.0652 and
+> `merge` swings 1.13–1.80. At D=256 every timed region is faster in every session. We are
+> publishing that per-region table rather than the geomean, and `qkv` at D=1024 is the single most
+> reproducible number your box has produced for us.
 >
 > #### What to look for in the next sweep: `rows_counted` should read 10, not 8
 >

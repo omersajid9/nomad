@@ -228,16 +228,19 @@ _BLOCK_REASON_BODY = (
     "nor attn's numerics, nor head_dim == 32: it is that admission is quantified over "
     "bindings and a per-binding document answers for one. RESOLVED in run 20261215-072005 "
     "(--all-bindings, a document per region per binding): that workspace IS admitted at G5 "
-    "with measured cuda-event timing. Geomean 1.2746 over 8 of 12 rows -- norm has no torch "
-    "baseline, split raised TypeError in the timing path (fixed at c657920) -- and the "
-    "ADMISSION REPRODUCED in 20261215-073006 while the TIMING DID NOT: 1.1742 over the same 8 "
-    "rows, D=1024 geomean 0.8682 against 1.0057. Per region across both sessions, qkv at "
-    "D=1024 is 0.843/0.847 and attn is 0.557/0.632 -- reproducibly SLOWER than eager at the "
-    "large binding. This column is STILL unavailable, for a new reason: those are per-region "
-    "speedups against each region's own torch equivalent, the report carries no whole-block "
-    "aggregate, and summing regions that were never timed end to end -- with split missing "
-    "from the sum -- would manufacture the number rather than measure it. The block's timing "
-    "is in experiments/latency/on-gpu/block_g5.csv, keyed by region. See nomad_candidate's "
+    "with measured cuda-event timing. THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE "
+    "SPEEDUP DOES NOT -- every blkall session is admitted at gate timing with 0 diagnostics, "
+    "and every one reports a different geomean (always over 8 of its 12 rows: norm has no "
+    "torch baseline, split raised TypeError in the timing path, fixed at c657920). "
+    "Per-session geomeans and the per-region spread are in "
+    "experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure as a property "
+    "of the block. What holds in every session is per region, at the large binding: qkv at "
+    "D=1024 and attn at D=1024 are both reproducibly SLOWER than eager. This column is STILL "
+    "unavailable, for a new reason: those are per-region speedups against each region's own "
+    "torch equivalent, the report carries no whole-block aggregate, and summing regions that "
+    "were never timed end to end -- with split missing from the sum -- would manufacture the "
+    "number rather than measure it. The block's timing is in "
+    "experiments/latency/on-gpu/block_g5.csv, keyed by region. See nomad_candidate's "
     "docstring, corrections 4 through 6."
 )
 _BLOCK_REASON = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY
@@ -1338,19 +1341,23 @@ def _block_g5() -> dict[str, object]:
             (r["verdict"], r["gate"], r["oracle_execution"], r["timing_measured"]) for r in rows
         }
         == {("admitted", "timing", "device", "True")},
-        "sessions": len(sessions),
+        "sessions (floor 3)": len(sessions) >= 3,
         "every session is 12 rows with 8 counted": {
             (s["rows"], s["counted"]) for s in per_session.values()
         }
         == {(12, 8)},
         "reasons rows are excluded": sorted(excluded),
-        "qkv at D=1024, every session": qkv_large,
-        "attn at D=1024, every session": attn_large,
-        "both regions below 1.0 in every session": max(qkv_large + attn_large) < 1.0,
-        "D=256 geomean stays in 1.58--1.62": all(
-            1.58 <= s["d256"] <= 1.62 for s in per_session.values()
+        "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
+        "attn at D=1024 within 0.5574--0.6454": (min(attn_large), max(attn_large))
+        == (0.5574, 0.6454),
+        "both regions below 1.0 in EVERY session": max(qkv_large + attn_large) < 1.0,
+        "D=256 geomean in 1.59--1.72, and wins in every session": all(
+            1.58 < s["d256"] <= 1.72 for s in per_session.values()
         ),
-        "D=1024 geomeans (they do NOT agree)": sorted(s["d1024"] for s in per_session.values()),
+        "D=1024 geomean spans 0.87--1.01 -- it does NOT reproduce": (
+            round(min(s["d1024"] for s in per_session.values()), 2) == 0.87
+            and round(max(s["d1024"] for s in per_session.values()), 2) == 1.01
+        ),
     }
 
 
@@ -2267,17 +2274,17 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _block_g5,
         {
             "every row admitted at timing on device": True,
-            "sessions": 2,
+            "sessions (floor 3)": True,
             "every session is 12 rows with 8 counted": True,
             "reasons rows are excluded": [
                 "no torch reference for this region",
                 "timing harness error",
             ],
-            "qkv at D=1024, every session": [0.8432, 0.8465],
-            "attn at D=1024, every session": [0.5574, 0.6316],
-            "both regions below 1.0 in every session": True,
-            "D=256 geomean stays in 1.58--1.62": True,
-            "D=1024 geomeans (they do NOT agree)": [0.8682, 1.0057],
+            "qkv at D=1024 within 0.8432--0.8465": True,
+            "attn at D=1024 within 0.5574--0.6454": True,
+            "both regions below 1.0 in EVERY session": True,
+            "D=256 geomean in 1.59--1.72, and wins in every session": True,
+            "D=1024 geomean spans 0.87--1.01 -- it does NOT reproduce": True,
         },
         "Sec.5.4",
     ),

@@ -246,10 +246,11 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        The dropped rows are not a random sample -- `split` and `merge` are the two layout regions
        doing a global round trip, and `split` is dropped while `merge` is kept.
 
-       **What survives both sessions is per region, and it is not the geomean.** At D=1024 `qkv` is
-       0.8432/0.8465 (agreeing to 0.4%, the tightest figure in the table and a negative one) and
-       `attn` is 0.5574/0.6316 -- **both reproducibly slower than eager**; `out` is 1.0640/1.0652;
-       `merge` swings 1.13-1.80. At D=256 every timed region is faster in both sessions. So at the
+       **What survives every session is per region, and it is not the geomean.** At D=1024 `qkv` is
+       0.8432-0.8465 (agreeing to 0.4% across three independent sessions, the tightest figure in the
+       table and a negative one) and `attn` is 0.5574-0.6454 -- **both reproducibly slower than
+       eager** -- while `out` is 1.0484-1.0652 and `merge` swings 1.13-1.80. At D=256 every timed
+       region is faster in every session. So at the
        binding this block's shape table is written over, two of four timed regions are reproducibly
        slower, one is at parity, and the aggregate straddles 1.0. Every speedup is also a region
        against its own torch equivalent -- there is **no whole-block aggregate in the report at
@@ -305,13 +306,15 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "blocker is no longer the divisor, nor attn's numerics, nor head_dim == 32: it is that "
             "admission is quantified over bindings and a per-binding document answers for one. "
             "RESOLVED in run 20261215-072005 (--all-bindings, a document per region per binding): "
-            "that workspace IS admitted at G5 with measured cuda-event timing. Geomean 1.2746 "
-            "over 8 of 12 rows -- norm has no torch baseline, split raised TypeError in the timing "
-            "path (fixed at c657920) -- and the ADMISSION REPRODUCED in 20261215-073006 while the "
-            "TIMING DID NOT: 1.1742 over the same 8 rows, D=1024 geomean 0.8682 against 1.0057. "
-            "Per region across both sessions, qkv at D=1024 is 0.843/0.847 and attn is 0.557/0.632 "
-            "-- reproducibly SLOWER than eager at the large binding. This column is STILL "
-            "unavailable, for a "
+            "that workspace IS admitted at G5 with measured cuda-event timing. THE ADMISSION "
+            "REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP DOES NOT -- every blkall session is "
+            "admitted at gate timing with 0 diagnostics, and every one reports a different geomean "
+            "(always over 8 of its 12 rows: norm has no torch baseline, split raised TypeError in "
+            "the timing path, fixed at c657920). Per-session geomeans and the per-region spread "
+            "are in experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure "
+            "as a property of the block. What holds in every session is per region, at the large "
+            "binding: qkv at D=1024 and attn at D=1024 are both reproducibly SLOWER than eager. "
+            "This column is STILL unavailable, for a "
             "new reason: those are per-region speedups against each region's own torch "
             "equivalent, the report carries no whole-block aggregate, and summing regions "
             "that were never timed "
