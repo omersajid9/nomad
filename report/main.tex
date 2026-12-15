@@ -209,7 +209,7 @@ NOMAD is over 18{,}000 lines of Python under \code{src/nomad} --- a bound rather
 because the backends are still growing. \textbf{The agent's entire interface is nine \code{nomad}
 subcommands; it may edit only \code{plan.yaml} and \code{kernels/*.pkir.yaml}}, and the harness hashes
 \code{task.yaml}, \code{graph.yaml}, \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run
-if one changed. At \code{2db3b11} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron
+if one changed. At \code{1fc79b3} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron
 suite \textbf{66 passed, 4 skipped} --- the four being on-device tests that skip \emph{in the NKI
 environment}, which has no \code{nrtpy}; \S\ref{sec:portability}'s device results come from a
 separate environment that has it. \textbf{Nothing was
@@ -239,8 +239,10 @@ because it is a claim \emph{about} the checker.
 (8.6, 46 SMs) under WSL2, with \emph{at least} 29 sessions curated into \code{experiments/*/on-gpu/}.
 \textbf{399 of the 505} curated rows name their \code{session} (5 of the 13 files carry the column),
 and \textbf{28 of the 29} sessions record a \code{git\_head}; the exception is \code{041620}, whose
-agent runner writes no \code{env.json} --- and that is the session behind this paper's sharpest agent
-result, so we name the gap rather than the guarantee. Compute Sanitizer is the one arm neither host
+run predates the agent runner recording one --- the next agent session, \code{053444}, writes an
+\code{env.json} carrying \code{git\_head}, \code{git\_dirty}, \code{prompt\_arm} and \code{model}, so
+the gap is this one run's and not the runner's. \code{041620} is the session behind this paper's
+sharpest agent result, so we name the gap rather than the guarantee. Compute Sanitizer is the one arm neither host
 can run
 (Table~\ref{tab:gates}). Appendix~\ref{sec:methodfull} gives both hosts in full and
 \S\ref{sec:tolerance}'s tolerance derivation.
@@ -812,7 +814,7 @@ is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
 
-At \code{2db3b11} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron suite is
+At \code{1fc79b3} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron suite is
 \textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
 environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
 \S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own

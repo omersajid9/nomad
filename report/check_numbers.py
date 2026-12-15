@@ -3463,9 +3463,13 @@ CHECKS: list[tuple[str, object, object, str]] = [
 # reproduces it. These are a review step, not an automated one.
 UNCHECKABLE: list[tuple[str, str]] = [
     (
-        "CPU suite: 561 passed, 92 deselected (at 2db3b11, 2026-12-15T17:20Z; was 354 at 7fc0150 "
-        "09:45Z -- pure growth, the deselect count never moved). Re-stamp the commit AND the time "
-        "with the number: the stamp is the only thing telling a reader this is a hand figure",
+        "CPU suite: 561 passed, 92 deselected (measured at 1fc79b3, 2026-12-15T16:23Z; was 354 at "
+        "7fc0150 09:45Z -- pure growth, the deselect count never moved). Re-stamp the commit AND "
+        "the time with the number: the stamp is the only thing telling a reader this is a hand "
+        "figure. The previous stamp read '2db3b11, 17:20Z', but 2db3b11 was committed 14:57Z and "
+        "17:20Z had not happened yet -- a stamp whose time no clock could have produced. CHECK A "
+        "RE-STAMP AGAINST `git show -s --format=%cI <commit>` AND against the wall clock: a wrong "
+        "time looks exactly like a right one, and this one survived every green run",
         '.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q',
     ),
     (
@@ -3480,9 +3484,15 @@ UNCHECKABLE: list[tuple[str, str]] = [
         ".conda/nomad/bin/python -m pytest tests/unit/test_lowering_fused.py --collect-only -q",
     ),
     (
-        "Neuron suite: 66 passed, 4 skipped -- the 4 are the on-device tests, which skip in this "
-        "env because `nrtpy` is installed in .conda/nomad-trn-dev instead; the skip carries that "
-        "reason",
+        "Neuron suite: 66 passed, 4 skipped (measured at 1fc79b3, 2026-12-15T16:23Z, SEPARATELY "
+        "from the CPU half -- different env, so one commit stamp covers both only when both were "
+        "actually re-run; do not carry one half's stamp over to the other). The 4 are "
+        "tests/nki/test_nki_device.py:146,160,179,193, which skip in this env because `nrtpy` is "
+        "installed in .conda/nomad-trn-dev instead -- verified both ways: find_spec('nrtpy') is "
+        "None under .conda/nomad-nki and resolves under .conda/nomad-trn-dev. Read the skip text "
+        "carefully: its second clause blames the PLATFORM (libnrt ships only for amd64 Linux), "
+        "which is NOT why it skips here -- this host is amd64 Linux with /dev/neuron0 present. It "
+        "is the missing wheel, and the paper says so",
         "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q -rs",
     ),
     (
