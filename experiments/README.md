@@ -511,7 +511,26 @@ refusal as a mismatch would manufacture a defect that does not exist.
 | D=256 | the same six | **6/6 pass, 0 mismatched** |
 
 24 rows: **12 `own_binding = yes`, all `pass`; 8 `refused`; 4 off-binding passes.** Not one
-`mismatch` anywhere. `atol = rtol = 2e-2` on every passing row — no guard was weakened and no
+`mismatch` anywhere.
+
+**If you tally this file a different way you get 16 ok / 8 refused, and the paper says 12 of 12.
+Both are right; here is the bridge, stated so nobody has to reconstruct it.**
+
+```text
+raw difftest cases         24 = 12 regions x 2 declared bindings, across the two workspaces
+  ok                       16 = 12 own-binding passes + 4 off-binding passes
+  refused                   8 = the other binding's shapes, declined by name
+own-binding slice          12 = the verdicts that are about a document built for the shape it got
+```
+
+The 4 off-binding passes are `qkv` and `out` in each workspace: they bake in nothing, so their one
+document covers both bindings and there is no "other" binding for them to refuse. **A raw-case tally
+is therefore not a weaker or stronger version of 12 of 12 — it is a count of a different
+population**, and mixing them is the easier mistake because they are reconcilable. REPORT nearly
+published the 16/8 slice beside the paper's 12 and deleted it instead; two reconcilable-but-
+unreconciled counts of one quantity is a trap for a reviewer, who will assume a disagreement where
+there is a difference of slicing. Quote `own_binding = yes` rows, or say explicitly which population
+you mean. `atol = rtol = 2e-2` on every passing row — no guard was weakened and no
 tolerance was moved to get here. `oracle_execution = device`, `oracle_simulated = False` in both
 workspaces.
 
@@ -592,6 +611,19 @@ being declined *by name* — `assume violated: D == 1024`, or
 `this kernel was lowered for head_dim == 64, got 32`. A table showing only the passes loses the
 argument: refusing a shape the document does not claim is the per-binding design working, and it is
 the same mechanism that makes the passes meaningful.
+
+**`workspace_kind` distinguishes the two kinds of block workspace, and it exists because the next
+sweep would have broken the own-binding tally without it.** `blk1024`/`blk256` are `per-binding`:
+one document per region, so each reports its own binding's verdicts plus the other binding's
+refusals. **`blkall` is `all-bindings`**: a document per region *per binding*, so selection resolves
+every binding to a covering document, there is no "other" binding to refuse, and **every row is at
+its own binding by construction.** The flattener's `blk*` glob matches both names, and the old
+`blk<digits>` rule gave `blkall` an empty `d_pinned`, which compares unequal to every declared `D`
+and would have silently marked all twelve of its rows off-binding — zeroing the one tally this file
+exists to protect. Caught before it fired: `071008` failed `blkall` at `init` so no directory
+existed, and the next successful sweep would have been the first to produce one. An unrecognised
+`blk*` name now writes a loud stderr line and leaves `own_binding` blank rather than inventing a
+verdict.
 
 **`document` and `document_sha256` are what make the two `attn` rows legible as two documents.**
 Both workspaces call the file `kernels/attn.pkir.yaml`, so the path alone makes `blk1024`'s `attn`
@@ -1446,3 +1478,118 @@ asserting a verdict it never got. A uniform re-probe of all 12 final documents a
 preserved per run in `record.json` under `gate_ladder_reprobe`, not merged into the CSV; under that
 newer gate stack the pristine block document is rejected at **G2 with `V-EQUIV`** instead of G3 with
 `L-TEMPLATE`, which per §5.2 is a *code* difference and not a hardware one.
+
+### What `ablation_gen2b.csv` says — experiment 4, stage 1, on one start state
+
+**6 runs**, `attention_block` / `sm86` / `unfused`, measured 2026-12-15 at `--target-gate G3`,
+`--max-steps 8`, `--max-tokens 32768`. Four cells at `--max-retries 2` (`tag: retry`) and two
+controls at `--max-retries 0` (`tag: ctrl0`). The CSV is the source of truth; this is a reading aid.
+
+**This table does not pool with `ablation_block.csv`, for two independent reasons, both good.**
+`driver_sha256` is `c9e85fe119f17ca7` here against `a913070cbb60e2fa` there — the bounded retry
+policy landed between them. And `start_sha256` is `e7539fcaab90b7b5` against `4f98df5574e30c2a`:
+the start state itself changed, because `harness/templates.py` landed a repair to the SDPA score
+scale that rewrites `kernels/attn.pkir.yaml`. That is wanted work on a real numerical defect, so
+the two generations are separated by a **deliberate fix to the start document**, not by an accident.
+Note the start state moved in **verdict** as well as in bytes: `full` cells now begin at G2
+`V-EQUIV` where they used to begin at G3 `L-TEMPLATE`. A reader comparing `start_first_rejecting_gate`
+across the two tables is seeing that repair, not a change in the gates.
+
+**An earlier attempt at this stage was discarded rather than reported.** Its six rows spanned two
+start states, because the scaffold moved mid-stage and the two arms pick changes up differently:
+`graph` cells call `init_run` and see the current scaffold, `kernel` cells read a cached pristine
+tree and do not. Six rows spanning two start documents are worth less than four on one, so all six
+were thrown away and the stage re-run on a frozen scaffold with the digest pinned per row. The
+caches are now keyed on the scaffold digest, and `--pin-start` refuses to start a matrix whose
+scaffold does not match, refuses a plan spanning two start states, and aborts a run **before its
+first token** if its own start state disagrees.
+
+#### The result
+
+**`plan.yaml` was written in 0 of 6 runs.** Every run's `plan.yaml` is byte-identical to the
+pristine start and still carries the six single-op groups `norm, qkv, split, attn, merge, out`.
+**0 of 6 were admitted at G3.** Per mode, on the four comparable `retry` runs:
+
+| mode | gates | steps | deepest admitted | final | `plan.yaml` |
+|---|---|---:|---|---|---|
+| graph | full | 8 | G2 | G3 `L-TEMPLATE` | not written |
+| graph | tests-only | 8 | G0 | G3 `L-TEMPLATE` | not written |
+| kernel | full | 8 | G2 | G3 `L-TEMPLATE` | not written |
+| kernel | tests-only | 7 | G0 | G3 `L-TEMPLATE` | not written |
+
+The two modes are **indistinguishable on every measure here**: same step count, same deepest gate,
+same final diagnostic, and `plan.yaml` untouched in both. Fisher two-tailed **p = 1.000** for both
+`plan.yaml` written and admitted-at-G3 (0/3 against 0/3). With 3 runs per arm the 95% upper bound
+on a zero rate is about 1 in 2, so this bounds nothing tightly — **it is a null, not a negative.**
+What makes it worth stating is the precondition above: both advertised fusions were verified
+reachable on *this* scaffold before any tokens were spent, so "the agent never fused" is a claim
+about the agent and not about the action space. Pooled with the 12 `attention_block` runs of
+generation 1 and the 96 `qkv_proj` runs, **`plan.yaml` has now never been written in 114 agent
+runs** — those three populations are not poolable for statistics, but the count is a count.
+
+**Experiment 4 remains undecided on the mode question**, and the reason is no longer structural:
+the fusion moves exist and are reachable, the agent simply never reaches for them, and every run
+ends at the same `L-TEMPLATE` wall that kernel-only editing also hits.
+
+#### What the retry policy bought, and the reconciliation that proves it
+
+| | retry (4 runs) | ctrl0 (2 runs) |
+|---|---|---|
+| steps reached | 8, 8, 8, 7 | 3, 6 |
+| ended `max-steps` | 3 of 4 | 0 of 2 |
+
+All four retry runs reached the step budget or near it; both controls died early. **Every row
+reconciles under `api_calls == steps_ledger + retries`, 6 of 6.**
+
+The identity was **restated mid-stage**, and the reason matters more than the fix: it was first
+written as `api_calls == steps_used + retries`, but `steps_used` is `result.steps if result else
+len(usages)`, so on an error row it *becomes* `api_calls` and counts calls rather than steps. On
+`kernel/tests-only--retry` that form reads `13 != 13 + 6` and alleges a violation where none
+exists; `steps_ledger`, which counts distinct `step` values in the `agent-attempt` ledger, gives
+`13 == 7 + 6`. **A reconciliation identity has to be built from columns that fail independently —
+a column derived from the one you are checking it against cannot disagree with it.**
+
+#### Why runs fail, measured per call rather than per run
+
+Failure is **content starvation, not a capability wall**. Across all 57 attempts in the stage:
+
+* **Every empty completion has `completion == reasoning == 32768` and exactly 0 content tokens.**
+* **Every success emits a small, stable answer**: 2011, 1428, 1132, 1189, 1168, 1189 content tokens
+  in one run, and the same ~1.1k–2.0k band throughout. The task needs about 1.2k–2k tokens of
+  answer; reasoning is what consumes the 32,768 budget.
+* **One call succeeded while also spending the full 32,768** (reasoning 30,757 + content 2,011), so
+  *reaching* the cap is not the failure. Reasoning consuming **all** of it before any content is.
+
+Two fixes follow directly from that mechanism and **neither has been tested**: raising `max_tokens`
+to 65536, and — better matched to the mechanism, since the problem is too much reasoning rather
+than too little budget — a reasoning-effort control if the provider exposes one. Both are separate
+populations and are recorded here as identified, not measured.
+
+#### A pre-registered prediction, refuted
+
+On the first run to abort, no step ever failed exactly once and recovered: the `X.` bucket was
+empty where independence predicted about 1.7 of 7 steps, suggesting failures cluster within a step.
+The prediction was registered as "if the shape is real the `X.` bucket stays near-empty across all
+six rows". **It did not.** Over 40 steps at a pooled per-call empty rate of 20/57 = 0.351:
+
+| bucket | observed | expected if independent |
+|---|---:|---:|
+| clean on first call | 26 | 25.96 |
+| one failure then ok `X.` | **7** | 9.11 |
+| two failures then ok `XX.` | 4 | 3.20 |
+| never recovered | 3 | 1.73 |
+
+chi-square 1.63 on 2 df, **p = 0.44 — independence is not rejected**, and `X.` is the *largest*
+recovery bucket rather than an empty one. The clustering was small-sample noise in a single
+7-step run, and the per-cell rates (0.167 to 0.538) show how wide that noise is. The hypothesis is
+withdrawn.
+
+#### Caveats
+
+One seed per cell, so nothing here resolves a per-seed effect; the generation-1 table is the one
+with 3 seeds. Three cells of the first attempt at this stage came back `runner-error` from a race
+in this runner's own scaffold-probe cache — they spent no tokens and were re-run after the fix,
+which now publishes shared trees atomically and is tested at 6 concurrent processes. The serving
+`provider` is **not captured on any row here**: the response tee kept only `payload["usage"]`, and
+OpenRouter returns `provider` beside it. Claims about which upstream served a call are therefore
+made as **billing tiers** inferred from `cost_details`, never as provider identity.

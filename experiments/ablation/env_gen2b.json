@@ -1,0 +1,39 @@
+{
+  "generated": "2026-12-15T13:25:58.085159+00:00",
+  "python": "3.11.18",
+  "platform": "Linux-6.17.0-1019-aws-x86_64-with-glibc2.39",
+  "host": "compute1-st-queue2-4",
+  "git_head": "9cb35211ceb401b5942533f4ac11a0537f93cbc1",
+  "git_dirty": [
+    "M experiments/README.md",
+    " M experiments/ablation/agent_ablation.py",
+    " M experiments/latency/block_g4_rows.py",
+    " M experiments/latency/on-gpu/block_g4.csv",
+    "?? experiments/ablation/ablation_gen2b.csv",
+    "?? experiments/ablation/ablation_gen2b_summary.csv",
+    "?? experiments/ablation/env_gen2b.json"
+  ],
+  "driver_sha256": "c9e85fe119f17ca7",
+  "prompt_arm": "v2-measured",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "rates_usd_per_mtok": {
+    "input": 0.018,
+    "output": 0.2
+  },
+  "torch": "2.15.0+cpu",
+  "cuda_available": false,
+  "nki_importable": false,
+  "gates_executable_here": [
+    "G0",
+    "G1",
+    "G2",
+    "G3"
+  ],
+  "gates_unavailable_here": [
+    "G4",
+    "G5"
+  ],
+  "unavailable_reason": "G4 difftest and G5 timing need a backend oracle this process could not see: torch.cuda.is_available()=False for the `cuda` backend and the `nki` package is not importable for the Neuron simulator. An sm86 run admitted at G3 is therefore undecided at G4 (D-UNAVAILABLE), not failed.",
+  "note": "written by --assemble: describes the tree that ASSEMBLED these rows, which is not necessarily the tree each run was measured on. Per-run code state is in each run's record.json (driver_sha256) and in the row's own driver_sha256 column.",
+  "pin_start": "e7539fcaab90b7b5"
+}

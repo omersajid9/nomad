@@ -1227,8 +1227,24 @@ def _block_g4_reproduces_since_repair() -> dict[str, object]:
     session carries zero mismatches and an identical tally to the others.
     """
     per_session: dict[str, dict[str, int]] = {}
+    unrecognised: set[str] = set()
     for path in sorted((ROOT / "gpu/out").glob("*/blk*/diagnostics/latest.json")):
-        session = path.parts[-4]
+        session, workspace = path.parts[-4], path.parts[-3]
+        # `blk*` also matches `blkall`, a DIFFERENT population: that workspace carries a document
+        # per region per binding, so selection resolves every binding to a covering document, there
+        # is no other binding to refuse, and all its rows are own-binding with 0 refusals. Summed
+        # into this tally it would read 36 cases / 28 ok / 8 refused for one session and compare
+        # unlike slices across sessions. It has not fired yet only because the first `blkall` run
+        # failed at `init`; the next sweep produces a real one. Anything neither per-binding nor
+        # `blkall` is surfaced rather than skipped, so a new workspace name cannot pass unnoticed.
+        if workspace == "blkall":
+            continue
+        # `blk` with no suffix is the earliest naming (session 041509, three regions only); it is
+        # per-binding like `blk1024`/`blk256` and sits before the repair, so it is classified, not
+        # flagged -- but it is why this pattern is `blk\d*` rather than `blk\d+`.
+        if not re.fullmatch(r"blk\d*", workspace):
+            unrecognised.add(workspace)
+            continue
         tally = per_session.setdefault(session, {"ok": 0, "mismatched": 0, "refused": 0})
         for cases in json.loads(path.read_text(encoding="utf-8"))["metrics"]["difftest"].values():
             for case in cases:
@@ -1246,6 +1262,7 @@ def _block_g4_reproduces_since_repair() -> dict[str, object]:
         "every one is 0 mismatched": all(t["mismatched"] == 0 for t in since.values()),
         "all of them report the identical tally": len(tallies) == 1,
         "the pre-repair session still carries a mismatch": pre.get("mismatched", 0) >= 1,
+        "no unrecognised blk* workspace": sorted(unrecognised),
     }
 
 
@@ -2165,6 +2182,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "every one is 0 mismatched": True,
             "all of them report the identical tally": True,
             "the pre-repair session still carries a mismatch": True,
+            "no unrecognised blk* workspace": [],
         },
         "Sec.5.4, Sec.6",
     ),

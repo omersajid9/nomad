@@ -1020,19 +1020,15 @@ count is the evidence.) Both failures are real and different in kind --- graph m
 decide on one task, the model cannot get started on the other --- and neither is evidence about
 fusion granularity. E4 is open; we dress neither the $p = 1.000$ nor the 0-of-12 as a finding.
 
-\paragraph{The abort rate is a measurement, and two retries do not close it.} The driver now
-re-calls on a reply that yields no usable update at all --- empty content, a non-JSON body,
-unparseable YAML --- and its bound was derived from our own failure rate rather than picked. Per
-model call that rate is \textbf{26 of 184} on \code{qkv\_proj} ($p = 0.14$) and \textbf{12 of 22} on
-\code{attention\_block} ($p = 0.55$). With two retries a step is still lost with probability $p^3$:
-\textbf{0.28\%} on \code{qkv\_proj}, which closes the seam, and \textbf{16.2\%} on the block, which
-does not --- over six steps that is a \textbf{65\%} chance of losing one, and reaching 5\% would
-take four retries, roughly the whole new budget. The cap is therefore where recovery per dollar
-stops being steep, not where the problem ends, and a later block result that turns on it is turning
-on a knob we are naming here. \textbf{And none of it has run}: every row in both committed matrices
-carries the pre-retry \code{driver\_sha256} \code{a913070cbb60e2fa} with all four retry columns
-empty, so these are projections from a measured abort rate and not an outcome --- and by the
-driver's own comparability rule, retried runs cannot be pooled with these.
+\paragraph{The abort rate is a measurement, and two retries do not close it.} The driver re-calls on
+a reply yielding no usable update --- empty content, a non-JSON body, unparseable YAML. Per model
+call that rate is \textbf{26 of 184} on \code{qkv\_proj} ($p = 0.14$) and \textbf{12 of 22} on
+\code{attention\_block} ($p = 0.55$), so with two retries a step is still lost with probability
+$p^3$: \textbf{0.28\%} on \code{qkv\_proj}, which closes the seam, and \textbf{16.2\%} on the block,
+which does not --- a \textbf{65\%} chance of losing one over six steps, with 5\% needing four
+retries. \textbf{And none of it has run}: every row in both committed matrices carries the pre-retry
+\code{driver\_sha256} \code{a913070cbb60e2fa} with all four retry columns empty, so these are
+projections from a measured rate, not outcomes, and retried runs cannot be pooled with them.
 
 \paragraph{The one clean effect is the device, and the one clean failure class is the prompt.}
 \code{sm86} admits 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the
@@ -1140,29 +1136,27 @@ mismatch they gave up on, and \emph{the abort is not independent of the arm}: re
 API call are \textbf{7{,}729} under \code{full} and \textbf{15{,}499} under \code{tests-only}
 \emph{in this session}, a factor of two against the same 32{,}768 cap, and the same direction holds
 over the whole committed matrix --- \textbf{11{,}691} against \textbf{17{,}074} per call over 206
-calls, $\mathbf{1.46\times}$. These are two populations and not one figure; the session ratio is the
-larger and the matrix ratio is the one a reader can recompute, and we do not quote them
-interchangeably. The plausible mechanism is that a difftest rejection
-payload --- six-figure mismatch counts across three bindings, \code{inf} errors --- provokes far more
-reasoning than a static diagnostic does, and the model then spends its whole budget there and returns
-no content. If that is right, the 0 of 6 is \emph{jointly} caused by the absent static gates and by a
-budget death that the difftest feedback itself provokes, and no sample we can afford separates them,
-because the obvious remedy --- raising \code{max\_tokens} --- moves a knob and so stops new seeds
-pooling with these. The $p$ is below $0.05$; the \emph{mechanism} behind it is not settled, and 5 of
-5 is a reproduction of the confound rather than evidence against it.
+calls, $\mathbf{1.46\times}$. These are two populations, not one figure, and we do not quote them
+interchangeably. The plausible mechanism is that a difftest rejection payload --- six-figure
+mismatch counts across three bindings, \code{inf} errors --- provokes far more reasoning than a
+static diagnostic does, and the model spends its whole budget there and returns no content. If that
+is right, the 0 of 6 is \emph{jointly} caused by the absent static gates and by a budget death the
+difftest feedback itself provokes, and no sample we can afford separates them: the obvious remedy,
+raising \code{max\_tokens}, moves a knob and so stops new seeds pooling with these. The $p$ is below
+$0.05$; the \emph{mechanism} behind it is not settled, and 5 of 5 reproduces the confound rather
+than testing it.
 
-Three provenance gaps on the hardware attribution, stated rather than left for a reader to assume,
-and all three reporting gaps rather than measurement ones. The three seeds carried forward from the
-earlier session record \code{atol: null} on every \code{ShapeResult} where the three new ones record
-\code{atol: 0.02}, so the older half's pass is corroborated by its error magnitudes being the
-familiar fp16 ulp rather than by the artifact naming its tolerance. A \emph{rejecting} G4 record in these sessions
-carries no \code{oracle} block at all, because the harness assembled that dict only on the admit
-path --- so while an admitting record states \code{execution: device, simulated: false} outright,
-the claim that \emph{these} \code{D-MISMATCH}es came from device execution rests on the admitting
-records plus the session's host. That path is now fixed, so later runs carry it and these do not.
-And the agent runner writes no \code{env.json}, so an agent session's code state is not recoverable
-from its own artifacts --- which is why the session table in our notes marks both agent sessions'
-commit as unrecorded rather than guessing.
+Three provenance gaps on the hardware attribution, all three reporting gaps rather than measurement
+ones. The three seeds carried forward from the earlier session record \code{atol: null} on every
+\code{ShapeResult} where the three new ones record \code{atol: 0.02}, so the older half's pass is
+corroborated by its error magnitudes being the familiar fp16 ulp rather than by the artifact naming
+its tolerance. A \emph{rejecting} G4 record carries no \code{oracle} block at all, because the
+harness assembled that dict only on the admit path --- so while an admitting record states
+\code{execution: device, simulated: false} outright, the claim that \emph{these}
+\code{D-MISMATCH}es came from device execution rests on the admitting records plus the session's
+host. And the agent runner writes no \code{env.json}, so an agent session's code state is not
+recoverable from its own artifacts, which is why our notes mark both agent sessions' commit as
+unrecorded rather than guessing.
 
 \paragraph{The most useful thing in the session is one nobody asked for: G4 admits a kernel G5 shows
 is slow.} The \code{full} arm reached G5 and was timed on hardware, and its five admitted kernels

@@ -389,6 +389,15 @@ def _record_usage() -> Iterator[list[dict[str, Any]]]:
     Observation only: the driver builds the request, makes the call and parses the body exactly as
     it does in production; this wrapper reads the same bytes on their way past. It exists because
     `OpenAICompleter` keeps only `total_tokens`, and input and output are priced 11x apart.
+
+    `provider` and `id` are kept beside `usage` because an earlier version of this function kept
+    only `payload["usage"]`, which looks like the whole record of a call and is a slice of one.
+    OpenRouter returns the serving provider at the **top level** of the body, so the identity was
+    in bytes this runner had already read and dropped - and the gap surfaced only much later, when
+    "were these three failures served by the same upstream?" had to be answered by inferring
+    identity from price instead of reading it. A missing column announces itself; a missing field
+    beside the one you kept does not. Runs before 2026-12-15 lack both keys and cannot be
+    back-filled, so `provider` is absent rather than empty on every generation-2b row.
     """
     usages: list[dict[str, Any]] = []
     real_urlopen = urllib.request.urlopen
@@ -404,7 +413,11 @@ def _record_usage() -> Iterator[list[dict[str, Any]]]:
             except (UnicodeDecodeError, json.JSONDecodeError):
                 return data
             if isinstance(payload, dict) and isinstance(payload.get("usage"), dict):
-                usages.append(payload["usage"])
+                record = dict(payload["usage"])
+                for key in ("provider", "id"):
+                    if key in payload:
+                        record[key] = payload[key]
+                usages.append(record)
             return data
 
         def __getattr__(self, name: str) -> Any:
@@ -1253,6 +1266,17 @@ def main(argv: list[str] | None = None) -> int:
             "necessarily the tree each run was measured on. Per-run code state is in each run's "
             "record.json (driver_sha256) and in the row's own driver_sha256 column."
         )
+        # The pin cannot be read from argv here - `--assemble` does not plan a matrix - so it is
+        # recovered from the rows, which is where it was actually enforced. Agreement across every
+        # row IS the pin having held; disagreement is recorded rather than reduced to one value.
+        measured = sorted({str(row.get("start_sha256") or "") for row in rows})
+        env["pin_start"] = measured[0] if len(measured) == 1 else ""
+        if len(measured) > 1:
+            env["start_sha256_disagreement"] = measured
+            env["start_sha256_note"] = (
+                f"these {len(rows)} rows span {len(measured)} start states and are NOT one "
+                "population; compare only within a start state."
+            )
         if lost:
             # Assembled under --allow-missing: the gap travels with the artifact, so a reader of
             # the CSV alone cannot mistake a short table for a complete one.
