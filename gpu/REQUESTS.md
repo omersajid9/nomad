@@ -295,10 +295,42 @@ Use this shape, and **paste the real error text**, not a paraphrase:
 - **why it blocks:** `attention_block` reaches G3 and no further, so experiment 1 still has no
   end-to-end block latency row and `gpu/TASKS.md` T5's `latency` half stays blocked. This is now the
   *whole* remaining blocker for the block, which is why it is worth stating on its own.
-- **status:** open · routed to whoever owns `src/nomad/harness/templates.py` (modified in flight as
-  of this writing, so not touched here). The fix is to emit `assume: ["D == <length>"]` for the same
-  length the literal divides by, alongside the existing `D % H == 0`. **Nothing for the GPU box to
-  do on this one** — it reproduces on a CPU and needs no hardware.
+- **status:** ~~open · routed to whoever owns `src/nomad/harness/templates.py`~~ — **WITHDRAWN, see
+  the correction below. This entry was filed in error and the "fix" it asked for would have been
+  wrong.**
+
+  **CORRECTION 2026-12-15 (GPU-liaison), retracting this track's own filing within the hour.** I
+  routed this as a generator defect without checking whether it was intended. It is intended, and
+  `tests/unit/test_harness_workspace.py:253` says so explicitly — the scaffold leaves the divisor a
+  placeholder and `D` unpinned **because `block_v0` binds `D` to two different values**, `1024`
+  (`B=2, S=77, H=16`) and `256` (`B=1, S=8, H=8`), so **no literal is correct for the task**. Emitting
+  `assume: ["D == 1024"]` from the generator, which is what I asked for above, would have hardcoded
+  one of the two bindings and silently broken the other.
+
+  Declaring the pin and dividing by it is **one edit to one document, and it is the agent's edit to
+  make** — which is the point of the diagnostic, not a bug in it. The diagnostic is doing its job: it
+  names the exact predicate to add and why the literal is unsound without it. I mistook a
+  well-formed, deliberate task boundary for a defect because I read the message and not the intent.
+
+  **What it actually unblocks — measured here, not argued.** Applying exactly the two edits the
+  diagnostic asks for to a fresh `attention_block` workspace (`assume: ["D == 1024", "D % H == 0"]`
+  and the mean divisor `1.0` → `1024.0` in `kernels/norm.pkir.yaml`):
+
+  ```text
+  --upto G3 : exit=0  admitted at lower
+  lowered/  : attn.cu  merge.cu  norm.cu  out.cu  qkv.cu  split.cu     <- all six regions
+  --upto G5 : exit=1  D-UNAVAILABLE "G4 needs a CUDA runtime; the lowered source is available under lowered/"
+  ```
+
+  **That is the project's first whole-block lowering**, and the only thing now standing between it
+  and the first whole-block G4/G5 numbers is a CUDA runtime. Moved to `gpu/TASKS.md` **T5** as an
+  actionable run rather than left here as a defect.
+
+  One honest limit carried with it: `D == 1024` pins the document to the **first** `block_v0` binding
+  only. The `D == 256` binding needs its own pin, so one document cannot serve both and a full
+  two-shape block row needs two runs. Also note the first binding is `S = 77` — the ragged shape the
+  `examples/sdpa.pkir.yaml` key-edge `mask` fix (`8e9d683`) is about — so a block G4 from before that
+  commit would be measuring the defective attention region.
 
 ### agent loop ends the paid run on a reasoning-only completion
 - **date:** 2026-12-15
