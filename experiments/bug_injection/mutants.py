@@ -1,21 +1,21 @@
 """Experiment 2, the gate study: inject bugs into the QKV PKIR region and record what catches them.
 
 Each mutant is one edit to the scaffolded `kernels/qkv_proj.pkir.yaml`, the file the agent owns.
-Every mutant gets three measurements, each in fresh processes so a CUDA fault cannot leak into the
+Every mutant gets two measurements, each in fresh processes so a CUDA fault cannot leak into the
 next one:
 
   full        `nomad check --upto G5` with every gate: the first gate that rejects, and its code.
   tests-only  the same edit with G1 static and G2 verify skipped (`gates: tests-only`), repeated
               `--repeats` times because a race need not show on every run. Only the template (G3)
               and the differential test (G4) can catch the bug here.
-  sanitizer   compute-sanitizer memcheck and racecheck on the lowered kernel, for mutants the
-              template lowers, on one shape that is ragged in M, N and K.
 
-`baseline` and `stride-unpadded` are controls: both are correct kernels and should be admitted.
+`baseline`, `stride-unpadded` and `stages-4` are controls: correct kernels that should be admitted.
+
+The proposal also planned a Compute Sanitizer column. It is omitted: on our RTX 3070 under WSL2,
+compute-sanitizer cannot attach without the Windows WDDM debugger interface.
 
     uv run python experiments/bug_injection/mutants.py
     uv run python experiments/bug_injection/mutants.py --only drop-pad-both --repeats 1
-    uv run python experiments/bug_injection/mutants.py --no-sanitizer
 
 Results go to results/bug_injection/<timestamp>/: mutants.csv, meta.json and one run workspace per
 mutant and mode. Rows are written as they finish, so an interrupted study keeps what it measured.
@@ -26,9 +26,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
-import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -49,7 +46,6 @@ GATE_NUMBER = {
     "difftest": "G4",
     "timing": "G5",
 }
-SANITIZER_SHAPE = (100, 200, 136)  # M, K, N: ragged against the 64x64x32 tile in every dimension
 TIMEOUT_S = 1200  # one check: a first build of a new kernel takes about a minute
 
 Doc = dict[str, Any]
@@ -103,6 +99,12 @@ MUTANTS = [
         "control",
         "A/B rows unpadded (stride tile.k): still correct, more bank conflicts",
         _stride_unpadded,
+    ),
+    Mutant(
+        "stages-4",
+        "control",
+        "4 pipeline stages on A and B (58 KiB: needs the dynamic shared-memory opt-in)",
+        _stages_4,
     ),
     Mutant(
         "drop-wait-A-free",
@@ -159,7 +161,6 @@ MUTANTS = [
         lambda d: _drop(d["body"][3]["copy"], "mask"),
     ),
     Mutant("x-slice-shifted", "bounds", "x tile read one row off", _x_slice_shifted),
-    Mutant("stages-4", "resource", "4 pipeline stages on A and B", _stages_4),
     Mutant(
         "tile-256",
         "resource",
@@ -236,65 +237,6 @@ def check(run: Path, upto: str) -> Outcome:
     )
 
 
-def sanitize(run: Path, tool: str) -> str:
-    """Run the lowered kernel under compute-sanitizer: "0", "<errors>: <first report>" or "n/a"."""
-    exe = shutil.which("compute-sanitizer")
-    if exe is None:
-        return "n/a: compute-sanitizer not on PATH"
-    target = [sys.executable, str(Path(__file__).resolve()), "--sanitize-target", str(run)]
-    # Without the caching allocator every tensor is its own cudaMalloc, so memcheck sees reads and
-    # writes past a tensor's end instead of treating the allocator's whole segment as valid.
-    env = {**os.environ, "PYTORCH_NO_CUDA_MEMORY_CACHING": "1"}
-    try:
-        proc = subprocess.run(
-            [exe, "--tool", tool, *target],
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_S,
-            env=env,
-        )
-    except subprocess.TimeoutExpired:
-        return f"n/a: no result after {TIMEOUT_S} s"
-    out = f"{proc.stdout}\n{proc.stderr}"
-    setup = re.search(r"Error: (Failed to initialize[^\n]*|Device not supported)", out)
-    if setup:
-        return f"n/a: {setup.group(1)}"[:200]
-    summary = re.search(r"ERROR SUMMARY: (\d+) error", out)
-    if summary is None:
-        lines = out.strip().splitlines()
-        return f"n/a: {lines[-1] if lines else f'exit {proc.returncode}'}"[:200]
-    errors = int(summary.group(1))
-    if errors == 0:
-        return "0" if proc.returncode == 0 else f"n/a: target exited {proc.returncode}"
-    reports = (
-        line.removeprefix("=========").strip()
-        for line in out.splitlines()
-        if line.startswith("=========") and re.search(r"Invalid|Race|hazard|rror", line)
-    )
-    first = next((r for r in reports if "SUMMARY" not in r), "")
-    return f"{errors}: {first}"[:200]
-
-
-def sanitize_target(run: Path) -> None:
-    """Child of compute-sanitizer: build the lowered kernel as G3/G4 do, run it once, sync."""
-    import torch
-
-    from nomad.devicespec.spec import load_device_from_path
-    from nomad.lowering import lower
-    from nomad.pkir.models import parse_pkir
-
-    doc, diags = parse_pkir(run / "kernels" / "qkv_proj.pkir.yaml")
-    if doc is None:
-        raise SystemExit(f"cannot parse the kernel: {diags[0].message}")
-    module = lower(doc, load_device_from_path(run / "devicespec.yaml")).build()
-    m, k, n = SANITIZER_SHAPE
-    gen = torch.Generator(device="cuda").manual_seed(0)
-    x = torch.randn(m, k, dtype=torch.float16, device="cuda", generator=gen)
-    w = torch.randn(n, k, dtype=torch.float16, device="cuda", generator=gen)
-    module.qkv_proj(x, w)
-    torch.cuda.synchronize()
-
-
 FIELDS = [
     "mutant",
     "kind",
@@ -305,12 +247,10 @@ FIELDS = [
     "tests_only_caught",
     "tests_only",
     "tests_only_message",
-    "memcheck",
-    "racecheck",
 ]
 
 
-def study(mutant: Mutant, root: Path, repeats: int, sanitizer: bool) -> dict[str, Any]:
+def study(mutant: Mutant, root: Path, repeats: int) -> dict[str, Any]:
     full = check(make_run(root / mutant.name / "full", mutant, "full"), "G5")
 
     run = make_run(root / mutant.name / "tests-only", mutant, "tests-only")
@@ -321,14 +261,6 @@ def study(mutant: Mutant, root: Path, repeats: int, sanitizer: bool) -> dict[str
             break  # G0 and G3 are deterministic; only the kernel run can vary between repeats
     caught = [o for o in outcomes if o.verdict != "admitted"]
     shown = caught[0] if caught else outcomes[0]
-    lowered = any(o.gate == "G4" for o in outcomes)  # got past G3, so there is a kernel to run
-
-    memcheck = racecheck = "n/a: not lowered"
-    if not sanitizer:
-        memcheck = racecheck = "skipped"
-    elif lowered:
-        memcheck, racecheck = sanitize(run, "memcheck"), sanitize(run, "racecheck")
-
     return {
         "mutant": mutant.name,
         "kind": mutant.kind,
@@ -339,8 +271,6 @@ def study(mutant: Mutant, root: Path, repeats: int, sanitizer: bool) -> dict[str
         "tests_only_caught": f"{len(caught)}/{len(outcomes)}",
         "tests_only": shown.label(),
         "tests_only_message": shown.message,
-        "memcheck": memcheck,
-        "racecheck": racecheck,
     }
 
 
@@ -353,12 +283,15 @@ def write_meta(root: Path, args: argparse.Namespace) -> None:
         "cuda": torch.version.cuda,
         "gpu": torch.cuda.get_device_name() if torch.cuda.is_available() else None,
         "repeats": args.repeats,
-        "sanitizer_shape_MKN": list(SANITIZER_SHAPE),
+        "commit": subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True
+        ).stdout.strip(),
+        "dirty": bool(
+            subprocess.run(
+                ["git", "status", "--porcelain", "--", "src"], capture_output=True, text=True
+            ).stdout.strip()
+        ),
     }
-    exe = shutil.which("compute-sanitizer")
-    if exe and not args.no_sanitizer:
-        version = subprocess.run([exe, "--version"], capture_output=True, text=True).stdout
-        meta["compute_sanitizer"] = version.strip().splitlines()[-1] if version.strip() else None
     (root / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
 
@@ -366,15 +299,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", action="append", help="run just this mutant (repeatable)")
     parser.add_argument("--repeats", type=int, default=3, help="tests-only checks per mutant")
-    parser.add_argument("--no-sanitizer", action="store_true", help="skip compute-sanitizer")
     parser.add_argument("--out", type=Path, help="output folder (default: a new timestamped one)")
     parser.add_argument("--list", action="store_true", help="print the mutants and exit")
-    parser.add_argument("--sanitize-target", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
-    if args.sanitize_target:
-        sanitize_target(args.sanitize_target)
-        return
     if args.list:
         for m in MUTANTS:
             print(f"{m.name:20} {m.kind:10} {m.bug}")
@@ -394,17 +322,13 @@ def main() -> None:
     with out.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS)
         writer.writeheader()
-        print(f"{'mutant':20} {'full gates':24} {'tests-only':26} {'memcheck':10} racecheck")
+        print(f"{'mutant':20} {'full gates':24} tests-only (G1/G2 off)")
         for mutant in chosen:
-            row = study(mutant, root, args.repeats, not args.no_sanitizer)
+            row = study(mutant, root, args.repeats)
             writer.writerow(row)
             handle.flush()
-            tests = f"{row['tests_only']} [{row['tests_only_caught']}]"
-            print(
-                f"{row['mutant']:20} {row['full']:24} {tests:26} "
-                f"{row['memcheck'].split(':')[0]:10} {row['racecheck'].split(':')[0]}",
-                flush=True,
-            )
+            tests = f"{row['tests_only']} [{row['tests_only_caught']} caught]"
+            print(f"{row['mutant']:20} {row['full']:24} {tests}", flush=True)
     print(f"results: {out}")
 
 
