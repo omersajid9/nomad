@@ -466,6 +466,12 @@ attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
 attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 ```
 
+**It reproduced exactly in the next session.** `20261215-064005` gives the same 12/12 and the same
+`attn` figures to the last bit — `0.00048828125` and `0.0009765625`. Worth stating because the
+mutation study's own counts do *not* reproduce (see "Which mismatch counts are reproducible" above):
+these regions are deterministic computations, so a bit-identical repeat is the expected result and
+its absence would have been a finding. The committed table is `062004`, the first of the two.
+
 **The D=1024 figure beat a pre-registered criterion.** The derived per-pattern floor for `sdpa` is
 `atol_floor = 8.99e-4` and the CPU model predicted ~1e-3; silicon measured **4.88e-4**, inside the
 criterion and better than predicted. So there is no second defect underneath the first — which is

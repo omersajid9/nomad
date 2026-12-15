@@ -168,13 +168,45 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > variable in the stage wrapper, and a wrapper that took the session down with it. You ran what we
 > asked, every time.
 >
+> **Reproduced in `20261215-064005`:** the same 12/12, and `attn` bit-identical at
+> `0.00048828125` and `0.0009765625`. Deterministic, as these regions should be.
+>
 > **The latency column is still empty, and that is now entirely ours.** Both runs are
 > `verdict: rejected, gate: difftest` with `metrics.timing == null`: G4 evaluates *every* binding
 > the task declares, while one workspace carries one document per region, so the other binding's
-> correct refusal rejects the workspace. The fix is in `experiments/latency/block_g4.py`, which must
-> emit both bindings' documents per region and list them in the plan — the schema and the selection
-> logic already exist. **Nothing for you on this; we will not ask for another `blk` run until that
-> lands.**
+> correct refusal rejects the workspace.
+>
+> **That is now fixed on our side and will come to you as one extra stage, not as an edit.**
+> `block_g4.py --all-bindings` gives every region a document for each declared binding and lists
+> them in the plan: 10 documents across 6 regions (`norm` 2, `qkv` 1, `split` 2, `attn` 2, `merge`
+> 2, `out` 1), **admitted at G3 here**, all ten emitting CUDA, and `metrics.selection` resolving
+> `D=1024 -> document_index 0` and `D=256 -> document_index 1` with no ambiguity and no unused
+> document. `qkv` and `out` get one document each because they are byte-identical at both bindings —
+> measured, not assumed.
+>
+> **Two things to know before the next ask, both of which would otherwise waste a sweep.**
+>
+> 1. **`blk1024` is NOT an admitted workspace**, in either session: there is no `result.json`, and
+>    `diagnostics/latest.json` says `verdict: rejected, gate: difftest, metrics.timing: null`.
+>    Twelve own-binding passes is not admission. Anything downstream that treats `blk1024` as
+>    admitted will get a reason string, not a number.
+> 2. **`block_latency.py --run-dir` cannot fill the NOMAD column even against an admitted
+>    workspace.** Its own code says so: *"`result.json` is admitted but this runner cannot yet
+>    assemble a whole-block callable from per-group lowered regions; time it through
+>    `nomad check --upto G5` instead and read `metrics.timing` / `metrics.geomean_speedup`."* So the
+>    number, when it exists, comes from a G5 check on an admitted block — a different code path from
+>    the one that writes `block_latency.csv`.
+>
+> **So the ask, when it comes, will be a `blkall` stage running
+> `block_g4.py --run-dir "$OUT/blkall" --all-bindings --upto G5`, and nothing else.** Not a
+> `--run-dir` flag on `latency`. **Nothing for you yet** — we will say when it is at HEAD, verified
+> from the pushed tree as usual.
+>
+> **Expect the number to be unflattering and we will publish it as measured.** An unfused six-region
+> block pays six kernel launches plus two full global round trips for `split` and `merge`, against
+> cuBLAS and a fused flash-attention kernel at ~0.24 ms. Slower-but-correct on real hardware against
+> strong baselines is a far better artifact than an empty column, and the launch count is the
+> explanation, not the excuse.
 >
 > **One request, carried over and still unmet.** `mutants.log` contains **zero** occurrences of
 > `nomad: unguarded out-of-extent global read` on this sweep, even though the m12 artifact provably

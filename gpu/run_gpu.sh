@@ -22,7 +22,11 @@ export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
 
 # ---------------------------------------------------------------- stages
-ALL_STAGES="env tests gates qkvcompile latency blk mutants portability cost sanitizer"
+# `blk` runs BEFORE `latency` on purpose: it produces the admitted `attention_block` workspace that
+# `block_latency.py --run-dir` needs to fill experiment 1's NOMAD column. With the old order every
+# NOMAD row came back `unavailable: no --run-dir given: there is no admitted attention_block
+# workspace` -- a true statement that the next stage in the same session was about to falsify.
+ALL_STAGES="env tests gates qkvcompile blk latency mutants portability cost sanitizer"
 ONLY=""
 ITERS=100
 WARMUP=20
@@ -209,8 +213,15 @@ fi
 
 if wants latency; then
   if [ "$HAS_CUDA" = "yes" ]; then
+    # Fill the NOMAD column if `blk` left an admitted workspace. Passed only when the directory is
+    # really there: an absent `--run-dir` yields an honest `unavailable` with a reason, whereas a
+    # path that does not exist would be a different and more confusing failure. `blk1024` is the
+    # binding the shape table is written over (D=1024, H=16).
+    BLOCK_WS=""
+    [ -d "$OUT/blk1024" ] && BLOCK_WS="--run-dir $OUT/blk1024"
+    # shellcheck disable=SC2086 -- deliberately word-split: empty must expand to no argument at all.
     stage latency block_latency.csv run_py experiments/latency/block_latency.py \
-      --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/block_latency.csv"
+      --device cuda --iters "$ITERS" --warmup "$WARMUP" $BLOCK_WS --out "$OUT/block_latency.csv"
     stage baselines baselines.csv run_py experiments/latency/baselines.py \
       --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/baselines.csv"
     if [ -f "$OUT/baselines.csv" ]; then

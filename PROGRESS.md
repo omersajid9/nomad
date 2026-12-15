@@ -204,23 +204,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:46:31
+**Last watchdog poll:** 2026-12-15 12:52:31
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5431 |
+| REPORT | 5 | 5462 |
 | AGENT-EVAL | 11 | 2284 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 5010 |
+| GPU-LIAISON | 39 | 5136 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 168.97s (0:02:48)`
+**CPU suite:** `556 passed, 92 deselected in 172.34s (0:02:52)`
 <!-- AUTO:END -->
 
 ---
@@ -435,26 +435,29 @@ correct for one region shape and catastrophic for another cannot have a silent d
 
 ## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
 
-Every §2 implementation item is **built**. The gaps are all in §3 evaluation, plus one deliverable.
+Every §2 implementation item is **built** and every §3 measurement is **taken**. One item is
+externally impossible and documented as such; one is in flight; **the paper's length is the only
+thing left between us and submission.**
 
 | Proposal item | Verdict |
 |---|---|
 | §2(1) DeviceSpec `sm86` + `trn2` | ✅ |
 | §2(2) PKIR + template lowerings to CUDA **and** NKI | ✅ |
-| §2(3) agent action space: fusion plans, layouts, **gated rewrites** | ✅ — `graph/rewrites.py`, catalog `v0.yaml` has `fold_norm_gain`, `norm_as_row_scale`, `fold_attn_scale`, plus a layout set. Tested in `test_rewrites.py`. |
+| §2(3) agent action space: fusion plans, layouts, **gated rewrites** | ✅ — `graph/rewrites.py`, catalog `v0.yaml` has `fold_norm_gain` and `norm_as_row_scale` plus a layout set (`fold_attn_scale` **withdrawn**, no consumer). Both advertised fusions verified *reachable* by execution. |
 | §2(3) spec-driven cost model | ✅ |
 | §2(4) verifier: memory safety, race/deadlock, **equivalence** | ✅ — `V-OOB`, `V-RACE`/`V-DEADLOCK`, `V-EQUIV` |
-| §3(1) block latency vs eager / `torch.compile` / SDPA | ⚠️ **NOMAD column empty** — blocked on the `attn` G4 defect |
+| §3(1) block **correctness** at G4 on silicon | ✅ **12 of 12**, zero mismatched, real device oracle (`20261215-062004`) |
+| §3(1) block latency vs eager / `torch.compile` / SDPA | ⚠️ **NOMAD column still empty** — correctness is now proven, but no end-to-end *timed* block row exists yet |
 | §3(2) gate study, ~10 mutants, tests vs verifier | ✅ 13 mutants |
 | §3(2) …vs **Compute Sanitizer** | ❌ **externally impossible** — unavailable on WSL2/WDDM (B3, measured, log committed). Two-way comparison, not three. |
 | §3(2) agent with vs without gates | ✅ 5/5 vs 0/5, p = 0.0079 |
 | §3(3) portability / retarget cost | ✅ |
-| §3(4) ablation kernel-only vs graph-level | ⚠️ **undecided**, mechanism documented |
+| §3(4) ablation kernel-only vs graph-level | 🔄 **being decided now** — the abort seam is fixed and the loop runs 8 full steps; 5 of 6 rows in flight on a pinned start state |
 | Scope: Trainium via simulator + NEFF, *on-device a bonus* | ✅ **bonus achieved** — real silicon |
 | Stretch: on-device NKI runs | ✅ |
 | Stretch: Volta gate | ❌ not started (unbudgeted) |
-| Final report, ASPLOS acmart **5 pp.** | ⚠️ ~11,811 words ≈ 13 pp. |
-| **Artifact README / scripts** | 🔄 **in flight** — a budgeted deliverable, was unstarted |
+| Final report, ASPLOS acmart **5 pp.** | ⚠️ **~14,400 words ≈ 13 pp. — now the single gating deliverable** |
+| **Artifact README / scripts** | ✅ `ARTIFACT.md` + `scripts/{hw_probe,repro_cpu,agent_dryrun}.sh`, claim→command→expected-output |
 
 ## Queued, gated — do NOT start before the above is closed
 

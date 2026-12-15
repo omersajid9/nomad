@@ -84,6 +84,119 @@ def rewrite_for_binding(run_dir: Path, d: int) -> tuple[bool, str]:
     return True, f"regenerated {len(written)} regions for {binding}: {' '.join(written)}"
 
 
+def rewrite_for_all_bindings(run_dir: Path) -> tuple[bool, str]:
+    """Give every region a document for **each** of the task's bindings, and list them in the plan.
+
+    This is what `rewrite_for_binding` above should have done from the start, and the difference is
+    the whole remaining gap in experiment 1's NOMAD column.
+
+    **Why one document per region was never enough.** G4 evaluates *every* binding the task
+    declares. A document pinned to one binding is correct about that binding and refuses the other
+    *by name* -- which is right, and is also a rejection. So run `20261215-062004` could have all
+    twelve own-binding region verdicts pass with zero mismatched elements and still come back
+    `verdict: rejected, gate: difftest, metrics.timing: null`, because each of its two workspaces
+    carried one document per region and therefore failed the binding it was not built for. Being
+    right everywhere you were asked is not the same as being admitted: admission is quantified over
+    bindings.
+
+    **Nothing here is new machinery.** `graph/plan.py` already accepts a list-valued `pkir:` and
+    normalizes it to `pkir` + `variants`; `harness/check.py::group_selection` already picks the
+    covering document per binding and refuses loudly when two documents cover one binding or none
+    does; `harness/workspace.py::scaffold_group_bindings` already scaffolds this shape. This
+    function is the missing caller, exactly as `kernel_doc_for_binding` was before.
+
+    **Deduplication is required, not an optimization**, and it is the same rule
+    `scaffold_group_bindings` states: two bindings that produce the same document get *one*
+    document. `qkv` and `out` are plain GEMMs that bake in nothing and come back byte-identical at
+    both bindings -- measured, as `experiments/latency/on-gpu/block_g4.csv`'s `document_sha256`
+    column shows (`a52731d62d37e72d` and `2f5026fdb7bb2926` at both). A second copy would leave both
+    documents covering every binding, which selection must then refuse as ambiguous. Deduplicating
+    on the serialized text is exact rather than a guess about which regions are shape-general.
+
+    Verified on this host before being offered: all six regions, ten documents (four regions with
+    two, two with one), `nomad check --upto G3` **admitted**, and `metrics.selection` resolves
+    `D=1024 -> document_index 0` and `D=256 -> document_index 1` for `attn`, `merge`, `norm` and
+    `split`, with both bindings mapping to index 0 for `qkv` and `out`, no `unused` documents and no
+    ambiguity. G4 needs a CUDA runtime and so is still the GPU box's to run.
+    """
+    try:
+        from nomad.devicespec.spec import load_device_from_path
+        from nomad.graph.plan import PlanDoc
+        from nomad.graph.schema import GraphDoc
+        from nomad.harness.templates import kernel_doc_for_binding
+    except ImportError as exc:
+        return False, f"cannot import the binding-selection path ({exc}); is this tree current?"
+
+    graph_path, plan_path = run_dir / "graph.yaml", run_dir / "plan.yaml"
+    if not graph_path.is_file() or not plan_path.is_file():
+        return False, f"{run_dir} has no graph.yaml/plan.yaml: is this a workspace?"
+    graph = GraphDoc.model_validate(yaml.safe_load(graph_path.read_text(encoding="utf-8")))
+    plan = PlanDoc.model_validate(yaml.safe_load(plan_path.read_text(encoding="utf-8")))
+
+    bindings = bindings_for(run_dir)
+    if not bindings:
+        return False, "task.yaml declares no shape bindings to specialize for"
+
+    device = run_dir / "devicespec.yaml"
+    # A NAME, not the DeviceSpec: `kernel_doc_for_binding` annotates `device: str` and uses it as a
+    # placement key. Passing the object raises `unhashable type: 'DeviceSpec'` deep inside
+    # `_gemm_doc`, which reads like a bug in templates.py and is not one.
+    device_name = load_device_from_path(device).name if device.is_file() else "sm86"
+
+    plan_raw = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    groups_raw = plan_raw.get("groups") or []
+    if len(groups_raw) != len(plan.groups):
+        return False, (
+            f"plan.yaml has {len(groups_raw)} raw groups against {len(plan.groups)} parsed; "
+            "refusing to rewrite a plan I cannot line up"
+        )
+
+    written: list[str] = []
+    for group_raw, group in zip(groups_raw, plan.groups, strict=True):
+        texts: list[str] = []
+        paths: list[str] = []
+        for binding in bindings:
+            doc = kernel_doc_for_binding(graph, plan, group, device_name, binding)
+            text = yaml.safe_dump(doc, sort_keys=False)
+            if text in texts:  # same document at both bindings: one document, not two
+                continue
+            texts.append(text)
+            paths.append(f"kernels/{group.id}_d{binding['D']}.pkir.yaml")
+        if not paths:
+            return False, f"no document produced for group {group.id!r}"
+        # A region that dedups to a single document is shape-general, so an `_d<n>` suffix would
+        # name a binding it is not specific to. Write it under the plain name instead.
+        if len(paths) == 1:
+            paths = [f"kernels/{group.id}.pkir.yaml"]
+        for path, text in zip(paths, texts, strict=True):
+            (run_dir / path).write_text(text, encoding="utf-8")
+        # Remove any document this rewrite did not just write, so a re-run with a different task
+        # cannot leave a stale file that selection would then have to adjudicate.
+        keep = {(run_dir / p).name for p in paths}
+        for stale in (run_dir / "kernels").glob(f"{group.id}*.pkir.yaml"):
+            if stale.name not in keep:
+                stale.unlink()
+        group_raw["pkir"] = paths[0] if len(paths) == 1 else paths
+        written.append(f"{group.id}({len(paths)})")
+
+    plan_path.write_text(yaml.safe_dump(plan_raw, sort_keys=False), encoding="utf-8")
+    total = sum(int(w.split("(")[1].rstrip(")")) for w in written)
+    return True, (
+        f"{total} documents across {len(written)} regions for "
+        f"{[b['D'] for b in bindings]}: {' '.join(written)}"
+    )
+
+
+def bindings_for(run_dir: Path) -> list[dict[str, int]]:
+    """Every `task.yaml` shape binding, in declared order (the order G4 evaluates them in)."""
+    task_path = run_dir / "task.yaml"
+    if not task_path.is_file():
+        return []
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8")) or {}
+    chosen = (task.get("shape_sets") or {}).get(task.get("shapes"))
+    return [dict(b) for b in chosen] if chosen else []
+
+
 def binding_for(run_dir: Path, d: int) -> dict[str, int] | None:
     """The `task.yaml` shape binding whose `D` is `d`, or `None`."""
     task_path = run_dir / "task.yaml"
@@ -152,6 +265,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--d", type=int, default=1024, choices=sorted(BINDINGS), help="which D")
     parser.add_argument(
+        "--all-bindings",
+        action="store_true",
+        help="give every region a document for EVERY declared binding and list them in the plan, "
+        "so one workspace covers the whole task. This is the mode that can produce an ADMITTED "
+        "block and therefore a G5 timing; --d is ignored.",
+    )
+    parser.add_argument(
         "--upto",
         default="G4",
         choices=["G0", "G1", "G2", "G3", "G4", "G5"],
@@ -160,13 +280,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     run_dir = Path(args.run_dir)
-    if args.pin_only:
-        ok, note = pin_divisor(run_dir, args.d)
-        how = "pin-only (norm's divisor; the head-dim regions stay 64-wide)"
+    if args.all_bindings and args.pin_only:
+        parser.error("--all-bindings and --pin-only ask for opposite things; pick one")
+    if args.all_bindings:
+        ok, note = rewrite_for_all_bindings(run_dir)
+        print(f"# ALL declared bindings, one document per (region, binding):\n#   {note}")
     else:
-        ok, note = rewrite_for_binding(run_dir, args.d)
-        how = "per-binding documents for every region"
-    print(f"# D == {args.d} [{BINDINGS[args.d]}] via {how}:\n#   {note}")
+        if args.pin_only:
+            ok, note = pin_divisor(run_dir, args.d)
+            how = "pin-only (norm's divisor; the head-dim regions stay 64-wide)"
+        else:
+            ok, note = rewrite_for_binding(run_dir, args.d)
+            how = "per-binding documents for every region"
+        print(f"# D == {args.d} [{BINDINGS[args.d]}] via {how}:\n#   {note}")
     if not ok:
         return 1
 

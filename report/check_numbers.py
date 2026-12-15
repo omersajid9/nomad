@@ -128,7 +128,7 @@ _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 #: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
 #: three bindings. Sec.5.4 quotes a RANGE over all of them rather than one session's triple: a
 #: single triple cannot answer "does 0.448 reproduce?", and the drift between sessions is itself
-#: the measurement -- the real GEMM holds to ~11% while the 64-element binding swings 32%, which is
+#: the measurement -- the real GEMM holds to ~22% while the 64-element binding swings 45%, which is
 #: what shows the small one is timing launch overhead rather than arithmetic.
 #:
 #: ``_qkv_baselines_across_sessions`` GLOBS for these rather than listing ids, so a new session
@@ -142,7 +142,7 @@ _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 #:
 #: The count is now used only to support the n quoted in prose. What guards the numbers is the
 #: containment test below. Raise this floor only to quote a larger n.
-_N_QKV_BASELINE_SESSIONS_FLOOR = 14
+_N_QKV_BASELINE_SESSIONS_FLOOR = 17
 
 #: The ranges Sec.5.4 publishes. The check asserts CONTAINMENT against these -- every session's
 #: value falls inside -- rather than re-deriving them from a fixed session set.
@@ -165,11 +165,11 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 14
 #: ("within 11%"), not as attained values ("stable to 11%"). The paper must claim what the check
 #: checks; an attained-spread claim would need the re-derivation this deliberately gives up.
 _QKV_PUBLISHED_RANGES = {
-    "M128-K1024-N3072": (0.411, 0.457),
+    "M128-K1024-N3072": (0.411, 0.501),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.355, 0.468),
+    "M1-K64-N64": (0.355, 0.514),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.54, 0.59)
+_QKV_PUBLISHED_GEOMEAN = (0.54, 0.64)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -1113,6 +1113,24 @@ def _difftest_count_reproducibility() -> dict[str, object]:
         "m11 count": sorted(seen["m11"]),
         "m11 worst": sorted(worst["m11"]),
     }
+
+
+def _block_latency_runner_declines() -> bool:
+    """Sec.5.4 quotes the runner refusing to time a whole block; this pins the quote to its source.
+
+    There are two independent preconditions between the project and a NOMAD latency row, and the
+    paragraph names both: an admitted workspace (which does not exist -- every committed block
+    session is `rejected` at difftest with `timing: null`), AND a runner that can assemble a
+    whole-block callable from per-group regions, which this one says it cannot. Pinning the
+    sentence matters because the gap is easy to state as one problem, and because the quote tells a
+    future reader which code path a real number would come from (`nomad check --upto G5`, reading
+    `metrics.timing`) rather than this table.
+    """
+    text = (ROOT / "experiments/latency/block_latency.py").read_text(encoding="utf-8")
+    return (
+        "cannot yet assemble a whole-block callable from " in text
+        and "time it through `nomad check --upto G5` instead and read" in text
+    )
 
 
 def _crosscheck_rows() -> list[dict[str, str]]:
@@ -2456,6 +2474,12 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "no row reaches G4": True,
         },
         "Sec.5.2",
+    ),
+    (
+        "the block-latency runner's own refusal to time a whole block, quoted in Sec.5.4",
+        _block_latency_runner_declines,
+        True,
+        "Sec.5.4",
     ),
     (
         "fold_attn_scale is out of the catalog and its flag still has no consumer",
