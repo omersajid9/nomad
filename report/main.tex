@@ -49,11 +49,16 @@
 % `\code{...}` holding an underscore. 95 is the underscore's ASCII code.
 \newcommand{\code}[1]{\texttt{\small\hyphenchar\font=-1\relax
   \def\_{\char95\relax\codebrk}#1}}
-% Paragraph-level slack for the same cause. This does NOT fix a single token wider than the
-% column -- only the `\code` break points above can -- so it is the second half of the fix, not
-% an alternative to it.
-\tolerance=1500
-\emergencystretch=2em
+% BOTH halves are needed, and this was established by removing each and re-rendering rather than by
+% argument. `\code`'s break points alone: 256 overfull hboxes, 114 of them >=10pt, worst 141pt.
+% Those break points PLUS this slack: 4 boxes, 1 distinct >=10pt at 14.6pt. An earlier comment here
+% claimed the slack earned nothing -- that was wrong, and it was wrong because both knobs were
+% changed in the same render, so the surviving 800/1.5em was still carrying the result that got
+% attributed to the break points. Underfull hboxes are the price: 80 without, 206 with. Settled at
+% 800/1.5em rather than 1500/3em because the two give the SAME overfull count (4) and 1500/3em
+% costs 236 underfull instead of 206. Change either number only with a render to hand.
+\tolerance=800
+\emergencystretch=1.5em
 \newcommand{\unavail}{\textsf{\footnotesize unavailable}}
 \newcommand{\estd}{\textsf{\footnotesize estimated}}
 
@@ -318,7 +323,8 @@ host (\code{D-UNAVAILABLE}); it is never folded into \code{caught}. The two host
 three mutants undecided, it \emph{admits} them. Sources:
 \code{experiments/bug\_injection/summary.csv} (A) and \code{.../on-gpu/summary.csv} (B).}
 \label{tab:e2summary}
-\small
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{@{}llrrrrr@{}}
 \toprule
  & & \multicolumn{3}{c}{caught} & & \\
@@ -376,7 +382,8 @@ predictions we left unedited.
 before and after, never asserted. Source:
 \code{results/portability/retarget\_summary.csv} (run 2026-12-15T07:55Z).}
 \label{tab:e3}
-\small
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{@{}lp{1.4cm}rrp{2.5cm}@{}}
 \toprule
 Arm & Phase & files & PKIR & Deepest admitted \\
@@ -750,6 +757,10 @@ because the mutant was rejected before G3. Sources:
 % 3pt column gap fits it without \resizebox, which would scale the type to an arbitrary size.
 \scriptsize
 \setlength{\tabcolsep}{3pt}
+% Still 73pt over the full text width at scriptsize, so scale to fit. \resizebox keeps every
+% cell verbatim; shortening the diagnostic codes to fit would make the table disagree with
+% the harness output it reports.
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lllllll@{}}
 \toprule
  & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
@@ -770,7 +781,7 @@ Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on
 \code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
 \code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$1 \emph{(1 of 3 bindings)} & gates catch it earlier & \code{differs} \\
 \bottomrule
-\end{tabular}
+\end{tabular}}%
 \end{table*}
 
 \begin{table}[t]

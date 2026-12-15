@@ -146,10 +146,30 @@ The result this project exists to produce, and it could not be produced here.
 | `tests-only` | no GPU | 7/13 | 6 | 0 | 0 |
 | `tests-only` | sm86 | **10/13** | 0 | **3** | 0 |
 
-Counts re-derived from `on-gpu/mutants.csv` by this track, not copied from `summary.csv`. The
-`full` 13/13 is measured, in both of the sessions that postdate the `m09` fix (`20261215-030008` at
-`2a5b35e`, `-031003` at `c245979` and `-031522` at `82ff10c`); the `tests-only` 10/13 + 3 admitted
-is identical in all six sessions, across six different commits.
+Counts re-derived from `on-gpu/mutants.csv` by this track, not copied from `summary.csv`.
+
+**Updated 2026-12-15 with every session, counted by command rather than tallied by eye.** Of the
+**26** sessions that ran the `mutants` stage: **23** report `full 13/13 caught, 0 error`, **3**
+report `full 12/13 caught, 1 error` (`023650`, `024012`, `025134` — all before the `m09` fix), and
+**19** report `tests-only 10/13 caught, 3 ADMITTED, 0 undecided`, which is every session since the
+`tests-only` arm existed at `041005`. The `12/13 → 13/13` step lands exactly at `030008`, which dates
+the `m09` exit-2 repair from the artifact rather than from the commit that claims it — the same
+construction as the `split`/`git_head` table in the attribution section below.
+
+*(This paragraph previously read "in **both** of the sessions that postdate the `m09` fix" and then
+listed **three**, and "identical in all **six** sessions" where there are 19. The count-versus-list
+contradiction is the one this track has been routing to other tracks all day, sitting in its own
+file, two sections above where the rule is stated.)*
+
+**The repetition is the weaker half and the perturbation is the stronger one.** Nineteen identical
+runs of an unchanged pipeline mostly establish that the pipeline is deterministic. What is worth
+something is that the totals held **across** the `V-EQUIV` gate change at `043008`, which moved
+`m09` from `G3 L-TEMPLATE` to `G2 V-EQUIV` and `m11` from `G4 D-MISMATCH` to `G2 V-EQUIV`: *where*
+two mutants are caught changed, and *how many* are caught did not. **An invariant that survives a
+perturbation is evidence about the quantity; one that survives repetition is evidence about the
+apparatus.** `m11` is the case that matters — a skipped K-tile used to require the GPU to detect and
+is now caught statically, before G3, which weakens one of our own arguments for difftest and is
+reported in §9 rather than buried.
 
 **The gap narrows, and we report the narrower number.** 12-vs-7 was never a claim about the gate
 stack; it was a claim about a host that cannot run G4. With G4 live, `m05-dropped-barrier`,
@@ -1571,3 +1591,85 @@ reason field was read **back from disk** rather than quoted from the source that
 `'b720aeb' in reason` True, `'c657920' in reason` False — because the one time this track published a
 string it had not read back, the string in the artifact and the string in the editor had diverged by
 one unrun regeneration. See §11.
+
+---
+
+## 12. A session lost four stages and its `summary.csv` reads six-for-six `ok`
+
+Nobody filed this one, and nothing we had could have found it. **`20261215-061005` reports six
+stages, all `ok`, and is four stages short of the sessions on either side of it.** Not `FAILED`, not
+`skipped`, not `error` — those stages have **no row at all**:
+
+```text
+env ok · tests ok · gates ok · qkvcompile ok · latency ok · baselines ok
+          (and then nothing: mutants, portability, cost, sanitizer never ran)
+```
+
+The evidence is a file, not a field. `gpu/out/20261215-061005-DESKTOP-B4P9GC3/blk1024.log` is 116
+bytes:
+
+```text
+# 2026-12-15T06:13:25-06:00
+# cmd: block_binding 1024
+
+/home/hk/nomad/gpu/run_gpu.sh: line 229: d: unbound variable
+```
+
+A `set -u` abort inside the `blk` stage body. `stage()` runs bodies as `( "$@" )`, a subshell, so the
+abort could not kill the shell — and it did not; it killed the sweep anyway, because the stage never
+reached its own `record` call and nothing after it ran. **The failure path that writes the status
+line is downstream of the failure.**
+
+### Every check we own greps `summary.csv` for a bad status, and a missing row has no status
+
+This is the blind spot and it is structural. My monitors, my per-session sweeps and the red-session
+tally all ask `summary.csv` whether anything went wrong. For `061005` the honest answer to that
+question is *no*: every row it contains is `ok`. The session is not lying; it is answering a question
+about the rows it has. **A stage that was interrupted is invisible to any check that reads the status
+column, because the thing that is wrong is the absence of the row, not the content of one.**
+
+The check that does find it is a join between the directory and the table — a `<stage>.log` with no
+matching row:
+
+```text
+across 27 sessions, logs with no summary row:
+  061005  blk1024                      <-- the only true positive
+  (every session)  sanitizer-probe     <-- benign: the probe, not a stage
+  031003  sanitizer-t1                 <-- deliberate T1 evidence log
+  031522  fused-difftest-evidence      <-- deliberate T6 evidence log
+```
+
+One true positive, three whitelistable patterns, 27 sessions. That is a usable signal-to-noise ratio
+for a standing check, and it is now in the channel monitor. **It generalises past this runner: any
+status table written by the thing whose status it reports will under-report exactly the failures
+severe enough to stop the writer.**
+
+### The bug was already found and fixed; the detection gap was not
+
+`gpu/TASKS.md` already records this crash and says it "cost you four more stages", and `6842899`
+fixed both it and the hand-edit that preceded it — `062004` at `6842899` ran all twelve. So nothing
+here needs action. What was missing is that **the only reason anyone knew is that someone happened to
+read that session's logs**; no check would have raised it, and the next one will be found the same
+accidental way unless the join above runs per session.
+
+### Two things I suspected here were wrong, and I checked before routing either
+
+Worth recording because the checking is the method, not the findings:
+
+1. **"Four more stages" looked off by one.** `061005` recorded 6 and `062004` recorded 12, so six
+   stages are missing and five follow the crash. But `ALL_STAGES` at `061005`'s commit `4058b58` is
+   the **ten**-stage list `env tests gates qkvcompile latency blk mutants portability cost
+   sanitizer`; `baselines` is a stage that runs inside the `latency` branch rather than a named
+   default, and `blk1024` is a sub-stage of `blk`. After `blk` come exactly `mutants`, `portability`,
+   `cost`, `sanitizer`. **Four. The existing text was right and my arithmetic was comparing against a
+   later stage list.**
+2. **The session's stage list looked inconsistent with the commit its `env.json` names**, which would
+   have been a provenance defect. It is consistent — but establishing that took reading `run_gpu.sh`
+   at three commits by hand.
+
+**The second one leaves a real gap even though the suspicion was wrong.** `env.json` records
+`git_head` and not the runner's own digest, so reconciling a session's stage list against a commit is
+archaeology rather than a lookup. That is the coordinator's rule from the same afternoon — *a page
+count without its input digest is a number about an unknown document* — applied to a stage list.
+`gpu/run_gpu.sh` is not this track's file; the change is one line next to `git_head`, a sha256 of the
+script, and it is routed rather than made.

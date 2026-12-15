@@ -271,8 +271,51 @@ change what we are asking you for, but it would have been quoted as a fact, so i
 place rather than overwritten.
 
 So the `-v` list for `-m gpu` is the more useful artifact than any single file's: it names all 22 and
-their outcomes, and **it is the direct evidence that the GPU arm is actually exercising the device
-every session** rather than quietly deselecting itself.
+their outcomes.
+
+**Narrowing this task, because half of it turns out to be already answered by arithmetic and we
+should not ask you to re-establish it.** We said the `-v` list is "the direct evidence that the GPU
+arm is actually exercising the device every session rather than quietly deselecting itself". The
+*selection* half needs no run at all. Counted here by collection:
+
+```text
+-m nki          70/653
+-m gpu          22/653
+-m "gpu or nki" 92/653     <-- 70 + 22 exactly, so the two marker sets are DISJOINT
+```
+
+Your CUDA arm runs `-m "not nki"` and every session **since `033005`** reports exactly
+**`70 deselected`** — **21** of the 26 sessions that ran the stage, unbroken. Since nothing is marked
+both `gpu` and `nki`, that 70
+*is* the nki set, and nothing `gpu`-marked is being deselected on your box. **All 22 are selected in
+every one of those sessions, and we can see it from the count you already report.** (The same
+arithmetic also explains the host gap without any host difference: this box runs
+`-m "not gpu and not nki"` and deselects 92 = 70 + 22.)
+
+Not "every session" — we wrote that first and it is wrong. `023650` reports **17** deselected and
+`024012`–`031003` report **61**; the marker sets were still growing. The figure only became an
+invariant at `033005`, which is the same boundary as the fused GPU test starting to pass, and for the
+same reason: that is where the suite stopped being mid-construction.
+
+**And the "21" above was "19" until we counted it with a command.** That is the fifth count this
+track has had to correct today, against zero corrections to a value read straight out of an artifact.
+The pattern is specific enough to act on: **we are reliable on figures we read and unreliable on
+figures we tally from a list we have already looked at.** A number that came from `grep -c`, `wc -l`
+or `--collect-only` has been right every time; a number arrived at by counting rows in a table we had
+just printed has been wrong five times. If you ever see a count in this file without a command beside
+it that would reproduce it, treat it as the softest claim on the page.
+
+*(The first draft of this note added "and in four of those the error flattered us". That is false and
+it is the tidier story, which is why it got written. Two of the five were undercounts **against** our
+own interest — `@pytest.mark.gpu` read as 2 when it is 22, understating our GPU coverage, and this
+`70 deselected` run read as 19 when it is 21. The direction is mixed, and that matters: a motivated
+error needs watching for bias, a tallying error needs a command. This one is the second kind, and
+writing it up as the first kind was itself the first kind.)*
+
+**What the `-v` run still adds is the part arithmetic cannot reach: which of the 22 pass, which skip,
+and with what reason.** Selection is settled; outcomes are not. That is a smaller ask than the one
+above it, and we would rather shrink the ask than have you spend a session confirming something we
+could have derived — the figure was sitting in your own summary line the whole time.
 
 ## T5 — The whole-block NOMAD latency column
 

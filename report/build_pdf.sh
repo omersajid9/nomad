@@ -21,7 +21,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TECTONIC="$ROOT/tmp/tectonic/bin/tectonic"
-BUILD="$ROOT/tmp/texbuild"
+# Per-PID build dir, the same discipline tmp/ci_gate.sh already uses. A fixed
+# shared path is a real defect with more than one agent on the paper: two
+# concurrent renders overwrite each other's build.log and main.pdf, so you
+# measure your own page count and then grep somebody else's log. That happened
+# -- one render reported 256 overfull boxes and a grep of "the same" log moments
+# later reported 4, because the second render had landed in between. Neither
+# number was wrong; the pairing was. The input stamp below is what caught it:
+# the digest printed did not belong to the log being read.
+BUILD="$ROOT/tmp/texbuild-$$"
+# The download cache stays shared on purpose: it is read-mostly, 34MB, and
+# tectonic locks it. Only the build directory needs to be private.
 export TECTONIC_CACHE_DIR="$ROOT/tmp/tectonic-cache"
 
 if [ ! -x "$TECTONIC" ]; then
@@ -38,8 +48,9 @@ cp "$ROOT/report/main.tex" "$ROOT/report/refs.bib" "$BUILD/"
 # two of these were taken ten minutes apart and read 9 and 8 body pages because
 # the file changed in between, not because anything was wrong with either. Quote
 # the digest with the count or quote neither.
+SHA="$(sha256sum "$ROOT/report/main.tex" | cut -c1-16)"
 echo "=== input ==="
-echo "  main.tex sha256  $(sha256sum "$ROOT/report/main.tex" | cut -c1-16)"
+echo "  main.tex sha256  $SHA"
 echo "  main.tex words   $(wc -w <"$ROOT/report/main.tex")  (source, incl. markup)"
 echo "  git HEAD         $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$ROOT" diff --quiet -- report/main.tex 2>/dev/null || echo ' +uncommitted')"
 echo
@@ -60,15 +71,39 @@ echo
 # ("warning: main.tex:96: Overfull \hbox ..."), so an anchored pattern returns
 # 0 and reads as a clean bill of health. That is how this went unnoticed on the
 # first render: the check was wrong in the direction that looks like success.
-echo "=== bad boxes (severity is what matters, not the count) ==="
-grep -oE '(Overfull|Underfull) \\(hbox|vbox)' "$BUILD/build.log" | sort | uniq -c || true
-grep -oE 'Overfull \\hbox \([0-9.]+pt too wide' "$BUILD/build.log" |
-  grep -oE '[0-9.]+' | sort -gr |
+# Name the PDF after its input, so a page count and the file it came from
+# cannot be separated later. Both live past the run; the per-PID build dir does
+# too, deliberately -- its build.log is the evidence for the box counts below.
+cp "$BUILD/main.pdf" "$ROOT/tmp/main-$SHA.pdf"
+echo "  pdf              tmp/main-$SHA.pdf"
+echo "  build dir        tmp/texbuild-$$ (build.log is the box evidence)"
+echo
+
+# DEDUPE. Tectonic runs two passes and logs every bad box on each, so a naive
+# count is exactly double. Keying on file:line:size collapses the pair without
+# merging two genuinely distinct boxes, since two boxes on one line differ in
+# size. Report distinct boxes -- a doubled count is the kind of number that gets
+# quoted and then has to be retracted.
+echo "=== bad boxes, DISTINCT (severity matters, not the count) ==="
+# Both report forms: overfull/underfull hboxes say "(Npt too wide|too short)",
+# underfull vboxes say "(badness N)". Matching only the first printed nothing
+# at all for vboxes -- an empty line that reads as "none" rather than "the
+# pattern missed them", which is the same good-news failure as the ^Overfull
+# anchor. Hence the alternation.
+grep -oE '(Overfull|Underfull) \\(hbox|vbox) \((badness [0-9]+|[0-9.]+pt [a-z ]+)\) (in|has occurred|detected)[^\n]*' \
+  "$BUILD/build.log" | sort -u | sed -E 's/ \(.*//' | sort | uniq -c || true
+grep -oE 'Overfull \\hbox \([0-9.]+pt too wide\) in [a-z]+ at lines [0-9]+--[0-9]+' \
+  "$BUILD/build.log" | sort -u | grep -oE '\([0-9.]+pt' | tr -d '(pt' | sort -gr |
   awk '{if($1>=10)a++; else if($1>=5)b++; else c++}
        END{printf "  overfull hbox >=10pt (visible): %d\n  5-10pt: %d\n  <5pt (cosmetic): %d\n", a+0, b+0, c+0}'
+# The overfull-hbox figures above are cross-checked against an independent
+# parser and agree exactly. The underfull counts do NOT agree between parsers
+# (the "has occurred while \output is active" form is counted differently) and
+# are indicative only -- they report loose inter-word spacing, which is
+# cosmetic. Do not quote an underfull number as a measurement.
 echo "  worst offenders (source line, pt too wide):"
 grep -oE 'main\.tex:[0-9]+: Overfull \\hbox \([0-9.]+pt' "$BUILD/build.log" |
-  sed -E 's/: Overfull.*\(/ /; s/pt$//' | sort -u -k2 -gr | head -5 | sed 's/^/    /'
+  sed -E 's/: Overfull.*\(/ /; s/pt$//' | sort -u | sort -k2 -gr | head -5 | sed 's/^/    /'
 echo
 
 # fonttools is not optional here: without it pypdf emits a screenful of CFF
