@@ -1,0 +1,3 @@
+# 2026-12-15T08:02:26-06:00
+# cmd: run_py gpu/_gates.py --out /home/hk/nomad/gpu/out/20261215-080005-DESKTOP-B4P9GC3/gates.csv --device sm86
+

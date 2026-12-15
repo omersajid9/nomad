@@ -1,0 +1,39 @@
+# 2026-12-15T13:33:27-06:00
+# cmd: block_binding 1024
+
+/home/hk/nomad/gpu/out/20261215-133005-DESKTOP-B4P9GC3/blk1024
+rejected at difftest
+4 diagnostic(s)
+  D-CRASH kernels/attn.pkir.yaml:1 1x8x8x32x1x1: RuntimeError: this kernel was lowered for head_dim == 64, got 32
+  D-CRASH kernels/merge.pkir.yaml:1 1x8x8x32: RuntimeError: assume violated: D == 1024
+  D-CRASH kernels/norm.pkir.yaml:1 8x256x256: RuntimeError: assume violated: D == 1024
+  D-CRASH kernels/split.pkir.yaml:1 8x768: RuntimeError: assume violated: D == 1024
+report: /home/hk/nomad/gpu/out/20261215-133005-DESKTOP-B4P9GC3/blk1024/diagnostics/latest.json
+# D == 1024 [B=2, S=77, H=16 (head_dim 64)] via per-binding documents for every region:
+#   regenerated 6 regions for {'B': 2, 'S': 77, 'D': 1024, 'H': 16}: norm(tile.k=32) qkv(tile.k=32) split(tile.k=64) attn(tile.k=64) merge(tile.k=64) out(tile.k=32)
+
+# nomad check --upto G4: exit 1, rejected at difftest
+# regions emitting CUDA (6): attn.cu merge.cu norm.cu out.cu qkv.cu split.cu
+
+# 4 diagnostic(s), per region:
+  [attn  ] D-CRASH       1x8x8x32x1x1: RuntimeError: this kernel was lowered for head_dim == 64, got 32
+  [merge ] D-CRASH       1x8x8x32: RuntimeError: assume violated: D == 1024
+  [norm  ] D-CRASH       8x256x256: RuntimeError: assume violated: D == 1024
+  [split ] D-CRASH       8x768: RuntimeError: assume violated: D == 1024
+
+# G4 per region and binding:
+  attn    2x16x77x64x2x2     ok   0/157696 differ, max_abs_err 0.00048828125  [atol=0.02 rtol=0.02]
+  attn    1x8x8x32x1x1       FAIL RuntimeError: this kernel was lowered for head_dim == 64, got 32  [atol=None rtol=None]
+  merge   2x16x77x64         ok   0/157696 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  merge   1x8x8x32           FAIL RuntimeError: assume violated: D == 1024  [atol=None rtol=None]
+  norm    154x1024x1024      ok   0/157696 differ, max_abs_err 0.00390625  [atol=0.02 rtol=0.02]
+  norm    8x256x256          FAIL RuntimeError: assume violated: D == 1024  [atol=None rtol=None]
+  out     154x1024x1024      ok   0/157696 differ, max_abs_err 0.0625  [atol=0.02 rtol=0.02]
+  out     8x256x256          ok   0/2048 differ, max_abs_err 0.000244140625  [atol=0.02 rtol=0.02]
+  qkv     154x1024x3072      ok   0/473088 differ, max_abs_err 0.0625  [atol=0.02 rtol=0.02]
+  qkv     8x256x768          ok   0/6144 differ, max_abs_err 0.0078125  [atol=0.02 rtol=0.02]
+  split   154x3072           ok   0/473088 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  split   8x768              FAIL RuntimeError: assume violated: D == 1024  [atol=None rtol=None]
+
+# oracle: {'backend': 'cuda', 'runner': 'lowered CUDA extension', 'execution': 'device', 'simulated': False}
+# wrote /home/hk/nomad/gpu/out/20261215-133005-DESKTOP-B4P9GC3/block_g4_d1024.json

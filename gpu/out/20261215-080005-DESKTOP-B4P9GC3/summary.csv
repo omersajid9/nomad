@@ -1,0 +1,3 @@
+stage,status,exit,seconds,artifact,note
+env,ok,0,0,env.json,"cuda_available=yes sm=sm_86"
+tests,ok,0,138,-,"581 passed, 2 skipped, 70 deselected in 126.30s (0:02:06)"
