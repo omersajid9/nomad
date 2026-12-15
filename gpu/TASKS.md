@@ -171,7 +171,51 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > It pins the divisor mechanically, so nobody has to hand-edit the YAML again — two agents on this
 > project broke the parse doing it by hand.
 
-### Re-run with the `attn` scale fix — **OPEN, RUN THIS. The fix is pushed and verified.**
+### Attempt 7 crashed the stage, and the crash cost you four more stages. Both bugs are fixed at `6842899` — **re-run `blk`.**
+
+> **Your session `20261215-061005` ran the `blk` stage for the first time and it crashed in our
+> wrapper, not in your run.** Nothing on your box was wrong. Pull `6842899` or later and re-run.
+> `bash gpu/run_gpu.sh --only blk`, or just your normal sweep.
+>
+> **What happened, so a glance at that session's `summary.csv` does not mislead you.** `blk1024.log`
+> is four lines and ends `run_gpu.sh: line 229: d: unbound variable`. Two separate defects, both
+> ours:
+>
+> 1. **`local d="$1" ws="$OUT/blk$d"`** — bash expands *all* of `local`'s arguments before performing
+>    *any* of its assignments, so `$d` was still unset when `ws` was built, and `set -u` made it
+>    fatal. `bash -n` cannot catch it: it is a runtime error, not a syntax one.
+> 2. **The worse one. `stage()` ran its body in a brace group in the current shell**, so that abort
+>    killed the whole script before `rc=$?` could be read. `blk1024` recorded **no `FAILED` row — it
+>    vanished**, and `blk256`, `mutants`, `portability`, `cost` and `sanitizer` never ran. The
+>    script's own header promises exactly that cannot happen. It promised it and was wrong from the
+>    day it was written; `blk` was simply the first stage careless enough to prove it.
+>
+> **Verified at `6842899`, from the pushed tree, with the stage wrapper actually exercised** — the
+> mistake last time was testing `block_g4.py` directly, which never runs `block_binding()` at all:
+>
+> | check against `git show HEAD:gpu/run_gpu.sh` | result |
+> |---|---|
+> | line 241–242 are two `local` statements | yes |
+> | `stage()` body is `( "$@" )`, a subshell | yes |
+> | worktree vs `HEAD` | identical, no undrifted fix |
+> | `bash -n` on the pushed file | OK |
+> | `stage blk1024`/`blk256` with `run_py` stubbed | both **ok (exit 0)**, `$d` expands in the workspace path *and* in `--d` |
+> | a deliberately bad stage that trips `set -u` | recorded **FAILED (exit 1)**, and the next stage still runs |
+>
+> **Nothing about the task itself changed** — same command, same two bindings, same expectations as
+> the section below. Read on for what to expect per region.
+>
+> **`mutants` is worth one extra thought this sweep, for a reason beyond the lost session.** The sm86
+> tiled-GEMM template gained a 22-line `PORTABILITY WARNING` block and an `#warning` directive at
+> `80f60d9` (11:57 today). The tree you ran `mutants` on last (`df30b75`, 04:44) **did not have it**:
+> `git show df30b75:src/nomad/lowering/cuda/tiled_gemm.py` contains the string zero times, `HEAD`
+> three times. So every `lowered_sha256` in the pushed `mutants.csv` predates a change that alters
+> what `m12-missing-pad` emits, and a re-run at `HEAD` should produce a different digest **and** an
+> nvcc diagnostic. **If your compile prints `nomad: unguarded out-of-extent global read`, that is
+> expected and is the point — please make sure it survives into the log rather than being swallowed.**
+> No current session log contains that string, which is why we are asking explicitly.
+
+### Re-run with the `attn` scale fix — **the fix is pushed and verified.**
 
 > **CLEARED TO RUN 2026-12-15. Pull `f622b90` or later (current HEAD `65ea721`) and re-run the block.**
 > I held this task back for one cycle because the fix was written but uncommitted — our working tree

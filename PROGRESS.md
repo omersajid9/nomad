@@ -188,11 +188,11 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:20:01
+**Last watchdog poll:** 2026-12-15 12:28:27
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 7022 |
+| CUDA-FUSED | 10 | 7053 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
 | REPORT | 5 | 5129 |
@@ -201,10 +201,10 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GRAPH-OPEN | 5 | 1753 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 38 | 4882 |
-| CUDA-SDPA | 2 | 2194 |
+| GPU-LIAISON | 39 | 4888 |
+| CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `534 passed, 92 deselected in 164.55s (0:02:44)`
+**CPU suite:** `554 passed, 92 deselected in 167.45s (0:02:47)`
 <!-- AUTO:END -->
 
 ---
@@ -498,3 +498,6 @@ Verified on this box: the runner degrades honestly with no GPU (`cuda_available=
 | **Auto-push rebase stranded work once — fixed** | At 08:08 `pull --rebase --autostash` on a dirty tree failed to re-apply its autostash, so one track's edits sat in `stash@{0}` looking lost. **Nothing was actually lost** — restored and verified, 257 tests green. The push now **commits before pulling**, and shouts if a stash is left behind. |
 | Duplicate gate study in `experiments/bug_injection/` | Hemank's `mutants.py` (16 mutants, compute-sanitizer, `--repeats`) and our `run_study.py` (manifest, written-ahead predictions, control row) answer the same question. **Complementary, not redundant** — clean merge is to drive his sanitizer/repeat logic from `mutants/manifest.yaml`. Needs a human call. |
 | Tree-wide lint drifts while tracks are mid-edit | Transient `E501`s appear in files being actively written. Each track must leave `ruff check src tests` clean before handing back. |
+| **A pinned document cannot produce a NEFF** | Known, not fixed. A NEFF is traced at a fixed shape, where a per-binding pin is false, so tracing stops at `L-COMPILE: assume violated: K == 1024` before G4. Found while demonstrating per-binding selection on trn2; the demo used a GEMM and patched `find_compiler → None`, which makes the host look like `L-TOOLCHAIN` — a first-class state, so nothing was faked. Real bug, no live owner, **not** on the proposal's critical path. |
+| **`nomad scaffold <group>` overwrites a pinned document** | On a multi-document group it writes the unpinned symbolic document to `group.pkir`, clobbering the first pinned one. It then **fails selection loudly**, so it is a wart rather than a correctness hole. `cli.py` is orchestrator-owned and deliberately **not** being touched until E4's matrix is written — see the scaffold freeze above. |
+| **Six instances of "a part works ≠ the path works"** | A committed module read as wired (`split_merge.py`); a function at HEAD read as called (`kernel_doc_for_binding`, tests-only); a G3 admission read as G4-runnable (contract §9b); a stage body tested without its wrapper (`block_binding` under `set -u`). The whole-block G4 row has now taken **seven attempts, failing in a different place each time**. The standing countermeasure: test the *path*, with the real wrapper and a stubbed leaf, not the component. |

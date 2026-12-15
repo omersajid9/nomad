@@ -667,11 +667,31 @@ has a correspondingly shorter trip count. Two things make this more than a spell
 **Decision: v0.3 stays frozen, and the CUDA lowering warns instead.** No committed document reaches
 the unguarded path — every one pads its operand copies, and there is no CUDA softmax template — so
 the hazard is **latent, not live**. But "not reachable today" is a property of the example set, not
-of the compiler: the next CUDA softmax template gets a silent out-of-bounds read. `tiled_gemm` now
-locates each provable overhang (`UnguardedRead`), prints it into the emitted kernel under a
-`#warning` so the toolchain reports it too, and carries it into `lowered/<group>.json` as
-`unguarded_reads` — written even when empty, so an artifact reader can tell "checked, none found"
-from "never looked".
+of the compiler: the next CUDA softmax template gets a silent out-of-bounds read. **All five CUDA
+templates** now locate each provable overhang (`tiled_gemm.UnguardedRead`), print it into the
+emitted kernel under a `#warning` so the toolchain reports it too, and carry it into
+`lowered/<group>.json` as `unguarded_reads` — written even when empty, so an artifact reader can
+tell "checked, none found" from "never looked".
+
+That last guarantee is the reason the port covered all five rather than the one template where the
+hazard was found. An absent key is ambiguous, so the property is worth nothing while it holds for
+one template of five — and two of the four ports, `rmsnorm` and `fused_norm_gemm`, are templates
+the attention block uses, so the block's own artifacts carried the ambiguity until they were done.
+Each copy's axes are supplied by its own `match`, which is the only place that knows which loop or
+grid index covers what, but the *decision* is one function in one place so the five cannot drift.
+
+Two structural results fell out of doing all five, both worth keeping:
+
+- **the gain vector is never undecided.** `rmsnorm` and `fused_norm_gemm` already *require*
+  `assume: ["K == <length>"]` — they refuse the region otherwise, because the mean's divisor is a
+  literal — so the pin always settles whether the tile divides the extent. `K == 1024` with
+  `tile.k = 32` proves the rank-1 `[K]` gain is safe; `K == 1000` proves it reads 24 elements past
+  the end;
+- **a compound extent is declined.** The block's `norm` region strides `ceil_div(B * S, tile.m)`,
+  and proving whether `B * S` can be a non-multiple of 64 needs the shape bindings — which G2's
+  witness search has and a template does not. Nothing is reported there even with the padding
+  removed. That is the rule working, not failing: a warning that fires on a case it cannot prove is
+  worse than a missing one.
 
 It is a warning and **not** an `L-*` refusal, and the measurement is what settles it.
 `m12-missing-pad` is precisely this edit, and `experiments/bug_injection/on-gpu/mutants.csv`

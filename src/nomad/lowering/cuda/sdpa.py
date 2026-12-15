@@ -958,9 +958,7 @@ def _load_row(buf: str, ld: str, rows: str, async_copy: bool, pad: bool, note: s
     return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded{note}"
 
 
-def _loader(
-    name: str, ld: str, tile_rows: str, async_copy: bool, pad: bool, note: str = ""
-) -> str:
+def _loader(name: str, ld: str, tile_rows: str, async_copy: bool, pad: bool, note: str = "") -> str:
     """A `__device__` function staging one operand tile into shared memory."""
     body = _load_row("dst", ld, "row0", async_copy, pad, note)
     return f"""__device__ __forceinline__ void {name}(half* dst, const half* __restrict__ src,

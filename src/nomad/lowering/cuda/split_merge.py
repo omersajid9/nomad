@@ -64,13 +64,18 @@ from nomad.lowering.cuda.tiled_gemm import (
     CudaTarget,
     LoweredKernel,
     SmemDecl,
+    UnguardedRead,
     _expect,
     _flat,
     _placement,
     _slots,
     _step,
+    overhang_banner,
+    overhang_notes,
     smem_block,
     smem_setup,
+    unguarded_meta,
+    unguarded_reads,
 )
 
 #: The region's name in `TEMPLATES` and in `meta["template"]`.
@@ -95,6 +100,9 @@ class LayoutRegion:
     free_edge: tuple[bool, ...]  # per pair: the read waits on the scratch tile's `free` slot
     full_edge: tuple[bool, ...]  # per pair: the write waits on the scratch tile's `full` slot
     assume: tuple[tuple[str, str], ...]  # (C++ predicate, PKIR text)
+    #: Reads this template must emit unguarded even though they provably leave the tensor
+    #: (`tiled_gemm.UnguardedRead`). Empty is an answer, not an absence.
+    unguarded: tuple[UnguardedRead, ...] = ()
 
     @property
     def parts(self) -> int:
@@ -371,6 +379,19 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
     }
     if model_dim is not None:
         names[model_dim] = "DMODEL"
+    pad = tuple(read.get("pad") == "zero" for read, _ in pairs)
+    assume = tuple(
+        (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
+    )
+    # The sequence axis is the only one a pair's read can overrun: the head-dimension slice is
+    # `(bn % H) * tile.k` wide and the host pins `tile.k` to `D / H`, while `grid.bm` is checked
+    # above to be exactly `ceil_div(<seq>, tile.m)`. The write is guarded by `mask: true` instead,
+    # and an out-of-extent *store* is `m13`'s defect, not this one.
+    rows = ((seq, f"ceil_div({seq}, tile.m)", tile["m"]),)
+    unguarded = unguarded_reads(
+        ((f"part {p}", f"/body/{2 * p}/copy", padded, rows) for p, padded in enumerate(pad)),
+        assume,
+    )
     region = LayoutRegion(
         kernel=kernel,
         tile=(tile["m"], tile["n"], tile["k"]),
@@ -380,13 +401,12 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
         flat=flat,
         heads=heads,
         space=(batch, n_heads, seq, head_dim),
-        pad=tuple(read.get("pad") == "zero" for read, _ in pairs),
+        pad=pad,
         mask=tuple(write.get("mask") is True for _, write in pairs),
         free_edge=tuple(f"{staged}.free" in _slots(read, "wait") for read, _ in pairs),
         full_edge=tuple(f"{staged}.full" in _slots(write, "wait") for _, write in pairs),
-        assume=tuple(
-            (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
-        ),
+        assume=assume,
+        unguarded=unguarded,
     )
     _expect(
         region.threads <= target.max_threads_per_block,
@@ -477,7 +497,12 @@ def lower(doc: Mapping, target: CudaTarget = SM86) -> LoweredLayoutKernel:
     digest = hashlib.sha256(source.encode()).hexdigest()[:12]
     flags = ("-O3", f"-gencode=arch=compute_{target.arch},code=sm_{target.arch}")
     return LoweredLayoutKernel(
-        f"nomad_{region.kernel}_{digest}", region.kernel, source, region, flags
+        f"nomad_{region.kernel}_{digest}",
+        region.kernel,
+        source,
+        region,
+        flags,
+        unguarded_meta(region.unguarded),
     )
 
 
@@ -520,7 +545,11 @@ def _move(r: LayoutRegion, part: int) -> str:
             ": make_uint4(0, 0, 0, 0);"
         )
     else:
-        read = f"{staged} = *reinterpret_cast<const uint4*>(gsrc);  // no pad declared: unguarded"
+        note = overhang_notes(r.unguarded, f"part {part}")[f"part {part}"]
+        read = (
+            f"{staged} = *reinterpret_cast<const uint4*>(gsrc);"
+            f"  // no pad declared: unguarded{note}"
+        )
     store = "*reinterpret_cast<uint4*>(gdst) = *reinterpret_cast<const uint4*>(&Ts[row][col]);"
     write = f"if (s0 + row < S)  // mask: true\n      {store}" if r.mask[part] else store
     free_wait = (
@@ -640,7 +669,7 @@ def emit(r: LayoutRegion, target: CudaTarget = SM86) -> str:
         f"{'' if r.to_heads else 'const '}half* __restrict__ t{p}" for p in range(r.parts)
     )
     flat_param = f"{'const ' if r.to_heads else ''}half* __restrict__ flat"
-    return _CU.substitute(
+    source = _CU.substitute(
         kernel=r.kernel,
         target=target.name,
         direction="split (flattened -> b h s d)" if r.to_heads else "merge (b h s d -> flattened)",
@@ -655,6 +684,10 @@ def emit(r: LayoutRegion, target: CudaTarget = SM86) -> str:
         moves="\n".join(_move(r, p) for p in range(r.parts)),
         host=_host(r, checks, setup, smem_arg),
     )
+    # Inserted rather than templated, so a region with nothing to warn about lowers to exactly the
+    # bytes it did before (`tiled_gemm.overhang_banner`).
+    banner = overhang_banner(r.unguarded)
+    return source.replace("namespace {\n", f"namespace {{\n\n{banner}", 1) if banner else source
 
 
 _CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.
