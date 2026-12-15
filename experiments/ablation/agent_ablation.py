@@ -720,6 +720,20 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
         "reason": "",
         **baseline(spec["task"], spec["start"], spec["device"], spec["gates"], root),
     }
+    pin = spec.get("pin_start") or ""
+    if pin and row["start_sha256"] != pin:
+        # Checked here, before the first token is bought, because a run that starts from different
+        # bytes than its own matrix is not a cheap row to discard - it is an expensive one that
+        # looks poolable. Reported as a row rather than raised so the drift lands in the table.
+        row.update(
+            {
+                "agent_status": "start-drift",
+                "model": spec["model"],
+                "reason": f"start_sha256 {row['start_sha256']} != pinned {pin}; no tokens spent",
+            }
+        )
+        (run_dir / "record.json").write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+        return row
     try:
         completer = OpenRouterCompleter(
             model=spec["model"], max_tokens=spec["max_tokens"], timeout=spec["timeout"]
@@ -1000,16 +1014,38 @@ def dropped_runs(root: Path, assembled: list[str]) -> dict[str, list[str]]:
     }
 
 
-def prepare_shared(plan: list[dict[str, Any]], root: Path) -> None:
+def prepare_shared(plan: list[dict[str, Any]], root: Path, pin: str = "") -> str:
     """Create the shared start trees and start-state baselines once, in the parent.
 
-    Both are per-(task, start, device[, gates]) and free; doing them here keeps concurrent child
-    runs from racing to create the same tree, and keeps the measured baseline identical across the
-    cells that share a start state.
+    Both are per-(task, start, device[, gates], scaffold digest) and free; doing them here keeps
+    concurrent child runs from racing to create the same tree, and keeps the measured baseline
+    identical across the cells that share a start state.
+
+    Also resolves the start pin every row is then held to. Given `--pin-start`, the scaffold must
+    already match it or nothing runs; without one, the digest measured here becomes the pin, so a
+    scaffold that moves mid-matrix stops the stage instead of splitting it across two start states.
     """
+    digests: dict[str, str] = {}
     for spec in plan:
+        key = f"{spec['task']}-{spec['start']}-{spec['device']}"
+        digests.setdefault(key, scaffold_sha256(spec["task"], spec["start"], spec["device"], root))
         pristine_start(spec["task"], spec["start"], spec["device"], root)
         baseline(spec["task"], spec["start"], spec["device"], spec["gates"], root)
+    if len(set(digests.values())) > 1:
+        raise SystemExit(
+            "refusing to run: the planned cells do not share one start state: "
+            + ", ".join(f"{key}={value}" for key, value in sorted(digests.items()))
+        )
+    measured = next(iter(digests.values()), "")
+    if pin and measured and pin != measured:
+        raise SystemExit(
+            f"refusing to run: --pin-start {pin} but the scaffold now emits {measured}. "
+            "The start state moved; re-pin deliberately or restore the scaffold."
+        )
+    resolved = pin or measured
+    for spec in plan:
+        spec["pin_start"] = resolved
+    return resolved
 
 
 def specs(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -1111,6 +1147,13 @@ def main(argv: list[str] | None = None) -> int:
         help="assemble even when a planned run produced no row; the omission is then named in "
         "env.json instead of silently shortening the table",
     )
+    parser.add_argument(
+        "--pin-start",
+        default="",
+        help="required start_sha256; abort before spending if the scaffold emits anything else, "
+        "and skip any run whose own start state disagrees. Default: pin to whatever the scaffold "
+        "emits at launch, so a mid-matrix change stops the stage instead of splitting it",
+    )
     parser.add_argument("--one", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.cells = [cell.strip() for cell in args.cells.split(",") if cell.strip()]
@@ -1194,13 +1237,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     plan = specs(args)
-    prepare_shared(plan, root)
+    pin = prepare_shared(plan, root, args.pin_start)
     out_dir = Path(args.out) if args.out else root
     out_dir.mkdir(parents=True, exist_ok=True)
     # Written BEFORE the matrix runs, so the code state is on disk even if the matrix crashes.
-    (out_dir / "env.json").write_text(
-        json.dumps(environment(args.model), indent=2) + "\n", encoding="utf-8"
-    )
+    env = environment(args.model)
+    env["pin_start"] = pin
+    (out_dir / "env.json").write_text(json.dumps(env, indent=2) + "\n", encoding="utf-8")
     meta: dict[str, Any] = {
         "started": datetime.now(UTC).isoformat(),
         "model": args.model,
@@ -1263,6 +1306,18 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
                 flush=True,
             )
+        if any(row.get("agent_status") == "start-drift" for row in rows):
+            # The scaffold moved under a running matrix. Finishing the queue would buy more rows on
+            # a second start state, and rows spanning two start states are worth less than fewer
+            # rows on one - so stop here and let the partial table say which runs got in.
+            print(
+                f"# ABORTING: start state drifted from pinned {pin}; "
+                f"{len(queue)} run(s) not started",
+                file=sys.stderr,
+                flush=True,
+            )
+            meta["aborted_on_start_drift"] = [spec["run_id"] for spec in queue]
+            queue = []
 
     if args.credits:
         meta["credits_after"] = fetch_credits()

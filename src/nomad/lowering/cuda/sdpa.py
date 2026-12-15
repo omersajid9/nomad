@@ -130,14 +130,19 @@ from nomad.lowering.cuda.tiled_gemm import (
     CudaTarget,
     LoweredKernel,
     SmemDecl,
+    UnguardedRead,
     _expect,
     _flat,
     _placement,
     _slots,
     _step,
     _worker_unit,
+    overhang_banner,
+    overhang_notes,
     smem_block,
     smem_setup,
+    unguarded_meta,
+    unguarded_reads,
 )
 from nomad.pkir.expr import ExprError, parse_expr
 
@@ -200,6 +205,9 @@ class SdpaRegion:
     trips: str  # C++
     grid: tuple[str, str]  # C++ (along M, along N)
     assume: tuple[tuple[str, str], ...]  # (C++ predicate, PKIR text)
+    #: Reads this template must emit unguarded even though they provably leave the tensor
+    #: (`tiled_gemm.UnguardedRead`). Empty is an answer, not an absence.
+    unguarded: tuple[UnguardedRead, ...] = ()
 
     @property
     def threads(self) -> int:
@@ -800,6 +808,26 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> SdpaRegion:
     # ---- the realization --------------------------------------------------------------------
     host = {batch: "B", seq: "S", dim: "D", heads: "H", "tile.m": "BM", "tile.n": "BN"}
     device = {**host, "tile.k": "BK", "bm": "bm", "bn": "bn", kt: "kt"}
+    pad = (
+        load_q.get("pad") == "zero",
+        load_k.get("pad") == "zero",
+        load_v.get("pad") == "zero",
+    )
+    assume = tuple(
+        (to_cpp(p, host, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
+    )
+    # Every operand tile's COLUMN axis is the head dimension, which the host pins to `tile.k`, so a
+    # chunk is never partly past the tensor (see `_load_row`) -- the sequence axis is the only one
+    # that can overhang. The queries are tiled by the grid, the keys and values by the K-loop.
+    queries, keys = (str(doc["grid"]["bm"]), bm), (str(loop["trips"]), bn)
+    unguarded = unguarded_reads(
+        (
+            ("the queries", "/body/0/copy", pad[0], ((seq, *queries),)),
+            ("the keys", f"{_LOOP}/0/copy", pad[1], ((seq, *keys),)),
+            ("the values", f"{_LOOP}/1/copy", pad[2], ((seq, *keys),)),
+        ),
+        assume,
+    )
     region = SdpaRegion(
         kernel=kernel,
         tile=(bm, bn, bk),
@@ -832,11 +860,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> SdpaRegion:
             load_k.get("async") is True,
             load_v.get("async") is True,
         ),
-        pad=(
-            load_q.get("pad") == "zero",
-            load_k.get("pad") == "zero",
-            load_v.get("pad") == "zero",
-        ),
+        pad=pad,
         store_mask=store.get("mask") is True,
         score_full_edge=bool(_slots(score, "wait") & {f"{qs_buf}.full", f"{ks_buf}.full"}),
         vs_full_edge=f"{vs_buf}.full" in _slots(transpose, "wait"),
@@ -848,9 +872,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> SdpaRegion:
         out_edge=f"{c_buf}.full" in _slots(store, "wait"),
         trips=to_cpp(loop["trips"], device, "/body/4/for/trips"),
         grid=tuple(to_cpp(doc["grid"][g], host, f"/grid/{g}") for g in ("bm", "bn")),
-        assume=tuple(
-            (to_cpp(p, host, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
-        ),
+        assume=assume,
+        unguarded=unguarded,
     )
     _expect(set(doc["grid"]) == {"bm", "bn"}, "/grid", "expected bm and bn")
     _expect(
@@ -906,10 +929,17 @@ def lower(doc: Mapping, target: CudaTarget = SM86) -> LoweredSdpaKernel:
     digest = hashlib.sha256(source.encode()).hexdigest()[:12]
     flags = ("-O3", f"-gencode=arch=compute_{target.arch},code=sm_{target.arch}")
     kind = LoweredSdpaKernel if region.form == "head" else LoweredAttentionKernel
-    return kind(f"nomad_{region.kernel}_{digest}", region.kernel, source, region, flags)
+    return kind(
+        f"nomad_{region.kernel}_{digest}",
+        region.kernel,
+        source,
+        region,
+        flags,
+        unguarded_meta(region.unguarded),
+    )
 
 
-def _load_row(buf: str, ld: str, rows: str, async_copy: bool, pad: bool) -> str:
+def _load_row(buf: str, ld: str, rows: str, async_copy: bool, pad: bool, note: str = "") -> str:
     """One 16-byte chunk of an operand copy: tile row `r` of global row `row0 + r`.
 
     `pad: zero` guards the *row* axis only: the column axis of every operand tile is the head
@@ -921,16 +951,18 @@ def _load_row(buf: str, ld: str, rows: str, async_copy: bool, pad: bool) -> str:
     if async_copy and pad:
         return f"{guard}cp_async_16({smem}, ok ? {gmem} : src, ok);"
     if async_copy:
-        return f"cp_async_16({smem}, {gmem}, true);  // no pad declared: unguarded"
+        return f"cp_async_16({smem}, {gmem}, true);  // no pad declared: unguarded{note}"
     load = f"*reinterpret_cast<const uint4*>({gmem})"
     if pad:
         return f"{guard}*reinterpret_cast<uint4*>({smem}) = ok ? {load} : make_uint4(0, 0, 0, 0);"
-    return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded"
+    return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded{note}"
 
 
-def _loader(name: str, ld: str, tile_rows: str, async_copy: bool, pad: bool) -> str:
+def _loader(
+    name: str, ld: str, tile_rows: str, async_copy: bool, pad: bool, note: str = ""
+) -> str:
     """A `__device__` function staging one operand tile into shared memory."""
-    body = _load_row("dst", ld, "row0", async_copy, pad)
+    body = _load_row("dst", ld, "row0", async_copy, pad, note)
     return f"""__device__ __forceinline__ void {name}(half* dst, const half* __restrict__ src,
                                            int pitch, int row0, int S, int tid) {{
 #pragma unroll
@@ -951,6 +983,7 @@ def _wait(declared: bool, comment: str, absent: str, landed: str = "") -> str:
 
 
 def emit(r: SdpaRegion, target: CudaTarget = SM86) -> str:
+    notes = overhang_notes(r.unguarded, "the queries", "the keys", "the values")
     bm, bn, bk = r.tile
     any_async = any(r.async_copy)
     landed = "cp_async_wait<STAGES - 1>();  // this trip's staged copies landed\n    "
@@ -982,7 +1015,7 @@ def emit(r: SdpaRegion, target: CudaTarget = SM86) -> str:
     checks = "".join(
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
-    return _CU.substitute(
+    source = _CU.substitute(
         kernel=r.kernel,
         target=target.name,
         bm=bm,
@@ -1011,9 +1044,9 @@ def emit(r: SdpaRegion, target: CudaTarget = SM86) -> str:
         ),
         loaders="\n\n".join(
             (
-                _loader("load_q", "LDQ", "BM", r.async_copy[0], r.pad[0]),
-                _loader("load_k", "LDK", "BN", r.async_copy[1], r.pad[1]),
-                _loader("load_v", "LDV", "BN", r.async_copy[2], r.pad[2]),
+                _loader("load_q", "LDQ", "BM", r.async_copy[0], r.pad[0], notes["the queries"]),
+                _loader("load_k", "LDK", "BN", r.async_copy[1], r.pad[1], notes["the keys"]),
+                _loader("load_v", "LDV", "BN", r.async_copy[2], r.pad[2], notes["the values"]),
             )
         ),
         fill_m=_cfloat(r.fill[0], "/body/1/fill/value", "the running row max"),
@@ -1063,6 +1096,10 @@ def emit(r: SdpaRegion, target: CudaTarget = SM86) -> str:
         host=_host(r, checks, setup, smem_arg),
         smem=smem_block(decls, dynamic),
     )
+    # Inserted rather than templated, so a region with nothing to warn about lowers to exactly the
+    # bytes it did before (`tiled_gemm.overhang_banner`).
+    banner = overhang_banner(r.unguarded)
+    return source.replace("namespace {\n", f"namespace {{\n\n{banner}", 1) if banner else source
 
 
 _HEAD_HOST = Template(r"""torch::Tensor $kernel(torch::Tensor q, torch::Tensor k, torch::Tensor v) {

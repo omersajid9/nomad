@@ -571,6 +571,27 @@ declaration nobody re-checked at the level it was being used.
 | "Measured: 153,543 elements at max\|err\| 3.45" | a CPU model predicted it | silicon measured it | routed, not shipped |
 | `cached_prompt_tokens` is 0 on all 96 runs | it was, when first read | it is a constant | a false explanation built on top |
 | the rewrite list is `single norm_gemm attention attn_out …` | those are `patterns:` ids | they are `rewrites:` ids | a wrong list in a dispatched file |
+| the `blk` stage body works at both bindings | `block_g4.py` does | the stage that calls it does | a seventh failed T5 attempt, plus four lost stages |
+
+The last row is the same error in its most literal form. The stage body was verified by invoking
+`block_g4.py` directly at both bindings — correctly, and deliberately not by running the runner, to
+avoid leaving a `gpu/out/` directory on this box that looks like a GPU session and is not one. But
+that path never executes the `block_binding()` wrapper, and the wrapper held the one defect:
+`local d="$1" ws="$OUT/blk$d"`, which fails under `set -u` because bash expands all of `local`'s
+arguments before performing any of its assignments. `bash -n` passes, since it is a runtime error.
+**Testing the component is not testing the wiring.**
+
+Its second consequence was worse than its first and is worth recording separately: `stage()` runs
+bodies as `{ ...; "$@"; }` in the **current shell**, so the `set -u` abort terminated the entire
+script. `blk256`, `mutants`, `portability`, `cost` and `sanitizer` never ran, and `blk1024` recorded
+no `FAILED` row either — it vanished rather than failing. That contradicts the runner's own stated
+guarantee that "one failing stage must not abandon the rest of the session", and it is latent for
+**every** stage, not just this one. `( "$@" )` restores the guarantee.
+
+Seven attempts at this single task now, and the mechanism has failed in a different place each time:
+a hand-edit that broke the parse, a reference gap, an uncommitted fix, a missing stage, an unwired
+function, and now an unbound variable in the stage wrapper. None of them was the same mistake twice,
+which is why no single fix ever finished it.
 
 The checks that actually caught these were all of one kind too: **ask the neighbouring layer
 directly.** Not "is the symbol present" but "who calls it"; not "does G3 admit" but "run G4"; not

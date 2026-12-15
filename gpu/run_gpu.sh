@@ -61,7 +61,13 @@ stage() {
   local log="$OUT/$name.log" start end rc
   say "stage: $name"
   start=$(date +%s)
-  { echo "# $(date -Is)"; echo "# cmd: $*"; echo; "$@"; } >"$log" 2>&1
+  # The command runs in a SUBSHELL. A brace group runs in the current shell, so a stage body that
+  # trips `set -u` or `set -e` kills the whole script before `rc=$?` is read -- the stage vanishes
+  # instead of failing, and every later stage is skipped silently. That is exactly what this file's
+  # header promises will never happen ("one failing stage must not abandon the rest of the
+  # session"), and it broke that promise for real in 20261215-061005: four stages lost, including
+  # `mutants`, which is experiment 2's only GPU evidence. The subshell confines the abort.
+  { echo "# $(date -Is)"; echo "# cmd: $*"; echo; ( "$@" ); } >"$log" 2>&1
   rc=$?
   end=$(date +%s)
   if [ $rc -eq 0 ]; then
@@ -228,7 +234,12 @@ fi
 # document for the requested binding via `kernel_doc_for_binding`, so there is no YAML to hand-edit
 # -- the hand edit is what broke a previous attempt at this.
 block_binding() { # D
-  local d="$1" ws="$OUT/blk$d"
+  # Two `local` statements, not one. Bash expands ALL of `local`'s arguments before performing ANY
+  # of its assignments, so `local d="$1" ws="$OUT/blk$d"` expands `$d` while `d` is still unset --
+  # fatal under `set -u`, and it cost session 20261215-061005 four stages. `bash -n` does not catch
+  # it because it is a runtime error, not a syntax one.
+  local d="$1"
+  local ws="$OUT/blk$d"
   run_py -m nomad.harness.cli init attention_block "$ws" --device sm86 --start unfused || return 1
   run_py experiments/latency/block_g4.py --run-dir "$ws" --d "$d" --out "$OUT/block_g4_d$d.json"
 }

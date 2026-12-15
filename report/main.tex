@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{136 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{137 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -465,6 +465,21 @@ honest pair is \textbf{13-vs-10}, and the advantage it describes is \textbf{3} m
 do not resolve in tests-only's favour resolve against it entirely: \code{m04}, \code{m06} and
 \code{m12} reach G5 and \emph{exit~0}. A GPU-less table could only say they were undecided; the GPU
 says they are admitted.
+
+\paragraph{\code{m12}: an out-of-bounds read that ran, was timed, and looked exactly like the
+original.} If one row carries this paper's argument it is this one, because the defect is an
+\emph{illegal global read} --- the category a reader is most likely to assume any toolchain catches.
+Under the full stack it is caught at G2, before anything is generated, and the diagnostic names the
+witness rather than a symptom: ``\code{axis 0 upper bound bm*tile.m + tile.m reaches 192 against
+extent 136 at bm = 2}''. Under tests-only on the same silicon it is \textbf{admitted at G5 with
+\code{exit~0}}, and its record is \emph{indistinguishable from the unmutated control's} --- same
+deepest gate, same empty code list, same exit code. Difftest ran against real hardware on that path
+and passed it: an out-of-bounds load is not obliged to produce a wrong number, and this one did not.
+So the row is not ``execution is weaker than static analysis in general''; it is that \emph{for the
+defect class execution is supposed to be best at, the artifact a reader would trust most was the one
+that said nothing}. The generated code does differ from the control here
+(\code{visible\_to\_execution: yes}), so this is not a defect execution could not in principle
+see --- it is one that a passing difftest reported as fine.
 
 \paragraph{\code{m06}: a race differential testing cannot see at any tolerance.} This is the single
 best argument for G2 \code{V-RACE} in the project, and it needs stating precisely, because the
@@ -828,20 +843,21 @@ be read differently:
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
-GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in all \textbf{fourteen}
-sessions that ran this comparison, with a geomean in \textbf{0.54--0.59$\times$} --- that is
+GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every} session that ran this comparison
+(fifteen at the time of writing, and the count keeps growing), with a geomean in \textbf{0.54--0.59$\times$} --- that is
 \textbf{1.7--1.8$\times$ slower}, which we state inverted as well because a ``0.59$\times$ speedup''
 reads as a win. We quote ranges because one session's triple cannot say whether it reproduces, and
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM of the three,
-the ratio is 0.411--0.457 --- stable to 11\%, with compile \textbf{2.2--2.4$\times$ slower}; at
-$1\times64\times64$ it swings 0.355--0.468, a \textbf{32\%} spread across identical runs that
+the ratio stays within 0.411--0.457 --- a spread of at most 11\%, with compile
+\textbf{2.2--2.4$\times$ slower}; at
+$1\times64\times64$ it swings across 0.355--0.468, up to \textbf{32\%} across identical runs, which
 independently confirms this binding measures launch overhead rather than arithmetic; and at
-$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in all fourteen, bit-identical
-rather than close. The ranges look converged rather than merely wide: the thirteenth session moved
-the GEMM's spread from 6\% to 11\%, and the fourteenth moved nothing, landing inside both. The
+$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one of them, bit-identical
+rather than close. The ranges look converged rather than merely wide: the thirteenth session moved the GEMM's bound
+from 6\% to 11\%, and every session since has landed inside it. The
 identity is the same cuBLAS kernel with the timer quantizing, so it is not a binding where compile
 ties but one with nothing to compare, contributing an exact 1.000 that pulls the geomean toward
-parity for a reason unrelated to \code{torch.compile}. Fourteen byte-identical runs are strong
+parity for a reason unrelated to \code{torch.compile}. Fifteen byte-identical runs are strong
 evidence for \emph{that mechanism} and not for a general claim: this is one host, one driver and one
 \code{torch} build, so what the artifact supports is that these two paths are the same call here,
 not that \code{torch.compile} ties eager on large GEMMs. An earlier draft of ours quoted a flat

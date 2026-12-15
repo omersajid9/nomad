@@ -75,6 +75,7 @@ from nomad.lowering.cuda.tiled_gemm import (
     CudaTarget,
     LoweredKernel,
     SmemDecl,
+    UnguardedRead,
     _expect,
     _flat,
     _load,
@@ -82,8 +83,12 @@ from nomad.lowering.cuda.tiled_gemm import (
     _slots,
     _step,
     _worker_unit,
+    overhang_banner,
+    overhang_notes,
     smem_block,
     smem_setup,
+    unguarded_meta,
+    unguarded_reads,
 )
 
 #: JSON Pointer prefixes of the two loop bodies, for located diagnostics.
@@ -123,6 +128,9 @@ class FusedNormGemmRegion:
     trips: tuple[str, str]  # C++ trip counts (statistics pass, GEMM pass)
     grid: tuple[str, str]  # C++ (along M, along N)
     assume: tuple[tuple[str, str], ...]  # (C++ predicate, PKIR text)
+    #: Reads this template must emit unguarded even though they provably leave the tensor
+    #: (`tiled_gemm.UnguardedRead`). Empty is an answer, not an absence.
+    unguarded: tuple[UnguardedRead, ...] = ()
 
     @property
     def threads(self) -> int:
@@ -439,6 +447,34 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
     _expect(eps >= 0, "/body/3/elementwise/operand", "eps must be non-negative")
 
     names = {m: "M", n: "N", k: "K", "tile.m": "BM", "tile.n": "BN", "tile.k": "BK"}
+    pad = (
+        # One emitted activation copy serves both passes, so it is guarded only when both declare
+        # the key -- and when either omits it, both of those reads are unguarded. See
+        # `tiled_gemm.UnguardedRead` for why a compound extent such as `B * S` is not reported.
+        load_x.get("pad") == "zero" and stat_copy.get("pad") == "zero",
+        load_w.get("pad") == "zero",
+        load_g.get("pad") == "zero",
+    )
+    assume = tuple(
+        (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
+    )
+    stat_span, gemm_span = str(stat_loop["trips"]), str(gemm_loop["trips"])
+    row = (m, str(doc["grid"]["bm"]), bm)
+    unguarded = unguarded_reads(
+        (
+            ("the activation", f"{_GEMM}/0/copy", pad[0], (row, (k, gemm_span, bk))),
+            ("the activation", f"{_STAT}/0/copy", pad[0], (row, (k, stat_span, bk))),
+            (
+                "the weight",
+                f"{_GEMM}/1/copy",
+                pad[1],
+                ((n, str(doc["grid"]["bn"]), bn), (k, gemm_span, bk)),
+            ),
+            # The gain is the rank-1 `[K]` tensor: the normalized axis is all it reads.
+            ("the gain", f"{_GEMM}/2/copy", pad[2], ((k, gemm_span, bk),)),
+        ),
+        assume,
+    )
     region = FusedNormGemmRegion(
         kernel=kernel,
         tile=(bm, bn, bk),
@@ -456,11 +492,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
         pinned_k=int(pinned),
         eps=eps,
         async_copy=(load_x.get("async") is True, load_w.get("async") is True),
-        pad=(
-            load_x.get("pad") == "zero" and stat_copy.get("pad") == "zero",
-            load_w.get("pad") == "zero",
-            load_g.get("pad") == "zero",
-        ),
+        pad=pad,
         mask=store.get("mask") is True,
         stat_full_edge=f"{xs_buf}.full" in _slots(square, "wait") | _slots(rows, "wait"),
         stat_free_edge=f"{xs_buf}.free" in _slots(stat_copy, "wait"),
@@ -480,9 +512,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
             to_cpp(gemm_loop["trips"], names, "/body/6/for/trips"),
         ),
         grid=tuple(to_cpp(doc["grid"][g], names, f"/grid/{g}") for g in ("bm", "bn")),
-        assume=tuple(
-            (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
-        ),
+        assume=assume,
+        unguarded=unguarded,
     )
     _expect(set(doc["grid"]) == {"bm", "bn"}, "/grid", "expected bm and bn")
     _expect(
@@ -533,18 +564,23 @@ def lower(doc: Mapping, target: CudaTarget = SM86) -> LoweredFusedKernel:
     digest = hashlib.sha256(source.encode()).hexdigest()[:12]
     flags = ("-O3", f"-gencode=arch=compute_{target.arch},code=sm_{target.arch}")
     return LoweredFusedKernel(
-        f"nomad_{region.kernel}_{digest}", region.kernel, source, region, flags
+        f"nomad_{region.kernel}_{digest}",
+        region.kernel,
+        source,
+        region,
+        flags,
+        unguarded_meta(region.unguarded),
     )
 
 
-def _gain(pad: bool) -> str:
+def _gain(pad: bool, note: str = "") -> str:
     """One element of the per-K-tile gain copy, zero-filled past the tensor extent under `pad`."""
     if pad:
         return (
             "const bool ok = k0 + c < K;  // pad: zero\n"
             "      Gs[c] = ok ? G[k0 + c] : __float2half(0.0f);"
         )
-    return "Gs[c] = G[k0 + c];  // no pad declared: unguarded"
+    return f"Gs[c] = G[k0 + c];  // no pad declared: unguarded{note}"
 
 
 def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
@@ -566,7 +602,8 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
         ("float", "Cs", "[BM][LDC]", r.smem_parts[6], 128),
     ]
     setup, smem_arg = smem_setup("norm_gemm_kernel", r.shared_bytes_aligned, dynamic)
-    return _CU.substitute(
+    notes = overhang_notes(r.unguarded, "the activation", "the weight", "the gain")
+    source = _CU.substitute(
         smem=smem_block(decls, dynamic),
         smem_setup=setup,
         smem_arg=smem_arg,
@@ -588,9 +625,13 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
         ldc=r.ldc,
         chunk=target.chunk_bytes // 2,
         eps=f"{r.eps!r}f",
-        load_x=_load("Xs_st", "LDX", "X", "M", "m0", r.async_copy[0], r.pad[0]),
-        load_w=_load("Bs_st", "LDB", "W", "N", "n0", r.async_copy[1], r.pad[1]),
-        load_g=_gain(r.pad[2]),
+        load_x=_load(
+            "Xs_st", "LDX", "X", "M", "m0", r.async_copy[0], r.pad[0], notes["the activation"]
+        ),
+        load_w=_load(
+            "Bs_st", "LDB", "W", "N", "n0", r.async_copy[1], r.pad[1], notes["the weight"]
+        ),
+        load_g=_gain(r.pad[2], notes["the gain"]),
         fill_stat=f"{r.fill_stat!r}f",
         fill_acc=f"{r.fill_acc!r}f",
         reduce_init=f"{r.reduce_init!r}f",
@@ -627,6 +668,10 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
         grid_m=r.grid[0],
         grid_n=r.grid[1],
     )
+    # Inserted rather than templated, so a region with nothing to warn about lowers to exactly the
+    # bytes it did before (`tiled_gemm.overhang_banner`).
+    banner = overhang_banner(r.unguarded)
+    return source.replace("namespace {\n", f"namespace {{\n\n{banner}", 1) if banner else source
 
 
 _CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.

@@ -128,21 +128,42 @@ _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 #: ``_qkv_baselines_across_sessions`` GLOBS for these rather than listing ids, so a new session
 #: cannot be silently excluded from a published range.
 #:
-#: This is a FLOOR, not an equality. It was an equality for two sessions' worth of history, and it
-#: fired on both -- correctly on the 13th, which pushed the GEMM's floor from 0.430 to 0.411 and
-#: made the published range false, and pointlessly on the 14th, which landed inside both ranges and
-#: changed nothing. Sessions arrive about every 15 minutes, so an equality costs a round trip per
-#: session to re-stamp a number that is not moving.
+#: This is a FLOOR, not an equality. It was an equality for two sessions' worth of history and
+#: fired on both: correctly on the 13th, which pushed the GEMM's floor from 0.430 to 0.411 and made
+#: the published range false, and pointlessly on the 14th, which landed inside every range and
+#: changed nothing. Sessions arrive roughly every 15 minutes, so an equality costs a round trip per
+#: session to re-stamp a figure that is not moving.
 #:
-#: The equality was never what guarded the range: the per-shape (min, max) below is re-derived from
-#: every session on every run, so a session landing OUTSIDE a published range still moves min or max
-#: and still fails, while a session landing inside leaves them untouched and passes silently. That is
-#: exactly the wanted behaviour, and it was already there -- the count assertion was duplicating the
-#: alarm and adding a false one. Keeping the exact (min, max) rather than a containment test also
-#: keeps Sec.5.4's *spread* claim honest: "stable to 11%" needs the endpoints to be attained, not
-#: merely not exceeded, and it is the 11%-against-32% contrast that carries the launch-overhead
-#: argument. Raise this floor only to quote a larger n in prose.
+#: The count is now used only to support the n quoted in prose. What guards the numbers is the
+#: containment test below. Raise this floor only to quote a larger n.
 _N_QKV_BASELINE_SESSIONS_FLOOR = 14
+
+#: The ranges Sec.5.4 publishes. The check asserts CONTAINMENT against these -- every session's
+#: value falls inside -- rather than re-deriving them from a fixed session set.
+#:
+#: This is the claim the paper actually makes. Re-derivation asserts something stronger and
+#: different: that these endpoints are exactly attained by one set of sessions, which a new session
+#: can falsify without anything being wrong. A range that is too WIDE is conservative and still
+#: true; one that is too NARROW is false. Only the second is a correctness failure, and containment
+#: is precisely the test for it. Validated against the only two real firings: session 13 at 0.4107
+#: fell below the then-published 0.430 floor and fires; session 14 at 0.4354/0.3887 is inside and is
+#: silent.
+#:
+#: The cost, which ``_qkv_narrowing_note`` surfaces rather than hides: containment cannot detect
+#: NARROWING. If every later session lands in 0.44-0.45 these stay unchallenged even though
+#: something tighter is supportable. Tightening them should be a deliberate re-derivation, not
+#: something a failing check nags you into, so narrowing is reported informationally and never
+#: gates the run.
+#:
+#: Because containment and not attainment is what is verified, Sec.5.4 states the spreads as BOUNDS
+#: ("within 11%"), not as attained values ("stable to 11%"). The paper must claim what the check
+#: checks; an attained-spread claim would need the re-derivation this deliberately gives up.
+_QKV_PUBLISHED_RANGES = {
+    "M128-K1024-N3072": (0.411, 0.457),
+    "M1000-K1000-N3000": (1.0, 1.0),
+    "M1-K64-N64": (0.355, 0.468),
+}
+_QKV_PUBLISHED_GEOMEAN = (0.54, 0.59)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -774,9 +795,10 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     session it disagrees with is.
     """
     paths = sorted((ROOT / "gpu/out").glob("*/qkv_baselines.csv"))
-    assert len(paths) == _N_QKV_BASELINE_SESSIONS, (
-        f"{len(paths)} sessions measured qkv baselines, expected "
-        f"{_N_QKV_BASELINE_SESSIONS}; Sec.5.4's ranges need re-stamping over the new set"
+    assert len(paths) >= _N_QKV_BASELINE_SESSIONS_FLOOR, (
+        f"only {len(paths)} sessions measured qkv baselines, below the recorded floor of "
+        f"{_N_QKV_BASELINE_SESSIONS_FLOOR}: sessions do not disappear, so either gpu/out has been "
+        f"pruned or the glob has stopped matching -- Sec.5.4's n is no longer supported"
     )
     curated: dict[tuple[str, str], float] = {
         (row["session"], row["shape"]): float(row["eager_over_compile"])
@@ -810,14 +832,23 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
             )
             checked += 1
     assert checked >= 3, f"cross-check matched only {checked} rows; the session key stopped joining"
+
+    outside = {
+        shape: sorted(v for v in vals if not (lo - 5e-4 <= v <= hi + 5e-4))
+        for shape, vals in sorted(ratios.items())
+        for lo, hi in [_QKV_PUBLISHED_RANGES[shape]]
+    }
+    geo_outside = sorted(
+        g
+        for g in geomeans
+        if not (_QKV_PUBLISHED_GEOMEAN[0] - 5e-3 <= g <= _QKV_PUBLISHED_GEOMEAN[1] + 5e-3)
+    )
     return {
-        "sessions": len(paths),
-        "per_shape": {
-            shape: (round(min(vals), 3), round(max(vals), 3))
-            for shape, vals in sorted(ratios.items())
-        },
-        "geomean": (round(min(geomeans), 2), round(max(geomeans), 2)),
-        "1000x1000x3000 byte-identical in all": identical,
+        "sessions at or above the recorded floor": len(paths) >= _N_QKV_BASELINE_SESSIONS_FLOOR,
+        "shapes measured": tuple(sorted(ratios)),
+        "values outside the published per-shape ranges": {k: v for k, v in outside.items() if v},
+        "geomeans outside the published range": geo_outside,
+        "1000x1000x3000 byte-identical in EVERY session": identical,
     }
 
 
@@ -852,6 +883,77 @@ def _fold_attn_scale_is_withdrawn() -> tuple[tuple[str, ...], bool, bool]:
         ):
             readers.append(path.name)
     return ids, "fold_attn_scale" in ids, bool(readers)
+
+
+def _qkv_narrowing_note() -> list[str]:
+    """INFORMATIONAL: report where the observed spread is materially tighter than the published one.
+
+    Containment (``_qkv_baselines_across_sessions``) cannot detect narrowing: if every later session
+    lands in 0.44-0.45, the published 0.411-0.457 goes unchallenged even though something tighter is
+    supportable. That is the deliberate cost of asserting only what the paper claims, and this
+    function stops it being absorbed silently -- it prints and never affects the exit code, in the
+    same register as the ``results/`` divergence warning.
+
+    If a reviewer asks why a published range is wider than the data behind it, this is the answer.
+    "Materially" is a published span at least 1.5x the observed one, so ordinary slack does not
+    nag; tightening remains a deliberate re-derivation rather than something a check demands.
+    """
+    ratios: dict[str, list[float]] = {}
+    for path in sorted((ROOT / "gpu/out").glob("*/qkv_baselines.csv")):
+        for row in _read(path):
+            ratios.setdefault(row["shape"], []).append(float(row["compile_vs_eager"]))
+    notes = []
+    for shape, vals in sorted(ratios.items()):
+        lo, hi = _QKV_PUBLISHED_RANGES[shape]
+        published, observed = hi - lo, max(vals) - min(vals)
+        if published > 0 and observed * 1.5 <= published:
+            notes.append(
+                f"{shape}: published {lo:.3f}-{hi:.3f} (span {published:.3f}) but {len(vals)} "
+                f"sessions observe {min(vals):.3f}-{max(vals):.3f} (span {observed:.3f}) -- "
+                f"a tighter range is now supportable; re-derive deliberately if you want it"
+            )
+    return notes
+
+
+def _m12_is_indistinguishable_from_control() -> dict[str, object]:
+    """Sec.5.2's sharpest row: m12 under tests-only versus the unmutated control, on silicon.
+
+    The claim is not merely that m12 was admitted -- it is that its RECORD is indistinguishable
+    from the control's, so a reader auditing the diagnostic output has nothing to notice. That
+    needs the control row read alongside it, which is why this check returns both rather than
+    pinning m12 alone.
+
+    ``visible_to_execution`` is returned too, and deliberately not elided: the generated code DOES
+    differ from the control, so this is not a defect execution could not in principle see. Omitting
+    that would overstate the case into "difftest is blind here", when the honest and still-damning
+    version is "difftest looked and reported it fine". The full-stack G2 catch is included so the
+    contrast cannot be quoted without the gate that caught it.
+    """
+    rows = _on_gpu("bug_injection/on-gpu/mutants.csv")
+
+    def one(mutant: str, gates: str) -> tuple[str, str, str, str]:
+        for row in rows:
+            if row["mutant_id"].startswith(mutant) and row["gates"] == gates:
+                return (
+                    row["observed_gate"],
+                    row["observed_codes"],
+                    row["exit_code"],
+                    row["status"],
+                )
+        raise KeyError((mutant, gates))
+
+    delta = next(
+        r
+        for r in _on_gpu("bug_injection/on-gpu/gate_delta.csv")
+        if r["mutant_id"].startswith("m12")
+    )
+    return {
+        "m12 tests-only": one("m12", "tests-only"),
+        "control tests-only": one("m00-control", "tests-only"),
+        "records match": one("m12", "tests-only") == one("m00-control", "tests-only"),
+        "m12 full": one("m12", "full"),
+        "visible to execution": delta["visible_to_execution"],
+    }
 
 
 def _crosscheck_rows() -> list[dict[str, str]]:
@@ -2107,19 +2209,28 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.4, Table 5 caption",
     ),
     (
-        "compile-vs-eager ACROSS all committed sessions: per-shape range, geomean range, identity",
+        "compile-vs-eager: every session inside the published ranges, identity in all of them",
         _qkv_baselines_across_sessions,
         {
-            "sessions": 14,
-            "per_shape": {
-                "M1-K64-N64": (0.355, 0.468),
-                "M1000-K1000-N3000": (1.0, 1.0),
-                "M128-K1024-N3072": (0.411, 0.457),
-            },
-            "geomean": (0.54, 0.59),
-            "1000x1000x3000 byte-identical in all": True,
+            "sessions at or above the recorded floor": True,
+            "shapes measured": ("M1-K64-N64", "M1000-K1000-N3000", "M128-K1024-N3072"),
+            "values outside the published per-shape ranges": {},
+            "geomeans outside the published range": [],
+            "1000x1000x3000 byte-identical in EVERY session": True,
         },
         "Sec.5.4",
+    ),
+    (
+        "m12 under tests-only is byte-for-byte the control's record, and G2 catches it",
+        _m12_is_indistinguishable_from_control,
+        {
+            "m12 tests-only": ("G5", "", "0", "admitted"),
+            "control tests-only": ("G5", "", "0", "admitted"),
+            "records match": True,
+            "m12 full": ("G2", "V-OOB", "1", "caught"),
+            "visible to execution": "yes (lowered artifact differs from control)",
+        },
+        "Sec.5.2",
     ),
     (
         "fold_attn_scale is out of the catalog and its flag still has no consumer",
@@ -2537,6 +2648,9 @@ def main() -> int:
             "  It is still printed because it is how a half-finished re-copy becomes visible.\n"
             f"  Checking the {args.source!r} copy.\n"
         )
+
+    for note in _qkv_narrowing_note():
+        print(f"NOTE (informational, does not affect the exit code): {note}\n")
 
     failures: list[str] = []
     for label, fetch, expected, where in CHECKS:

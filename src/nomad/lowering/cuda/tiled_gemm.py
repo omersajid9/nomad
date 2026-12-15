@@ -135,6 +135,18 @@ class UnguardedRead:
     span must be exactly `ceil_div(<axis>, tile.<t>)` and the document must not `assume` the axis
     is a tile multiple. A shortened trip count such as m11's `ceil_div(K, tile.k) - 1` reads fewer
     tiles, so it is not reported here -- a wrong kernel, but not this wrong.
+
+    Two consequences of that rule, both of which decline rather than guess:
+
+    * an axis whose extent is a *compound expression* is never reported. The block's `norm` region
+      strides `ceil_div(B * S, tile.m)`, and proving whether `B * S` can be a non-multiple of 64
+      needs the shape bindings -- which G2's witness search has and a template does not. So this
+      check is silent there even though the overhang is likely. Deciding it here would mean putting
+      shape reasoning in the lowering, and a warning that fires on an unproven case is worse than a
+      missing one;
+    * conversely, a pin settles it outright: that same region's `assume: ["D == 1024"]` with
+      `tile.k = 32` *proves* the normalized axis never overhangs, so there is nothing to report on
+      the axis that would otherwise be the dangerous one.
     """
 
     operand: str  # "A" or "B"
