@@ -1483,19 +1483,24 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "E1 Host A reason strings, quoted verbatim in Tab.5's caption",
         _latency_reasons,
         {
-            "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is a "
-            "trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.",
+            "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is "
+            "a trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run "
+            "here.",
             "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
-            "attention_block workspace to time. As scaffolded the block is rejected over its "
-            "RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- "
+            "attention_block workspace to time. As scaffolded the block is rejected over "
+            "its RMSNorm mean divisor, a placeholder `div 1.0` that no `assume` pins -- "
             "deliberately, because block_v0 binds D to both 1024 and 256, so no literal is "
-            "right for the task and declaring the pin is the agent's edit. With that one edit "
-            '(`assume: ["D == 1024"]` and a matching 1024.0 divisor) the whole block is '
-            "admitted at G3 and all six regions emit CUDA, so this column is fillable on a "
-            "host with a GPU; without it there is no implementation to time. The gate that "
-            "reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, "
-            "then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the "
-            "blocker has always been this one divisor.",
+            "right for the task and declaring the pin is the agent's edit. That edit has "
+            'now been made and run on a GPU (`assume: ["D == 1024"]` and a matching 1024.0 '
+            "divisor, sm_86, run 20261215-050410, real device oracle): the block is "
+            "admitted at G3 with all six regions emitting CUDA, and is then REJECTED AT G4, "
+            "so there is still no admitted workspace and this column is still empty. "
+            "Earlier copies of this string said the column was fillable on a GPU host; G4 "
+            "has now been measured and that was wrong. At D=1024 five of six regions pass "
+            "and `attn` fails (153,435/157,696 elements differ, worst |err| 4.048, "
+            "atol=rtol=2e-2); at D=256 `attn`, `split` and `merge` crash on head_dim == 32. "
+            "The blocker is no longer the divisor -- it is `attn`'s numerics plus head_dim "
+            "== 32 support. See nomad_candidate's docstring, correction 4.",
         },
         "Tab.5 (VOLATILE -- the latency track is still editing this sentence)",
     ),

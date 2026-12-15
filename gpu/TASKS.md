@@ -110,6 +110,42 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
+> **RUN AND VERIFIED 2026-12-15 — the block G4 per-region run is DONE. Do not re-run it.** You did
+> it by hand in `20261215-050410` (`blk1024`, `blk256`) at head `1fa3a29` and reported it in commit
+> `313b5e8`. I re-read both `diagnostics/latest.json` myself rather than take the commit message:
+> **your "5/6 pass at D=1024, attn fails" is exactly right**, and the oracle records
+> `{"execution": "device", "simulated": false}`, so these are real device numbers. Thank you — this
+> is the project's first whole-block G4 and it settled two things at once.
+>
+> **What it changed, and it is not what this entry predicted.** The `latency` half of T5 is **still
+> open, for a new and harder reason.** This entry said the one unpinned divisor was the only thing
+> between us and the NOMAD latency column. You pinned it, and the block is admitted at G3 with all
+> six regions emitting — and then **rejected at G4**, with no `timing` metric and no admitted
+> workspace. So the column is still empty and the blocker has genuinely moved:
+>
+> - **D=1024: 5 of 6 regions pass** (`norm`, `split`, `merge`, `qkv`, `out`, 0 mismatched). `attn`
+>   fails: 153,435/157,696 differ, worst |err| 4.048 at `(0, 15, 46, 15)`, at `atol = rtol = 2e-2`.
+>   That is a numerical defect, not a tolerance argument.
+> - **D=256:** `norm`, `out`, `qkv` pass; `attn`, `split`, `merge` crash on `head_dim == 32`.
+>
+> Your reading that these are "the `attn` numerics and `head_dim == 32`, not missing references" is
+> confirmed: the three `head_dim` crashes appear **identically in both workspaces**, so they are a
+> real parameterisation gap and not an artifact of which `D` was pinned. Both are ours to fix, and
+> both are now routed. I have corrected `experiments/latency/block_latency.py` accordingly — it had
+> been claiming for three revisions that this column was "fillable on a GPU host today", which your
+> run proved false.
+>
+> **One thing on our side was broken, and it was ours, not yours.** `gpu/run_gpu.sh` has **no `blk`
+> stage** — `ALL_STAGES` is `env tests gates qkvcompile latency mutants portability cost sanitizer`,
+> and the only `block` reference in the script is `block_latency.py` inside `latency`, which is the
+> GPU-less reason harness, not a G4 run. So this task was never invocable through your normal
+> `--only` workflow and you had to hand-assemble it twice. That is why it took three sweeps to
+> happen. Fix routed to the runner's owner, with `experiments/latency/block_g4.py` (new, lints
+> clean, smoke-tested both bindings here) as the one-command body for the stage:
+> `python experiments/latency/block_g4.py --run-dir "$RUN/blk1024" --d 1024 --out "$OUT/blk1024.json"`.
+> It pins the divisor mechanically, so nobody has to hand-edit the YAML again — two agents on this
+> project broke the parse doing it by hand.
+
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
 exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN again — the G4 references
@@ -524,6 +560,29 @@ your six should land near **$0.03** and cannot honestly exceed **$0.06**. A tota
 is a 4–8× anomaly — check the model id and the step count before believing it, rather than accepting
 it because it is technically under budget.
 
+> **SUPERSEDING, 2026-12-15 — the ceiling is now $4.00, not $0.25.** The user raised it and said
+> budget should not constrain this work. Spend to date is **$0.231805**, so **~$3.77 remains**.
+>
+> Everything above and in T8/T9 that reasons against $0.25 **stays as written** — those decisions
+> were correct when they were made, and "we stopped at 93% of the ceiling rather than overrunning
+> it" is a true and creditable fact about how this work was run. Read them as history, not as the
+> live number.
+>
+> **The discipline that made $0.25 work is not superseded, and it is the part worth keeping:**
+> - The ceiling is **still not a target**. $4.00 is ~16× the old one; it is exactly the amount of
+>   headroom that makes the probe-then-batch habit easy to abandon, which is the only reason we
+>   never overran. Do not let it.
+> - **A cost probe still comes before a matrix.** One run, read the delta, then scale.
+> - **The account delta is the figure that counts** (`--credits`), not the recomputed list column.
+> - **List rate is a floor, not an estimate.** Measured provider/list across T8+T9 was **1.60–1.82×**,
+>   and one historical run billed 4.49×. Budget against the higher number.
+> - Report spend every time, under *and* over. A silent cheap run is as unhelpful as a silent
+>   expensive one.
+>
+> **$4.00 is not permission to re-open Run B.** It was cancelled for two reasons and only one of them
+> was budget; the other was that the retry policy answers the same question at the same knobs without
+> a pooling problem. That reasoning is untouched by the new ceiling, so Run B **stays cancelled**.
+
 ```sh
 git pull --rebase --autostash origin main
 RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)
@@ -918,6 +977,49 @@ spend explicitly (8/8 vs 0/8 would be p = 0.000155; ~0.002 if the 1-in-6 structu
 and if it would rather have the *rate* than a smaller p, the better spend is more seeds at the same
 knobs rather than Run B. Artifacts: `agent/{ablation.csv,ablation_summary.csv,runner.stdout.log}`,
 `agentws/credits.json` and the per-seed `record.json`s.
+
+---
+
+## T10 — Can the agent repair a mismatch it is *shown*? — **PREPARED, DO NOT RUN YET**
+
+**Status: blocked on us, and deliberately not dispatched.** The driver change this depends on is
+mid-write and `driver_sha256` is **not final**. A run at a pre-retry driver would answer nothing and
+spend real money doing it. **Wait for a note here naming the commit to pull.** I will flip this the
+moment it lands, the same way T5 and T8 were flipped.
+
+**The question.** Across T8 and T9 the agent was shown a numeric `D-MISMATCH` and asked to fix it
+**7 times, and repaired it 0 times.** That looks damning, and it is the single most quotable number
+we have — which is exactly why it should not be quoted yet. Every one of those 7 died on the
+empty/malformed-completion seam (`gpu/REQUESTS.md` entry 5): the model returned no usable content and
+`src/nomad/agent/driver.py` aborted the step instead of re-calling. **0-of-7 is currently a
+measurement of our driver, not of the agent's ability to repair a mismatch.** A dedicated track is
+landing a bounded retry; after it lands, the question becomes askable for the first time.
+
+**Why it has to be you.** G4 can only speak inside the agent loop on a host with a GPU. On this box
+I re-checked all 536 in-loop checks across 96 GPU-less workspaces: **0 `D-MISMATCH`, 71
+`D-UNAVAILABLE`.** The agent here is never shown a numeric failure at all, so the experiment is not
+merely harder on the Trainium box — it is impossible. Your 17 in-loop `D-MISMATCH` against our 0 is
+the proof.
+
+**Four things to know before you run it, so you do not have to infer them:**
+
+1. **Pull to current HEAD first.** Same reason as the block run: `20261215-045008` was at `1691124`
+   and would have reproduced a blocker we had already fixed. A stale driver here wastes the run *and*
+   the budget.
+2. **These runs cannot pool with T8/T9.** The retry moves `driver_sha256` off `a913070cbb60e2fa`,
+   which is the knob-identity hash that made the T8+T9 seeds poolable in the first place. This is a
+   **new experiment with its own table** — do not merge the rows, and do not recompute the Fisher
+   test across the boundary.
+3. **Cost per run goes up, because retries are extra calls.** Report **cost per *successful* step**,
+   not cost per run — a run that retried four times and finished is not comparable to one that
+   aborted immediately, and cost per run hides exactly that.
+4. **Probe before the matrix.** One run, read the account delta, then scale. The ceiling is $4.00
+   now (see the superseding note above) and that is precisely why this step matters more, not less.
+
+**What to report.** Per run: whether a mismatch was shown, how many retries were spent, whether the
+mismatch was repaired, and the final gate. The headline is the repair rate with its denominator —
+and if it is still 0, that is now a real finding about the agent rather than about our driver, which
+is the whole point of waiting for the retry to land.
 
 ---
 

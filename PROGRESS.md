@@ -40,8 +40,32 @@ taken **0 of 12 times**, so no treatment was ever applied. The structural blocke
 the fusion is legal *and* reaches `admitted at lower` by hand first), but it was replaced by a
 capability blocker: **12 of 12 runs ended as reasoning-only aborts**, 10 of them having written
 nothing at all, on a 9,445-token six-region prompt against a 32,768 completion cap. That matrix
-measures the model's token budget, not the gates. Deciding E4 needs a content-first model or a
-shorter prompt — not more seeds — and we are not doing either before the deadline.
+measures the model's token budget, not the gates.
+
+**Update — E4 may be decidable after all.** The conclusion above was "this needs a content-first
+model or a shorter prompt, not more seeds". There is a third option neither of us had: **give the
+loop another turn.** A bounded retry on empty/malformed completions is landing in
+`src/nomad/agent/driver.py`, which attacks the abort directly. If retries get runs past step 1, the
+graph arm's distinguishing action becomes reachable for the first time. Both outcomes are then
+publishable, where the current one is not — if the agent still never writes `plan.yaml`, that is a
+real null about the action space rather than a capability artifact.
+
+### Budget: ceiling raised $0.25 → $4.00 (2026-12-15, user instruction)
+
+Spend to date **$0.231805**, so ~$3.77 available. The old ceiling's *discipline* still stands and is
+the only reason we never overran it: cost-probe before every matrix, batch with a checkpoint rather
+than one unstoppable invocation, and **list rate is a floor, not the bill** — the measured account
+delta ran **1.60–1.82×** list. $4 is exactly the amount of headroom that makes those habits easy to
+abandon. The ceiling is still not a target.
+
+Two runs are funded by it, **both gated on the retry landing** (a `driver.py` change moves
+`driver_sha256` off `a913070cbb60e2fa`, so neither can pool with T8/T9 — each is a *new* experiment
+with its own table):
+1. **T10 — the mismatch-repair question**, on the GPU box, the only host where G4 can speak in the loop.
+2. **The E4 re-run**, locally.
+
+Cancelled and staying cancelled: **Run B**. Budget was only one of its two reasons; the retry policy
+answers its question at the same knobs without a pooling problem.
 
 Progress % below is my estimate from real diff size + files landed. It is **not verified** until the
 track reports and `pytest` passes. Treat anything below 100% as "in flight, unproven".
@@ -49,23 +73,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 11:07:36
+**Last watchdog poll:** 2026-12-15 11:12:36
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 6312 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4528 |
+| REPORT | 5 | 4538 |
 | AGENT-EVAL | 11 | 2087 |
 | FUSED-G4 | 5 | 1750 |
 | GRAPH-OPEN | 3 | 1361 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 34 | 4171 |
+| GPU-LIAISON | 34 | 4199 |
 | CUDA-SDPA | 2 | 2091 |
 
-**CPU suite:** `1 failed, 472 passed, 92 deselected in 122.13s (0:02:02)`
+**CPU suite:** `484 passed, 92 deselected in 113.05s (0:01:53)`
 <!-- AUTO:END -->
 
 ---

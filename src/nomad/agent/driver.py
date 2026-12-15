@@ -58,13 +58,20 @@ OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
 
 #: Default bound on *extra* model calls per repair step when a reply cannot be used at all.
 #:
-#: Two, so a step costs at most three calls and a whole run at most `max_steps * (1 + max_retries)`
-#: - a worst case of 3x the calls, and so ~3x the bill, of the same run with no retries. Small on
-#: purpose: the failure this absorbs is per-call and roughly independent (it struck on the first
-#: call of 10 of the 12 `attention_block` runs, and on 38 of the 206 `qkv_proj` calls), so the
-#: first two retries buy nearly all of the available recovery and each further one only multiplies
-#: the ceiling. It is a parameter rather than a constant because the right value depends on the
-#: per-call failure rate of the model being driven, which is a measurement, not a default.
+#: Two, so a step costs at most three calls and a run at most `max_steps * (1 + max_retries)`.
+#: Defensible from the measured per-call rate of the abort this absorbs, which is one empty
+#: completion per call, roughly independently: `experiments/ablation/ablation.csv` is 26 of 184
+#: calls (p = 0.141) and `ablation_block.csv` is 12 of 22 (p = 0.545). Two retries take the
+#: probability that a *step* is lost from p to p**3 - 14.1% to 0.28% on `qkv_proj`, and 54.5% to
+#: 16.2% on `attention_block` - while the *expected* cost multiplier is only 1 + p + p**2, i.e.
+#: 1.16x and 1.84x, far below the 3x worst case.
+#:
+#: State the limit plainly, because the cap is a knob a result may turn on: on `attention_block`
+#: two retries do **not** close the seam. 16.2% per step is ~65% over six steps, and closing it to
+#: 5% there would need four retries (5x worst-case spend). Two is where the recovery-per-dollar
+#: stops being steep, not where the problem ends; report the value used, and if a run is decided
+#: by it, report that too. It is a parameter and not a constant because the right value is a
+#: property of the model being driven, which is a measurement rather than a default.
 MAX_RETRIES = 2
 
 #: What a reply with content but no `### FILE:` block is recorded as. Kept as `run_agent`'s own
@@ -326,6 +333,7 @@ def _updates_with_retries(
     *,
     step: int,
     max_retries: int,
+    token_counter: Callable[[], int | None] | None = None,
 ) -> tuple[list[Update], list[dict[str, object]]]:
     """One repair step's model call, re-called up to `max_retries` times on an unusable reply.
 
@@ -334,6 +342,19 @@ def _updates_with_retries(
     second prompt variant that is confounded with the retry itself - the whole point of this change
     is to move exactly one variable.
 
+    **Every** attempt is logged, not only the failed ones, because the question a reader asks of
+    this record is "what did a *successful* step cost", and answering it needs the tokens of the
+    attempt that worked as well as of the ones thrown away. One `agent-attempt` record per model
+    call, carrying `step`, `attempt`, `ok`, `kind`, `reason`, `retrying`, `tokens`, `tokens_total`.
+
+    `tokens` is that one attempt's own spend, taken as the difference of the completer's running
+    total across the call, so a discarded attempt is billed in the artifact exactly like a kept
+    one. It is `null` when no `token_counter` was given, and `0` for a `malformed-body` attempt,
+    where the provider returned no parseable `usage` object to read - that zero is the absence of
+    the provider's number, not a claim that the call was free. Cost is deliberately *not* computed
+    here: the driver does not know the rates, and the two cost columns in `experiments/README.md`
+    §6 disagree by design. Tokens per attempt times the runner's own rates is the honest route.
+
     Returns the step's updates and one record per retry that fired. On exhaustion the terminal
     behaviour is exactly what it was before this policy existed: the last failure is re-raised,
     except `no-updates`, which stays `run_agent`'s own `no-updates` status. `max_retries=0`
@@ -341,21 +362,27 @@ def _updates_with_retries(
     """
     retries: list[dict[str, object]] = []
     while True:
+        before = token_counter() if token_counter else None
         updates, error = _attempt(complete, prompt)
-        if error is None:
-            return updates, retries
-        exhausted = len(retries) >= max_retries
+        after = token_counter() if token_counter else None
+        spent = (after - before) if isinstance(before, int) and isinstance(after, int) else None
+        exhausted = error is not None and len(retries) >= max_retries
         record: dict[str, object] = {
             "step": step,
             "attempt": len(retries) + 1,
-            "kind": error.kind,
-            "reason": str(error)[:300],
-            "retrying": not exhausted,
+            "ok": error is None,
+            "kind": error.kind if error is not None else "",
+            "reason": str(error)[:300] if error is not None else "",
+            "retrying": error is not None and not exhausted,
+            "tokens": spent,
+            "tokens_total": after,
         }
         # Appended before the retry and before any re-raise, so the history is on disk even when
         # the run dies right here - which is how every T8/T9 agent run ended. `cmd` is new, so
         # existing readers (which select `cmd == "check"`) are unaffected by these records.
-        log_event(run_dir, {"cmd": "agent-attempt", "exit": 1, **record})
+        log_event(run_dir, {"cmd": "agent-attempt", "exit": 1 if error else 0, **record})
+        if error is None:
+            return updates, retries
         if exhausted:
             if error.kind == "no-updates":
                 return [], retries
@@ -381,16 +408,28 @@ def run_agent(
     "repair steps the agent got" and a retry can never silently consume one; `AgentRun.steps` is
     unchanged in meaning, and a run's model calls are bounded by `max_steps * (1 + max_retries)`.
 
-    No retry is silent. Each one is appended to the workspace's `log.jsonl` as an `agent-attempt`
-    record carrying the step, the attempt number, the `kind` and the reason, and the tally is on
-    `AgentRun.retries` / `AgentRun.retry_kinds`; when the retries are spent and the failure is
-    re-raised, the same history is attached to the exception.
+    No retry is silent, and the record is meant to be sufficient on its own. Every model call -
+    kept or discarded - appends an `agent-attempt` record to the workspace's `log.jsonl` with its
+    step, attempt number, `ok`, failure `kind`, reason and token spend, so a reader with no
+    transcript can reconstruct how many retries fired at each step, which shape each failure was,
+    and what a *successful* step cost as against a discarded attempt. The run-level tally is on
+    `AgentRun.retries` / `AgentRun.retry_kinds`, and when the retries are spent and the failure is
+    re-raised the same history travels on the exception. Two identities hold for a returned
+    `AgentRun`: `retries == len(retry_kinds)`, and `steps + retries` is the number of model calls
+    the run made, which is the `api_calls` an experiment runner will see.
 
     A retry is not a free call. `token_counter` reads the completer's own running total, and
     `OpenAICompleter` adds each response's `usage` to it *before* it inspects the content, so a
     retried empty reply's tokens are counted rather than dropped. The one call this cannot bill is
     `malformed-body`, where the response carried no parseable `usage` object to read - the tokens
     are missing from the provider's answer, not discarded here.
+
+    What is deliberately **not** retried, because the boundary matters: a document that parses and
+    is applied, and is then *rejected by a gate* - including a well-formed region whose `body` is
+    empty, which G3 refuses as `L-UNSUPPORTED`. That is a verdict on a real submission, and the
+    loop already answers it the right way, by handing the diagnostic back on the next step. Having
+    the driver re-roll a reply a gate has judged would be the driver overruling a gate, which is
+    the exact failure mode this project exists to criticise.
     """
     if max_retries < 0:
         raise ValueError(f"max_retries must be >= 0, got {max_retries}")
@@ -418,6 +457,7 @@ def run_agent(
                 render_prompt(run_dir, gate=upto, steps_left=max_steps - step + 1),
                 step=step,
                 max_retries=max_retries,
+                token_counter=token_counter,
             )
         except UnusableCompletion as exc:
             # Earlier steps' retries belong to this run too, so the exception carries the whole

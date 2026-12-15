@@ -240,14 +240,22 @@ def test_retry_recovers_from_empty_then_malformed_then_valid(tmp_path, monkeypat
     # Recorded, not silent - this is the assertion the policy exists for.
     assert result.retries == 2
     assert result.retry_kinds == ("empty-content", "invalid-yaml")
+    # The whole history is on disk: three calls, the two shapes told apart, and the per-attempt
+    # spend - so "what did the successful step cost" is 30 of the 200 tokens, computable from
+    # `log.jsonl` alone with no transcript.
     records = attempt_log(run)
-    assert [record["kind"] for record in records] == ["empty-content", "invalid-yaml"]
-    assert [record["attempt"] for record in records] == [1, 2]
-    assert [record["step"] for record in records] == [1, 1]
-    assert all(record["retrying"] is True for record in records)
+    assert [record["kind"] for record in records] == ["empty-content", "invalid-yaml", ""]
+    assert [record["attempt"] for record in records] == [1, 2, 3]
+    assert [record["step"] for record in records] == [1, 1, 1]
+    assert [record["ok"] for record in records] == [False, False, True]
+    assert [record["retrying"] for record in records] == [True, True, False]
+    assert [record["tokens"] for record in records] == [100, 70, 30]
+    assert [record["tokens_total"] for record in records] == [100, 170, 200]
     assert "reasoning-only" in records[0]["reason"] and "invalid YAML" in records[1]["reason"]
     # Every call is billed, including the two that produced nothing usable.
     assert result.tokens == 200
+    # `steps + retries` is the call count an experiment runner will see as `api_calls`.
+    assert result.steps + result.retries == len(sent)
     # The retry re-sends the identical prompt: one variable moved, not two.
     assert sent[0] == sent[1] == sent[2]
 
@@ -259,7 +267,9 @@ def test_a_first_time_success_records_no_retry(tmp_path):
     result = run_agent(run, lambda _: file_block("plan.yaml", plan), upto="G1", max_steps=2)
     assert result.status == "admitted"
     assert (result.retries, result.retry_kinds) == (0, ())
-    assert attempt_log(run) == []
+    # One attempt record, and it is the successful one: a clean run is one `ok` call per step,
+    # never an absent record, so "no retries" is stated in the artifact rather than inferred.
+    assert [(record["attempt"], record["ok"]) for record in attempt_log(run)] == [(1, True)]
 
 
 def test_retries_are_bounded_and_the_last_failure_still_ends_the_run(tmp_path):
@@ -282,6 +292,9 @@ def test_retries_are_bounded_and_the_last_failure_still_ends_the_run(tmp_path):
     records = attempt_log(run)
     assert [record["attempt"] for record in records] == [1, 2, 3]
     assert [record["retrying"] for record in records] == [True, True, False]
+    assert [record["ok"] for record in records] == [False, False, False]
+    # No `token_counter` was given, so the spend is recorded as unknown, never as zero.
+    assert [record["tokens"] for record in records] == [None, None, None]
 
 
 def test_max_retries_zero_reproduces_the_pre_retry_loop(tmp_path):

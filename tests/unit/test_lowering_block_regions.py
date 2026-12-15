@@ -49,6 +49,7 @@ from nomad.graph.schema import GraphDoc
 from nomad.harness.check import _lower_exit_code
 from nomad.harness.lower import compile_ptx, find_nvcc, lower_run
 from nomad.harness.templates import kernel_doc_for_group
+from nomad.lowering import lower as lower_for
 from nomad.lowering import target_for
 from nomad.lowering.common import LoweringError
 from nomad.lowering.cuda import lower as lower_cuda
@@ -72,6 +73,15 @@ SHAPE = BlockShape(batch=2, seq=77, d_model=1024, n_heads=16)
 #: three reduce without an `rsqrt`, so they are exactly the documents a `reduce`-only RMSNorm arm
 #: would have misrouted; `softmax_transposed` also declares a `layout` step without being one.
 UNCOVERED_EXAMPLES = ("softmax.pkir.yaml", "softmax_col.pkir.yaml", "softmax_transposed.pkir.yaml")
+
+#: For each softmax example: the axis its grid strides (so its last tile is ragged) and the axis its
+#: `reduce` consumes. They are always *different* axes, and that is the whole of the pad question
+#: below -- zero is neutral on the first and catastrophic on the second.
+SOFTMAX_AXES = {
+    "softmax.pkir.yaml": {"strided": "M", "reduced": "N"},
+    "softmax_col.pkir.yaml": {"strided": "N", "reduced": "M"},
+    "softmax_transposed.pkir.yaml": {"strided": "N", "reduced": "M"},
+}
 
 
 def scaffold(group_id: str) -> dict:
@@ -199,6 +209,94 @@ def test_without_the_rsqrt_discriminator_a_softmax_would_be_misdiagnosed(example
     assert refusal.value.code == "L-UNSUPPORTED"
     assert refusal.value.pointer == "/body"
     assert "expected fill" not in refusal.value.message
+
+
+@pytest.mark.parametrize("example", UNCOVERED_EXAMPLES)
+def test_the_softmax_loads_must_not_declare_pad_zero(example: str) -> None:
+    """`pad: zero` is the wrong repair for these documents' `V-OOB`, and this makes that executable.
+
+    G2 reports `V-OOB` at `/body/0/copy/src` on all three, because the load slice overhangs the
+    extent on the axis the grid strides. `pad: zero` would silence it and must not be added, for
+    three independent reasons:
+
+    1. the same flag covers **both** axes. `pad` is one `Literal["zero"] | None` per `copy`
+       (`pkir/models.py`), not one per axis, so licensing the ragged *strided* axis -- where zero is
+       neutral -- also licenses the ragged *reduced* axis, where it is the `examples/sdpa.pkir.yaml`
+       key-edge defect exactly. `assume: ["<reduced> <= 128"]` permits that, and the companion test
+       below measures what it costs;
+    2. the Trainium lowering **refuses** it, at `/body/0/copy/pad`, because zeros entering
+       `reduce max` change the maximum of an all-negative row. It clips every slice instead, which
+       is strictly stronger than a zero fill. These three documents are the only trn2 softmax
+       examples, so adding `pad: zero` would trade a G2 diagnostic for a G3 refusal on the device
+       they exist to demonstrate;
+    3. nothing is silently wrong today. A loud `V-OOB` beats a quiet contaminated denominator.
+
+    The repair, if the project decides an overhang must be *declared* rather than clipped, is a
+    schema spelling for "clip" (or a per-axis pad) -- not `pad: zero`. See `docs/blockers.md` B13.
+    """
+
+    doc = yaml.safe_load((EXAMPLES / example).read_text(encoding="utf-8"))
+    assert "pad" not in doc["body"][0]["copy"], "see this test's docstring before adding it"
+
+    trn2 = load_device("trn2")
+    assert lower_for(doc, trn2) is not None  # as shipped, the region lowers for Trainium
+
+    padded = copy.deepcopy(doc)
+    padded["body"][0]["copy"]["pad"] = "zero"
+    with pytest.raises(LoweringError) as refusal:
+        lower_for(padded, trn2)
+    assert refusal.value.pointer == "/body/0/copy/pad"
+    assert "reduce max" in refusal.value.message
+
+
+def test_zero_fill_is_neutral_on_the_strided_axis_and_ruinous_on_the_reduced_one() -> None:
+    """Why `pad: zero` cannot be judged per *document*: it has to be judged per *axis*.
+
+    A replay of the eight vector steps (`max`, `sub`, `exp`, `sum`, `div`) over one zero-filled
+    tile, with rows made all-negative -- the case `examples/softmax.pkir.yaml`'s own header calls
+    out. The two cases differ only in which axis the fill lands on:
+
+    * the axis the grid strides is the **independent** one. Its padded lanes are whole fictitious
+      rows, each its own softmax, and the store's `mask: true` drops them. Zero is neutral there not
+      because zero is special but because no valid row's reduction ever sees it;
+    * the axis the `reduce` consumes is a different axis, and a zero lane there enters a *valid*
+      row's `max` and contributes `exp(0 - m)` to its denominator. Not neutral, and not recoverable
+      by any later mask -- a mask on one axis does not undo contamination on another.
+
+    This is the generalization of the `examples/sdpa.pkir.yaml` finding, and the rule it yields is
+    the one worth carrying: `pad: zero` is safe exactly when the padded lane is never read by a
+    reduction whose output a valid element depends on.
+    """
+
+    tile, rows = 128, 77
+    torch.manual_seed(0)
+    s = -torch.rand(tile, tile).abs() - 0.5  # every row strictly negative
+
+    def replay(valid_rows: int, valid_cols: int) -> torch.Tensor:
+        staged = torch.zeros(tile, tile)  # what `pad: zero` stages
+        staged[:valid_rows, :valid_cols] = s[:valid_rows, :valid_cols]
+        shifted = staged - staged.amax(dim=1, keepdim=True)
+        exp = shifted.exp()
+        return exp / exp.sum(dim=1, keepdim=True)
+
+    # Ragged STRIDED axis: 77 valid rows of 128. The valid rows are untouched.
+    got = replay(rows, tile)[:rows]
+    reference = torch.softmax(s[:rows], dim=1)
+    assert torch.allclose(got, reference, atol=1e-6)
+    assert torch.allclose(got.sum(dim=1), torch.ones(rows))
+
+    # Ragged REDUCED axis: 64 valid columns of 128, which `assume: ["N <= 128"]` permits.
+    cols = 64
+    got = replay(tile, cols)[:, :cols]
+    reference = torch.softmax(s[:, :cols], dim=1)
+    relative = ((got - reference).abs() / reference).max().item()
+    assert relative > 0.5, relative  # measured 0.74: every element wrong, not a rounding edge
+    assert not torch.allclose(got.sum(dim=1), torch.ones(tile))  # rows no longer normalize
+    # The mechanism, stated as arithmetic: the denominator gains one term per padded lane.
+    row = s[0, :cols]
+    honest = (row - row.max()).exp().sum()
+    contaminated = (torch.cat([row, torch.zeros(tile - cols)]) - torch.zeros(1)).exp().sum()
+    assert contaminated > 2 * honest
 
 
 def test_the_split_region_matches_and_states_its_geometry() -> None:

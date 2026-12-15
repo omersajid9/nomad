@@ -94,16 +94,22 @@ Covered today:
 
 Skipped -- and a skip is never a pass (agent-contract §7):
 
-* any pattern containing `sdpa` or `softmax`. A softmax region subtracts the row maximum before the
-  `exp`, which is *mathematically* invariant and *symbolically* not: with `exp` uninterpreted,
-  `exp(s - m)` and `exp(s)` are different expressions, so both a region that subtracts the maximum
-  and one that does not would be reported against the other spelling of the reference. Rather than
-  pick a spelling and reject the other, attention and softmax regions are declined outright.
+* **equivalence** for any pattern containing `sdpa` or `softmax`. A softmax region subtracts the row
+  maximum before the `exp`, which is *mathematically* invariant and *symbolically* not: with `exp`
+  uninterpreted, `exp(s - m)` and `exp(s)` are different expressions, so both a region that
+  subtracts the maximum and one that does not would be reported against the other spelling of the
+  reference. Rather than pick a spelling and reject the other, equivalence declines them outright --
+  their *pad neutrality* is still decided, which is the paragraph above.
 * any output element built from a `max`. `max` is commutative and idempotent, which the canonical
   form handles, but it is *not* injective: `max(a, a + 1)` and `a + 1` are one function and two
   expressions, so an inequality carrying one is not yet a difference. `exp` and `rsqrt` are
   injective and are therefore decided.
-* `layout` of kind `split`/`merge`, a `fill`, `mask` or `rescale` of a non-finite value (`-.inf`),
+* a contamination that reaches an output only through a row `max`, and one that is not additive at
+  all -- `-inf` summed rather than exponentiated, for instance. Both are *incompleteness*, stated
+  rather than papered over: the first is the shift-invariance rule above, the second is a use of
+  `-.inf` no document here makes.
+* `layout` of kind `split`/`merge`, a `+inf` or `nan` anywhere, an infinity that is multiplied or
+  that cancels to `inf - inf`, a `rsqrt` or reciprocal of one,
   a read of an uninitialized buffer element, a read outside an extent that no `pad: zero` excuses,
   a store outside an extent that no `mask: true` excuses, a step whose source and destination are
   *overlapping* rectangles of one buffer (the result depends on the element order), two blocks
@@ -113,8 +119,12 @@ Skipped -- and a skip is never a pass (agent-contract §7):
 
 Cost, for a gate that runs per region: the tiled GEMM decides in ~0.04 s and the fused
 RMSNorm -> GEMM (whose `assume` pins `K == 1024`, so 32 trips must actually be interpreted) in
-~1.4 s. An instance the budgets decline costs the budget, which is why `MAX_REFERENCE_TERMS` is
-checked from the declared extents before anything is built.
+~1.4 s. A whole-region attention body costs ~1.5-3 s for its pad check, and reports a contamination
+in ~0.1 s, because the first contaminated output element ends the run. An instance the budgets
+decline costs the budget, which is why `MAX_REFERENCE_TERMS` is checked from the declared extents
+before anything is built. A region with no live padding pays nothing at all for the provenance
+tracking: `_Interpreter._tracking` stays false until a `pad: zero` read actually leaves an extent,
+and every flag operation is a no-op until it does.
 """
 
 from __future__ import annotations

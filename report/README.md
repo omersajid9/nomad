@@ -37,7 +37,7 @@ two `Table~\ref{tab:agent}a` references in §5.5.
 | start of this draft | 8,925 |
 | after the day's new results | 12,263 |
 | after the authorised cut | 12,282 |
-| **after the in-loop tally + m09/m11 correction** | **12,810** |
+| **after the in-loop tally, m09/m11 and B13** | **12,901** |
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
@@ -82,7 +82,7 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
 | E4 open | E4 **null, for a structural reason** | 0 of 96 runs wrote `plan.yaml`; `qkv_proj` has one op, so graph mode's extra action space is empty on this task. |
 | one `deepest_gate_admitted: none` row contradicting its own `admitted` flag | **0 inconsistencies in 96 rows** | `ladder_status`/`ladder_error` make "the ladder could not run" statable. |
-| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | **as scaffolded, rejected at G2 by `V-EQUIV` with zero regions lowered**; with two pinning edits all 6 lower and **G4 then rejects the block** | G1 was answering G3's question; then `sdpa.py`, split/merge and `rmsnorm` landed. The count went 4 → 3 → 1 → **0** *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
+| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | **as scaffolded, G2 `V-EQUIV`, exit 1, zero regions lowered**; with the two-line pin, G3 admitted and **six** region artifacts (twelve `*.cu` matches — half are the `.ptx.cu` half `nvcc -ptx` is handed), and **G4 then rejects the block** | G1 was answering G3's question; then `sdpa.py`, split/merge and `rmsnorm` landed. The count went 4 → 3 → 1 → **0** *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
 | "no block kernel has executed" | **the block's G4 executed and rejected**: `qkv` and `out` pass, `attn` is wrong in 153,435 of 157,696 elements, 3 regions have no reference | `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/`. The limit is a measured failure, not an unrun gate. §6 said the wrong thing and now says this. |
 | the agent loop had never seen a hardware mismatch (0 in 536 in-loop checks) | **7 agent-visible `D-MISMATCH`, and it repaired 0 of them**; 8 of 10 real-binding trajectories ended worse | `gpu/out/20261215-041620-.../agentws/*/log.jsonl`. 12 mismatch checks, 5 are the post-run probe. Read the logs, not the summary CSV: a per-code reading of the CSV suggests a repair that per-binding never happened. |
 | (new) gates vs tests-only with a real G4 in the loop | **5/6 vs 0/6, Fisher p = 0.015 at n = 12** (5/5 vs 0/5, p = 0.008 excluding the one no-document run per arm) | Session `041620` supersedes and *contains* `034029`. Clears 0.05; the **mechanism** stays confounded with reasoning-token spend (15,499 vs 7,729 per call) at any affordable n. |

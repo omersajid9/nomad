@@ -169,7 +169,31 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
     Measured here after making exactly that edit (`assume: ["D == 1024", "D % H == 0"]` and the
     divisor `1.0` -> `1024.0`): `--upto G3` is **admitted**, `lowered/` carries all six regions
     (`attn.cu merge.cu norm.cu out.cu qkv.cu split.cu`), and `--upto G5` stops only at
-    `D-UNAVAILABLE` for want of a CUDA runtime. So this column is fillable on a GPU host today.
+    `D-UNAVAILABLE` for want of a CUDA runtime.
+
+    4. **That last sentence used to end "so this column is fillable on a GPU host today." It has now
+       been tried on a GPU host and it was wrong.** Run `20261215-050410` on `sm_86` at head
+       `1fa3a29` made exactly this edit, for both bindings, against a real device oracle
+       (`{"execution": "device", "simulated": false}` -- not the simulator). The pinned block is
+       admitted at G3 as promised and then **rejected at G4**, so there is still no admitted
+       workspace and still no NOMAD row. What the divisor was hiding:
+
+       - D=1024: **5 of 6 regions pass** (`norm`, `split`, `merge`, `qkv`, `out`, all 0 mismatched).
+         `attn` fails -- 153,435 of 157,696 elements differ, worst |err| 4.048 at `(0, 15, 46, 15)`,
+         judged at `atol = rtol = 2e-2`. That is a numerical defect, not a tolerance argument.
+       - D=256: `norm`, `out`, `qkv` pass; `attn`, `split` and `merge` all crash on `head_dim == 32`
+         (each region fixes the head dimension to one unlooped `tile.k`). These three crash
+         identically in *both* workspaces, so they are a real parameterisation gap and not an
+         artifact of which `D` was pinned.
+
+       So the blocker has genuinely moved for the first time: it is no longer one unmade edit, it is
+       `attn`'s numerics plus `head_dim == 32` support. Pinning the divisor was necessary and is
+       done; it was not sufficient, and this file claimed otherwise for three revisions.
+
+    Three corrections to one sentence became four, and the fourth inverts the caution above: the
+    gate kept moving while the defect stood still, until the gate was finally *run*, and then a
+    second, larger defect appeared behind the first. **A blocker you have only ever reasoned about
+    is a hypothesis.** Only G4 could tell us the divisor was the smaller of the two problems.
 
     Curated GPU tables from before each correction keep whatever their session wrote
     (`experiments/README.md` §5.1, rule 3), so the copies of this string may differ by wording
@@ -178,15 +202,19 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
     if run_dir is None:
         return None, (
             "no --run-dir given: there is no admitted attention_block workspace to time. "
-            "As scaffolded the block is rejected over its RMSNorm mean divisor, which is a "
-            "placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D "
-            "to both 1024 and 256, so no literal is right for the task and declaring the pin is "
-            'the agent\'s edit. With that one edit (`assume: ["D == 1024"]` and a matching 1024.0 '
-            "divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this "
-            "column is fillable on a host with a GPU; without it there is no implementation to "
-            "time. The gate that reports the unpinned divisor has moved as the stack tightened "
-            "(G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's "
-            "docstring; the blocker has always been this one divisor."
+            "As scaffolded the block is rejected over its RMSNorm mean divisor, a placeholder "
+            "`div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both "
+            "1024 and 256, so no literal is right for the task and declaring the pin is the "
+            'agent\'s edit. That edit has now been made and run on a GPU (`assume: ["D == 1024"]` '
+            "and a matching 1024.0 divisor, sm_86, run 20261215-050410, real device oracle): the "
+            "block is admitted at G3 with all six regions emitting CUDA, and is then REJECTED AT "
+            "G4, so there is still no admitted workspace and this column is still empty. Earlier "
+            "copies of this string said the column was fillable on a GPU host; G4 has now been "
+            "measured and that was wrong. At D=1024 five of six regions pass and `attn` fails "
+            "(153,435/157,696 elements differ, worst |err| 4.048, atol=rtol=2e-2); at D=256 "
+            "`attn`, `split` and `merge` crash on head_dim == 32. The blocker is no longer the "
+            "divisor -- it is `attn`'s numerics plus head_dim == 32 support. See "
+            "nomad_candidate's docstring, correction 4."
         )
     root = Path(run_dir)
     result = root / "result.json"

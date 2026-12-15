@@ -721,16 +721,17 @@ Host & Rows & \code{ok} & \unavail{} \\
 A \code{trn2} & 31 (6 shapes $\times$ 5 impls, $+$\code{GEOMEAN}) & 0 & 31 \\
 B \code{sm86} & 31 (same) & 24 & 7 \\
 \midrule
-\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA
-runtime on this host (\code{torch.cuda.is\_available()} is False; this box is a
-\code{trn2.48xlarge} with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.'' Its
-\code{GEOMEAN} row adds: ``as scaffolded the block is rejected over its RMSNorm mean divisor, which
-is a placeholder \code{div 1.0} that no \code{assume} pins --- deliberately, because
-\code{block\_v0} binds \code{D} to both 1024 and 256\ldots\ With that one edit
-(\code{assume: ["D == 1024"]} and a matching 1024.0 divisor) the whole block is admitted at G3 and
-all six regions emit CUDA\ldots\ \emph{The gate that reports the unpinned divisor has moved as the
-stack tightened (G1 \code{S-UNSUPPORTED}, then G3 \code{L-TEMPLATE}, now G2 \code{V-EQUIV})} --- the
-blocker has always been this one divisor.''} \\
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA runtime on this
+host (\code{torch.cuda.is\_available()} is False; this box is a \code{trn2.48xlarge} with no NVIDIA
+driver). G4/G5 and Compute Sanitizer cannot run here.'' Its \code{nomad} rows now also carry the
+block's \emph{measured} G4: ``\ldots\ \emph{That edit has now been made and run on a
+GPU} (\code{assume: ["D == 1024"]} and a matching 1024.0 divisor, \code{sm\_86}, real device oracle):
+the block is admitted at G3 with all six regions emitting CUDA, and is then \emph{REJECTED AT G4}, so
+there is still no admitted workspace and this column is still empty. \emph{Earlier copies of this
+string said the column was fillable on a GPU host; G4 has now been measured and that was wrong.} At
+\code{D=1024} five of six regions pass and \code{attn} fails\ldots; at \code{D=256} \code{attn},
+\code{split} and \code{merge} crash on \code{head\_dim == 32}. The blocker is no longer the
+divisor --- it is \code{attn}'s numerics plus \code{head\_dim == 32} support.''} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B, the 7 \code{nomad} and
 \code{GEOMEAN} rows:} ``no \code{-{}-run-dir} given: there is no admitted \code{attention\_block}
 workspace to time. PKIR v0.1 lowers only single linear regions
