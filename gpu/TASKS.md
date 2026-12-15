@@ -150,7 +150,11 @@ costs the paper far less than a silently missing column. If you ever have access
 session on the same card, that is the one thing that would change the answer — tell us and we will
 prioritise it.
 
-**Result (2026-12-15, GPU box):** **blocked — unavailable on WSL2**, as you suspected. The binary is
+**Result (2026-12-15, GPU box):** **blocked — unavailable on WSL2**, as you suspected. *(Your words,
+kept verbatim. The "WSL2" attribution in them is ours, not yours — we had told you to suspect it, and
+your own raw output corrected us: the blocker is **WDDM**, and the T1 status line above says so. Left
+unedited because a result block is a record of what you reported, not a place for us to retrofit our
+later understanding.)* The binary is
 present (`/usr/local/cuda-13.2/bin/compute-sanitizer`, NVIDIA Compute Sanitizer 2026.1.1.0, build
 38000597) and runs, but it cannot attach. Exact commands and output, also saved as
 `gpu/out/20261215-031003-DESKTOP-B4P9GC3/sanitizer-t1.log`:
@@ -1180,10 +1184,30 @@ region in this project.
 - **Run the `gates` half now.** The number we want is the `L-TEMPLATE` group set and
   `deepest_admitted`. 4 → 3 is real, committed, measurable progress and it belongs in an artifact
   rather than in our say-so.
-- **The `latency` half is still blocked.** With `merge`, `norm` and `split` uncovered the block
+- ~~**The `latency` half is still blocked.** With `merge`, `norm` and `split` uncovered the block
   cannot reach G4/G5, so the NOMAD column **will still be empty** and that is correct, not a
   failure. The second track is working those three plus the `L-UNSUPPORTED` dispatcher arm; we will
-  flip this line again when they land.
+  flip this line again when they land.~~
+
+  **FLIPPED TO `open` — 2026-12-15 15:50. They landed, and this line was stale for twenty-one of your
+  sessions before anyone flipped it.** Both halves of the blocker are gone:
+
+  - **Wired at `9c939c0`.** `TEMPLATES` in `src/nomad/lowering/cuda/__init__.py` went from three
+    entries to five in that commit — `"layout": lower_layout` and `"rmsnorm": lower_rmsnorm` were
+    added — so `split`, `merge` and `norm` no longer fall through to `tiled_gemm`. Checked by reading
+    the dict at `9c939c0~1` (three entries) and at `9c939c0` (five), *not* by a pickaxe: a `git log
+    -S` on a line tells you the string moved, not which construct it moved into, and that exact
+    confusion cost us an hour on a different commit today.
+  - **Twenty-one of your sessions already had it**, from `040353` onward, which is how long this
+    "still blocked" line sat next to an unblocked task. The apology is ours; see §13 of
+    `docs/gpu-findings.md` for the clock mistake that helped hide it.
+  - **The block reaches G4 *and* G5 and is admitted.** Four consecutive sessions — `072005`,
+    `073006`, `074007`, `075008` — report `verdict: admitted`, `gate: timing`, **12 rows, 12 `ok`, 0
+    mismatched**, with `metrics.timing` populated. The NOMAD column is not empty any more.
+
+  **Nothing new for you to run on account of this flip** — your `blkall` stage already produces the
+  whole-block timed row, and the four sessions above are it. The one live ask is still the
+  `rows_counted = 12` readout described earlier in this file.
 
   **Do not infer the flip from `src/` — we got that wrong once and it is worth you not repeating.**
   `src/nomad/lowering/cuda/split_merge.py` is already **committed**, exporting the same `match` /
