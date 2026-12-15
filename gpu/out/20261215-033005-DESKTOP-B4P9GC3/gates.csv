@@ -1,0 +1,8 @@
+task,upto,verdict,stopped_at,exit,codes,n_diagnostics,max_abs_err,timing,first_message,note
+qkv_proj,G5,admitted,timing,0,,0,"{""qkv_proj"": [{""shape"": ""128x1024x3072"", ""ok"": true, ""error"": null, ""max_abs_err"": 0.0625, ""mismatched"": 0, ""numel"": 393216, ""worst_index"": [2, 2823]}, {""shape"": ""1000x1000x3000"", ""ok"": true, ""error"": null, ""max_abs_err"": 0.0625, ""mismatched"": 0, ""numel"": 3000000, ""worst_index"": [3, 1791]}, {""shape"": ""1x64x64"", ""ok"": true, ""error"": null, ""max_abs_err"": 0.0, ""mismatched"": 0, ""numel"": 64, ""worst_index"": [0, 0]}]}","{""qkv_proj"": [{""shape"": ""128x1024x3072"", ""kernel_ms"": 0.047759361267089843, ""torch_ms"": 0.04601856231689453, ""speedup"": 0.9635506232912108}, {""shape"": ""1000x1000x3000"", ""kernel_ms"": 0.22194175720214843, ""torch_ms"": 0.24594432830810548, ""speedup"": 1.1081480628455829}, {""shape"": ""1x64x64"", ""kernel_ms"": 0.011182080507278442, ""torch_ms"": 0.01937440037727356, ""speedup"": 1.732629304954719}]}",,scaffolded=1
+qkv_proj,SUMMARY,admitted,G5,0,,0,,,,scaffolded=1 deepest_admitted=G5
+attention_block,G5,rejected,lower,2,L-TEMPLATE|L-TEMPLATE|L-TEMPLATE|L-TEMPLATE,4,,,"expected fill, for, elementwise, elementwise, elementwise, fill, for, copy, copy",scaffolded=6
+attention_block,G4,rejected,lower,2,L-TEMPLATE|L-TEMPLATE|L-TEMPLATE|L-TEMPLATE,4,,,"expected fill, for, elementwise, elementwise, elementwise, fill, for, copy, copy",scaffolded=6
+attention_block,G3,rejected,lower,2,L-TEMPLATE|L-TEMPLATE|L-TEMPLATE|L-TEMPLATE,4,,,"expected fill, for, elementwise, elementwise, elementwise, fill, for, copy, copy",scaffolded=6
+attention_block,G2,admitted,verify,0,,0,,,,scaffolded=6
+attention_block,SUMMARY,admitted,G2,0,,0,,,,scaffolded=6 deepest_admitted=G2
