@@ -1267,8 +1267,12 @@ every sweep". It is **every sweep since `033005`**, and the four before it *fail
 025134  1 failed  (same test, same figure)
 030008  1 failed  (same test)
 031003  1 failed  (same test)
-033005  341 passed, 0 failed   <- first clean session
-...     every session since is 0 failed, and the last six are 576-579 passed, 2 skipped
+033005  341 passed, 0 failed   <- first clean session, and the fused test never fails again
+041005  1 failed   test_harness_workspace.py::test_the_block_lowers_once_the_normalized_axis_is_pinned
+043008  3 failed   test_harness_workspace.py x2, test_fused_difftest.py::..._charged_to_the_harness
+044007  3 failed   (the same three)
+053008  3 failed   test_cli.py, test_rewrites.py x2
+...     12 consecutive clean sessions since; the last six are 576-579 passed, 2 skipped
 ```
 
 **The measured error never changed. `max_abs_err` is 0.125 in the failing sessions and 0.125 in the
@@ -1276,7 +1280,18 @@ passing evidence log.** What changed is that the comparison gained a **derived p
 `GROUP_ATOL[("rmsnorm", "linear")] = norm_gemm_atol`, which returns
 `(U16 + gamma_K(U32)) * max_ij sum_k |h_ik| |w_jk|` — Higham, *Accuracy and Stability of Numerical
 Algorithms* 2nd ed. Lemma 3.1, applied to an operand rounded once before the dot product. At
-`K = 1024` that is **0.3466**, and 0.125 sits inside it.
+these bindings that is **~0.35** -- the committed evidence log records 0.34662 -- and 0.125 sits
+inside it.
+
+**The floor is data-dependent and must not be quoted as a constant of K.** Recomputing it here over
+five independent operand draws with `K` held at 1024 gives **0.332743, 0.335290, 0.344299, 0.347460,
+0.351928**; the committed 0.34662 is *that run's operands*. The decisive check is scaling: holding
+`K = 1024` and multiplying the weight operand by 4 moves the floor from 0.344299 to **1.377196**,
+exactly 4x. **A figure pinned to K alone quietly contradicts the mechanism it is cited to support** --
+the whole argument is that the bound tracks `sum_k |h_ik| |w_jk|`, a property of the operands. Quoted
+as "0.3466 at K=1024" it invites a reviewer to recompute, get 0.3443, and conclude the number is
+wrong. Quote it as **~0.35 for these bindings**. (Caught by the coordinator; the 4x scaling check is
+the sharper demonstration and is the one to run.)
 
 **So the honest sentence is not "a broken fused kernel was fixed". It is "the gate was wrong and the
 kernel was always right."** A constant `ATOL` provably cannot bound a fused RMSNorm→GEMM: the error
@@ -1287,7 +1302,9 @@ exactly the one whose correctness cannot be judged by a constant.
 
 **What keeps this from being tolerance-fitting, which is the obvious suspicion.** The floor is
 computed from the operand tensors by a published bound, with no reference to the observed error — it
-would return 0.3466 at `K = 1024` whether the kernel had produced 0.125 or 3.0. The check a sceptic
+would return the same bound whether the kernel had produced 0.125 or 3.0 -- its signature is
+`norm_gemm_atol(x, g, w, *, eps)`, **inputs only: no candidate output, no reference, no observed
+error anywhere in the body**. The check a sceptic
 should run is whether `0.125 <= 0.3466` was necessity or luck, and the derivation is in
 `docs/tolerances.md` with the probabilistic alternative that was deliberately not taken. **A floor
 derived before the measurement and a floor chosen after it are different objects**, and only the
@@ -1304,9 +1321,12 @@ session rather than stopping at the one that supported the argument. Eight sessi
 053008                        test_cli.py and test_rewrites.py -- unrelated to the block
 ```
 
-**Seven of the eight are transient breakage from pulling mid-development commits**, all resolved,
-none worth filing then or now; every session from `055008` onward is `0 failed`. So the real ratio is
-one finding in eight red sessions, not a rich seam. **Reading their logs is still right — a finding
+**Four of the eight are the fused test above -- one finding spanning four sessions -- and the other
+four are transient breakage from pulling mid-development commits**, all resolved and none worth
+filing then or now. Twelve consecutive sessions have been clean since `053008`. So the ratio is one
+finding in eight red sessions, not a rich seam. (An earlier version of this paragraph said "seven of
+the eight are transient", which is arithmetically wrong in the direction that made my own point
+sound better: four of the eight are the finding, not one of them.) **Reading their logs is still right — a finding
 that only shows up there is worth more than the seven that do not — but "their archive is full of
 things we missed" would be an overclaim built from the single case that happened to pay off**, which
 is the same error as quoting one session's geomean.

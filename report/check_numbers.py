@@ -1389,6 +1389,14 @@ def _block_g5() -> dict[str, object]:
         "norm has never been timed": not any(r["region"] == "norm" and r["speedup"] for r in rows),
         "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
         "attn at D=1024 below 1.0 in EVERY session": max(attn_large) < 1.0,
+        # Equality, not containment, and the reason is a drift this check did not catch: the paper
+        # once quoted `attn` as "0.5574 and 0.6316", which were the two LOWEST of four observations
+        # and understated its best by 27% in our favour. The sign reproduces (always < 1.0) and the
+        # magnitude does not (a 1.44x spread), so the only honest point quote is the full extent.
+        # Pinning min AND max means quoting any proper subset of the sessions as the range drifts.
+        "attn at D=1024 spans exactly 0.5574--0.8012": (
+            (min(attn_large), max(attn_large)) == (0.5574, 0.8012)
+        ),
         "qkv below 1.0 in EVERY session": max(qkv_large) < 1.0,
         "regions timed in EVERY session": sorted(common),
         "D=256 wins in every session": all(s["d256"] > 1.0 for s in per_session.values()),
@@ -2335,6 +2343,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "norm has never been timed": True,
             "qkv at D=1024 within 0.8432--0.8465": True,
             "attn at D=1024 below 1.0 in EVERY session": True,
+            "attn at D=1024 spans exactly 0.5574--0.8012": True,
             "qkv below 1.0 in EVERY session": True,
             "regions timed in EVERY session": ["attn", "merge", "out", "qkv"],
             "D=256 wins in every session": True,

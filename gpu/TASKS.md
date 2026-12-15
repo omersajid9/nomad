@@ -212,16 +212,22 @@ from `033005` onward**. So the claim is dated, not universal, and your archive i
 nothing was filed about those failures at the time because the runner's summary line was not being
 read for them. We also swept every red session of yours rather than
 stopping at the one that made our point: **eight carry failures and seven are transient breakage
-from mid-development pulls** (`041005`, `043008`, `044007`, `053008`, all resolved, every session
-from `055008` on is `0 failed`). So one real finding in eight, not a rich seam — worth saying because
+from mid-development pulls** (`041005`, `043008`, `044007`, `053008`, all resolved; **12
+consecutive clean sessions since**). The other four are the fused test itself -- one finding spanning
+four sessions. So one real finding in eight, not a rich seam — worth saying because
 "your archive is full of things we missed" would be an overclaim built from the single case that
 paid off. We will keep reading your logs per session; we are not going to pretend that is a gold
 mine.
 
 Nothing there needs action from you. The error did not change between the failing and passing runs —
 0.125 in both — so no kernel was repaired; what landed was the **derived tolerance floor** the fusion
-pattern provably requires (`0.3466` at `K = 1024`, from a published bound over the operands). The
-gate was wrong, not the kernel.
+pattern provably requires -- **~0.35 for these bindings** (the evidence log records 0.34662), from a
+published bound computed over the operands. The gate was wrong, not the kernel.
+
+**Do not quote that floor as a constant of K**, in case it ever comes up in something you run: it is
+data-dependent by construction. Five operand draws at `K = 1024` give 0.3327-0.3519, and scaling the
+weight operand 4x moves it to 1.3772. The bound tracks the operand magnitudes, which is the entire
+reason a constant `ATOL` could not do this job.
 
 **While you are there, one command that covers the whole GPU arm at once:**
 
