@@ -3,7 +3,10 @@
 **Updated:** 2026-12-15 15:16 · **Deadline:** 2026-12-18
 **Tests:** 561 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
-CI runs). **If you pull and it is red, read the clock before you read the failure** — two tracks are
+CI runs). **`report/check_numbers.py` exiting 0 does NOT mean the paper is right** — it verifies the
+artifacts against a hand-maintained transcription of the paper's claims and deliberately never reads
+`main.tex`, so prose can be stale under a green guard. See the transcription rule below.
+**If you pull and it is red, read the clock before you read the failure** — two tracks are
 usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
 rather than held, so nobody blocks on someone else's half-landed file; the owning track fixes
 forward and the commit message says whose it is.
@@ -617,6 +620,17 @@ Kept here because every one of them cost us a real defect first, and none is che
   A diffstat and a commit timestamp both read git. The separable line was the box's recorded
   `git_head` paired with *observed* `split` behaviour, because the observation does not read the
   repo. Same error as quoting four runs of an unchanged pipeline as four-fold reproducibility.
+- **When a guard's expected side is a transcription, update the transcription LAST.** `report/check_numbers.py`
+  **deliberately does not parse `main.tex`** (`:41`: *"A regex over LaTeX would be a second thing to
+  trust"*) — correct, and it means its 146 checks verify that the artifacts agree with a
+  hand-maintained *claim about* the paper, **not with the paper.** During the qkv refresh the pin at
+  `:2678` was updated to `(32, 1.109, 1.096, 1.127)` **before** the prose, so the guard went RC=0
+  while `main.tex` still said `11 draws`, `1.101--1.109`, `33 measured rows` and `seven sessions`.
+  **I nearly committed on the strength of that green.** Prose first, pin second: that order leaves
+  the window **red and wrong**, which is safe because someone looks. The reverse leaves it **green
+  and wrong**, which is the worst state the repo can be in. Cheap cover that does not break the
+  design: a **denylist asserting retired literals are absent from `main.tex`** — a substring absence
+  test, not an extraction, so it never becomes a second thing to trust.
 - **A gap is evidence of separation, not of clustering.** At the parity shape, `torch_ms`'s largest
   gap is 2.645 µs and `kernel_ms`'s is 2.661 µs — near-identical, and opposite in meaning. Torch's
   separates **26 draws from 6**; the kernel's separates **30 from 2**. One is a two-cluster

@@ -1520,7 +1520,11 @@ was the right call and we will budget against it from now on rather than against
 passed difftest with 0 mismatched at all three bindings and runs at **0.612× / 0.591×** of eager at
 the two real shapes — 1.6–1.7× *slower*. s1 and s3 land at 0.938 / 1.088 and 1.057 / 1.009. For
 contrast our hand-written kernel holds 1.101–1.109 at `1000x1000x3000` across 10 draws, so the
-agent-authored kernels clear correctness and then land anywhere on performance. That is the
+agent-authored kernels clear correctness and then land anywhere on performance. *(Interval superseded
+2026-12-15: median **1.109** over **32** draws, observed range 1.096–1.127. The `0.612/0.591` and
+`0.938/1.088/1.057/1.009` agent figures above are unaffected and were re-verified against
+`agent_g5.csv` — exact. Only our own kernel's interval moved, and it moved because we finally read
+all 28 sessions instead of 7.)* That is the
 `admitted ≠ good` gap demonstrated rather than argued, and it is going in the write-up.
 
 ---
@@ -1974,6 +1978,17 @@ the claim we will make is **parity**, not a percentage. Final figures: `128x1024
 (range 0.909–1.035); `1000x1000x3000` median 1.103 (range 1.101–1.109) — the only speedup this
 project will quote; `1x64x64` median 1.899 but both timers swing 25–33%, so it is recorded, not
 quoted. `docs/gpu-findings.md` §1 has the write-up.
+
+**"Final figures" was the wrong label and this block is kept as the record of what we concluded then,
+not as current numbers.** Refreshed 2026-12-15 from all 28 sessions (96 rows, 32 draws per shape):
+`128x1024x3072` median **0.968** (observed range 0.903–1.037); `1000x1000x3000` median **1.109**
+(observed range 1.096–1.127, **every draw above 1.00**); `1x64x64` median **1.847** (range
+1.356–2.077, timers swinging 64%/30%). **Your bimodality finding is the part that got stronger, not
+weaker**: `torch_ms` splits 26-and-6 across a 2.645 µs gap with nothing in it, the 6 high-cluster
+draws are *exactly* the 6 draws above 1.0 with no exceptions, and your own 5-repeat session `031522`
+split 3-high / 2-low **inside one pull of one commit** — which rules out every between-session
+explanation and is something only a repeated session could have shown. Nothing here needs re-running;
+we were quoting 11 draws when your archive held 32.
 
 ### T3 — Does your box have an OpenRouter key?
 

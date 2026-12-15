@@ -274,7 +274,7 @@ match the outcome, so a mutant \emph{not} caught where we said it would be is a 
 \textbf{(iii)} Gate order comes from \code{nomad.harness.check.GATES}, never from a runner.
 \textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged; for E2
 their \emph{disagreement} is the result. \code{report/check\_numbers.py} re-derives every CSV-backed
-figure here and exits non-zero on drift --- \textbf{147 figures, all matching} --- with a further 20
+figure here and exits non-zero on drift --- \textbf{148 figures, all matching} --- with a further 20
 listed in its \code{UNCHECKABLE} table beside the command that reproduces each.
 
 \textbf{Host A} is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}:
@@ -441,9 +441,13 @@ prediction measured rather than argued. \code{qkv} and \code{out} held their ban
 harness change that moved everything else in the table --- a stronger form of reproducibility than
 four agreeing runs of an unchanged pipeline.
 
-\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.10$\times$}, the median at
-$1000\times1000\times3000$. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the
-$\approx$1.9$\times$ at $1\times64\times64$ measures launch overhead rather than arithmetic. There is
+\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.109$\times$}, the median of
+\textbf{32 draws from 28 sessions at 28 commits} at $1000\times1000\times3000$, observed range
+1.096--1.127. The quantifier is the result and the band is secondary: \emph{every} draw, from every
+session, is above 1.09. We give three digits rather than two because the median crossed the
+1.10/1.11 boundary when the sweep grew from 11 draws to 32, and a figure that flips on rounding is
+not one to lead with. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the
+1.36--2.08$\times$ at $1\times64\times64$ measures launch overhead rather than arithmetic. There is
 still no \emph{whole-block} time anywhere: the runner cannot assemble one callable from per-group
 lowered regions.
 
@@ -1367,9 +1371,14 @@ agent-authored kernel passed G4 with 0 mismatched at all three bindings and is
 said slow. That is this paper's \emph{admitted $\neq$ good} caveat
 (\S\ref{sec:gates}) stated with a measurement instead of an argument, and it is the clearest reason
 in the project for G5 being a gate rather than a formality. It also puts \S\ref{sec:e1}'s one
-speedup in context: our hand-written \code{qkv\_proj} holds 1.101--1.109 at that binding across 11
-draws, while the five agent-authored kernels that clear G4 span \textbf{0.591--1.088} and three of
-the five are at or below parity. The agent clears correctness and lands anywhere on performance.
+speedup in context: our hand-written \code{qkv\_proj} holds a median \textbf{1.109} at that binding
+across 32 draws, range 1.096--1.127, while the five agent-authored kernels that clear G4 span
+\textbf{0.591--1.088} --- two slower than eager (0.591, 0.958), two within 1.1\% of it (1.009,
+1.010), one at 1.088. The agent clears correctness and lands anywhere on performance. We name the
+five landing spots rather than counting how many are ``at parity'' because that phrase has no
+agreed boundary: an earlier draft of this sentence said \emph{three of the five}, which is the count
+at the \emph{other} binding, and took its span from this one. Both halves were true, which is why it
+read correctly for as long as it did.
 
 \paragraph{And the bill was 1.6$\times$ the list rate.} These twelve runs cost \$0.086272 at list
 rates, \$0.126954 by the provider's own \code{usage.cost}, and \$0.137735 by the account's
@@ -1771,29 +1780,49 @@ unfused GEMM needs no such term because its operands arrive from memory already 
 cannot judge.} It is still not \emph{timed} against a fused baseline.
 
 \paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
-passes G4 and G5 on both devices. On \code{sm86}, over 33 measured rows --- 3 shape bindings
-$\times$ 11 draws across seven sessions --- G4 reports \code{mismatched: 0} at every binding, with
-\code{max\_abs\_err} 0.0625 / 0.0625 / 0.0, identical in every session. G5 times the kernel against
+passes G4 and G5 on both devices. On \code{sm86}, over \textbf{96 measured rows} --- 3 shape
+bindings $\times$ 32 draws across \textbf{28 sessions at 28 different commits} --- G4 reports
+\code{mismatched: 0} at every binding, with \code{max\_abs\_err} 0.0625 / 0.0625 / 0.0. Those are not
+three figures that happen to recur: within each binding \code{max\_abs\_err} takes \emph{exactly one
+distinct value} across all 28 sessions, which is the form the guard pins. G5 times the kernel against
 the group's eager fp16 baseline with the same timer on the same inputs, and the three bindings must
 be read differently:
 
 \begin{itemize}
-\item $1000\times1000\times3000$: median $\mathbf{1.10\times}$, with all 11 draws inside
-  1.101--1.109. Both timers are stable to under 2\%, because at $\approx$0.22\,ms the shape is long
-  enough to swamp the measurement floor. \textbf{This is the one defensible speedup claim in this
-  project.}
-\item $128\times1024\times3072$: \textbf{parity}, and the spread is in the baseline rather than in
-  the kernel. \code{kernel\_ms} sits in a single tight cluster ($\approx$0.0476\,ms, 10 of 11
-  draws), while \code{torch\_ms} is \emph{bimodal} --- one cluster at $\approx$0.0460 and one at
-  $\approx$0.0490, with nothing in between --- so the ratio lands at either $\approx$0.965 or
-  $\approx$1.031 and \emph{which cluster a session reports is a property of eager's dispatch that
-  run, not of the kernel}. An earlier draft of this paper's supporting notes quoted $0.966\times$
+\item $1000\times1000\times3000$: median $\mathbf{1.109\times}$ over 32 draws, observed range
+  1.096--1.127. \textbf{Every draw, in every one of the 28 sessions, is above 1.09} --- and that
+  quantifier, not the band, is what we publish. A 2.9\%-wide band inside one cluster of
+  same-afternoon commits is partly evidence about the cluster; an invariant that survives 28
+  different states of the tree is evidence about the quantity. The earlier 11-draw figure was a
+  tighter band (1.101--1.109, a 0.7\% spread) over fewer and more similar commits, and its interval
+  excluded 18 of the 32 draws we now have --- 16 above it and 2 below. The timers span
+  under 3\%, the kernel timer being the looser at 2.9\% against \code{torch\_ms}'s 1.7\%, because at
+  $\approx$0.22\,ms the shape is long enough to swamp the measurement floor.
+  \textbf{This is the one defensible speedup claim in this project.}
+\item $128\times1024\times3072$: \textbf{parity}, and most of the spread is in the baseline rather
+  than in the kernel. 30 of the 32 \code{kernel\_ms} draws sit in a band 1.3\% wide
+  (0.0473--0.0480\,ms), while \code{torch\_ms} is \emph{bimodal} --- 26 draws at
+  $\approx$0.0460 and 6 at $\approx$0.0490, with a 2.6\,$\mu$s gap and nothing inside it. The
+  separation is \emph{perfect}: the 6 draws above 1.0 are exactly the 6 in the slow \code{torch\_ms}
+  cluster, and all 26 fast-baseline draws are below 1.0. So the \emph{sign} of this comparison is
+  decided by which cluster eager's dispatch lands in and by nothing else. One session,
+  \code{20261215-031522}, settles that it is per-run rather than per-session: five repeats from a
+  single pull of a single commit (\code{82ff10c}) returned 1.0352, 1.0307, 1.0290, 0.9647, 0.9644
+  --- three high and two low \emph{within one session}, which no amount of cross-session data could
+  have shown and which rules out tree state, driver and build together. Two qualifications, because
+  both cut against us. The two \code{kernel\_ms} draws outside that band are the two \emph{lowest}
+  speedups in the whole table (0.9026, 0.9092), so the bottom of the published range is a kernel
+  excursion, not baseline behaviour. And ``parity'' is right because the gap is small, not because
+  the sign is balanced: the kernel is behind eager in 26 of 32 draws, over a range 0.903--1.037 with
+  median 0.968. An earlier draft of this paper's supporting notes quoted $0.966\times$
   from one session as if it were a measurement; it is one draw of a two-valued distribution, and
   another session would have supported ``3.4\% faster'' equally well. We report this shape as
   parity and quote no ratio for it.
-\item $1\times64\times64$: 64 elements. The $\approx$1.9$\times$ is launch and event overhead, not
-  arithmetic --- both timers swing 25--33\% run to run. It is in the table because it was measured;
-  it is not evidence of a fast kernel, and we do not quote it.
+\item $1\times64\times64$: 64 elements. The median is 1.847$\times$ over 32 draws, but the draws run
+  1.356--2.077 --- a 53\% spread, up from the 25\% the first seven sessions showed --- and
+  \code{kernel\_ms} alone swings 64\% run to run. That is launch and event overhead, not arithmetic.
+  It is in the table because it was measured; it is not evidence of a fast kernel, and we do not
+  quote it.
 \end{itemize}
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a

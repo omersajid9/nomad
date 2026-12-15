@@ -2096,6 +2096,27 @@ def _agent_g5_speedups(shape: str) -> list[float]:
     )
 
 
+def _agent_g5_landing_spots() -> tuple[list[float], int, int]:
+    """Where the five agent-authored kernels land at the OTHER binding, plus the quoted counts.
+
+    The ``1000x1000x3000`` enumeration is pinned above. This pins ``128x1024x3072`` as well,
+    because Sec.5.5 once took its span from the first binding and its count ("three of the five at
+    or below parity") from the second. Both halves were individually true, which is why the
+    sentence read fine, and nothing in this file could see the mismatch while only one binding was
+    pinned. The two counts are over ``1000x1000x3000``, the binding the sentence actually quotes:
+    how many kernels are slower than eager, and how many land within 1.1% of it. The phrase "at
+    parity" is gone from that sentence for the reason this check exists -- it has no agreed
+    boundary, so 1.009 falls inside or outside it depending on the reader and no count built on it
+    can be checked at all.
+    """
+    headline = _agent_g5_speedups("1000x1000x3000")
+    return (
+        _agent_g5_speedups("128x1024x3072"),
+        sum(1 for v in headline if v < 1.0),
+        sum(1 for v in headline if 0.989 <= v <= 1.011),
+    )
+
+
 def _block_g4(run: str = "blk1024") -> dict:
     return _session_json(_SESSION_BLOCK_G4, f"{run}/diagnostics/latest.json")
 
@@ -3206,9 +3227,15 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.3, Sec.5.5",
     ),
     (
-        "...and their G5 spread at 1000x1000x3000, against our hand-written 1.101-1.109",
+        "...and their G5 spread at 1000x1000x3000, against our hand-written median 1.109",
         lambda: _agent_g5_speedups("1000x1000x3000"),
         [0.591, 0.958, 1.009, 1.01, 1.088],
+        "Sec.5.5",
+    ),
+    (
+        "...and the other binding, with the two counts Sec.5.5 quotes (slower, within 1.1%)",
+        _agent_g5_landing_spots,
+        ([0.612, 0.938, 0.98, 1.054, 1.057], 2, 2),
         "Sec.5.5",
     ),
     # ---- The first whole-block G4, Host B -----------------------------------------------------
