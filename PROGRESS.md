@@ -115,11 +115,20 @@ reasons already recorded — the second is already implemented as PTX tests asse
    gate on both hosts, `m13` is caught at one of three bound shapes, and **what the layer buys is
    that a rejection can say *where*** (`L-TEMPLATE` at `/body/1/for/body/2/matmul/a` against
    `D-MISMATCH` at `/body` in all 23 archived instances).
-2. **A disagreement with a published benchmark on the same intervention.** JAXBench reports curated
-   documentation lifting Pallas correctness 5.8% → 37.3%; ours removed the parse-error class
-   outright (6/22 → 0/26, p=0.006) and **did not move admission** (12/22 → 17/26, p=0.557). We
-   bought syntax, not semantics — which supports §2's position that device knowledge belongs in the
-   DeviceSpec where a gate can enforce it, not the prompt where it can only be read.
+2. **The JAXBench comparison — which I published wrong and then corrected against the PDF.** I
+   first wrote it as a *disagreement*, sourced from our own `index.md` annotation. Reading
+   `docs/refs/pdfs/jaxbench.pdf` directly showed the framing was wrong: their failure analysis
+   attributes the 5.8% → 37.3% lift to sharply reduced **API misuse**, which is *the same class*
+   ours eliminated. So it is agreement on **mechanism** and divergence on **effect**, and the
+   difference is which class binds — API misuse dominated their context-free failures (99.7%
+   best-of-N, 93.8% iterative), whereas our residue is reasoning-only aborts. Their own figures then
+   make our point better than the "disagreement" framing did: **API misuse persists at 59.8% of
+   samples even with context.** Documentation fixes what it can see; a gate enforces.
+   **Lesson, and it is the day's lesson again:** citing a competitor's number from our own secondary
+   note, in a paper whose doctrine is that every number traces to an artifact, is the exact thing we
+   criticize. All five external figures are now read from the primary source, and where its
+   denominator is genuinely ambiguous (99.7% of *samples* is impossible at 5.8% correctness, so it
+   must be of *failures*) the prose mirrors the source's own wording rather than resolving it.
 3. Two free citations for arguments already made in full (`agentkernelarena` on witness adequacy,
    `gimlet-formal-verification` on soundness).
 

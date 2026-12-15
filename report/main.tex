@@ -429,12 +429,17 @@ that ends a run. \textbf{The one clean failure class is the prompt:} stating the
 rule eliminated that parse-error class outright (6/22 $\rightarrow$ 0/26, $p = 0.006$) while
 \emph{admission did not move} (12/22 $\rightarrow$ 17/26, $p = 0.557$), because reasoning-only aborts
 rose from 4 to 9. Not one of the 32 failures rejects a proposed schedule: the bottleneck is getting
-any well-formed output out of the model at all. \textbf{This disagrees with the published result on
-the same intervention}: JAXBench reports curated target documentation lifting Pallas per-sample
-correctness from 5.8\% to 37.3\%~\cite{jaxbench}, where ours bought \emph{syntax and not semantics}
---- the parse-error class went to zero and admission did not move. We read that as support for
-\S\ref{sec:separation}'s position that device knowledge belongs in the DeviceSpec, where a gate can
-enforce it, rather than in the prompt, where it can only be read.
+any well-formed output out of the model at all. \textbf{The published result on the same intervention
+agrees with ours on \emph{mechanism} and diverges on \emph{effect}, and the difference is which
+failure class dominates.} JAXBench injects curated target documentation and lifts Pallas per-sample
+correctness from 5.8\% to 37.3\%, attributing it to sharply reduced API misuse, which their failure
+analysis reports as \emph{dominating} their context-free failures (\textbf{99.7\%} best-of-$N$,
+\textbf{93.8\%} iterative)~\cite{jaxbench}. Ours removed the analogous class outright and moved admission not at all,
+because on our task that class was not the binding constraint: the residue is reasoning-only aborts,
+not malformed syntax. \emph{Documentation fixes what it can see.} Their own figures make the point
+for us --- API misuse persists at \textbf{59.8\%} of samples even \emph{with} context --- which is
+\S\ref{sec:separation}'s argument for putting device knowledge in the DeviceSpec, where a gate
+\emph{enforces} it, rather than in the prompt, where it can only be read.
 
 \textbf{Re-gating the agent's own output reproduces experiment 2 without a GPU.} Of the \textbf{33}
 documents a \code{tests-only} loop admitted at G3, \textbf{15 (45\%) are rejected by the full static
