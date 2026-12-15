@@ -933,9 +933,18 @@ was one draw from a distribution straddling 1.0.** The repo had been quoting it 
 were reliably 3.4% slower than eager. It is at parity. The 1.95x at `1x64x64` is mostly event
 overhead at 64 elements and we will not quote it as a speedup.
 
-Useful corroboration from your `qkv_baselines.csv`: `torch.compile` on this GEMM is **0.45x of
-eager**, i.e. compiling it makes it slower, which is why G5 timing against eager is the right
-comparison rather than a flattering one.
+Useful corroboration from your `qkv_baselines.csv`: `torch.compile` on this GEMM is **0.44x of
+eager** *at `M128-K1024-N3072`*, i.e. compiling it makes it slower, which is why G5 timing against
+eager is the right comparison rather than a flattering one.
+
+**Correction 2026-12-15 (GPU-liaison), scoping our own number.** We wrote that as a flat "0.45x" and
+it is a per-shape figure, not a general one. Across all three shapes, in both sessions:
+`0.438`/`0.448` at `M128-K1024-N3072`, `0.401`/`0.453` at `M1-K64-N64`, and **exactly `1.0` at
+`M1000-K1000-N3000`** — at the large shape compile and eager resolve to the same call, so there is
+nothing to win or lose. Your `044007` summary line "geometric-mean torch.compile speedup over eager:
+0.59x" is the geomean of those three and is correct; the curated session's geomean is 0.56x. Both are
+right and they are different quantities, so when either appears in the paper it will say which. Our
+flat "0.45x" averaged in a shape where the two are identical and overstated the case.
 
 Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a sample behind it.
 

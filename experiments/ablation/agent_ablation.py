@@ -47,7 +47,9 @@ import hashlib
 import io
 import json
 import os
+import platform
 import shutil
+import socket
 import statistics
 import subprocess
 import sys
@@ -104,6 +106,9 @@ FIELDS = [
     "submissions_used",
     "loop_admissions",
     "files_written",
+    "in_loop_checks",
+    "in_loop_codes",
+    "log_checks_total",
     "ladder_status",
     "deepest_gate_admitted",
     "first_rejecting_gate",
@@ -228,6 +233,47 @@ def loop_admissions(run_dir: Path, submissions: Any) -> Any:
         if event.get("cmd") == "check":
             checks.append(event)
     return sum(1 for event in checks[:submissions] if event.get("exit") == 0)
+
+
+def in_loop_summary(run_dir: Path, submissions: Any) -> dict[str, Any]:
+    """The diagnostic codes the agent itself saw, as distinct from the post-run gate probes.
+
+    The probes run `nomad check` over the same workspace and append their own `check` events to the
+    same `log.jsonl`, and they admit at every gate below the first rejecting one - so a naive scan
+    of the log credits the loop with verdicts it never saw. `run.json: checks_used` is read before
+    the probes run (`one_run` reads it first on purpose), so that count is the honest boundary, and
+    the loop's own submissions are the first `check` events in the log.
+
+    Without that boundary the two views cannot be separated, and guessing the split is the one
+    thing these columns exist to prevent: the tally is then left empty rather than filled in.
+
+    `log_checks_total` counts every `check` record in the workspace, loop and probes together,
+    because that total is the denominator for "no D-MISMATCH was ever returned in the loop" - a
+    claim that until now was recoverable only by re-walking `results/`, which is gitignored, so
+    only the final-probe view survived into a committed table.
+    """
+    path = run_dir / "log.jsonl"
+    if not path.is_file():
+        return {"in_loop_checks": "", "in_loop_codes": "", "log_checks_total": ""}
+    checks = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("cmd") == "check":
+            checks.append(event)
+    if not isinstance(submissions, int):
+        return {"in_loop_checks": "", "in_loop_codes": "", "log_checks_total": len(checks)}
+    counts: dict[str, int] = {}
+    for event in checks[:submissions]:
+        for code in event.get("codes") or []:
+            counts[str(code)] = counts.get(str(code), 0) + 1
+    return {
+        "in_loop_checks": submissions,
+        "in_loop_codes": ";".join(f"{code}x{count}" for code, count in sorted(counts.items())),
+        "log_checks_total": len(checks),
+    }
 
 
 def enabled_gates(gates: str) -> tuple[str, ...]:
@@ -509,6 +555,9 @@ def resume(spec: dict[str, Any], root: Path) -> dict[str, Any] | None:
         row.setdefault(key, value)
     if record.get("gate_ladder") is not None:
         row.update(ladder_summary(record["gate_ladder"], str(row.get("gates", "full"))))
+    # Recomputed, not defaulted: `log.jsonl` is the raw material this run already recorded, so a
+    # run measured before these columns existed gets the real tally rather than a blank.
+    row.update(in_loop_summary(record_path.parent, row.get("submissions_used")))
     row.setdefault(
         "loop_admissions", loop_admissions(record_path.parent, row.get("submissions_used"))
     )
@@ -608,6 +657,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
             "cost_usd": round(_usd(prompt_tokens, completion_tokens), 6),
             "reason": reason,
             **usage,
+            **in_loop_summary(run_dir, state.get("checks_used")),
             **ladder_summary(ladder, spec["gates"]),
         }
     )
@@ -626,10 +676,18 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
 def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # `prompt_arm` is a grouping key, not a column to average over: the two prompt versions are
     # different conditions and pooling them would hide the thing they were measured to show.
+    # Read with `.get`: a `runner-error` row is assembled by `main` from the spec alone, because
+    # the child died before writing one, so it carries no `prompt_arm` or `task`. Indexing it
+    # raised KeyError and took down the whole summary - losing the eleven rows that did measure
+    # cleanly along with the one that did not. A grouping key it lacks reads as empty instead.
     keys = ("cell", "mode", "gates", "task", "start", "device", "prompt_arm")
     out: list[dict[str, Any]] = []
-    for group in dict.fromkeys(tuple(row[key] for key in keys) for row in rows):
-        cell_rows = [row for row in rows if tuple(row[key] for key in keys) == group]
+
+    def key_of(row: dict[str, Any]) -> tuple[str, ...]:
+        return tuple(str(row.get(key, "")) for key in keys)
+
+    for group in dict.fromkeys(key_of(row) for row in rows):
+        cell_rows = [row for row in rows if key_of(row) == group]
 
         def numbers(field: str, rows_: list[dict[str, Any]] = cell_rows) -> list[float]:
             return [float(row[field]) for row in rows_ if str(row.get(field, "")) != ""]
@@ -710,6 +768,76 @@ def fetch_credits() -> dict[str, Any]:
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
         return {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
     return {"status": "ok", **{key_: data[key_] for key_ in sorted(data)}}
+
+
+def environment(model: str) -> dict[str, Any]:
+    """What ran this matrix, so a reader holding only the CSVs can answer "at which commit".
+
+    The GPU runners write one of these per session (`gpu/out/<id>/env.json`); the agent runner did
+    not, so an agent session's `agent/` + `agentws/` carried no code state at all and the commit
+    its artifacts were *pushed* under was being read as the commit that *ran* them. Those differ
+    whenever the tree moves mid-matrix, which it does.
+
+    `git_dirty` is the porcelain list, not a boolean: G0-G3 are host-independent, so a gate
+    disagreement between two tables is a code difference (`experiments/README.md` §5.2), and an
+    uncommitted edit to `src/nomad/verifier` is exactly the kind that moves a verdict without
+    moving `git_head`.
+    """
+
+    def git(*args: str) -> str:
+        try:
+            done = subprocess.run(
+                ["git", *args], capture_output=True, text=True, cwd=str(REPO_ROOT), check=False
+            )
+        except OSError as exc:
+            return f"unavailable: {type(exc).__name__}"
+        if done.returncode != 0:
+            return f"unavailable: exit {done.returncode}"
+        return done.stdout.strip()
+
+    cuda: Any
+    torch_version: Any
+    try:
+        import torch
+
+        torch_version = torch.__version__
+        cuda = bool(torch.cuda.is_available())
+    except Exception as exc:  # torch absent or broken is a fact to record, not a crash
+        torch_version = f"unavailable: {type(exc).__name__}"
+        cuda = f"unavailable: {type(exc).__name__}"
+    try:
+        import importlib.util
+
+        nki = importlib.util.find_spec("nki") is not None
+    except (ImportError, ValueError):
+        nki = False
+    # Stated as what was observed, never as what the gates "should" do: G4/G5 need a backend
+    # oracle, so each is listed executable only when this process can actually see one.
+    executable = ["G0", "G1", "G2", "G3"]
+    unavailable = [gate for gate in GATES if gate not in executable]
+    return {
+        "generated": datetime.now(UTC).isoformat(),
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "host": socket.gethostname(),
+        "git_head": git("rev-parse", "HEAD"),
+        "git_dirty": git("status", "--porcelain").splitlines(),
+        "driver_sha256": driver_sha256(),
+        "prompt_arm": prompt_arm(),
+        "model": model,
+        "rates_usd_per_mtok": {"input": RATE_IN_USD_PER_MTOK, "output": RATE_OUT_USD_PER_MTOK},
+        "torch": torch_version,
+        "cuda_available": cuda,
+        "nki_importable": nki,
+        "gates_executable_here": executable,
+        "gates_unavailable_here": unavailable,
+        "unavailable_reason": (
+            "G4 difftest and G5 timing need a backend oracle this process could not see: "
+            f"torch.cuda.is_available()={cuda!r} for the `cuda` backend and the `nki` package "
+            f"{'is' if nki else 'is not'} importable for the Neuron simulator. An sm86 run "
+            "admitted at G3 is therefore undecided at G4 (D-UNAVAILABLE), not failed."
+        ),
+    }
 
 
 def prepare_shared(plan: list[dict[str, Any]], root: Path) -> None:
@@ -839,12 +967,27 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = Path(args.out) if args.out else root
         text = write_csv(out_dir / "ablation.csv", FIELDS, rows)
         write_csv(out_dir / "ablation_summary.csv", SUMMARY_FIELDS, summarize(rows))
+        env = environment(args.model)
+        # An assembled table is re-derived now, from run trees measured earlier: say so, rather
+        # than let this `git_head` be read as the commit the runs were measured at.
+        env["note"] = (
+            "written by --assemble: describes the tree that ASSEMBLED these rows, which is not "
+            "necessarily the tree each run was measured on. Per-run code state is in each run's "
+            "record.json (driver_sha256) and in the row's own driver_sha256 column."
+        )
+        (out_dir / "env.json").write_text(json.dumps(env, indent=2) + "\n", encoding="utf-8")
         print(text, end="")
         print(f"# assembled {len(rows)} run(s) into {out_dir / 'ablation.csv'}")
         return 0
 
     plan = specs(args)
     prepare_shared(plan, root)
+    out_dir = Path(args.out) if args.out else root
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Written BEFORE the matrix runs, so the code state is on disk even if the matrix crashes.
+    (out_dir / "env.json").write_text(
+        json.dumps(environment(args.model), indent=2) + "\n", encoding="utf-8"
+    )
     meta: dict[str, Any] = {
         "started": datetime.now(UTC).isoformat(),
         "model": args.model,
@@ -890,6 +1033,9 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     "start": spec["start"],
                     "model": spec["model"],
+                    # The parent imported the driver too, so this is observed, not inferred - and
+                    # it keeps a runner-error row groupable by `summarize`.
+                    "prompt_arm": prompt_arm(),
                     "agent_status": "runner-error",
                     "reason": (tail[-1] if tail else f"exit {proc.returncode}")[:300],
                     "workspace": _relative(root / spec["run_id"]),
@@ -918,7 +1064,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     (root / "credits.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    out_dir = Path(args.out) if args.out else root
     text = write_csv(out_dir / "ablation.csv", FIELDS, rows)
     write_csv(out_dir / "ablation_summary.csv", SUMMARY_FIELDS, summarize(rows))
     print(text, end="")

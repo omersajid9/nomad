@@ -1328,7 +1328,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "m05 on sm86: the mismatch count the paper quotes",
         lambda: _gpu_mutant_field("m05-dropped-barrier", "tests-only", "reason"),
-        "128x1024x3072: 384508 of 393216 elements differ; worst |err| inf at (0, 0)",
+        "128x1024x3072: 384362 of 393216 elements differ; worst |err| inf at (0, 15)",
         "Sec.5.2",
     ),
     (
@@ -1339,7 +1339,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
         ),
         (
             "D-MISMATCH",
-            "1000x1000x3000: 4925 of 3000000 elements differ; worst |err| 118.6 at (237, 3)",
+            "1000x1000x3000: 6437 of 3000000 elements differ; worst |err| 123.5 at (538, 0)",
         ),
         "Tab.3, Sec.5.2 (the shape-witness argument)",
     ),
@@ -1369,7 +1369,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             _gpu_delta_field("m11-skipped-k-tile", "full_gate"),
             _gpu_delta_field("m11-skipped-k-tile", "full_status"),
         ),
-        ("G4", "caught"),
+        ("G2", "caught"),
         "Tab.3",
     ),
     # ---- E1, Table 5 (latency), BOTH hosts ----------------------------------------------------
@@ -2020,13 +2020,18 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "find src/nomad -name '*.py' | xargs wc -l | tail -1",
     ),
     (
-        "Sec.5.4: all six attention_block regions lower -- `admitted at lower`, five templates "
-        "registered (tiled_gemm, fused_norm_gemm, sdpa, rmsnorm, layout), after the two document "
-        "edits the G3 diagnostic itself asks for (assume D == 1024 and the matching mean divisor). "
-        "This is the fastest-moving number in the paper: 4 -> 3 -> 1 -> 0 during one draft, so "
-        "RE-RUN IT LAST. The lowered sizes in the block G4 record above are the committed proof "
-        "that six regions emitted code on 2026-12-15, which is the form the paper quotes",
-        "nomad init attention_block <ws> --device sm86 && nomad check <ws> --upto G3",
+        "Sec.5.4, BOTH halves, and they moved in opposite directions on 2026-12-15. (a) AS "
+        "SCAFFOLDED the block is now rejected at G2: `rejected at verify`, exit 1, ONE V-EQUIV on "
+        "kernels/norm.pkir.yaml, and ZERO *.cu emitted -- re-verified here after the equivalence "
+        "gate landed, and it replaces the earlier `admitted through G2, five of six lower, one "
+        "L-TEMPLATE`, which is now false. (b) WITH the two pinning edits (assume D == 1024 and a "
+        "matching 1024.0 divisor) it is `admitted at lower` and all SIX regions emit .cu/.ptx. "
+        "Count regions with a glob that excludes `*.ptx.cu`: nvcc -ptx is handed a name.ptx.cu "
+        "half, so an unfiltered glob reports 12 files for 6 regions. This pair is the "
+        "fastest-moving thing in the paper -- uncovered regions went 4, 3, 1, 0 and the rejecting "
+        "gate went G1, G3, G2 -- so RE-RUN IT LAST",
+        "nomad init attention_block <ws> --device sm86 && nomad check <ws> --upto G3; "
+        "find <ws> -name '*.cu' ! -name '*.ptx.cu' | wc -l",
     ),
     (
         "Sec.5.5's baseline for the T8 session: across the 96 runs' workspaces there are 536 "

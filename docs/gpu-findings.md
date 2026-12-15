@@ -18,8 +18,10 @@ it came from, and a claim this track could not verify says so.
 | toolchain | `torch 2.15.0+cu132`, `nvcc 13.2`, Python 3.11.18, driver 610.88 |
 | device nodes | `/dev/dxg` only — **no** `/dev/nvidia0`, no `/dev/nvidiactl`. This is why §6's sanitizer gap is a host limit |
 
-Five sessions so far, each at a different commit — always check `env.json: git_head` before reading
-an `on-gpu/` row as a hardware result rather than a code difference:
+Every session is at a different commit — **always check `env.json: git_head` before reading an
+`on-gpu/` row as a hardware result rather than a code difference.** That caution is not theoretical:
+§9 below turns on a field that was absent in one session and present in a later one for no reason but
+the commit.
 
 | session | commit | notable |
 |---|---|---|
@@ -27,9 +29,14 @@ an `on-gpu/` row as a hardware result rather than a code difference:
 | `20261215-024012` | `595c074` | — |
 | `20261215-025134` | `7d5fb4a` | pre-dates the `m09` fix; `full` reads 12/13 + 1 error |
 | `20261215-030008` | `2a5b35e` | first `full` **13/13**; `attention_block` reaches **G2** |
-| `20261215-031003` | `c245979` | current curated source for the `on-gpu/` latency and portability tables |
+| `20261215-031003` | `c245979` | — |
 | `20261215-031522` | `82ff10c` | T6: `gates` repeated **5x**, `mutants` 13/13; fused `norm_qkv` green (341 passed) |
-| `20261215-033005` | `7ec784b` | **first fully green sweep** — every stage `ok`, `tests` included. Current curated source for all three `on-gpu/` directories |
+| `20261215-033005` | `7ec784b` | **first fully green sweep** — every stage `ok`, `tests` included |
+| `20261215-034029` | *(unrecorded)* | **T8**: first `D-MISMATCH` ever shown to an agent loop. No `env.json` — the agent runner writes none, which is §10's provenance finding |
+| `20261215-041509` | `dc333fa` | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
+| `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, takes the T8 split to **p = 0.0079**. Source for `latency/on-gpu/agent_g5.csv` |
+| `20261215-043008` | `6fc8f0f` | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1** |
+| `20261215-044007` | `6f3ad4e` | **current curated source for all three `on-gpu/` directories.** `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
 
 ---
 
@@ -119,6 +126,39 @@ stack; it was a claim about a host that cannot run G4. With G4 live, `m05-droppe
 `m11-skipped-k-tile` and `m13-missing-mask` are all caught by difftest alone. On silicon the honest
 pair is **13-vs-10**, and the advantage it describes is 3 mutants, not 5. Anything citing 12-vs-7 as
 the gate advantage is citing a hardware limitation.
+
+### `V-EQUIV` moved two mutants earlier, and one of them off hardware entirely
+
+Session `20261215-044007` at the G2 symbolic-equivalence gate, curated into
+`on-gpu/gate_delta.csv`. The `delta` column shifts: **"gates catch it earlier" 7 → 9, "same" 3 → 1.**
+
+| mutant | `full` gate before | now | what changed |
+|---|---|---|---|
+| `m09-no-transpose` | `G3` `L-TEMPLATE` | **`G2` `V-EQUIV`** | a lowering *refusal* (exit 2, charged to us) became a clean verification rejection |
+| `m11-skipped-k-tile` | `G4` `D-MISMATCH`x3 | **`G2` `V-EQUIV`** | **needed execution before; now caught statically** |
+
+**`m11` is the one that matters.** A skipped K-tile previously required a GPU to detect — it was one
+of the three mutants cited just above as proof that difftest alone catches things the static stack
+missed. It no longer is. That is the project's own claim moving in the project's favour, so it is
+worth being precise about what it costs: **the 13-vs-10 pair is unchanged** (both arms still catch
+`m11`), but the *reason* the arms agree on it has changed from "both catch it, one by running it" to
+"the static stack catches it first".
+
+Reproduced on this GPU-less host rather than taken from the session, which is the point — G2 is
+host-independent, so this holds everywhere, not just on `sm86`. `run_study.py` labels both itself:
+
+```text
+m09  observed G2 verify V-EQUIV   status=caught  agreement="caught EARLIER than predicted (G2 < G3)"
+m11  observed G2 verify V-EQUIV   status=caught  agreement="caught EARLIER than predicted (G2 < G4)"
+```
+
+And the diagnostics name the repair rather than just the disagreement, which is the difference
+between a gate and a test:
+
+- `m09`: *"matmul reads `B[kt]` as [k, n] because transpose_b is false, but its extents [64, 32] are
+  [n, k] ... declare `transpose_b: true` here, or stage `B[kt]` in [n, k] order"*
+- `m11`: *"the region accumulates 32 of the reference's 64 products and omits 32: a trip or a tile of
+  the contracted axis is never accumulated"*
 
 **What replaces it is stronger, and it is a different kind of claim.** The three rows that do *not*
 resolve in tests-only's favour resolve against it entirely — they reach G5 and exit 0:

@@ -193,11 +193,13 @@ class Algebra:
     hashes and compares in one step, however deep the application nesting goes.
     """
 
-    __slots__ = ("_ids", "_payloads", "algebra_ops", "element_visits")
+    __slots__ = ("_ids", "_neg_inf", "_payloads", "algebra_ops", "element_visits")
 
     def __init__(self) -> None:
         self._ids: dict[Any, int] = {}
         self._payloads: list[tuple[Any, ...]] = []
+        #: Interned first, so `-inf` is always atom 0 and `_infinite` tests one tuple.
+        self._neg_inf: Factors = (self._atom(("-inf",)),)
         self.algebra_ops = 0
         self.element_visits = 0
 
@@ -242,6 +244,27 @@ class Algebra:
             return expr[0][1]
         return None
 
+    def minus_infinity(self) -> Expr:
+        """`-inf`, as an atom rather than a `Fraction`.
+
+        An online softmax cannot be interpreted without it: both `examples/sdpa*.pkir.yaml` open by
+        filling the running row max with `-.inf`, and the `mask` that excludes a ragged key edge
+        writes the same value. The two IEEE facts this check relies on are both exact, not
+        approximations -- `max(-inf, x) = x` and `exp(-inf + finite) = 0` -- and they are applied in
+        `maximum` and `apply` respectively. Everything else about an infinity is declined: a
+        cancellation to `inf - inf` raises, and so does a `rsqrt` or a reciprocal of one.
+        """
+
+        return ((self._neg_inf, _ONE),)
+
+    def _infinite(self, expr: Expr) -> Fraction:
+        """The coefficient `-inf` carries in `expr`, which is `0` for every finite expression."""
+
+        for factors, coeff in expr:
+            if factors == self._neg_inf:
+                return coeff
+        return _ZERO
+
     # -- operations --------------------------------------------------------------------------
 
     def add(self, left: Expr, right: Expr) -> Expr:
@@ -257,6 +280,12 @@ class Algebra:
                 merged[factors] = total
             else:
                 merged.pop(factors, None)
+                # An infinity that cancels is `inf - inf`, which is NaN in IEEE and not the 0 this
+                # algebra would otherwise report. The online softmax reaches it honestly -- on the
+                # first trip `m_prev - m_new` is `-inf - -inf` when every key of the tile is masked
+                # -- so it has to be declined rather than quietly simplified.
+                if factors == self._neg_inf:
+                    raise Skip("an infinity cancels (`inf - inf`), which has no exact value")
         return self._pack(merged)
 
     def total(self, parts: Iterable[Expr]) -> Expr:
@@ -277,6 +306,8 @@ class Algebra:
                     merged[factors] = running
                 else:
                     merged.pop(factors, None)
+                    if factors == self._neg_inf:  # `inf - inf`; see `add`
+                        raise Skip("an infinity cancels (`inf - inf`), which has no exact value")
         self.spend(spent)
         return self._pack(merged)
 
@@ -289,6 +320,12 @@ class Algebra:
     def mul(self, left: Expr, right: Expr) -> Expr:
         if not left or not right:
             return ZERO_EXPR
+        if self._infinite(left) or self._infinite(right):
+            # `-inf * x` is `+-inf` for finite non-zero `x`, `NaN` for `x = 0` and `+inf` for
+            # another infinity. None of those is a product this algebra can carry, so the one
+            # invariant it keeps instead is that `-inf` only ever appears as a bare term -- which
+            # is what makes `_infinite` a constant-time test on a sorted canonical form.
+            raise Skip("an infinity is multiplied, which has no exact product here")
         self.spend(len(left) * len(right))
         merged: dict[Factors, Fraction] = {}
         for lf, lc in left:

@@ -35,9 +35,11 @@ not in the difftest.
 Slot discipline of the gain copy: `Gs` is unstaged, so its `free` slot carries one credit, and the
 per-K-tile copy into it acquires that credit on every trip of `kt`. The consumer -- the `broadcast`
 that reads `Gs` into the gain tile -- must therefore `signal: [Gs.free]`, or the region as declared
-has one credit against `ceil_div(K, tile.k)` acquisitions. G2 reports that as `V-DEADLOCK`, but only
-when its witness generator can instantiate a shape: with `assume: ["K == 1024"]` no witness exists
-(candidates are two tiles wide), so the pin *hides* the defect rather than repairing it. The
+has one credit against `ceil_div(K, tile.k)` acquisitions. G2 reports that as `V-DEADLOCK` at every
+shape the region admits, including its own `assume: ["K == 1024"]` pin -- `verifier/shapes.py`
+derives witnesses that *satisfy* an equality rather than probing a fixed two-tile ladder, so a pin
+no longer leaves the credit checks un-instantiated. (It did until that fix, which is why an earlier
+revision of this note claimed the pin *hid* the defect; it does not.) The
 template matches on the broadcast's `src`/`axis` and not on its `signal`, so adding the release edge
 leaves the emitted source byte-identical.
 

@@ -449,9 +449,12 @@ def _norm_gemm_doc(
                                 # `kt` copy above re-acquires every trip. This broadcast is its
                                 # only consumer, so it must release the credit or the second
                                 # trip blocks forever. Dropping this `signal` is a real
-                                # deadlock: `assume: K == 1024` only *hides* it, because the
-                                # witness generator probes shapes two tiles wide and so never
-                                # instantiates the loop. Pin K == 128 and `V-DEADLOCK` fires.
+                                # deadlock that `V-DEADLOCK` reports at every shape the region
+                                # admits, its own `assume: K == 1024` pin included: the witness
+                                # generator derives shapes that *satisfy* an equality rather
+                                # than probing a fixed two-tile ladder (`verifier/shapes.py`).
+                                # An earlier note here said the pin hid it; that stopped being
+                                # true when the generator was fixed.
                                 "signal": ["Gs.free"],
                             }
                         },

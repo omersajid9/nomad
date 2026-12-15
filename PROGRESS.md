@@ -1,9 +1,49 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 10:05 · **Deadline:** 3 days
-**Tests:** 407 passed, 4 failed, 92 deselected (started at 73 — the original 73 still pass unmodified). The 4 failures are tests asserting a region is *not yet* lowerable, which landing templates made false; their owner is updating them.
+**Updated:** 2026-12-15 11:00 · **Deadline:** 2026-12-18
+**Tests:** 464 passed, 0 failed, 92 deselected. Started at 73; the original 73 still pass unmodified.
+`bash tmp/ci_gate.sh` exits 0 (ruff check + ruff format + pytest, exactly what CI runs).
 
-Progress % is my estimate from real diff size + files landed. It is **not verified** until the
+## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
+
+Every mechanism the proposal promised now exists and runs. The remaining work is not construction —
+it is two numeric defects behind the last gate, and a paper that is 2.4x its page limit.
+
+| Proposal promise | State | Evidence |
+|---|---|---|
+| Device-agnostic IR (PKIR) + DeviceSpec | **done** | v0.3 frozen; 2 devices parameterised |
+| Gate stack G0–G5 | **done** | all six gates run; G5 never rejects |
+| CUDA/sm86 backend | **done** | 5 templates registered |
+| NKI/Trainium backend | **done, on real silicon** | G4 0 mismatched of 393,216; G5 9.09/73.26/0.024 ms, `nrtpy-device-benchmark` |
+| **Full-block lowering** | **done** | all 6 regions of `attention_block` emit `.cu` + nvcc `.ptx` |
+| `V-EQUIV` symbolic equivalence | **done** | catches `m11` at G2 in 0.03 s with **no hardware** — it needed a G4 difftest before |
+| E2 gate study | **measured** | 13/13 caught full vs 10/13 tests-only |
+| E3 portability | **measured** | retarget matrix complete |
+| E4 agent ablation | **undecided, honestly** | the treatment was never applied — see below |
+| Agent loop + verifier feedback | **measured, significant** | 5/5 vs 0/5, Fisher p = 0.0079 |
+
+### The three things that actually finish this
+
+1. **`attn` is numerically wrong at G4** — 153,435 of 157,696 elements (97.3%), worst |err| 4.048, at
+   `B=2,H=16,S=77,head_dim=64`. G0–G3 all admitted it. The key-edge mask *is* in the emitted source,
+   so this is **not** the padded-key defect we already fixed. 97.3% wrong is gross, not precision.
+   **This is the single highest-value open bug: without it there is no passing block G4 row.**
+2. **`head_dim` is pinned to 64 by `tile.k`**, so `block_v0`'s second binding (`D=256, H=8` → head_dim
+   32) cannot be served by the same artifact. Needs a `tile.k: 32` document. Correct guard, not a bug.
+3. **The paper is ~11,811 words against a 5-page target.** This is now the dominant *submission* risk
+   and no amount of care fixes it — it needs a restructure, which is authorised and in flight.
+
+### What E4 "undecided" means, precisely
+
+Not a tie. The graph arm's distinguishing action — writing `plan.yaml` to fuse `norm`+`qkv` — was
+taken **0 of 12 times**, so no treatment was ever applied. The structural blocker is gone (we proved
+the fusion is legal *and* reaches `admitted at lower` by hand first), but it was replaced by a
+capability blocker: **12 of 12 runs ended as reasoning-only aborts**, 10 of them having written
+nothing at all, on a 9,445-token six-region prompt against a 32,768 completion cap. That matrix
+measures the model's token budget, not the gates. Deciding E4 needs a content-first model or a
+shorter prompt — not more seeds — and we are not doing either before the deadline.
+
+Progress % below is my estimate from real diff size + files landed. It is **not verified** until the
 track reports and `pytest` passes. Treat anything below 100% as "in flight, unproven".
 
 The block below is refreshed automatically by the watchdog on every poll.
@@ -30,23 +70,25 @@ The block below is refreshed automatically by the watchdog on every poll.
 
 ---
 
-## Running now (5 parallel tracks)
+## Running now (6 parallel tracks)
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
-| 16 | `V-EQUIV` symbolic equivalence at G2 | V-EQUIV | 70% | ~30 min | The proposal's largest unimplemented promise. Already closed a **false-clean** in the witness generator on the way in. |
-| 17 | `norm`/`split`/`merge` CUDA templates + dispatcher arm | CUDA-BLOCK | 90% | ~15 min | **All six block regions now lower**; finishing the `COVERED` test split and the `norm` divisor placeholder. |
-| 18 | ASPLOS report §5.5 + Table 6 rewrite | REPORT | 50% | ~40 min | Around the 96-run agent matrix. Must reach **zero** `check_numbers.py` drifts without loosening a check. |
-| 19 | GPU channel (standing) | GPU-LIAISON | — | continuous | Answers `gpu/REQUESTS.md`, dispatches `gpu/TASKS.md`. **T8 in flight on the box.** |
-| 20 | SDPA test reconciliation | CUDA-SDPA | 60% | ~20 min | 4 tests whose step indices shifted when the key-edge `mask` landed. |
-
-**Blocked behind CUDA-BLOCK:** re-running the agent ablation on `attention_block`. Experiment 4 is
-currently a **null result for a structural reason** — `qkv_proj` has one op, so graph mode's extra
-action space is empty and **0 of 96 runs ever wrote `plan.yaml`**. E4 cannot be answered without a
-genuinely multi-op task.
+| 16 | Pad-neutrality taint check at G2 | V-EQUIV | 15% | ~60 min | Makes the **attention** padded-key defect class statically decidable with **no softmax reference**. The one region class symbolic equivalence proper cannot reach. |
+| 17 | `attn` G4 numeric defect + `tile.k: 32` document | CUDA-SDPA | 20% | ~60 min | **The blocker for a passing block G4.** 97.3% of elements wrong at `head_dim=64`; mask confirmed present in the emitted source. |
+| 18 | Cut the paper to 5 pages; land T9 + 2 false claims | REPORT | 60% | ~60 min | Restructure, not a trim. `check_numbers.py` must stay at **0 drifts** and no limitation may be dropped — only moved. |
+| 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Dispatches `gpu/TASKS.md`, answers `gpu/REQUESTS.md`. Awaiting the whole-block G4 per-region run. |
+| 20 | `L-UNSUPPORTED` + manifest + B13 | CUDA-BLOCK | 95% | ~10 min | 6 new tests; pins that a softmax is refused as *uncovered* rather than accused of being malformed. |
+| 21 | Ablation artifact gaps | E4-BLOCK | 10% | ~40 min | In-loop code tally as a CSV column (pins the 536-check baseline, currently committed nowhere), the runner's missing `env.json`, and a `summarize()` crash. |
 
 **Not started, deliberately:** Volta third device (proposal *stretch*), and the artifact /
 reproducibility README (writing it before the numbers settle guarantees it is stale).
+
+**Two provenance gaps, both being fixed, both stated in the paper rather than hidden:** a G4
+*rejection* records `oracle: null` because `check.py` attaches the oracle on the admit path only
+(exact at 14 of 14 records) — so every `D-MISMATCH` behind the headline has no execution provenance
+in its own artifact; and the agent runner writes no `env.json`, so an agent session's code state is
+not recoverable from its own artifacts.
 
 ## Done
 
