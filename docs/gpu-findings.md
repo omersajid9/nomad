@@ -2121,3 +2121,58 @@ under TWO column names:
 - `commit` in `latency/on-gpu/qkv_g4_g5.csv` — 28 sessions
 
 The union is 28 of 29; `041620` is the only session with neither. The paper's claim is exact.
+
+## 18. `admitted` vs `deepest_gate_admitted`: the wrong column understates us and flatters the device
+
+**During appendix audit of Table agentcontrasts (line 628-631), I initially reported the paper's device
+contrast as CHECK because I found sm86 27/27 vs trn2 18/29 instead of the claimed 24/27 vs 17/29.** The
+paper is right. I used the wrong column.
+
+**The two columns and what they measure:**
+
+- `admitted` (True/False): whether the run reached the **target gate** (G3 in this matrix) with a valid
+  document. This is what the paper counts.
+- `deepest_gate_admitted` (G0/G1/G2/G3): the furthest gate the run reached, **regardless of target**.
+  A run that reaches G0 but fails at G1 records `deepest_gate_admitted = G0`.
+
+Over the 56 v2 runs in `experiments/ablation/ablation.csv`:
+
+```
+              admitted    deepest_gate_admitted == G3
+graph          18/24              21/24
+kernel         23/32              24/32
+sm86           24/27              27/27    <-- PERFECT score
+trn2           17/29              18/29
+```
+
+**The paper uses `admitted` and all four figures are exact.** Under `deepest_gate_admitted`, sm86 is
+**27 of 27** — a flawless device result — while trn2 is 18/29. That is a larger device gap (10 vs 7
+runs) in the same direction, so it *looks* like it strengthens the claim. It does not. It understates
+us by crediting sm86 with reaching G3 when three of its runs stopped at G0 or G2.
+
+**Why this matters more than column aliasing:** A reader recomputing the device contrast from the CSV
+would naturally reach for `deepest_gate_admitted` — it is the more explicit column name, it appears
+rightmost in the schema, and "deepest gate admitted" sounds like exactly what the claim asks for. That
+reader would find a perfect 27/27 score for sm86 and conclude we had understated our own device result.
+**The column that flatters us is the one anyone reaches for by accident**, and the two are not
+interchangeable.
+
+**What `deepest_gate_admitted` actually measures:** how far a run got in the gate ladder *probe* (which
+runs all gates regardless of target), not whether it *admitted at the target*. A run with
+`target_gate = G3` that fails at G1 has `deepest_gate_admitted = G0` (passed G0, stopped before G1) and
+`admitted = False`. The probe ladder and the target are different questions.
+
+**Verification that the paper's column is the right one:** The caption states "admitted at G3" with
+"target gate G3" two lines earlier. The claim is about reaching the specified target, not about how far
+the probe got. `admitted` is the right column for that claim; `deepest_gate_admitted` answers a
+different question.
+
+This is the same column-aliasing family as §17 (`git_head` vs `commit`), but with a critical
+difference: **in §17 the two columns agreed on their overlap and disagreed only in coverage; here the
+two columns disagree on 6 of the 56 rows within the same table.** That makes this a more expensive
+failure — using the wrong column produces not a subset but a *different answer* that happens to be more
+favorable to us.
+
+**The coordinator verified this and it is now recorded in commit `1c1e1f7`.** The instrument correction:
+test with `admitted` column (True/False at target gate), not `deepest_gate_admitted` (G0/G1/G2/G3
+regardless of target).

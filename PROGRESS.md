@@ -1247,6 +1247,37 @@ record their commit") as EXACT against `compile_sessions.csv`. That sentence no 
 was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
 as a statement about the project it is the very error being corrected. Disregard it.
 
+### E1 appendix sweep: 10 of 12 claims were ALREADY pinned — the two that were not are now
+
+Checking `check_numbers.py` before auditing (rather than after) paid off immediately: **10 of the 12
+high-priority E1 claims already had guards**, several stricter than a hand check would have been.
+`attn at D=1024` is pinned to `(min, max) == (0.5574, 0.8012)` by **equality**, specifically because
+the paper once quoted "0.5574 and 0.6316" — the two *lowest* of four observations, understating our
+own best by 27% in our favour. Equality on both bounds makes quoting any proper subset fail.
+
+**Two gaps found and closed.**
+
+1. **The baseline geomeans had no guard at all.** `baselines.csv` was declared in `_ON_GPU_FILES` and
+   nothing computed anything from it, so `SDPA 1.7446×` and `torch.compile 1.8000×` were unchecked.
+   Reproduced exactly over the 6 block shapes (3.18% apart, "about 3%" ✓, all rows `correct`/`ok`).
+   **These matter more than their placement suggests: they are the denominator of the contribution.**
+   A reader asks "faster than what?", and SDPA already being 1.74× eager is what sets the bar our own
+   speedup clears. A *smaller* number here would flatter us, which is the direction an unguarded
+   figure drifts. Pinned together with the shape count (a geomean is comparable only at equal
+   coverage) and with `correct`/`status`, because **a mis-timed baseline reads as a result, not a
+   bug** — it makes us look better.
+2. **"8 rows in three of the four, 10 in `075008`" was only pinned structurally.** The old check said
+   coverage *varies*; it passes on 8/9/9/11 as readily as on the real 8/8/8/10. Now the distribution
+   itself is pinned as sorted counts — not keyed to `075008` by name, since which session is the
+   generous one is not what the prose claims. Verified: three sessions time `attn/merge/out/qkv`, and
+   `075008` adds `split`; `norm` is timed in none.
+
+Checker figure count 153 → 154. Both new pins negative-tested, including that the coverage pin now
+fires on 8/9/9/11.
+
+**I also told the liaison `check_numbers.py` was "a 160-line file". It is 3,868 lines**, and the
+report came back repeating my number. A wrong fact handed to a subagent comes back as corroboration.
+
 ### Appendix sweep (GPU-LIAISON, same day): 7 claims tested, 0 defects — and the one "PARTIAL" was a false alarm
 
 Tested: the E2 summary cells (full 13/13 caught / 0 admitted; tests-only 10 caught / 3 admitted), the

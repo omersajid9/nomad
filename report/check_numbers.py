@@ -823,6 +823,53 @@ def _ablation_block_steps() -> dict[str, object]:
     }
 
 
+def _block_baseline_geomeans() -> dict[str, object]:
+    """Sec.A.1: what we are competing against -- SDPA 1.7446x and torch.compile 1.8000x over eager.
+
+    These were the only E1 figures in the appendix with NO guard, found by auditing which claims
+    ``check_numbers.py`` already covers rather than re-deriving them. ``baselines.csv`` was declared
+    in ``_ON_GPU_FILES`` but nothing computed anything from it.
+
+    They matter more than their placement suggests. They are the denominator of the whole
+    contribution: a reader asks "faster than what?", and if SDPA is already 1.74x eager then our own
+    speedup is being measured against a baseline that is itself far from the floor. Quoting a
+    SMALLER number here would flatter us, which is the direction an unguarded figure tends to drift.
+
+    Three things are pinned together because any one of them alone can move the geomean without
+    looking wrong:
+
+    * **The ratios**, to four decimals, as the paper states them.
+    * **The shape count.** A geomean is only comparable at equal coverage -- the same rule
+      ``_block_g5`` enforces for per-session geomeans, where coverage went 8 of 12 to 10 of 12 and
+      made two reported geomeans incomparable. A seventh shape would change this number while every
+      per-shape row stayed correct.
+    * **That every row is ``correct`` and ``ok``.** A baseline that produced wrong numbers, or
+      errored and left a stale ``ms_median``, must never enter the geomean. This is the failure that
+      would read as a *result* rather than as a bug: a mis-timed baseline makes us look better.
+
+    The spread is checked as a range rather than a point: "about 3% apart" is prose, and pinning
+    3.18% exactly would fail on a change the sentence does not claim.
+    """
+    rows = _on_gpu("latency/on-gpu/baselines.csv")
+    by_shape: dict[str, dict[str, float]] = {}
+    for r in rows:
+        by_shape.setdefault(r["shape"], {})[r["baseline"]] = float(r["ms_median"])
+
+    def _geomean(key: str) -> float:
+        ratios = [b["eager"] / b[key] for b in by_shape.values()]
+        return math.exp(statistics.fmean(math.log(v) for v in ratios))
+
+    sdpa, compile_ = _geomean("sdpa"), _geomean("compile")
+    return {
+        "shapes": len(by_shape),
+        "sdpa over eager, geomean of per-shape medians": round(sdpa, 4),
+        "torch.compile over eager": round(compile_, 4),
+        "and they are within 2-4% of each other": 2.0 <= (compile_ / sdpa - 1) * 100 <= 4.0,
+        "every baseline row is correct and ok": {(r["correct"], r["status"]) for r in rows}
+        == {("True", "ok")},
+    }
+
+
 def _on_gpu_provenance_coverage() -> dict[str, object]:
     """Sec.5.2 Host B: which curated sessions can be placed in the tree's history, and from where.
 
@@ -1662,6 +1709,13 @@ def _block_g5() -> dict[str, object]:
             s["rows"] == 12 and s["counted"] < 12 for s in per_session.values()
         ),
         "coverage DIFFERS between sessions": len({s["counted"] for s in per_session.values()}) > 1,
+        # The line above only says coverage VARIES -- it passes on 8/9/9/11 as readily as on the
+        # real 8/8/8/10. Sec.A.1 states the distribution, not just that one exists ("8 rows in three
+        # of the four, 10 in 075008"), so the distribution is what gets pinned. Sorted counts rather
+        # than a session->count map: which session is the generous one is not the claim, and tying
+        # the check to `075008` by name would fail on the next sweep for no reason the prose cares
+        # about.
+        "counted rows per session, sorted": sorted(int(s["counted"]) for s in per_session.values()),
         "reasons rows are excluded": sorted(excluded),
         "norm has never been timed": not any(r["region"] == "norm" and r["speedup"] for r in rows),
         "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
@@ -2810,6 +2864,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "sessions (floor 4)": True,
             "every session is 12 rows, never all counted": True,
             "coverage DIFFERS between sessions": True,
+            "counted rows per session, sorted": [8, 8, 8, 10],
             "reasons rows are excluded": [
                 "no torch reference for this region",
                 "timing harness error",
@@ -3248,6 +3303,18 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _ablation_block_steps,
         {"died on step 1": 10, "total runs": 12, "no retry ever ran, so calls == steps": True},
         "Sec.5.5",
+    ),
+    (
+        "what we compete against: SDPA 1.7446x and torch.compile 1.8000x over eager, 6 shapes",
+        _block_baseline_geomeans,
+        {
+            "shapes": 6,
+            "sdpa over eager, geomean of per-shape medians": 1.7446,
+            "torch.compile over eager": 1.8000,
+            "and they are within 2-4% of each other": True,
+            "every baseline row is correct and ok": True,
+        },
+        "Sec.A.1",
     ),
     (
         "Host B provenance: 28 of 29 sessions placeable, from two columns that agree",
