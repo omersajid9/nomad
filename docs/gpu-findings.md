@@ -188,9 +188,11 @@ amount of difftest tuning converts this into a catch — which is exactly why it
 concurrency argument, i.e. a gate, rather than a bigger test suite.
 
 And the companion observation keeps the claim honest: **`m05-dropped-barrier` is also a race, and
-difftest does catch it** — `worst |err| inf`, and 378,838 of 393,216 elements in the curated session
-(384,143 in `025134`: the count moves run to run, as a racing kernel's output should). So "difftest cannot see
-races" is false as a blanket statement. The defensible claim is narrower and stronger: *some* races
+difftest does catch it** — `worst |err| inf`, and **384,362 of 393,216** elements in the currently
+curated session (`044007`). The count moves every time it is run, as a racing kernel's output should:
+378,838, 384,143 and 384,362 across three different sessions. That instability is itself the point —
+it is what a race looks like through a differential test, and it is why the *number* is never quoted
+without the session. So "difftest cannot see races" is false as a blanket statement. The defensible claim is narrower and stronger: *some* races
 are execution-visible and some are not, difftest cannot tell you which kind you have, and the only
 thing that decides `m06` is G2. One of two races slipping through is a 50% miss rate on the defect
 class the proposal cares most about.
@@ -224,9 +226,10 @@ other track's, not re-measured here.
 ### `m13` — an argument about shape witnesses, not about tolerances
 
 `m13-missing-mask` drops the output mask and *is* caught at G4 under `tests-only` — but only at the
-`1000x1000x3000` binding — 5,117 of 3,000,000 elements differ, worst `|err|` 135.2 (4,949 and 123.5
-in `025134`; the count tracks the random input draw). At `128x1024x3072` it passes. One `D-MISMATCH` code against three bound shapes, and it names the
-`1000x1000x3000` case, in every session.
+`1000x1000x3000` binding — **6,437 of 3,000,000** elements differ, worst `|err|` **123.5** in the
+currently curated session (`044007`); 5,117 / 135.2 and 4,949 / 123.5 in earlier ones, so the count
+tracks the random input draw here too. At `128x1024x3072` it passes. One `D-MISMATCH` code against
+three bound shapes, and it names the `1000x1000x3000` case, in every session.
 
 So whether execution catches this defect is a property of **which shapes the task happened to bind**,
 not of the defect and not of the tolerance. The mask only matters where the tile does not divide the
@@ -559,6 +562,32 @@ CUDA-BLOCK track filed against its own deliverable, independently and at the sam
 - **`head_dim == 64` is hardcoded in the sdpa template** — the *same two-binding assumption* that the
   `norm` divisor had, one level deeper. `block_v0` gives `D/H` = 1024/16 = 64 and 256/8 = 32, so
   pinning `D` fixes the divisor and leaves the template specialised to one binding.
+
+**One hypothesis about the `attn` mismatch, raised by CUDA-SDPA and ruled out here — do not re-chase
+it.** The idea was reasonable: that run predates the `("layout",)` reference landing, so `split` and
+`merge` had no G4 oracle; if `split` fed the comparison, `attn` may have been judged on inputs the
+oracle did not assume, which would explain 97.3% wrong alongside a correct mask better than bad
+arithmetic would.
+
+It cannot happen, because **G4 cases are built per group and are fully independent — nothing is
+chained.** `difftest/groups.py::_inputs` draws every group's inputs from `torch.randn` with a
+`torch.Generator` seeded by `seed`, on shapes resolved from `graph.tensors[name].shape` at the
+binding. Confirmed against this exact workspace: `attn`'s declared G4 inputs are `('q', 'k', 'v')`,
+generated tensors rather than `split`'s output — and `split`'s own inputs are `('qkv',)`, equally
+synthetic. That independence is the documented point of per-group references: it is what lets a G4
+failure name one group instead of the whole block.
+
+The call path reinforces it. `_run_case` calls `call(*(case.inputs if args is None else args))`, and
+the only producer of `args` is `_call_args`, which returns `(*case.inputs, *shape_params)` — the
+leading arguments are **`case.inputs` itself**, and anything past the group's arity is an **integer**
+shape param resolved from the binding by exact name (the head `split` declares `(qkv, B, H)` because
+`[B*S, parts*D]` determines neither). So the extras are never tensors, and `_call_args` refuses
+rather than guessing when it cannot build them — *"there is deliberately no fallback to positional
+order and no near-matching"*. **The kernel therefore receives the identical tensors the oracle
+received, on both paths.**
+
+So an upstream group's missing reference cannot contaminate a downstream group's verdict, and the
+97.3% disagreement is inside the attention comparison itself. Still unexplained.
 
 The lesson is the one already recorded in §3 and at `gpu/TASKS.md` T5 about `split_merge.py`, and I
 repeated it in a new costume. There it was *a committed module is not a wired one*; here it is **a

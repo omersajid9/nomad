@@ -927,7 +927,14 @@ class _Interpreter:
         the check recognize it rather than keep complaining.
         """
 
-        if not self._tracking or rect.owner != "buffer":
+        if not self._tracking:
+            return
+        if rect.owner == "tensor":
+            # Only a store that actually landed: a `mask: true` store outside the destination
+            # extent wrote nothing, so there is nothing of it to be contaminated.
+            globally = self._place(rect, index, None)[2]
+            if contamination is not None and globally in self.stores.get(rect.name, {}):
+                self.store_dirty[(rect.name, globally)] = contamination
             return
         for stage in rect.stages:
             place = self._place(rect, index, stage)
@@ -949,7 +956,7 @@ class _Interpreter:
             {
                 "lane": lane,
                 "value": self.alg.render(value, 44),
-                "step": loc_pointer(path),
+                "step_path": path,
                 "where": where,
                 "extra": extra,
             }
@@ -1117,9 +1124,13 @@ class _Interpreter:
             b_taint.append(marks)
             b_dirt.append(dirt)
         for i in range(rows):
+            if not a_terms[i] and not self._tracking:
+                continue  # every product of this row is zero: nothing to accumulate
             whole_row = len(a_taint[i]) == depth
             for j in range(cols):
                 column = b_terms[j]
+                if not column and not self._tracking:
+                    continue
                 index = acc.expand((i, j))
                 was_tainted, contamination = self.flags_of(acc, index)
                 # The result lane is the image of an absent position when the ENTIRE row of `a` or
@@ -1166,9 +1177,14 @@ class _Interpreter:
         start = None if body.init is None else self._sentinel(body.init, "a `reduce` init")
         for position in range(outer):
             lanes = []
+            marks: list[bool] = []
+            dirt: list[int | None] = []
             for other in range(inner):
-                point = (position, other) if body.axis == "row" else (other, position)
-                lanes.append(self.read(src, src.expand(point), pad=False, what="reduce src"))
+                point = src.expand((position, other) if body.axis == "row" else (other, position))
+                lanes.append(self.read(src, point, pad=False, what="reduce src"))
+                tainted, contamination = self.flags_of(src, point)
+                marks.append(tainted)
+                dirt.append(contamination)
             if not lanes and start is None:
                 raise Skip("a `reduce` over an empty axis has no value")
             if body.op == "add":
@@ -1177,9 +1193,26 @@ class _Interpreter:
                 total = start
                 for value in lanes:
                     total = value if total is None else self.alg.maximum(total, value)
-            self.write(
-                dst, dst.expand((position,)), total, masked=False, what="reduce dst", path=path
-            )
+            index = dst.expand((position,))
+            contamination = next((found for found in dirt if found is not None), None)
+            if self._tracking and body.op == "add":
+                for other, (tainted, value) in enumerate(zip(marks, lanes, strict=True)):
+                    # A padded lane that is still zero adds nothing and is sound; one that is not
+                    # is a term the reference has no operand for. `max` is deliberately exempt:
+                    # softmax is invariant to the constant it subtracts, so a contaminated row max
+                    # is not a wrong answer and reporting it would be a false positive.
+                    if tainted and value:
+                        contamination = self.contaminate(
+                            f"{src.name}[{position}, {other}]"
+                            if body.axis == "row"
+                            else f"{src.name}[{other}, {position}]",
+                            value,
+                            f"a `reduce` with `op: add` over axis {body.axis!r}",
+                            path,
+                        )
+            self.write(dst, index, total, masked=False, what="reduce dst", path=path)
+            # The reduced lane exists unless EVERY lane it sums is the image of an absent one.
+            self.set_flags(dst, index, bool(marks) and all(marks), contamination)
 
     def _do_broadcast(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         src = self.resolve(body.src, env, "broadcast src")
@@ -1194,16 +1227,13 @@ class _Interpreter:
             self.read(src, src.expand((lane,)), pad=False, what="broadcast src")
             for lane in range(length)
         ]
+        flags = [self.flags_of(src, src.expand((lane,))) for lane in range(length)]
         for i in range(rows):
             for j in range(cols):
-                self.write(
-                    dst,
-                    dst.expand((i, j)),
-                    lanes[i if axis == 0 else j],
-                    masked=False,
-                    what="broadcast dst",
-                    path=path,
-                )
+                lane = i if axis == 0 else j
+                index = dst.expand((i, j))
+                self.write(dst, index, lanes[lane], masked=False, what="broadcast dst", path=path)
+                self.set_flags(dst, index, *flags[lane])
 
     def _do_elementwise(
         self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]
@@ -1223,17 +1253,22 @@ class _Interpreter:
         for indices in self._zip(rects, "elementwise"):
             s_index, d_index = indices[0], indices[1]
             left = self.read(src, s_index, pad=False, what="elementwise src")
+            tainted, contamination = self.flags_of(src, s_index)
             if body.op == "exp" or body.op == "rsqrt":
                 value = self.alg.apply(body.op, left)
             else:
                 right = scalar
                 if operand is not None:
                     right = self.read(operand, indices[2], pad=False, what="elementwise operand")
+                    other, spread = self.flags_of(operand, indices[2])
+                    tainted = tainted or other
+                    contamination = contamination if contamination is not None else spread
                 assert right is not None
                 value = self._binary(body.op, left, right)
             self.write(
                 dst, d_index, value, masked=False, what="elementwise dst", path=path + ("op",)
             )
+            self.set_flags(dst, d_index, tainted, contamination)
 
     def _binary(self, op: str, left: Expr, right: Expr) -> Expr:
         if op in ("mul", "scale"):  # `scale` is a multiply (lowering/nki/vector_region.py)
@@ -1261,9 +1296,12 @@ class _Interpreter:
             raise Skip(f"layout extents {list(source)} and {list(target)} disagree under {perm}")
         self.alg.visit(math.prod(source) if source else 1)
         for point in itertools.product(*(range(size) for size in source)):
-            value = self.read(src, src.expand(point), pad=False, what="layout src")
-            moved = tuple(point[perm[axis]] for axis in range(len(perm)))
-            self.write(dst, dst.expand(moved), value, masked=False, what="layout dst", path=path)
+            here = src.expand(point)
+            value = self.read(src, here, pad=False, what="layout src")
+            flags = self.flags_of(src, here)
+            moved = dst.expand(tuple(point[perm[axis]] for axis in range(len(perm))))
+            self.write(dst, moved, value, masked=False, what="layout dst", path=path)
+            self.set_flags(dst, moved, *flags)
 
     def _do_rescale(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         dst = self.resolve(body.dst, env, "rescale dst")
@@ -1283,22 +1321,28 @@ class _Interpreter:
                 self.read(rect, rect.expand((lane,)), pad=False, what="rescale factor")
                 for lane in range(length)
             ]
+            lane_flags = [self.flags_of(rect, rect.expand((lane,))) for lane in range(length)]
         else:
             value = float(body.factor)
             if not math.isfinite(value):
                 raise Skip("a `rescale` by a non-finite factor has no exact expression")
             factors = [self.alg.const(Fraction(value))] * shape[axis if len(shape) == 2 else 0]
+            lane_flags = [(False, None)] * len(factors)
         self.alg.visit(math.prod(shape))
         for point in itertools.product(*(range(size) for size in shape)):
             index = dst.expand(point)
             current = self.read(dst, index, pad=False, what="rescale dst")
-            factor = factors[point[axis] if len(shape) == 2 else point[0]]
+            lane = point[axis] if len(shape) == 2 else point[0]
+            factor = factors[lane]
             value_ = (
                 self.alg.mul(current, factor)
                 if body.op == "mul"
                 else self.alg.divide(current, factor)
             )
             self.write(dst, index, value_, masked=False, what="rescale dst", path=path)
+            here, carried = self.flags_of(dst, index)
+            other, spread = lane_flags[lane]
+            self.set_flags(dst, index, here or other, carried if carried is not None else spread)
 
     def _predicate(self, where: Any, env: dict[str, int | float]) -> bool:
         try:
@@ -1319,7 +1363,12 @@ class _Interpreter:
             local = dict(zip((str(name) for name in body.index), point, strict=True))
             keep = self._predicate(body.where, {**env, **local})
             current = self.read(src, point, pad=False, what="mask src") if keep else masked
+            # A masked lane holds a value the document chose, so whatever it was the image of is
+            # gone: this is how a region EXCUSES a ragged edge, and the key-edge `mask` added to
+            # `examples/sdpa.pkir.yaml` is exactly that. A kept lane keeps its provenance.
+            flags = self.flags_of(src, point) if keep else (False, None)
             self.write(dst, point, current, masked=False, what="mask dst", path=path + ("where",))
+            self.set_flags(dst, point, *flags)
 
 
 # --------------------------------------------------------------------------------------------
@@ -1586,6 +1635,10 @@ class EquivalenceResult:
     #: shape after its ragged shape was declined has not been checked on the ragged path, and this
     #: is where that shows.
     declined: tuple[str, ...] = ()
+    #: The shape at which the region's `pad: zero` lanes were shown to be neutral, when one was
+    #: reached. `None` means either that the instance never read outside an extent or that the body
+    #: could not be interpreted -- never that the padding is known to be sound.
+    pad_neutral: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1593,6 +1646,7 @@ class EquivalenceResult:
             "reason": self.reason,
             "instance": dict(self.instance) if self.instance is not None else None,
             "declined": list(self.declined),
+            "pad_neutral": self.pad_neutral,
             "proves": (
                 "the region computes its group's reference at this one instance, which is not a "
                 "proof for every shape"
@@ -1724,7 +1778,58 @@ def _fit(head: str, evidence: Callable[[int], str], repair: str | None) -> str:
     return message
 
 
-def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> dict[str, Any]:
+def _report_contamination(block: _Interpreter, instance: dict[str, int]) -> None:
+    """Raise if a VALID output element of this block depends on a source position that is absent.
+
+    This is the pad-neutrality half of `V-EQUIV`, and it needs **no reference at all** -- which is
+    what lets it reach attention, where uninterpreted `exp` makes equivalence proper undecidable.
+    The claim it makes is narrow and does not mention the group's function: an element the store
+    kept is a function of data the caller never supplied.
+
+    Every element here is in-extent by construction, because `_Interpreter.write` either refuses an
+    out-of-extent store or `mask: true` drops it, so the rows a store masks away cannot raise this.
+    That is the point: on a ragged *reduction* axis no store mask can help, because the padding
+    arrives inside the sum rather than beside it.
+    """
+
+    if not block.store_dirty:
+        return
+    (name, index), slot = min(block.store_dirty.items())
+    found = block.evidence[slot]
+    repair = (
+        "`mask` the ragged edge before the step that makes it non-zero, or drop `pad: zero` and "
+        "shorten the rectangle"
+    )
+    raise Mismatch(
+        f"{name}{list(index)} at shape {_spell(instance)} is a valid output element, but it "
+        f"depends on {found['lane']}, which `pad: zero` read from outside its tensor and which "
+        f"reaches {found['where']} carrying {found['value']} rather than 0, so data the caller "
+        f"never supplied is summed into it; {repair}",
+        tuple(found["step_path"]),
+        {
+            "tensor": name,
+            "index": list(index),
+            "shape": dict(instance),
+            "padded_lane": found["lane"],
+            "contributes": found["value"],
+            "absorbed_at": found["where"],
+            "repair": repair,
+        },
+        repair,
+    )
+
+
+@dataclass(frozen=True)
+class _Run:
+    """What interpreting every block of the grid produced."""
+
+    stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]]
+    #: Whether any `pad: zero` read actually fell outside an extent here. `False` means the
+    #: instance never exercised the padding, so its neutrality was not checked -- not that it holds.
+    padded: bool
+
+
+def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> _Run:
     """Run every block of the grid, and return the output-tensor elements they wrote."""
 
     env: dict[str, int | float] = {**tile_env(doc), **instance}
@@ -1734,10 +1839,12 @@ def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> dict[str
     if blocks <= 0 or blocks > MAX_BLOCKS:
         raise Skip(f"the grid has {blocks} blocks at this instance")
     stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]] = {}
+    padded = False
     for bm in range(extents["bm"]):
         for bn in range(extents["bn"]):
             block = _Interpreter(doc, alg, instance)
             block.run(doc.body, {**env, "bm": bm, "bn": bn}, ("body",))
+            _report_contamination(block, instance)
             for name, written in block.stores.items():
                 target = stores.setdefault(name, {})
                 for index, value in written.items():
@@ -1748,7 +1855,8 @@ def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> dict[str
                             f"result depends on the order the grid runs in"
                         )
                     target[index] = value
-    return stores
+            padded = padded or block._tracking
+    return _Run(stores, padded)
 
 
 def equivalence_report(
@@ -1767,10 +1875,7 @@ def equivalence_report(
 
     kinds = tuple(group_kinds(graph, group))
     if kinds not in COVERED_PATTERNS:
-        covered = "; ".join(" -> ".join(key) for key in sorted(COVERED_PATTERNS))
-        return _skipped(
-            f"group covers {' -> '.join(kinds) or '(no ops)'}, and V-EQUIV decides {covered}"
-        )
+        return _pad_neutrality_only(doc, group, graph, display, lines, kinds)
     if plan.rewrites:
         rules = ", ".join(sorted(rule.rule for rule in plan.rewrites))
         return _skipped(
@@ -1795,8 +1900,8 @@ def equivalence_report(
             # take is declined before the body is interpreted at all.
             env: dict[str, int | float] = {**tile_env(doc), **instance}
             expected = _reference(doc, graph, group, plan, env, alg)
-            stores = _interpret(doc, instance, alg)
-            _compare(doc, graph, group, plan, instance, alg, expected, stores)
+            run = _interpret(doc, instance, alg)
+            _compare(doc, graph, group, plan, instance, alg, expected, run.stores)
         except Skip as exc:
             declined.append(f"{label} shape {_spell(instance)}: {exc}")
             continue
@@ -1832,10 +1937,90 @@ def equivalence_report(
             instance=instance,
             diagnostics=[],
             declined=tuple(declined),
+            pad_neutral=_spell(instance) if run.padded else None,
         )
     return EquivalenceResult(
         status="skipped",
         reason=declined[0] if declined else "no instance of this region could be interpreted",
+        instance=None,
+        diagnostics=[],
+        declined=tuple(declined),
+    )
+
+
+def _pad_neutrality_only(
+    doc: PkirDoc,
+    group: Group,
+    graph: GraphDoc,
+    display: str,
+    lines: LineMap,
+    kinds: tuple[str, ...],
+) -> EquivalenceResult:
+    """For a pattern with no symbolic reference: check the region's padding, decide nothing else.
+
+    This is why the pad-neutrality check is worth having separately. Attention has no reference this
+    module can compare against -- a softmax subtracts its row max, and with `exp` uninterpreted
+    either spelling of the reference would falsely reject the other -- so `V-EQUIV` proper declines
+    it. Pad neutrality needs no reference at all: it asks only whether a valid output element
+    depends on a source position the caller never supplied, which is a property of the region's own
+    index maps. So the body is still interpreted, and the one question that *is* decidable is
+    decided. The status stays `skipped`, because equivalence was not decided and a caller must
+    never read this as a pass; `pad_neutral` is where the narrower fact is recorded.
+    """
+
+    covered = "; ".join(" -> ".join(key) for key in sorted(COVERED_PATTERNS))
+    undecided = f"group covers {' -> '.join(kinds) or '(no ops)'}, and V-EQUIV decides {covered}"
+    declined: list[str] = []
+    for instance, label in _instances(doc, graph, group):
+        alg = Algebra()
+        try:
+            run = _interpret(doc, instance, alg)
+        except Skip as exc:
+            declined.append(f"{label} shape {_spell(instance)}: {exc}")
+            continue
+        except Mismatch as exc:
+            return EquivalenceResult(
+                status="differs",
+                reason=exc.message,
+                instance=instance,
+                diagnostics=[
+                    _diag(
+                        doc,
+                        group,
+                        display,
+                        lines,
+                        exc.path,
+                        exc.message,
+                        exc.where,
+                        (f"{exc.repair}. " if exc.repair else "")
+                        + "`pad: zero` is sound only while the padded lane is still zero where it "
+                        "is summed; this one is not, and no store mask can undo a contamination "
+                        "that arrives along the reduction axis",
+                    )
+                ],
+                declined=tuple(declined),
+            )
+        if not run.padded:
+            declined.append(
+                f"{label} shape {_spell(instance)}: no `pad: zero` read fell outside an extent, "
+                f"so this instance did not exercise the padding"
+            )
+            continue
+        return EquivalenceResult(
+            status="skipped",
+            reason=(
+                f"{undecided}. Its padding *was* decided: at {label} shape {_spell(instance)} no "
+                f"`pad: zero` lane reaches an additive accumulation carrying a non-zero value, so "
+                f"no valid output element depends on a source position outside its tensor"
+            ),
+            instance=instance,
+            diagnostics=[],
+            declined=tuple(declined),
+            pad_neutral=_spell(instance),
+        )
+    return EquivalenceResult(
+        status="skipped",
+        reason=undecided,
         instance=None,
         diagnostics=[],
         declined=tuple(declined),

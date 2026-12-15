@@ -537,6 +537,55 @@ def _agent_steps_from_scratch() -> dict[str, tuple[int, int, int]]:
 # -- Experiment 2's agent half: re-gating a tests-only loop's own output ----------------------
 
 
+def _in_loop_tally() -> tuple[int, int, int, dict[str, int]]:
+    """(runs, in-loop checks, all checks incl. the probe sweep, in-loop code tally) for the 96.
+
+    This retires an UNCHECKABLE entry: the "536 checks, 0 D-MISMATCH" baseline used to be readable
+    only by walking 96 gitignored `log.jsonl` files, and the runner now emits `in_loop_checks`,
+    `in_loop_codes` and `log_checks_total` as columns. The committed sum reproduces the earlier
+    grep EXACTLY at 536, which is why this check restates the same number rather than a new one.
+    """
+    rows = _rows("ablation/ablation.csv")
+    tally: dict[str, int] = {}
+    for row in rows:
+        for part in (row["in_loop_codes"] or "").split(";"):
+            match = re.fullmatch(r"([A-Z]-[A-Z-]+)x(\d+)", part.strip())
+            if match:
+                tally[match.group(1)] = tally.get(match.group(1), 0) + int(match.group(2))
+    return (
+        len(rows),
+        sum(int(r["in_loop_checks"] or 0) for r in rows),
+        sum(int(r["log_checks_total"] or 0) for r in rows),
+        dict(sorted(tally.items(), key=lambda kv: -kv[1])),
+    )
+
+
+def _g4loop_in_loop_mismatch_codes() -> tuple[int, int]:
+    """(in-loop, post-run-probe) D-MISMATCH **codes** on the GPU box -- one per failing binding.
+
+    Deliberately counts CODES, not records, because that is the unit the 96-run matrix's
+    `in_loop_codes` column uses and the 17-versus-0 contrast must compare like with like. The
+    record count -- how many times the loop was *told* anything -- is `_g4loop_visible_mismatches`,
+    and it is 7. Both appear in the paper, each named as what it is.
+    """
+    in_loop = probe = 0
+    for run, records in _session_logs(_SESSION_G4LOOP, "graph-*").items():
+        final = json.loads(
+            (_session_path(_SESSION_G4LOOP, "agentws") / run / "run.json").read_text(
+                encoding="utf-8"
+            )
+        )["submission"]
+        for record in records:
+            if record.get("gate") != "difftest":
+                continue
+            hits = sum(1 for c in (record.get("codes") or []) if c == "D-MISMATCH")
+            if record.get("submission") == final:
+                probe += hits
+            else:
+                in_loop += hits
+    return in_loop, probe
+
+
 def _crosscheck_rows() -> list[dict[str, str]]:
     return _rows("ablation/ablation_crosscheck.csv")
 
@@ -1752,6 +1801,18 @@ CHECKS: list[tuple[str, object, object, str]] = [
         ("12/22", "17/26", 0.557),
         "Sec.5.5 (the half that is a negative)",
     ),
+    (
+        "the in-loop diagnostic tally over the 96 runs: runs, in-loop checks, all checks, codes",
+        _in_loop_tally,
+        (96, 152, 536, {"S-CAPABILITY": 74, "L-TEMPLATE": 65, "V-RACE": 28, "P-UNKNOWN-KEY": 2}),
+        "Sec.5.5, Sec.8",
+    ),
+    (
+        "...and the same count on the GPU box, in CODES so the units match: in-loop vs probe",
+        _g4loop_in_loop_mismatch_codes,
+        (17, 10),
+        "Sec.5.5, Sec.8",
+    ),
     # ---- Experiment 2's agent half: re-gating a tests-only loop's own output ------------------
     (
         "crosscheck (tests-only runs re-gated, admitted at G3, rejected at G1)",
@@ -2099,16 +2160,6 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "gate went G1, G3, G2 -- so RE-RUN IT LAST",
         "nomad init attention_block <ws> --device sm86 && nomad check <ws> --upto G3; "
         "find <ws> -name '*.cu' ! -name '*.ptx.cu' | wc -l",
-    ),
-    (
-        "Sec.5.5's baseline for the T8 session: across the 96 runs' workspaces there are 536 "
-        "`nomad check` records and 0 of them returned D-MISMATCH (71 returned D-UNAVAILABLE, "
-        "which DOES match ablation.csv's g4_codes column and is checked above). Verified here "
-        "over all 96 log.jsonl files, but NOT machine-checked, because `results/` is gitignored: "
-        "only the final-probe view survives into the committed table. If this claim needs "
-        "pinning, the ablation runner should emit an in-loop code tally as a column",
-        "python3 -c \"import json,glob; print(sum(1 for p in glob.glob('results/ablation/*/"
-        "log.jsonl') for l in open(p) if 'check' in json.loads(l).get('cmd','')))\"",
     ),
     (
         "Sec.5.5's G4-in-the-loop contrast stops at 6 seeds per arm because the BUDGET stopped "

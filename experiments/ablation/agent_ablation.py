@@ -840,6 +840,45 @@ def environment(model: str) -> dict[str, Any]:
     }
 
 
+def dropped_runs(root: Path, assembled: list[str]) -> dict[str, list[str]]:
+    """Run trees that belong in an assembled table but produced no row, from two directions.
+
+    `--assemble` globs `*/record.json`, so a run whose child process died before writing one
+    leaves **no row at all** rather than a `runner-error` row, and a rebuilt table silently
+    under-counts. A missing measurement that announces itself is recoverable; one that looks like
+    a complete table is not, and that asymmetry is this project's whole argument.
+
+    Two independent checks, because each catches what the other misses:
+
+    * `no_record` -- a directory that `init_run` created (it has `run.json`) but that never wrote
+      `record.json`. Catches a crash regardless of how the run was launched.
+    * `missing_from_credits` -- a `run_id` the parent planned, per `credits.json`, that is absent
+      from the assembled rows. `credits.json` records only the LAST invocation's plan, so a
+      workdir built by several invocations legitimately assembles MORE rows than it lists; only
+      the absent direction is a fault, and only that direction is reported.
+    """
+    no_record = sorted(
+        path.parent.name
+        for path in root.glob("*/run.json")
+        if not path.parent.name.startswith(("_", "ws-"))
+        and not (path.parent / "record.json").is_file()
+    )
+    planned: list[str] = []
+    credits_path = root / "credits.json"
+    if credits_path.is_file():
+        try:
+            meta = json.loads(credits_path.read_text(encoding="utf-8"))
+            planned = [str(run) for run in (meta.get("runs") or [])]
+        except json.JSONDecodeError:
+            planned = []
+    have = set(assembled)
+    return {
+        "no_record": no_record,
+        "missing_from_credits": sorted(set(planned) - have),
+        "credits_checked": [] if credits_path.is_file() else ["credits.json absent"],
+    }
+
+
 def prepare_shared(plan: list[dict[str, Any]], root: Path) -> None:
     """Create the shared start trees and start-state baselines once, in the parent.
 
@@ -935,6 +974,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write the CSVs from every run tree already under --workdir and exit; no model calls",
     )
+    parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="assemble even when a planned run produced no row; the omission is then named in "
+        "env.json instead of silently shortening the table",
+    )
     parser.add_argument("--one", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.cells = [cell.strip() for cell in args.cells.split(",") if cell.strip()]
@@ -965,6 +1010,35 @@ def main(argv: list[str] | None = None) -> int:
             spec["run_id"] = record_path.parent.name
             rows.append(resume(spec, root) or {})
         out_dir = Path(args.out) if args.out else root
+        dropped = dropped_runs(root, [str(row.get("run_id", "")) for row in rows])
+        lost = dropped["no_record"] + dropped["missing_from_credits"]
+        if lost and not args.allow_missing:
+            print(
+                f"# refusing to write: {len(set(lost))} planned run(s) produced no row, so the "
+                f"table would under-count {len(rows)} as the whole matrix.",
+                file=sys.stderr,
+            )
+            for run_id in dropped["no_record"]:
+                print(
+                    f"#   no record.json (child died before writing one): {run_id}", file=sys.stderr
+                )
+            for run_id in dropped["missing_from_credits"]:
+                print(
+                    f"#   planned in credits.json but absent from the table: {run_id}",
+                    file=sys.stderr,
+                )
+            print(
+                "# re-measure them, or pass --allow-missing to assemble anyway (the omission is "
+                "then recorded in env.json rather than hidden).",
+                file=sys.stderr,
+            )
+            return 1
+        if dropped["credits_checked"]:
+            print(
+                "# note: no credits.json in the workdir, so the row count could not be "
+                "cross-checked against a planned run list.",
+                file=sys.stderr,
+            )
         text = write_csv(out_dir / "ablation.csv", FIELDS, rows)
         write_csv(out_dir / "ablation_summary.csv", SUMMARY_FIELDS, summarize(rows))
         env = environment(args.model)
@@ -975,6 +1049,14 @@ def main(argv: list[str] | None = None) -> int:
             "necessarily the tree each run was measured on. Per-run code state is in each run's "
             "record.json (driver_sha256) and in the row's own driver_sha256 column."
         )
+        if lost:
+            # Assembled under --allow-missing: the gap travels with the artifact, so a reader of
+            # the CSV alone cannot mistake a short table for a complete one.
+            env["assemble_missing_runs"] = sorted(set(lost))
+            env["assemble_missing_note"] = (
+                f"{len(set(lost))} planned run(s) produced no row; this table is NOT the whole "
+                "matrix. Written with --allow-missing."
+            )
         (out_dir / "env.json").write_text(json.dumps(env, indent=2) + "\n", encoding="utf-8")
         print(text, end="")
         print(f"# assembled {len(rows)} run(s) into {out_dir / 'ablation.csv'}")

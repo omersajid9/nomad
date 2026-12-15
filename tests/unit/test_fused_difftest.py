@@ -26,6 +26,7 @@ import pytest
 import torch
 import yaml
 
+from nomad.devicespec.spec import load_device
 from nomad.difftest.groups import (
     ATOL,
     GROUP_ATOL,
@@ -33,6 +34,7 @@ from nomad.difftest.groups import (
     U16,
     U32,
     GroupCaseError,
+    _call_args,
     entry_inputs,
     group_case,
     kernel_inputs,
@@ -43,7 +45,10 @@ from nomad.difftest.groups import (
 from nomad.graph.plan import PlanDoc, load_plan
 from nomad.graph.schema import GraphDoc, load_graph
 from nomad.harness.check import run_check
+from nomad.harness.templates import kernel_doc_for_group
 from nomad.harness.workspace import init_run, read_task
+from nomad.lowering import lower
+from nomad.pkir.models import PkirDoc
 from nomad.reference.block import (
     GROUP_BASELINES,
     GROUP_REFERENCES,
@@ -722,3 +727,66 @@ def test_a_multi_output_region_is_compared_part_by_part_and_the_failure_is_named
     short = stand_in(lambda qkv: group_layout(qkv, batch=1, heads=2)[0])
     results = run_group(short, "norm_qkv", graph, plan, group, task, device="cpu")
     assert all("expected 3" in (r.error or "") for r in results), [r.error for r in results]
+
+
+def test_the_split_entry_declares_shape_params_by_the_documents_own_names() -> None:
+    """`(qkv, B, H)`, not `(qkv, batch, heads)`: the names are the graph's, so G4 can resolve them.
+
+    `[B*S, parts*D]` determines neither `B` nor `H`, so the host entry is told them -- and naming
+    them the way the document does is what lets the difftest resolve them against a shape binding
+    by exact name instead of by a convention about argument order.
+    """
+    graph, plan = _block_pieces()
+    group = next(g for g in plan.groups if g.id == "split")
+    doc = kernel_doc_for_group(graph, plan, group, "sm86")
+    artifact = lower(PkirDoc.model_validate(doc), load_device("sm86"))
+    assert kernel_inputs(artifact) == ("qkv", "B", "H")
+    # ... and `merge` needs none: [B, H, S, Dh] carries its whole geometry
+    merge = next(g for g in plan.groups if g.id == "merge")
+    merge_doc = kernel_doc_for_group(graph, merge_plan := plan, merge, "sm86")
+    assert merge_plan is plan
+    assert kernel_inputs(lower(PkirDoc.model_validate(merge_doc), load_device("sm86"))) == ("o",)
+
+
+def test_a_declared_shape_param_is_resolved_by_name_and_an_unknown_one_is_refused() -> None:
+    """The arity gap closes by *name*. A trailing argument is never filled positionally.
+
+    That is the whole point: `split` and `merge` share a kind without sharing a function, so an
+    argument supplied by convention is how a confident wrong call gets made. An extra the binding
+    does not name is refused, naming it and listing what the binding does carry.
+    """
+    graph, plan = _block_pieces()
+    group = next(g for g in plan.groups if g.id == "split")
+    binding = {"B": 2, "S": 77, "D": 1024, "H": 16}
+    case = group_case(graph, plan, group, binding, device="cpu")
+    assert case.binding == binding and case.arity == 1  # the params are not counted as inputs
+
+    args, problem = _call_args(case, ("qkv", "B", "H"), group)
+    assert problem is None
+    assert len(args) == 3 and tuple(args[0].shape) == (2 * 77, 3 * 1024)
+    assert args[1:] == (2, 16)  # ints, read off the binding by name
+
+    _, refusal = _call_args(case, ("qkv", "batch", "heads"), group)
+    assert refusal is not None and "['batch', 'heads']" in refusal
+    assert "never by position" in refusal
+    _, short = _call_args(case, (), group)
+    assert short is not None and "wrong arity" in short
+    assert _call_args(case, None, group) == (case.inputs, None)  # undeclared: unchanged behaviour
+
+
+def test_the_split_region_now_produces_a_real_g4_row() -> None:
+    """End of the blocker: a faithful three-argument candidate is called and compared, not refused.
+
+    Before this, `split`'s artifact declared 3 inputs against a 1-input group and G4 wrote an arity
+    refusal. The candidate here is a CPU stand-in with the real signature -- this host has no NVIDIA
+    driver, so it exercises the *call path*, not the kernel.
+    """
+    graph, plan = _block_pieces()
+    group = next(g for g in plan.groups if g.id == "split")
+    declared = SimpleNamespace(inputs=("qkv", "B", "H"), function="norm_qkv", source="")
+    faithful = stand_in(lambda qkv, b, h: group_layout(qkv, batch=b, heads=h))
+    results = run_group(
+        faithful, "norm_qkv", graph, plan, group, _task_stub(), device="cpu", lowered=declared
+    )
+    assert results and [r.ok for r in results] == [True] * len(results), [r.error for r in results]
+    assert all(r.error is None and r.numel > 0 for r in results)  # compared, not skipped

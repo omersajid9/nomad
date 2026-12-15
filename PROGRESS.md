@@ -49,23 +49,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 10:58:12
+**Last watchdog poll:** 2026-12-15 11:02:29
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6272 |
+| CUDA-FUSED | 10 | 6312 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4469 |
-| AGENT-EVAL | 9 | 1942 |
-| FUSED-G4 | 5 | 1704 |
-| GRAPH-OPEN | 3 | 1342 |
+| REPORT | 5 | 4520 |
+| AGENT-EVAL | 11 | 2087 |
+| FUSED-G4 | 5 | 1750 |
+| GRAPH-OPEN | 3 | 1361 |
 | TRN-DEVICE | 12 | 2375 |
-| FUSED-ACC | 4 | 1665 |
-| GPU-LIAISON | 33 | 3989 |
+| FUSED-ACC | 4 | 1711 |
+| GPU-LIAISON | 34 | 4148 |
 | CUDA-SDPA | 2 | 2091 |
 
-**CPU suite:** `464 passed, 92 deselected in 90.14s (0:01:30)`
+**CPU suite:** `34 failed, 433 passed, 92 deselected in 71.04s (0:01:11)`
 <!-- AUTO:END -->
 
 ---
@@ -81,8 +81,37 @@ The block below is refreshed automatically by the watchdog on every poll.
 | 20 | `L-UNSUPPORTED` + manifest + B13 | CUDA-BLOCK | 95% | ~10 min | 6 new tests; pins that a softmax is refused as *uncovered* rather than accused of being malformed. |
 | 21 | Ablation artifact gaps | E4-BLOCK | 10% | ~40 min | In-loop code tally as a CSV column (pins the 536-check baseline, currently committed nowhere), the runner's missing `env.json`, and a `summarize()` crash. |
 
-**Not started, deliberately:** Volta third device (proposal *stretch*), and the artifact /
-reproducibility README (writing it before the numbers settle guarantees it is stale).
+**Not started, deliberately:** Volta third device — a proposal *stretch*, explicitly unbudgeted.
+
+## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
+
+Every §2 implementation item is **built**. The gaps are all in §3 evaluation, plus one deliverable.
+
+| Proposal item | Verdict |
+|---|---|
+| §2(1) DeviceSpec `sm86` + `trn2` | ✅ |
+| §2(2) PKIR + template lowerings to CUDA **and** NKI | ✅ |
+| §2(3) agent action space: fusion plans, layouts, **gated rewrites** | ✅ — `graph/rewrites.py`, catalog `v0.yaml` has `fold_norm_gain`, `norm_as_row_scale`, `fold_attn_scale`, plus a layout set. Tested in `test_rewrites.py`. |
+| §2(3) spec-driven cost model | ✅ |
+| §2(4) verifier: memory safety, race/deadlock, **equivalence** | ✅ — `V-OOB`, `V-RACE`/`V-DEADLOCK`, `V-EQUIV` |
+| §3(1) block latency vs eager / `torch.compile` / SDPA | ⚠️ **NOMAD column empty** — blocked on the `attn` G4 defect |
+| §3(2) gate study, ~10 mutants, tests vs verifier | ✅ 13 mutants |
+| §3(2) …vs **Compute Sanitizer** | ❌ **externally impossible** — unavailable on WSL2/WDDM (B3, measured, log committed). Two-way comparison, not three. |
+| §3(2) agent with vs without gates | ✅ 5/5 vs 0/5, p = 0.0079 |
+| §3(3) portability / retarget cost | ✅ |
+| §3(4) ablation kernel-only vs graph-level | ⚠️ **undecided**, mechanism documented |
+| Scope: Trainium via simulator + NEFF, *on-device a bonus* | ✅ **bonus achieved** — real silicon |
+| Stretch: on-device NKI runs | ✅ |
+| Stretch: Volta gate | ❌ not started (unbudgeted) |
+| Final report, ASPLOS acmart **5 pp.** | ⚠️ ~11,811 words ≈ 13 pp. |
+| **Artifact README / scripts** | 🔄 **in flight** — a budgeted deliverable, was unstarted |
+
+## Queued, gated — do NOT start before the above is closed
+
+**`docs/refs/` survey (39 papers + annotated index).** Mine the reference store for ideas that buy a
+real improvement for a *small* change, no restructuring. Gated by explicit instruction: only once
+everything the proposal requires is done. The index already maps each paper to the spec anchors it
+supports, so the survey starts from `docs/refs/index.md`, not from the PDFs.
 
 **Two provenance gaps, both being fixed, both stated in the paper rather than hidden:** a G4
 *rejection* records `oracle: null` because `check.py` attaches the oracle on the admit path only

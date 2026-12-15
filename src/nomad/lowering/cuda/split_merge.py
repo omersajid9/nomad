@@ -42,7 +42,10 @@ rather than silently copying from the wrong columns. A document that *also* pins
 **Host entry arity.** The merge direction needs no extra argument: `[B, H, S, Dh]` carries the whole
 geometry. The split direction does -- `[B*S, t*D]` determines neither `B` nor `H` -- so its entry is
 `NAME(flat, batch, heads)` and returns one tensor per head part. `LoweredLayoutKernel.inputs` states
-that, rather than leaving the difftest harness to infer an arity from the group's id.
+that, rather than leaving the difftest harness to infer an arity from the group's id, and it names
+the two extras with the *document's own* param names so G4 can resolve them against a shape binding
+by exact name. The same under-determination is why `reference.block.group_layout` takes `batch` and
+`heads` as keyword arguments and refuses rather than factorizing `[B*S, parts*D]` on its own.
 """
 
 from __future__ import annotations
@@ -407,12 +410,30 @@ class LoweredLayoutKernel(LoweredKernel):
 
     @property
     def inputs(self) -> tuple[str, ...]:  # type: ignore[override]
-        """The host entry's positional arguments, in order (`difftest.groups.INPUTS_ATTR`)."""
+        """The host entry's positional arguments, in order (`difftest.groups.INPUTS_ATTR`).
+
+        The split direction's two trailing arguments are **shape params, not tensors**, and they
+        are declared by the *document's own* names for them -- `region.space[:2]`, read off the
+        declared shape of the head tensor, which is `B` and `H` for the attention block. That is
+        what lets `difftest.groups` resolve them against a shape binding **by exact param name**
+        rather than by a convention about argument order: an extra the binding does not name is
+        refused, naming it, instead of being filled positionally with something plausible.
+
+        A document whose head tensor declares a computed extent (`[B * 2, H, ...]`) therefore
+        yields an extra that no binding names, and G4 refuses it by name. That is the intended
+        degradation: this entry cannot be called correctly from a shape binding in that case, and
+        saying so beats guessing a factorization.
+
+        The C++ parameters keep their descriptive spelling (`int64_t batch, int64_t heads`) because
+        a document's param name need not be a C++ identifier. Nothing reads them back: the split's
+        entry returns `std::vector<torch::Tensor>`, which `difftest.groups.entry_inputs` does not
+        match, so this property is the single declaration of the arity.
+        """
         region = self.region
         assert isinstance(region, LayoutRegion)
         if region.to_heads:
-            # `[B*S, parts*D]` determines neither B nor H, so the entry is told them.
-            return (region.flat, "batch", "heads")
+            # `[B*S, parts*D]` determines neither B nor H, so the entry is told them, by name.
+            return (region.flat, *region.space[:2])
         return region.heads
 
     @property

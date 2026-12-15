@@ -22,7 +22,7 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
 | B10 | The paper has never been typeset | external | — | No LaTeX toolchain on this node. Do not claim "5 pages" until it builds. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
-| B13 | An `elementwise` operand cannot name a parameter | open | v0.4 | Forces the RMSNorm mean divisor to be a literal, so one document serves one shape binding. Second place the frozen schema has bitten us (first: portability-contract §10.6) — see §B13. |
+| B13 | A PKIR document is pinned to one shape binding | open | v0.4 | The RMSNorm mean divisor must be a literal, and the head templates' `tile.k` *is* the head dimension — both frozen into a document whose task binds two shapes. Second place the frozen schema has bitten us (first: portability-contract §10.6) — see §B13. |
 
 ---
 
@@ -187,7 +187,12 @@ role whose capacity genuinely differs by 1000×, and a missing NKI fused templat
 
 ---
 
-## B13 — an `elementwise` operand cannot name a parameter, so a mean divisor is a literal
+## B13 — a PKIR document is pinned to one shape binding
+
+Two independent routes to the same limitation. The first is the one that cost an agent repair on
+the attention block; the second is below it.
+
+### An `elementwise` operand cannot name a parameter, so a mean divisor is a literal
 
 An `elementwise` step's `operand` must be a number. A normalized axis, however, is often a *symbol*:
 `graph_attention_block` states its model dimension as the parameter `D`. So an RMSNorm region cannot
@@ -212,3 +217,29 @@ and the NKI templates all match on exact step sequences, and widening the operan
 re-verifying all of them. The v0.4 change is to let an operand name a symbol the document's shape
 environment already binds (`operand: {symbol: D}` or similar), so the divisor is *derived from the
 binding* instead of pinned against it. That removes the placeholder, the pin, and both costs above.
+
+### The same limitation reached by a second route: `tile.k` in the head templates
+
+**The head-split scaffolds are 64 wide by default and must be narrowed per binding.** In the
+`attention`, `split` and `merge` templates `tile.k` *is* the head dimension — the move steps whole
+heads by `tile.k` in the flattened tensor — so it is load-bearing, not a free tile choice.
+`harness/templates.py::_tile_k` already derives it from the declared head extent whenever the graph
+states that extent as an **integer** (and returns `None`, declining the group, when a concrete
+extent is not a multiple of 8 rather than emitting a document G1 would reject for its padding). The
+64 is the fallback for a **symbolic** extent, which is what the block graph declares: `q` is
+`[B, H, S, D / H]`.
+
+Deriving it under a binding was considered and rejected as **ill-posed, not merely unplumbed**.
+`block_v0` binds two shapes with two different head dimensions — `{B:2, S:77, D:1024, H:16}` gives
+64, `{B:1, S:8, D:256, H:8}` gives 32 — so there is no single value to derive, and whichever the
+generator picked would be wrong at the other binding. (It is also unplumbed: the binding lives in
+`task.yaml`, in scope at `harness/workspace.py` where `scaffold_group` is called, but not threaded
+through `kernel_doc_for_group` or the per-pattern builders.)
+
+**It fails loudly, never silently.** The emitted host entry carries
+`TORCH_CHECK(DH == BK, "... only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge")`,
+and `difftest/groups.py::_run_case` catches a candidate's exception **per binding** — "a crash is a
+result, not an error" — so the second binding becomes one failing G4 row naming the repair while
+the first still reports normally. The cost is the same as B13's second cost: one agent repair spent
+on a schema limitation. The same v0.4 change fixes it, by letting the head extent be derived from
+the binding instead of frozen into the document.

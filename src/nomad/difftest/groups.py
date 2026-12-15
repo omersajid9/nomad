@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -83,9 +83,15 @@ class GroupCase:
     reference: torch.Tensor | tuple[torch.Tensor, ...]
     baseline: Callable[..., Any] | None  # eager fp16 latency baseline, options bound
     atol_floor: float = 0.0  # `GROUP_ATOL`: the absolute error this realization cannot avoid
+    #: The shape binding this case was built under, by the graph's own param names. Carried so that
+    #: an artifact declaring a trailing *shape param* -- the head `split`'s `(qkv, B, H)`, because
+    #: `[B*S, parts*D]` determines neither -- can have it resolved **by exact name**. Never used to
+    #: fill a tensor argument, and never matched approximately: see `_call_args`.
+    binding: dict[str, int] = field(default_factory=dict)
 
     @property
     def arity(self) -> int:
+        """How many *tensors* the group feeds its candidate. Shape params are not counted here."""
         return len(self.inputs)
 
 
@@ -357,6 +363,7 @@ def group_case(
         reference=expected,
         baseline=partial(eager, **options) if eager is not None else None,
         atol_floor=floor(*inputs, **options) if floor is not None else 0.0,
+        binding=dict(binding),
     )
 
 
@@ -394,19 +401,54 @@ def linear_case(
     return x, w, case.reference, "x".join(str(v) for v in (m, k, n))
 
 
+def _call_args(
+    case: GroupCase, declared: tuple[str, ...] | None, group: Group
+) -> tuple[tuple[Any, ...], str | None]:
+    """The candidate's positional arguments, or an explanation of why they cannot be built.
+
+    An artifact that declares no `inputs` is called with the group's tensors, as it always was.
+    One that declares them is taken at its word, in two parts:
+
+    * the leading `case.arity` arguments are the group's tensors **positionally**, which is the
+      existing contract -- the GEMM templates declare role names (`("x", "w")`) rather than graph
+      tensor names (`("h", "w_qkv")`), so resolving tensors by name would break three templates
+      that are correct today;
+    * anything beyond them is a **shape param**, resolved against this case's binding **by exact
+      name**. The head `split` declares `(qkv, B, H)` because `[B*S, parts*D]` determines neither.
+
+    An extra the binding does not name is refused, naming it. There is deliberately no fallback to
+    positional order and no near-matching: `split` and `merge` share a kind without sharing a
+    function, and filling an argument by convention is how a confident wrong oracle gets built.
+    """
+    if declared is None:
+        return case.inputs, None
+    if len(declared) < case.arity:
+        return (), (
+            f"group {group.id!r} has {case.arity} inputs {list(case.names)} but its lowered "
+            f"artifact declares only {len(declared)} ({list(declared)}); refusing to call it "
+            f"with the wrong arity"
+        )
+    extras = declared[case.arity :]
+    unknown = [name for name in extras if name not in case.binding]
+    if unknown:
+        return (), (
+            f"group {group.id!r}: its lowered artifact declares {list(declared)}, whose trailing "
+            f"argument(s) {unknown} are not shape params of this binding "
+            f"{sorted(case.binding)}; a trailing argument past the group's {case.arity} tensor(s) "
+            f"is resolved by exact param name, never by position"
+        )
+    return (*case.inputs, *(int(case.binding[name]) for name in extras)), None
+
+
 def _arity_error(case: GroupCase, declared: tuple[str, ...] | None, group: Group) -> str | None:
-    """An explanation when the artifact's declared arity disagrees with the group's, else `None`."""
-    if declared is None or len(declared) == case.arity:
-        return None
-    return (
-        f"group {group.id!r} has {case.arity} inputs {list(case.names)} but its lowered artifact "
-        f"declares {len(declared)} ({list(declared)}); refusing to call it with the wrong arity"
-    )
+    """An explanation when the artifact's declared inputs cannot be supplied, else `None`."""
+    return _call_args(case, declared, group)[1]
 
 
 def _run_case(
     call: Callable[..., Any],
     case: GroupCase,
+    args: tuple[Any, ...] | None = None,
     *,
     synchronize: bool,
     atol: float,
@@ -419,7 +461,7 @@ def _run_case(
     region's realization provably needs, never for less (`GROUP_ATOL`).
     """
     try:
-        y = call(*case.inputs)
+        y = call(*(case.inputs if args is None else args))
         if synchronize:
             torch.cuda.synchronize()
     except Exception as exc:
@@ -517,11 +559,13 @@ def run_group(
     declared = kernel_inputs(lowered)
     results: list[ShapeResult] = []
     for case in _cases(graph, plan, group, task, device=device):
-        problem = _arity_error(case, declared, group)
+        args, problem = _call_args(case, declared, group)
         if problem is not None:
             results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
-        results.append(_run_case(fn, case, synchronize=device == "cuda", atol=atol, rtol=rtol))
+        results.append(
+            _run_case(fn, case, args, synchronize=device == "cuda", atol=atol, rtol=rtol)
+        )
     return results
 
 
@@ -558,12 +602,14 @@ def run_group_nki(
     declared = kernel_inputs(kernel)
     results: list[ShapeResult] = []
     for case in _cases(graph, plan, group, task, device="cpu"):
-        problem = _arity_error(case, declared, group)
+        args, problem = _call_args(case, declared, group)
         if problem is not None:
             results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
         results.append(
-            _run_case(simulate, case, synchronize=False, atol=atol, rtol=rtol, normalize=_as_tensor)
+            _run_case(
+                simulate, case, args, synchronize=False, atol=atol, rtol=rtol, normalize=_as_tensor
+            )
         )
     return results
 

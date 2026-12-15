@@ -18,7 +18,7 @@ A pattern no template covers still gets the schema-valid skeleton.
 **What a scaffold is and is not.** It is a *starting point to edit*: a document that parses, that
 declares the group's boundary, and that G1 and G2 accept, so the first thing the agent sees is the
 region's real structure rather than a schema complaint. It is not a kernel claimed to be correct.
-Two gaps are deliberate and both are visible in the emitted document:
+Three gaps are deliberate and all three are visible in the emitted document:
 
 * the RMSNorm mean divisor is a literal, which is only sound while ``assume`` pins the normalized
   axis; when the graph states that axis symbolically the scaffold leaves it unpinned and G3 reports
@@ -37,7 +37,13 @@ Two gaps are deliberate and both are visible in the emitted document:
 * the SDPA region scores ``Q.K^T`` **unscaled**, exactly as ``examples/sdpa.pkir.yaml`` does. The
   reference ``sdpa`` op scales by ``1/sqrt(D/H)``, which is the catalog's ``fold_attn_scale``
   rewrite (one weight transform at load) or an ``elementwise`` scale step the agent adds; with a
-  symbolic head dimension the scaffold cannot write the constant and does not invent one.
+  symbolic head dimension the scaffold cannot write the constant and does not invent one;
+* the head templates (``attention``, ``split``, ``merge``) are scaffolded **64 wide**, because in
+  them ``tile.k`` *is* the head dimension and a symbolic ``D / H`` cannot be resolved without a
+  shape binding the scaffold path does not receive. That is right at ``block_v0``'s first binding
+  and must be narrowed by hand at its second; the emitted host entry refuses loudly rather than
+  computing something wrong. See ``_tile_k`` for why deriving it is ill-posed rather than merely
+  unplumbed, and ``docs/blockers.md`` B13 for the shared root cause.
 
 Every template above except the v0.1 tiled GEMM is written device-independently -- portable tier
 *roles* and the reserved ``default`` placement key -- so retargeting them edits no PKIR
@@ -541,9 +547,22 @@ def _tile_k(head_dim: Any) -> int | None:
 
     ``None`` means "this template declines the group": a concrete head dimension that is not a
     multiple of 8 would give the staged f16 tiles a row stride off ``copy_engines.chunk_bytes``,
-    and emitting a document G1 rejects for its padding is worse than emitting the skeleton. A
-    *symbolic* head dimension gets the normative example's own 64, which is a tile choice the agent
-    may change, not a claim about the shape.
+    and emitting a document G1 rejects for its padding is worse than emitting the skeleton.
+
+    **A symbolic head dimension gets 64, and that is a decision, not a default.** In the head
+    templates ``tile.k`` *is* the head dimension, so this value is load-bearing rather than a free
+    tile choice -- but a symbolic axis (``D / H``) cannot be resolved without a shape binding, and
+    the scaffold path deliberately does not receive one. Deriving it would not help even if it did:
+    ``block_v0`` binds two shapes with two *different* head dimensions (``D=1024, H=16`` -> 64 and
+    ``D=256, H=8`` -> 32), so there is no single value to derive and whichever was picked would be
+    wrong at the other binding. 64 is the normative example's own width and is right at the first
+    binding; at the second the agent must narrow it, and the emitted host entry says so --
+    ``TORCH_CHECK(DH == BK, ...)`` names ``Dh == tile.k`` and the module to read. G4 turns that into
+    a failing row for that binding alone (``difftest/groups.py::_run_case``: "a crash is a result,
+    not an error"), so the first binding still reports, and nothing is silently wrong.
+
+    See ``docs/blockers.md`` B13: this is the same frozen-schema limitation as the RMSNorm mean
+    divisor -- one PKIR document is pinned to one shape binding -- reached by a different route.
     """
 
     extent = _int_or_none(head_dim)
