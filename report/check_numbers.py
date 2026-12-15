@@ -941,6 +941,31 @@ def _block_baseline_geomeans() -> dict[str, object]:
     }
 
 
+def _curated_rows_naming_their_session() -> tuple[int, int, int, int]:
+    """(rows naming a session, total curated rows, files carrying the column, files) -- Sec.5.2.
+
+    Added because this pair drifted INVISIBLY. Sec.5.2 said "399 of the 505 curated rows name their
+    session (5 of the 13 files carry the column)" and curating one more GPU session made it 453 of
+    559 with nobody noticing: no check read either number, so it could not appear in a drift list.
+    Every other figure in that paragraph is guarded, which is precisely why the gap mattered -- a
+    reader has no way to tell a guarded number from an unguarded one, and the surrounding density
+    of guards is what makes an unguarded figure credible.
+
+    The file count is pinned alongside the row count because the ratio is only interesting if the
+    denominator is the whole curated set; if a 14th file appears carrying the column, "5 of the 13"
+    is wrong in a way the row counts alone would absorb silently.
+    """
+    rows = total = with_column = 0
+    paths = sorted((ROOT / "experiments").glob("*/on-gpu/*.csv"))
+    for path in paths:
+        table = _read(path)
+        total += len(table)
+        if table and "session" in table[0]:
+            with_column += 1
+            rows += sum(1 for row in table if (row.get("session") or "").strip())
+    return rows, total, with_column, len(paths)
+
+
 def _on_gpu_provenance_coverage() -> dict[str, object]:
     """Sec.5.2 Host B: which curated sessions can be placed in the tree's history, and from where.
 
@@ -1901,9 +1926,13 @@ def _block_g5() -> dict[str, object]:
         }
         == {("admitted", "timing", "device", "True")},
         "sessions (floor 4)": len(sessions) >= 4,
-        "every session is 12 rows, never all counted": all(
-            s["rows"] == 12 and s["counted"] < 12 for s in per_session.values()
-        ),
+        # Was "every session is 12 rows, never all counted", a universal that session 133005
+        # falsified by counting all 12. A boolean whose KEY asserts the negation is the exact shape
+        # of defect this file has caught three times, so it is a count now: the quantifier cannot
+        # silently invert, and the trajectory 8 -> 10 -> 12 is visible rather than hidden behind a
+        # True.
+        "every session is 12 rows": all(s["rows"] == 12 for s in per_session.values()),
+        "sessions counting all 12": sum(s["counted"] == 12 for s in per_session.values()),
         "coverage DIFFERS between sessions": len({s["counted"] for s in per_session.values()}) > 1,
         # The line above only says coverage VARIES -- it passes on 8/9/9/11 as readily as on the
         # real 8/8/8/10. Sec.A.1 states the distribution, not just that one exists ("8 rows in three
@@ -1919,8 +1948,13 @@ def _block_g5() -> dict[str, object]:
         # What it lacks is a `torch` reference, so there is nothing to divide by. The body said
         # "never timed" in seven places, which understated our own measurement; a missing baseline
         # is not a missing number. Both halves are returned so the distinction cannot collapse.
-        "norm has never been COMPARED (no speedup)": not any(
-            r["region"] == "norm" and r["speedup"] for r in rows
+        # Was "norm has never been COMPARED (no speedup)". Commit 786f8e3 gave norm a baseline and
+        # session 133005 is the first to carry it, so that name now asserts the negation of its own
+        # value. Counted, for the same reason as above. Sec.A.1 PREDICTED this ("a later run that
+        # supplies its baseline would compare 12 rows and move these figures again") -- the
+        # prediction landing is worth more than the count.
+        "norm rows carrying a speedup": sum(
+            1 for r in rows if r["region"] == "norm" and r["speedup"]
         ),
         "...but norm IS timed, in every one of its rows": all(
             r["kernel_ms"] and r["timing_measured"] == "True" for r in rows if r["region"] == "norm"
@@ -2708,7 +2742,10 @@ _RETIRED_LITERALS: dict[str, int] = {
     # 11 draws / 7 sessions / 33 rows, superseded 2026-12-15 by 32 draws / 28 sessions / 96 rows.
     "1.101--1.109": 1,  # Sec.A.8 names it as the superseded band, and says what it excluded
     "11 draws": 1,  # Sec.5.4, naming the sweep the median grew out of
-    "seven sessions": 2,  # one historical hand-check, one historical spread; neither is current
+    # Was 2. The "25% the first seven sessions showed" spread went with the 1x64x64 rewrite,
+    # which now attributes its ceiling to one loaded host instead of to a trend. One historical
+    # hand-check remains.
+    "seven sessions": 1,
     "33 measured": 0,
     "10 of 11": 0,
     "stable to under 2": 0,  # false at 32 draws: kernel_ms spans 2.86%
@@ -3086,16 +3123,17 @@ CHECKS: list[tuple[str, object, object, str]] = [
         {
             "every row admitted at timing on device": True,
             "sessions (floor 4)": True,
-            "every session is 12 rows, never all counted": True,
+            "every session is 12 rows": True,
+            "sessions counting all 12": 1,
             "coverage DIFFERS between sessions": True,
-            "counted rows per session, sorted": [8, 8, 8, 10],
+            "counted rows per session, sorted": [8, 8, 8, 10, 12],
             "reasons rows are excluded": [
                 "no torch reference for this region",
                 "timing harness error",
             ],
-            "norm has never been COMPARED (no speedup)": True,
+            "norm rows carrying a speedup": 2,
             "...but norm IS timed, in every one of its rows": True,
-            "norm kernel_ms at D=1024": (0.1399, 0.1429),
+            "norm kernel_ms at D=1024": (0.1398, 0.1429),
             "norm kernel_ms at D=256": (0.030586, 0.030618),
             "qkv at D=1024 within 0.8432--0.8465": True,
             "attn at D=1024 below 1.0 in EVERY session": True,
@@ -3207,19 +3245,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "qkv G4 on sm86 (rows, mismatched, max_abs_err, worst per-shape spread)",
         _gpu_g4_clean,
-        (96, {"0"}, {"0.0625", "0.0"}, 1),
+        (99, {"0"}, {"0.0625", "0.0"}, 1),
         "Sec.5.4",
     ),
     (
         "qkv G5 1000x1000x3000 -- the one defensible speedup (n, median, min, max)",
         lambda: _gpu_speedup("1000x1000x3000"),
-        (32, 1.109, 1.096, 1.127),
+        (33, 1.109, 1.096, 1.127),
         "Sec.5.4, abstract",
     ),
     (
         "qkv G5 1000x1000x3000 invariants (n, sessions, all above 1.09, all above 1.00)",
         _gpu_headline_invariants,
-        (32, 28, True, True),
+        (33, 29, True, True),
         "Sec.5.4, abstract",
     ),
     (
@@ -3232,7 +3270,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "qkv G5 1x64x64 is launch overhead, recorded and not quoted (n, median, min, max)",
         lambda: _gpu_speedup("1x64x64"),
-        (32, 1.847, 1.356, 2.077),
+        (33, 1.849, 1.356, 4.324),
         "Sec.5.4",
     ),
     # ---- Trainium on silicon -------------------------------------------------------------------
@@ -3554,23 +3592,29 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.A.1",
     ),
     (
-        "Host B provenance: 28 of 29 sessions placeable, from two columns that agree",
+        "curated rows that name their own session, and the files carrying the column",
+        _curated_rows_naming_their_session,
+        (453, 559, 5, 13),
+        "Sec.5.2",
+    ),
+    (
+        "Host B provenance: 29 of 30 sessions placeable, from two columns that agree",
         _on_gpu_provenance_coverage,
         {
-            "curated sessions": 29,
-            "placeable in the tree's history": 28,
+            "curated sessions": 30,
+            "placeable in the tree's history": 29,
             "with no commit under any spelling": ["041620"],
             "carriers, by exact column name": {
                 "latency/on-gpu/compile_sessions.csv": "git_head",
                 "latency/on-gpu/qkv_g4_g5.csv": "commit",
             },
             "coverage per carrier": {
-                "latency/on-gpu/compile_sessions.csv": 24,
-                "latency/on-gpu/qkv_g4_g5.csv": 28,
+                "latency/on-gpu/compile_sessions.csv": 25,
+                "latency/on-gpu/qkv_g4_g5.csv": 29,
             },
-            "the two carriers overlap on this many sessions": 24,
+            "the two carriers overlap on this many sessions": 25,
             "...and agree on every one of them": True,
-            "distinct commits over the placeable sessions": 28,
+            "distinct commits over the placeable sessions": 29,
             "the three env.json git_heads are ONE shared curation commit": True,
         },
         "Sec.5.2",
