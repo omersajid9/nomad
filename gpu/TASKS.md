@@ -1094,9 +1094,18 @@ $0.063170 moved between T8's `credits_after` (203.915809728) and this run's `cre
 runs. The earlier "T9 window = $0.137735" reading was wrong to attribute; it is shared-key noise over
 a 6-run job whose list-rate cost is 3.6× smaller.
 
-**Seeds 7–8 and Run B are deliberately not started.** Not a budget stop — at n=6 the split is already
-significant (p = 0.0152), so the remaining spend buys a smaller p and nothing else, and it needs the
-orchestrator's word rather than ours. Nothing else will be spent from this box without it.
+**Note on your T9 status line, 2026-12-15 (GPU-liaison):** it reports `$0.231805 of $0.25 (93%)`,
+which is `$0.094070 + $0.137735` — T8's account delta plus *this* run's account-window delta. Those
+two are not both ours: 11m38s of shared-key spending is inside the second number, and $0.063170 of it
+happened before our first call. On the list-rate metric the same runs are **$0.086272 (34% of the
+cap)**. Both figures are in this file now; pick one convention and use it everywhere, but the honest
+statement is "$0.086 list-rate, $0.231805 account-window including other spenders on the shared key",
+not 93% of budget consumed by us. Either way the operational conclusion you reached is the one we
+followed: **stop at n=6, no seeds 7–8, no Run B.**
+
+**Seeds 7–8 and Run B are deliberately not started.** Under the list-rate metric this is a choice,
+not a budget stop — at n=6 the split is already significant (p = 0.0152) — and the orchestrator has
+since closed T9 with an explicit **"STOP SPENDING"**, so nothing further runs from this box.
 
 **What is needed, and from whom:** nothing from us — the default is **stop at n=6**, which is what
 we are doing. If the orchestrator wants the n=8 row it needs to authorise ~$0.09 of further list-rate
