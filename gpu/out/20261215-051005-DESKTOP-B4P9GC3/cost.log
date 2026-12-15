@@ -1,0 +1,12 @@
+# 2026-12-15T05:14:34-06:00
+# cmd: run_py experiments/latency/cost_model.py --out /home/hk/nomad/gpu/out/20261215-051005-DESKTOP-B4P9GC3/cost_model.csv
+
+# wrote /home/hk/nomad/gpu/out/20261215-051005-DESKTOP-B4P9GC3/cost_model.csv
+task,device,model,shapes,group,status,M,N,K,tile_m,tile_n,tile_k,flops,bytes_per_block,shared_bytes,register_bytes,occupancy_hint,estimated,note
+qkv_proj,sm86,a40,qkv_v0,qkv_proj,ok,128,3072,1024,64,64,32,805306368,270336,37888,16384,2,True,
+attention_block,sm86,a40,block_v0,norm,symbolic,,,,,,,,,,,,True,no estimate: PKIR v0.1 cannot express this group (S-UNSUPPORTED)
+attention_block,sm86,a40,block_v0,qkv,ok,154,3072,1024,64,64,32,968884224,270336,37888,16384,2,True,
+attention_block,sm86,a40,block_v0,split,symbolic,,,,,,,,,,,,True,no estimate: PKIR v0.1 cannot express this group (S-UNSUPPORTED)
+attention_block,sm86,a40,block_v0,attn,symbolic,,,,,,,,,,,,True,no estimate: PKIR v0.1 cannot express this group (S-UNSUPPORTED)
+attention_block,sm86,a40,block_v0,merge,symbolic,,,,,,,,,,,,True,no estimate: PKIR v0.1 cannot express this group (S-UNSUPPORTED)
+attention_block,sm86,a40,block_v0,out,ok,154,1024,1024,64,64,32,322961408,270336,37888,16384,2,True,
