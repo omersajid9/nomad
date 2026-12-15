@@ -1,0 +1,32 @@
+shape,batch,seq,d_model,n_heads,causal,impl,device,dtype,timer,ms_median,ms_loop_mean,ms_p10,ms_p90,speedup_vs_best_baseline,max_abs_err,correct,status,reason
+b1s128d1024h16,1,128,1024,16,False,eager,cuda,float16,cuda_event,0.39014,0.43171,0.35923,0.45571,,8.545e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,sdpa,cuda,float16,cuda_event,0.2437,0.26637,0.2223,0.27654,,7.935e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,compile,cuda,float16,cuda_event,0.24058,0.25498,0.20992,0.26726,,4.883e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,best-baseline,cuda,float16,cuda_event,0.24058,0.25498,0.20992,0.26726,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s128d1024h16,1,128,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+b4s256d1024h16,4,256,1024,16,False,eager,cuda,float16,cuda_event,0.60211,0.80265,0.60006,1.70803,,1.465e-03,True,ok,
+b4s256d1024h16,4,256,1024,16,False,sdpa,cuda,float16,cuda_event,0.41677,0.42398,0.41574,0.41882,,9.766e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,compile,cuda,float16,cuda_event,0.39629,0.4019,0.39526,0.39936,,4.883e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,best-baseline,cuda,float16,cuda_event,0.39629,0.4019,0.39526,0.39936,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b4s256d1024h16,4,256,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+b4s1024d1024h16,4,1024,1024,16,False,eager,cuda,float16,cuda_event,3.45805,3.51224,3.4089,3.60448,,7.324e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,sdpa,cuda,float16,cuda_event,1.55187,1.56836,1.54214,1.56774,,9.766e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,compile,cuda,float16,cuda_event,1.6052,1.62226,1.5913,1.62304,,2.441e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,best-baseline,cuda,float16,cuda_event,1.55187,1.56836,1.54214,1.56774,,9.766e-04,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b4s1024d1024h16,4,1024,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+b1s2048d2048h16,1,2048,2048,16,False,eager,cuda,float16,cuda_event,4.1815,4.25715,4.15642,4.48819,,3.052e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,sdpa,cuda,float16,cuda_event,2.74739,2.78272,2.74534,2.7689,,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,compile,cuda,float16,cuda_event,2.62861,2.6574,2.62758,2.63885,,1.221e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,best-baseline,cuda,float16,cuda_event,2.62861,2.6574,2.62758,2.63885,,1.221e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s2048d2048h16,1,2048,2048,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+b2s77d1024h16,2,77,1024,16,False,eager,cuda,float16,cuda_event,0.44134,0.45985,0.41174,0.48128,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,sdpa,cuda,float16,cuda_event,0.27435,0.29411,0.24166,0.31437,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,compile,cuda,float16,cuda_event,0.24811,0.26631,0.22294,0.28045,,4.883e-04,True,ok,
+b2s77d1024h16,2,77,1024,16,False,best-baseline,cuda,float16,cuda_event,0.24811,0.26631,0.22294,0.28045,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b2s77d1024h16,2,77,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+b2s256d1024h16c,2,256,1024,16,True,eager,cuda,float16,cuda_event,0.55194,0.56067,0.52326,0.60586,,2.930e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,sdpa,cuda,float16,cuda_event,0.31437,0.3173,0.27238,0.3543,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.28058,0.29169,0.24986,0.32256,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,best-baseline,cuda,float16,cuda_event,0.28058,0.29169,0.24986,0.32256,,1.953e-03,True,ok,"fastest of eager, sdpa, compile: compile"
+b2s256d1024h16c,2,256,1024,16,True,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no NOMAD measurement on any shape: no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD column has no implementation yet."

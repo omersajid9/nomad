@@ -1,0 +1,50 @@
+# 2026-12-15T03:00:10-06:00
+# cmd: run_py -m pytest tests -m not nki -q
+
+........................................................................ [ 21%]
+........s..F............................................................ [ 42%]
+....................................s................................... [ 63%]
+........................................................................ [ 84%]
+...................................................                      [100%]
+=================================== FAILURES ===================================
+____________ test_the_fused_kernel_matches_its_reference_on_the_gpu ____________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-6/test_the_fused_kernel_matches_0')
+
+    @pytest.mark.gpu
+    def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
+        """The real G4: build the lowered extension and difftest it. Deselected without a GPU.
+    
+        Only the `K == 1024` binding is exercised: the region pins the normalized extent with an
+        `assume` (PKIR v0.2 cannot name `K` as an `elementwise` operand), so its host entry rejects any
+        other `K` by design. That restriction is the region's, not this test's.
+        """
+        from nomad.harness.lower import lower_workspace
+    
+        run = fused_run(tmp_path)
+        artifacts, diags, _ = lower_workspace(run)
+        assert diags == [], [diag.to_dict() for diag in diags]
+        module = artifacts["norm_qkv"].kernel.build()
+    
+        graph, plan, group, task = pieces(run)
+        task = {**task, "shape_sets": {"k1024": [{"M": 128, "N": 3072, "K": 1024}]}, "shapes": "k1024"}
+        results = run_group(
+            module,
+            "norm_qkv",
+            graph,
+            plan,
+            group,
+            task,
+            lowered=artifacts["norm_qkv"].kernel,
+        )
+>       assert [result.ok for result in results] == [True], [r.__dict__ for r in results]
+E       AssertionError: [{'shape': '128x1024x1024x3072', 'ok': False, 'error': None, 'max_abs_err': 0.125, ...}]
+E       assert [False] == [True]
+E         
+E         At index 0 diff: False != True
+E         Use -v to get more diff
+
+tests/unit/test_fused_difftest.py:391: AssertionError
+=========================== short test summary info ============================
+FAILED tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu
+1 failed, 336 passed, 2 skipped, 61 deselected in 21.29s
