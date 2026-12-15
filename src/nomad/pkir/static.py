@@ -475,12 +475,15 @@ def _check_copy(chk: _Check, copy: CopyBody, path: tuple[Any, ...]) -> None:
     _check_slice_ref(chk, copy.src, path + ("copy", "src"), allow_overrun=copy.pad == "zero")
     _check_slice_ref(chk, copy.dst, path + ("copy", "dst"), allow_overrun=bool(copy.mask))
     _check_extents(chk, copy.src, copy.dst, path, "copy")
-    if copy.async_ and not chk.device.copy_engines.async_:
-        chk.add(
-            "S-CAPABILITY",
-            "async copy is not available on this device",
-            path + ("copy", "async"),
-        )
+    # `copy_engines.async` and `copy_engines.zero_fill_on_guard_false` are deliberately NOT gates
+    # here. pkir-spec §10 defines the latter as "whether `pad: zero` is *the engine's own
+    # behavior*", and §8 obliges every lowering to realize a capability the target lacks anyway:
+    # "without an asynchronous copy engine, `async: true` becomes a synchronous copy that still
+    # signals the slot once the data lands", and "pads and masks never weakened". Both are
+    # realization-strategy facts, so a backend that cannot realize one says so at G3 with
+    # `L-TEMPLATE`. Rejecting them statically would contradict the normative example's own header
+    # and would reject a region Trainium runs correctly (its DMA skips out-of-extent elements
+    # rather than zero-filling, which the NKI lowering realizes by clipping the slice).
     if copy.cast == "f16":
         convert = chk.device.capabilities.convert
         if convert is None:
@@ -495,12 +498,6 @@ def _check_copy(chk: _Check, copy: CopyBody, path: tuple[Any, ...]) -> None:
                 "f32 -> f16 cast is not available on this device",
                 path + ("copy", "cast"),
             )
-    if copy.pad == "zero" and not chk.device.copy_engines.zero_fill_on_guard_false:
-        chk.add(
-            "S-CAPABILITY",
-            "zero fill on an out-of-extent copy is not supported",
-            path + ("copy", "pad"),
-        )
     src_dtype, dst_dtype = _ref_dtype(chk, copy.src), _ref_dtype(chk, copy.dst)
     if src_dtype and dst_dtype and src_dtype != dst_dtype and copy.cast != dst_dtype:
         chk.add(

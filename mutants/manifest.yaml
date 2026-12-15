@@ -51,7 +51,12 @@
 #   expected_code        the diagnostic code we predict at that gate
 #   rationale            why that gate, and what it would take to catch it earlier
 #
-# Disagreements between `expected_*` and the observed columns are findings, not errors to hide.
+# The `expected_*` fields are PREDICTIONS, written from agent-contract §6, docs/pkir-spec.md §5 and
+# docs/midterm-brief.md §9.2 before the study was run. They are deliberately NOT updated to match
+# what the gates actually did: a mutant caught somewhere other than where the contract says it
+# should be is a finding about the gate stack, and rewriting the prediction would delete it. The
+# observed columns live in experiments/bug_injection/mutants.csv; `agreement` names each
+# disagreement in words.
 
 version: 1
 

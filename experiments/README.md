@@ -1,0 +1,296 @@
+# NOMAD experiments — how to run them, and what every CSV column means
+
+Four runners, one per proposal experiment (`docs/agent-contract.md` §9), plus the mutant manifest
+in `mutants/`. Every runner is **fully scripted and non-interactive**: GPU and Trainium are on
+mutually exclusive nodes, so each gets one batched session with no chance to debug, and nothing here
+prompts, waits, or needs a human.
+
+| proposal experiment | runner | committed table |
+|---|---|---|
+| (1) block latency vs eager / SDPA / `torch.compile` | `latency/block_latency.py`, `latency/baselines.py` | `latency/block_latency.csv` |
+| (1, trn2 half) analytic cost model | `latency/cost_model.py` | `latency/cost_model.csv` |
+| (2) gates vs tests, mutant half | `bug_injection/run_study.py` + `mutants/manifest.yaml` | `bug_injection/{mutants,summary,gate_delta}.csv` |
+| (3) portability: `sm86` → `trn2` retarget cost | `portability/retarget.py` | `portability/retarget{,_summary}.csv` |
+| (2, 4) `mode` × `gates` ablation | `ablation/run_ablation.py` | `ablation/ablation.csv` |
+
+```sh
+export TMPDIR=/fsx/mosajid/projects/nomad/tmp     # stay inside the repo (AGENT_RULES §2)
+cd /fsx/mosajid/projects/nomad
+```
+
+Raw output goes under `results/` (git-ignored, one timestamped workspace tree per run). The CSVs
+committed next to each runner are curated copies of a real run; `bug_injection/host.json` records
+which gates the host that produced them could actually execute.
+
+---
+
+## 0. The three honesty rules every table obeys
+
+1. **A gate that cannot run here is a row, not a gap.** `status=unavailable` or `status=undecided`
+   with the harness's own reason (`D-UNAVAILABLE`, `L-TOOLCHAIN`, a missing `trn2.yaml`). No runner
+   interpolates, extrapolates, or silently skips, so a table can never look complete when it is not.
+2. **Predictions and observations are different columns.** `expected_first_gate` / `expected_code`
+   are written in `mutants/manifest.yaml` *before* the study runs and are never edited to match the
+   outcome. `observed_gate` / `observed_codes` are what happened; `agreement` flags every
+   disagreement in words.
+3. **Nothing about the gate stack is hardcoded.** Gate order comes from `nomad.harness.check.GATES`,
+   the observed gate from the report, and unknown codes fall back to the §7 prefix rule
+   (`P-`→G0, `S-`→G1, `V-`→G2, `L-`→G3, `D-`→G4). A new code such as `V-DEADLOCK` needs no edit here.
+
+### What this host cannot do
+
+This box is a `trn2.48xlarge`: 16 Neuron devices, **no NVIDIA GPU**. `nvcc` exists (so G3 emits CUDA
+*and* PTX) but there is no driver, so `torch.cuda.is_available()` is false. Therefore:
+
+- **G4 difftest and G5 timing cannot run.** Every mutant that survives G3 ends at
+  `G4 / D-UNAVAILABLE`, which means *undecided*, never *caught*.
+- **Compute Sanitizer cannot run**, so an out-of-bounds store cannot be localized here.
+- **Block latency cannot be measured.** `latency/block_latency.csv` is all `unavailable` rows.
+
+---
+
+## 1. `bug_injection/` — experiment 2, the mutant half
+
+```sh
+uv run python experiments/bug_injection/mutate.py --list            # the manifest
+uv run python experiments/bug_injection/run_study.py --out results/bug_injection
+uv run python experiments/bug_injection/run_study.py --only m05-dropped-barrier --gates full
+```
+
+Per mutant and per `gates` setting the runner: creates a fresh workspace with `nomad init`, checks
+the **unmutated** workspace is admitted (§9: "each mutant is an admitted workspace with one injected
+bug"), applies exactly one edit from `mutants/manifest.yaml`, deletes `lowered/` so the next
+artifact is the mutant's own, and runs `nomad check` **in a fresh process**.
+
+A row with `mutant_id = m00-control-no-mutation` is the unmutated control through the same pipeline.
+Without it a `D-UNAVAILABLE` row is unreadable: the control proves the same row appears with no bug
+injected.
+
+### `mutants.csv`
+
+| column | meaning |
+|---|---|
+| `mutant_id` | manifest id |
+| `class` | `structural` or `semantic`, defined at the top of `mutants/manifest.yaml` |
+| `named_class` | the defect class as the proposal / `docs/midterm-brief.md` names it |
+| `gates` | `full` (G0–G5) or `tests-only` (G0, G3, G4, G5 — what a KernelBench-style loop sees) |
+| `upto` | deepest gate requested from `nomad check` |
+| `device` | `name` from the workspace's `devicespec.yaml` |
+| `target_field` | file + JSON Pointer + field that was mutated |
+| `expected_first_gate`, `expected_code` | the **prediction** from the manifest |
+| `observed_gate` | G0–G5, from the report's gate name, else the code-prefix rule |
+| `observed_gate_name` | the harness's own gate word (`parse`, `static`, `verify`, `lower`, …) |
+| `observed_codes` | every diagnostic code at that gate, `\|`-separated (the report is capped at 5) |
+| `exit_code` | `nomad check` exit: 0 admitted, 1 rejected, 2 harness error, 3 budget |
+| `status` | `caught` / `undecided` / `admitted` / `harness_error` / `baseline_not_admitted` / `mutant_not_applied` |
+| `agreement` | prediction vs observation, in words; `MISS:` prefixes a mutant that got through |
+| `reason` | the harness's own first diagnostic message, truncated to 300 chars |
+| `baseline_gate`, `baseline_status` | the unmutated workspace's verdict before the edit |
+| `lowered_vs_control` | `identical` / `differs` / `absent`: did the mutant change the generated backend source relative to the control? |
+| `lowered_sha256` | 16-hex digest over `lowered/*.cu` and `lowered/*.py` |
+| `workspace` | where the mutated workspace and its `mutant.diff` live |
+
+`lowered_vs_control` is what makes a GPU-less table conclusive rather than merely incomplete: if a
+mutant's generated source is **byte-identical to the control's**, then G4, G5, and any
+`np.allclose` loop over the same artifact provably cannot distinguish it **on any host**.
+
+`status` semantics:
+
+- `caught` — rejected with a real diagnostic.
+- `undecided` — rejected only by an `*-UNAVAILABLE` / `L-TOOLCHAIN` code: the gate could not run
+  here. Not a catch. Not a pass.
+- `admitted` — the gate stack accepted a known-broken submission. This is the failure the whole
+  project exists to prevent; the runner exits non-zero if any row says this.
+
+### `summary.csv`
+
+`gates`, `class`, `mutants`, `caught`, `undecided`, `admitted`, `error`, `caught_pct` — counts per
+configuration and class, with `class = all` as the total row. `caught_pct` counts only `caught`;
+`undecided` is never folded into it.
+
+### `gate_delta.csv`
+
+One row per mutant, `gates: full` beside `gates: tests-only`. This is the single most defensible
+correctness claim in the project, so it has its own table.
+
+| column | meaning |
+|---|---|
+| `full_gate`, `full_codes`, `full_status` | outcome with the whole gate stack |
+| `tests_only_gate`, `tests_only_codes`, `tests_only_status` | outcome with G1 and G2 disabled |
+| `delta` | `same` / `caught only with gates` / `caught only without gates` / `gates catch it earlier` / `gates catch it later` |
+| `visible_to_execution` | from `lowered_vs_control` in the tests-only arm: could *any* execution-based gate see this defect at all? |
+
+---
+
+## 2. `latency/` — experiment 1
+
+```sh
+# on the GPU box
+uv run python experiments/latency/block_latency.py --out results/latency/block.csv
+uv run python experiments/latency/baselines.py     --out results/latency/baselines.csv
+# anywhere: plumbing check before the one-shot session (CPU, tiny shapes, fp32)
+uv run python experiments/latency/block_latency.py --device cpu --smoke
+# anywhere: the analytic estimate
+uv run python experiments/latency/cost_model.py --out results/latency/cost_model.csv
+```
+
+`block_latency.py` is the full table (baselines + best-of + NOMAD + geomean); `baselines.py` is the
+baseline-only view for a session with no admitted workspace yet. Both read `SHAPES`, `BASELINES`,
+`make_inputs` and `reference_fp32` from `src/nomad/reference/block.py` (read-only) and share the same
+timers, so their numbers are comparable by construction.
+
+**Timing method.** `ms_median` is the contract's number: the **median** of `--iters` (default 100)
+timed calls after `--warmup` (default 10) warmups, each call wrapped in its own CUDA event pair
+(`docs/agent-contract.md` §6, G5). `ms_loop_mean` is the mean of one event pair around the whole
+loop — the quantity `nomad.difftest.harness.time_ms` returns. Both are emitted because they are not
+the same number and the difference should be visible, not argued about.
+
+**What is not timed.** Weight transforms implied by plan rewrites run once at load, the same
+treatment `torch.compile` gets for constant folding (§4). `torch.compile`'s first build happens
+inside the correctness check, before the timed region.
+
+### `block_latency.csv`
+
+| column | meaning |
+|---|---|
+| `shape` | `BlockShape.id`, e.g. `b2s77d1024h16`; the row `GEOMEAN` is the summary row |
+| `batch`, `seq`, `d_model`, `n_heads`, `causal` | the shape, expanded |
+| `impl` | `eager`, `sdpa`, `compile`, `best-baseline` (the fastest of the three, by `ms_median`), `nomad` |
+| `device`, `dtype` | `cuda`/`cpu` and `float16`/`float32`. **CPU rows are a plumbing check, not a result** |
+| `timer` | `cuda_event` or `perf_counter` |
+| `ms_median`, `ms_loop_mean`, `ms_p10`, `ms_p90` | milliseconds per call |
+| `speedup_vs_best_baseline` | `best-baseline.ms_median / nomad.ms_median`; the `GEOMEAN` row carries the geometric mean across shapes |
+| `max_abs_err`, `correct` | against `reference_fp32` at atol = rtol = 2e-2 |
+| `status` | `ok` / `unavailable` / `error` |
+| `reason` | why a row is unavailable, or which baseline won `best-baseline` |
+
+`baselines.csv` is the same minus `impl`/speedup/geomean, with a `baseline` column instead.
+
+### `cost_model.csv`
+
+`nomad cost` output as a table — a **formula**, not a measurement. Every row carries
+`estimated=true`. On `trn2` this is also what G5 itself reports (§6: "`trn2`: cost-model estimate,
+marked `estimated`"), so it is the trn2 half of experiment 1 until NEFF timing lands.
+
+| column | meaning |
+|---|---|
+| `task`, `device`, `model`, `shapes` | workspace provenance and the bound shape set |
+| `group`, `status` | plan group and whether the cost model could estimate it (`ok` / `unsupported` / `symbolic`) |
+| `M`, `N`, `K`, `tile_m/n/k` | the GEMM and its tile |
+| `flops`, `bytes_per_block` | `2·M·N·K`, and bytes moved per block |
+| `shared_bytes`, `register_bytes` | static footprint per block |
+| `occupancy_hint` | blocks per parallel unit; **empty when the DeviceSpec omits the terms it needs** (`docs/portability-contract.md` §7 — null, never a guess) |
+| `note` | why a group has no estimate |
+
+---
+
+## 3. `portability/` — experiment 3
+
+```sh
+uv run python experiments/portability/retarget.py --to trn2 --out results/portability
+uv run python experiments/portability/retarget.py --to sm86     # no-op retarget: self-test
+uv run python experiments/portability/retarget.py --to trn2 --device-spec path/to/spec.yaml
+```
+
+Builds an admitted `sm86` workspace, writes the target `DeviceSpec` over `devicespec.yaml` **and
+nothing else**, re-pins the harness hash set, then runs every gate in its own fresh process. Files
+changed and PKIR edits are **counted** by hashing `plan.yaml`, `kernels/*.pkir.yaml` and
+`devicespec.yaml` before and after — never asserted. Harness bookkeeping (`run.json`, `log.jsonl`,
+`diagnostics/`, `snapshots/`, `lowered/`) is excluded because it changes on every check.
+
+Three arms, because the answer depends on how the admitted region spelled itself:
+
+| arm | preparation (applied on `sm86` and re-admitted there first) |
+|---|---|
+| `as-scaffolded` | none — `placement:` keyed by `sm86`, buffers using physical tier names, which is what `nomad scaffold` emits today |
+| `default-placement` | `placement:` re-keyed to the reserved `default` (`portability-contract` §3) |
+| `portable` | `default` placement **and** buffer tiers renamed to portable roles (`shared`→`scratch`, matmul accumulator→`accumulator`, `portability-contract` §2) |
+
+Preparation edits are authoring cost, not retarget cost, and are reported on their own row.
+After the swap, if a gate rejects, the runner applies the minimal repair the diagnostic calls for
+(`placement-rekey` for `S-PLACEMENT`, `tier-roles` for `S-CAPACITY`/`S-CAPABILITY`) and re-measures,
+so the table reads as a cost ladder rather than a pass/fail.
+
+### `retarget.csv` / `retarget_summary.csv`
+
+| column | meaning |
+|---|---|
+| `arm`, `from_device`, `to_device` | which spelling, and the retarget direction |
+| `phase` | `baseline-<device>`, `retarget-devicespec-only`, `retarget-after-<repair>[+<repair>]` |
+| `gate`, `verdict`, `codes`, `exit`, `status` | per-gate outcome, each from its own process |
+| `files_changed`, `files_changed_list` | **measured** count and names, relative to the admitted baseline |
+| `pkir_edits` | of those, how many are `kernels/*.pkir.yaml` — the number the proposal wants at 0 |
+| `plan_edits` | of those, how many are `plan.yaml` |
+| `reason` | the harness's first diagnostic, or why a phase was skipped |
+| `workspace` | the run tree |
+
+`retarget_summary.csv` collapses each (arm, phase) to one line and adds `deepest_admitted_gate`,
+`first_rejecting_gate`, `first_rejecting_codes` and `undecided_gates`.
+
+The headline — **files changed = 1, PKIR edits = 0** — is the `portable` arm's
+`retarget-devicespec-only` row. Read it next to `first_rejecting_gate`: the *mechanics* of the swap
+cost one file, which is a separate question from whether the retargeted region is admitted.
+
+---
+
+## 4. `ablation/` — experiments 2 and 4
+
+```sh
+uv run python experiments/ablation/run_ablation.py --out results/ablation
+uv run python experiments/ablation/run_ablation.py --out results/ablation --agent   # spends tokens
+```
+
+Four cells: `mode ∈ {graph, kernel}` × `gates ∈ {full, tests-only}`. `mode: kernel` requires a
+concrete start plan (§8), so each kernel cell starts from the graph cell of the same `gates`
+setting, admitted first.
+
+Two halves, kept apart because only one needs a model:
+
+- **configuration** (default): what each cell permits and rejects with no agent at all — which gates
+  run, which files the agent may edit, where the start state lands. Runs anywhere.
+- **agent** (`--agent`): drives `nomad agent` and records status, steps and tokens. Needs an
+  OpenRouter key and spends tokens. Without a key the agent columns are `unavailable` with the
+  reason, never a guessed step count. `--agent-max-tokens` defaults to 16000, not the CLI's 4096:
+  4096 is empirically too small for the default reasoning model, which spends it all on reasoning
+  and returns no content.
+
+### `ablation.csv`
+
+| column | meaning |
+|---|---|
+| `cell` | `<mode>/<gates>` |
+| `mode`, `gates`, `start` | the `task.yaml` knobs under test |
+| `agent_editable` | files the agent may edit in this cell — **read back** from the workspace's own read-only hash set, not assumed. This is the action-space difference experiment 4 is about |
+| `agent_read_only` | the hash-pinned files; `nomad check` exits 2 if one of them changes |
+| `gate`, `gate_enabled` | the gate probed, and whether this `gates` setting runs it at all |
+| `verdict`, `codes`, `exit`, `status` | per-gate outcome; `not-applicable` means the cell disables that gate by configuration, which is different from the gate passing |
+| `agent_status`, `agent_steps`, `agent_tokens` | `nomad agent` result, or `unavailable` |
+| `reason` | the harness's first diagnostic, or why a cell/gate is not applicable |
+| `workspace` | the run tree |
+
+---
+
+## 5. Reproducing the committed tables
+
+```sh
+export TMPDIR=/fsx/mosajid/projects/nomad/tmp
+uv run ruff check experiments
+uv run python experiments/bug_injection/run_study.py  --out results/bug_injection
+uv run python experiments/portability/retarget.py --to trn2 --out results/portability
+uv run python experiments/latency/cost_model.py   --out results/latency/cost_model.csv
+uv run python experiments/latency/block_latency.py --out results/latency/block_latency.csv
+uv run python experiments/ablation/run_ablation.py --out results/ablation
+cp results/bug_injection/{mutants,summary,gate_delta}.csv results/bug_injection/host.json \
+   experiments/bug_injection/
+cp results/portability/retarget{,_summary}.csv experiments/portability/
+cp results/latency/{cost_model,block_latency}.csv experiments/latency/
+cp results/ablation/ablation.csv experiments/ablation/
+```
+
+`bug_injection/run_study.py` and `latency/block_latency.py` exit non-zero when a table contains no
+usable result (a mutant was admitted, or no latency row could be measured), so they are safe to run
+in CI as a smoke test.
+
+The committed tables were produced on a host with **no CUDA runtime** — see
+`bug_injection/host.json`. Re-run them on the GPU box to fill the `G4`/`G5` rows; nothing in any
+runner needs to change to do that.

@@ -1,0 +1,20 @@
+{
+  "generated": "2026-12-15T07:29:12.254057+00:00",
+  "host": "compute1-st-queue2-4",
+  "platform": "Linux-6.17.0-1019-aws-x86_64-with-glibc2.39",
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "cuda_runtime_available": false,
+  "nvcc": "/usr/local/cuda/bin/nvcc",
+  "gates_executable_here": [
+    "G0",
+    "G1",
+    "G2",
+    "G3"
+  ],
+  "gates_unavailable_here": [
+    "G4",
+    "G5"
+  ],
+  "unavailable_reason": "no CUDA runtime on this host (no NVIDIA driver); G4 difftest and G5 timing cannot execute a lowered sm86 kernel, and Compute Sanitizer cannot run either"
+}
