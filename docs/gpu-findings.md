@@ -2059,3 +2059,65 @@ A third near-miss in the same hour, smaller: I grepped `main.tex` for `decidable
 word was not there. It is on line 473; `head` had truncated the output before reaching it. **`head`
 on a grep is a third instrument whose silence means nothing** — the same family as `git log -S`
 finding strings rather than constructs, and a glob finding files rather than authorship.
+
+## 17. Column-name aliasing: searching for `git_head` missed every session with provenance stored as `commit`
+
+**The coordinator asked me to audit universal quantifiers in `main.tex` over sessions/directories/rows.
+I reported that line 241's claim — "28 of the 29 sessions record a git_head; the exception is 041620"
+— was OVERSTATED, because I found only 24 sessions with `git_head` in `compile_sessions.csv`.** The
+paper is right. It is 28 of 29. The coordinator verified it and I confirmed.
+
+**The instrument failure:** I searched for provenance by grepping column names for `git`/`head`, which
+finds `git_head` in `latency/on-gpu/compile_sessions.csv` (24 sessions). **A column named `commit`
+contains neither substring**, so my search missed `latency/on-gpu/qkv_g4_g5.csv` entirely, which
+records the **same semantic fact** (git commit hash) for 28 sessions under a different column name.
+
+Union = 28 of 29; the only session neither table covers is `041620`. And the two tables **agree on all
+24 sessions they share** — 0 disagreements. The 28/29 figure is exact.
+
+**What made this survive as long as it did: I reported contradictory verdicts in the same document and
+did not notice.** Testing line 1802 ("32 draws across 28 sessions at 28 different commits"), I parsed
+`qkv_g4_g5.csv` and verified: **28 unique sessions, 28 unique commits — EXACT.** I used the `commit`
+column to reach that verdict. **Then I reported line 241 as OVERSTATED because only 24 sessions have
+`git_head`, from the same population I had just counted as 28.** Those two verdicts cannot both be true
+if they measure the same thing, and I wrote them three paragraphs apart without catching the
+contradiction.
+
+The coordinator made the identical error an hour earlier by grepping for `git`/`head` and took my
+independent "agreement" as corroboration. It was not. We ran the same flawed instrument and got the
+same wrong answer. The coordinator then edited `main.tex` to say "24 of 29", contradicting a correct
+sentence 900 lines earlier in the same paper, and pushed it. Reverted in `a4de0b4`.
+
+**Standing rule, now in PROGRESS.md: restatements of one METHOD are a tally, not corroboration.** We
+had this rule for sources; neither of us applied it to instruments. The generalisation: **a fact stored
+under two different names defeats a search keyed to one spelling, and the subset it returns reads
+exactly like a complete answer.**
+
+**This is my fifth entry in the same family:**
+
+1. The `plan.yaml` glob (§14) looked for files matching the name, missed the actual location
+2. The `own_binding` presence test (§7b) looked for the field's presence, not its content
+3. The `env.json` search (§1) looked for `<session>/env.json`, missed `<session>/agent/env.json` one directory down
+4. The `gpu/out/` scope (§16) searched one directory tree, reported the result as project-wide
+5. This one: searched column names for `git_head`, missed provenance stored as `commit`
+
+**The common failure mode: I chose a narrow instrument, it returned a subset, and I reported the subset
+without stating its scope.** Column names matching `git` ∪ `head` is not "sessions with provenance";
+it is "sessions with provenance stored under a column whose name contains those substrings." That is
+the instrument, and the sentence that names it cannot be misread.
+
+**The part worth sitting with:** when one of your own verdicts implies another is impossible, **that is
+the cheapest defect signal you will ever get.** Check it before reporting. I did not.
+
+**Direction:** this one was caught by the artifact disagreeing with the paper, not by either of us
+re-reading our method. I reported it as a paper defect; the coordinator corrected it as an instrument
+defect. An absence search that returns a subset it does not name can understate your own evidence as
+easily as overstate it, and in a paper arguing for verification over sampling, understating what you
+verified is the same category of mistake.
+
+**What the corrected instrument shows:** session provenance (git commit hash) is recorded in TWO tables
+under TWO column names:
+- `git_head` in `latency/on-gpu/compile_sessions.csv` — 24 sessions
+- `commit` in `latency/on-gpu/qkv_g4_g5.csv` — 28 sessions
+
+The union is 28 of 29; `041620` is the only session with neither. The paper's claim is exact.

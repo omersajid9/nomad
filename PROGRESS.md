@@ -1230,6 +1230,33 @@ Two findings worth reporting rather than hiding:
 
 The one-PKIR-edit "authoring cost" rows are reported separately from retarget cost, not folded in.
 
+## Provenance audit complete (GPU-LIAISON, 2026-12-15)
+
+Systematic sweep of universal quantifiers in `report/main.tex` over sessions/directories/rows against
+`gpu/out/` and `experiments/*/on-gpu/` artifacts. **Result: all 8 tested claims verify as EXACT.**
+(The working report was written to `tmp/`, which is gitignored, so it is not pullable — the findings
+that matter are in `docs/gpu-findings.md` §17 and here.)
+
+**Key correction:** Column-name aliasing failure (§17 in `docs/gpu-findings.md`). Session provenance
+stored as `git_head` in one table, `commit` in another. Union = 28 of 29 sessions (exception: 041620).
+Instrument initially searched only `git_head` column, missed 4 sessions. Corrected by enumerating ALL
+columns first, computing union. No paper defects found after correction.
+
+**One verdict in that report is stale, not wrong:** it re-verified the old line 777 ("24 of the 29
+record their commit") as EXACT against `compile_sessions.csv`. That sentence no longer exists — it
+was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
+as a statement about the project it is the very error being corrected. Disregard it.
+
+**And one thing I checked myself because it looks like a miscount and is not.** `block_g4.csv` holds
+**five** sessions, but the paper says "all **four** sessions that have run that stage
+(`072005`--`075008`)". The discriminator is `workspace_kind`: `062004` has 24 **per-binding** rows and
+**zero all-bindings** rows, while each of the four later sessions has exactly 12 all-bindings rows.
+The stage in question is the all-bindings workspace, which `062004` never ran, so excluding it is
+correct. Verified: 48 all-bindings rows over 4 sessions, every outcome `pass`, **0 mismatched**, 12
+distinct region×shape pairs per session. **A session present in a table is not a session that ran the
+stage the table's other rows describe** — the same shape as "a session that skipped a stage is not a
+session that passed it", one column over.
+
 ## GPU box handoff (`gpu/`)
 
 Everything the agent on the RTX 3070 needs. It **runs**; it does not edit code.
