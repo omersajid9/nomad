@@ -1,0 +1,34 @@
+# 2026-12-15T16:13:18-06:00
+# cmd: run_py experiments/latency/baselines.py --device cuda --iters 100 --warmup 20 --out /home/hk/nomad/gpu/out/20261215-161008-DESKTOP-B4P9GC3/baselines.csv
+
+{
+  "host": "DESKTOP-B4P9GC3",
+  "torch": "2.15.0+cu132",
+  "cuda_build": "13.2",
+  "cuda_runtime_available": true,
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "device": "cuda",
+  "dtype": "torch.float16"
+}
+/home/hk/nomad/.venv/lib/python3.11/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+# wrote /home/hk/nomad/gpu/out/20261215-161008-DESKTOP-B4P9GC3/baselines.csv
+shape,batch,seq,d_model,n_heads,causal,baseline,device,dtype,timer,ms_median,ms_loop_mean,ms_p10,ms_p90,max_abs_err,correct,status,reason
+b1s128d1024h16,1,128,1024,16,False,eager,cuda,float16,cuda_event,0.38093,0.41463,0.35635,0.42701,8.545e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,sdpa,cuda,float16,cuda_event,0.26322,0.28085,0.24166,0.29184,7.935e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,compile,cuda,float16,cuda_event,0.2495,0.26802,0.20582,0.27968,4.883e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,eager,cuda,float16,cuda_event,0.60109,0.60925,0.60006,0.6103,1.465e-03,True,ok,
+b4s256d1024h16,4,256,1024,16,False,sdpa,cuda,float16,cuda_event,0.38096,0.39228,0.3799,0.41677,9.766e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,compile,cuda,float16,cuda_event,0.39834,0.40354,0.39629,0.39936,4.883e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,eager,cuda,float16,cuda_event,3.44166,3.48439,3.41402,3.53283,7.324e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,sdpa,cuda,float16,cuda_event,1.54624,1.5647,1.53907,1.55955,9.766e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,compile,cuda,float16,cuda_event,1.60154,1.61913,1.59437,1.6169,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,eager,cuda,float16,cuda_event,4.20454,4.25709,4.17485,4.5271,3.052e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,sdpa,cuda,float16,cuda_event,2.75456,2.78695,2.75354,2.77709,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,compile,cuda,float16,cuda_event,2.63782,2.66427,2.6368,2.64816,1.221e-04,True,ok,
+b2s77d1024h16,2,77,1024,16,False,eager,cuda,float16,cuda_event,0.46357,0.48209,0.43411,0.49766,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,sdpa,cuda,float16,cuda_event,0.26304,0.28058,0.22733,0.3031,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,compile,cuda,float16,cuda_event,0.25856,0.28122,0.2272,0.30701,4.883e-04,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,eager,cuda,float16,cuda_event,0.57346,0.5805,0.54272,0.61645,2.930e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,sdpa,cuda,float16,cuda_event,0.30566,0.3055,0.26931,0.33997,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.30515,0.31512,0.27648,0.35021,1.953e-03,True,ok,

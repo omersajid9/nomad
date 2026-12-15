@@ -1,0 +1,124 @@
+#include <cuda_runtime.h>
+#include <cuda_fp16.h>
+#include <mma.h>
+using namespace nvcuda;
+
+namespace {
+
+constexpr int BM = 64, BN = 64, BK = 32;                  // tile
+constexpr int MMA_M = 16, MMA_N = 16, MMA_K = 16;  // capabilities.tensor_core_mma
+constexpr int WARPS_M = 2, WARPS_N = 2;          // placement.sm86.warp_tile
+constexpr int WM = BM / WARPS_M, WN = BN / WARPS_N;
+constexpr int FM = WM / MMA_M, FN = WN / MMA_N;
+constexpr int THREADS = WARPS_M * WARPS_N * 32;
+constexpr int STAGES = 2;
+constexpr int LDA = 40, LDB = 40, LDC = 68;  // buffer row strides, padding kept (spec §8)
+constexpr int CHUNK = 8;                      // halves per 16-byte copy chunk
+constexpr int CHUNKS_PER_ROW = BK / CHUNK;
+
+__device__ __forceinline__ void cp_async_16(void* smem, const void* gmem, bool pred) {
+  const unsigned dst = static_cast<unsigned>(__cvta_generic_to_shared(smem));
+  const int src_bytes = pred ? 16 : 0;  // 0 bytes read => the 16-byte destination is zero-filled
+  asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n"
+               ::"r"(dst), "l"(gmem), "r"(src_bytes));
+}
+
+__device__ __forceinline__ void cp_async_commit() { asm volatile("cp.async.commit_group;\n" ::); }
+
+template <int N>
+__device__ __forceinline__ void cp_async_wait() {
+  asm volatile("cp.async.wait_group %0;\n" ::"n"(N));
+}
+
+// The two operand copies of one K-tile into one stage.
+__device__ __forceinline__ void load_stage(half* As_st, half* Bs_st, const half* __restrict__ X,
+                                           const half* __restrict__ W, int M, int N, int K,
+                                           int m0, int n0, int k0, int tid) {
+#pragma unroll
+  for (int i = 0; i < (BM * CHUNKS_PER_ROW + THREADS - 1) / THREADS; ++i) {
+    const int c = tid + i * THREADS;
+    if (c >= BM * CHUNKS_PER_ROW) break;
+    const int r = c / CHUNKS_PER_ROW, col = (c % CHUNKS_PER_ROW) * CHUNK;
+    const bool ok = m0 + r < M && k0 + col < K;  // pad: zero
+    cp_async_16(As_st + r * LDA + col, ok ? X + static_cast<size_t>(m0 + r) * K + k0 + col : X, ok);
+  }
+#pragma unroll
+  for (int i = 0; i < (BN * CHUNKS_PER_ROW + THREADS - 1) / THREADS; ++i) {
+    const int c = tid + i * THREADS;
+    if (c >= BN * CHUNKS_PER_ROW) break;
+    const int r = c / CHUNKS_PER_ROW, col = (c % CHUNKS_PER_ROW) * CHUNK;
+    const bool ok = n0 + r < N && k0 + col < K;  // pad: zero
+    cp_async_16(Bs_st + r * LDB + col, ok ? W + static_cast<size_t>(n0 + r) * K + k0 + col : W, ok);
+  }
+}
+
+__global__ void __launch_bounds__(THREADS)
+gemm_kernel(const half* __restrict__ X, const half* __restrict__ W, half* __restrict__ y,
+            int M, int N, int K) {
+  __shared__ __align__(128) half As[STAGES][BM][LDA];
+  __shared__ __align__(128) half Bs[STAGES][BN][LDB];
+  __shared__ __align__(128) float Cs[BM][LDC];
+
+  const int tid = threadIdx.x;
+  const int warp = tid / 32;
+  const int warp_m = warp / WARPS_N, warp_n = warp % WARPS_N;
+  const int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;  // grid.bm on y, grid.bn on x
+  const int k_tiles = ((K + BK - 1) / BK);
+
+  wmma::fragment<wmma::accumulator, MMA_M, MMA_N, MMA_K, float> acc[FM][FN];
+#pragma unroll
+  for (int i = 0; i < FM; ++i)
+#pragma unroll
+    for (int j = 0; j < FN; ++j) wmma::fill_fragment(acc[i][j], 0.0f);
+
+  // Software pipeline (spec §8): K-tiles 0 .. STAGES-2 are issued before the loop, and iteration
+  // kt issues K-tile kt + STAGES - 1 into the stage that iteration kt - 1 freed.
+#pragma unroll
+  for (int s = 0; s < STAGES - 1; ++s) {
+    if (s < k_tiles) load_stage(&As[s][0][0], &Bs[s][0][0], X, W, M, N, K, m0, n0, s * BK, tid);
+    cp_async_commit();
+  }
+
+  for (int kt = 0; kt < k_tiles; ++kt) {
+    const int s = kt % STAGES;
+    const int kn = kt + STAGES - 1;
+    if (kn < k_tiles) {
+      load_stage(&As[kn % STAGES][0][0], &Bs[kn % STAGES][0][0], X, W, M, N, K, m0, n0, kn * BK,
+                 tid);
+    }
+    cp_async_commit();
+    cp_async_wait<STAGES - 1>();  // this thread's K-tile kt copies landed...
+    __syncthreads();  // operand `full`: stage s is visible to every warp
+
+#pragma unroll
+    for (int kk = 0; kk < BK; kk += MMA_K) {
+      wmma::fragment<wmma::matrix_a, MMA_M, MMA_N, MMA_K, half, wmma::row_major> a[FM];
+      wmma::fragment<wmma::matrix_b, MMA_M, MMA_N, MMA_K, half, wmma::col_major> b[FN];
+#pragma unroll
+      for (int i = 0; i < FM; ++i)
+        wmma::load_matrix_sync(a[i], &As[s][warp_m * WM + i * MMA_M][kk], LDA);
+#pragma unroll
+      for (int j = 0; j < FN; ++j)
+        wmma::load_matrix_sync(b[j], &Bs[s][warp_n * WN + j * MMA_N][kk], LDB);
+#pragma unroll
+      for (int i = 0; i < FM; ++i)
+#pragma unroll
+        for (int j = 0; j < FN; ++j) wmma::mma_sync(acc[i][j], a[i], b[j], acc[i][j]);
+    }
+    __syncthreads();  // operand `free`: the next prefetch may overwrite stage s
+  }
+
+#pragma unroll
+  for (int i = 0; i < FM; ++i)
+#pragma unroll
+    for (int j = 0; j < FN; ++j)
+      wmma::store_matrix_sync(&Cs[warp_m * WM + i * MMA_M][warp_n * WN + j * MMA_N], acc[i][j],
+                              LDC, wmma::mem_row_major);
+  __syncthreads();  // epilogue `full`: every warp's fragments are in Cs
+  for (int idx = tid; idx < BM * BN; idx += THREADS) {
+    const int r = idx / BN, c = idx % BN;
+    if (m0 + r < M && n0 + c < N) y[static_cast<size_t>(m0 + r) * N + n0 + c] = __float2half(Cs[r][c]);
+  }
+}
+
+}  // namespace
