@@ -1,0 +1,18 @@
+{
+  "run_id": "qkv_proj-scratch-sm86",
+  "task": "qkv_proj",
+  "mode": "graph",
+  "start": "scratch",
+  "created": "2026-12-15T11:34:45.944648+00:00",
+  "closed": false,
+  "submission": 0,
+  "checks_used": 0,
+  "tokens_used": null,
+  "admitted_snapshots": [],
+  "hashes": {
+    "task.yaml": "a3b7cdebbac828bee258fea69b2058b53e8bf55fd2556aa301185368f03dfc72",
+    "devicespec.yaml": "0f0c923c45b9c3045d33822d79adacf953f872d4ad72066f4359095eef06c9e9",
+    "graph.yaml": "1bb429c264f642bce64b0e322730bbac07d00d73e80de6b953ff51c79ac827bc",
+    "catalog.yaml": "d9cbe20fd9b1f16eed7f55039f3d9955ceba3ab43b57a2eae372dc1268fd2ee9"
+  }
+}

@@ -1,0 +1,289 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s1",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 1,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 2,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-053444-DESKTOP-B4P9GC3/agentws/graph-tests-only-scratch-sm86-s1",
+    "reason": "",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "max-steps",
+    "steps_used": 6,
+    "submissions_used": 6,
+    "loop_admissions": 0,
+    "files_written": "kernels/qkv_proj.pkir.yaml",
+    "final_verdict": "rejected",
+    "final_gate": "",
+    "wall_clock_s": 334.1,
+    "cost_usd": 0.018842,
+    "api_calls": 6,
+    "prompt_tokens": 22828,
+    "completion_tokens": 92154,
+    "total_tokens": 114982,
+    "reasoning_tokens": 88503,
+    "cached_prompt_tokens": 1536,
+    "provider_cost_usd": 0.017547,
+    "attempts": 6,
+    "retries": 0,
+    "retry_kinds": "",
+    "retry_tokens": 0,
+    "steps_ledger": 6,
+    "in_loop_checks": 6,
+    "in_loop_codes": "D-MISMATCHx11;L-TEMPLATEx2",
+    "log_checks_total": 9,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 392340 of 393216 elements differ; worst |err| inf at (0, 0)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 24020,
+      "total_tokens": 26878,
+      "cost": 0.002516976,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 1536,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.002516976,
+        "upstream_inference_prompt_cost": 0.000114976,
+        "upstream_inference_completions_cost": 0.002402
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 23373,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 3601,
+      "completion_tokens": 2332,
+      "total_tokens": 5933,
+      "cost": 0.00052128,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00052128,
+        "upstream_inference_prompt_cost": 0.00028808,
+        "upstream_inference_completions_cost": 0.0002332
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 1704,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 4240,
+      "completion_tokens": 19281,
+      "total_tokens": 23521,
+      "cost": 0.0022673,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0022673,
+        "upstream_inference_prompt_cost": 0.0003392,
+        "upstream_inference_completions_cost": 0.0019281
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 18720,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 3478,
+      "completion_tokens": 6773,
+      "total_tokens": 10251,
+      "cost": 0.00095554,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00095554,
+        "upstream_inference_prompt_cost": 0.00027824,
+        "upstream_inference_completions_cost": 0.0006773
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 6255,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 4329,
+      "completion_tokens": 15153,
+      "total_tokens": 19482,
+      "cost": 0.00186162,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00186162,
+        "upstream_inference_prompt_cost": 0.00034632,
+        "upstream_inference_completions_cost": 0.0015153
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 14510,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 4322,
+      "completion_tokens": 24595,
+      "total_tokens": 28917,
+      "cost": 0.009423896,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.009423896,
+        "upstream_inference_prompt_cost": 7.7796e-05,
+        "upstream_inference_completions_cost": 0.0093461
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 23941,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  ],
+  "driver_total_tokens": 114982,
+  "agent_report": {
+    "verdict": "rejected",
+    "diagnostics": [
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "128x1024x3072: 392903 of 393216 elements differ; worst |err| inf at (0, 0)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "128x1024x3072",
+          "index": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "1000x1000x3000: 2985139 of 3000000 elements differ; worst |err| inf at (0, 0)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "1000x1000x3000",
+          "index": [
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "1x64x64: 63 of 64 elements differ; worst |err| 14.7 at (0, 14)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "1x64x64",
+          "index": [
+            0,
+            14
+          ]
+        }
+      }
+    ],
+    "checks_used": 6
+  },
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 392340 of 393216 elements differ; worst |err| inf at (0, 0)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "b82264a31a0a06dd"
+}

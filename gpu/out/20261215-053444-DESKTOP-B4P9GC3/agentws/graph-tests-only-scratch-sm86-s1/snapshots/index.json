@@ -1,0 +1,29 @@
+[
+  {
+    "snapshot": "snapshots/001",
+    "submission": 7,
+    "metrics": null
+  },
+  {
+    "snapshot": "snapshots/002",
+    "submission": 8,
+    "metrics": {
+      "lowered": {
+        "qkv_proj": {
+          "document": "kernels/qkv_proj.pkir.yaml",
+          "backend": "cuda",
+          "source": "lowered/qkv_proj.cu",
+          "binary": "lowered/qkv_proj.ptx",
+          "ptx": "lowered/qkv_proj.ptx",
+          "compiled": false,
+          "shared_bytes": 12288,
+          "threads": 128,
+          "compile_error": null,
+          "binary_error": null,
+          "ptx_error": null
+        }
+      },
+      "verify": {}
+    }
+  }
+]

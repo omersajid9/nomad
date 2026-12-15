@@ -1107,7 +1107,10 @@ knobs rather than Run B. Artifacts: `agent/{ablation.csv,ablation_summary.csv,ru
 
 ---
 
-## T10 — Can the agent repair a mismatch it is *shown*? — **OPEN, but run T5 first**
+## T10 — Can the agent repair a mismatch it is *shown*?
+
+**Status:** blocked — probe run complete (one paid run, result below); the two-arm matrix is **not**
+started and no further spend happens without the explicit $4.00 funding decision.
 
 > **UNBLOCKED 2026-12-15 — the retry policy is pushed. Verified at `HEAD` (`65ea721`), not in our
 > working tree.** This entry said "do not run yet, `driver_sha256` is not final". It is final now:
@@ -1183,6 +1186,53 @@ the proof.
 mismatch was repaired, and the final gate. The headline is the repair rate with its denominator —
 and if it is still 0, that is now a real finding about the agent rather than about our driver, which
 is the whole point of waiting for the retry to land.
+
+### Probe result (2026-12-15, GPU box) — retry path present, never fired; loop survived 6 steps, repaired 0
+
+Exactly one paid run, as instructed. `HEAD` = **`3d5a1d1`** (pulled inside the lock), `driver.py`
+sha256[:16] verified **`c9e85fe119f17ca7`** at that HEAD before spending. Run dir
+`gpu/out/20261215-053444-DESKTOP-B4P9GC3`; command exactly as specified (`--cells graph/tests-only
+--seeds 1 --target-gate G5 --max-steps 6 --max-tokens 32768 --max-retries 2 --jobs 1 --credits`).
+
+The row, verbatim from `agent/ablation.csv`:
+
+```text
+graph/tests-only seed=1  agent_status=max-steps  max_retries=2
+attempts=6  retries=0  retry_kinds=(empty)  retry_tokens=0
+steps_used=6  submissions_used=6  api_calls=6  in_loop_checks=6
+in_loop_codes=D-MISMATCHx11;L-TEMPLATEx2
+gate_ladder=G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH|D-MISMATCH)
+deepest_gate_admitted=G3  g4_status=rejected
+g4_reason=128x1024x3072: 392340 of 393216 elements differ; worst |err| inf at (0, 0)
+completion_tokens=92154  reasoning_tokens=88503  wall_clock_s=334.1
+cost_usd=0.018842  provider_cost_usd=0.017547
+```
+
+**Did the retry path fire? No — and that is the probe's first answer.** All six model calls in
+`agentws/graph-tests-only-scratch-sm86-s1/log.jsonl` are `attempt: 1, retrying: false, ok: true`:
+content arrived on every call (96.1% of completion tokens were reasoning, 88,503 of 92,154, and the
+reply still parsed). So the run exercises the *retry-capable* driver without ever entering the retry
+branch. The mechanism is wired — `retries`, `retry_kinds`, `retry_tokens` and `max_retries` all ship
+as populated columns — it simply had nothing to do at this seed.
+
+**What this changes, and what it does not.** This is the first `tests-only` run in the project to
+reach `max-steps` instead of dying at `agent-error`: six steps, six submissions, six in-loop checks,
+six real G4 difftests. That confirms the seam T8/T9 measured was ours — with the retry policy in
+place (even unused) the loop no longer ends on the first unusable reply. The repair question is now
+askable, and this seed answers **0 repairs in 6 shown mismatches**: every step re-submitted, every
+step failed G4 again, the last at all three bindings with 392,340 of 393,216 elements differing and
+`worst |err| inf`. One seed, so it is a probe, not a rate — but it is no longer a measurement of our
+driver.
+
+**Cost.** `0.018842` list for 6 *successful* steps = **$0.003140 per successful step** (provider
+column `0.017547`). Account delta over the run's window: **204.215933267 → 204.240885077 =
+$0.02495181**, 1.32× the list column. Size the two-arm matrix from the per-step figure; the retry
+branch, untested here, is where the worst case multiplies by three.
+
+**Not run, deliberately:** the `--max-retries 0` control arm and any second seed. The matrix is a new
+experiment (new `driver_sha256`, so it cannot pool with T8/T9) and the $4.00 ceiling is a funding
+decision on your side. Artifacts: `agent/{ablation.csv,ablation_summary.csv,runner.stdout.log}`,
+`agentws/graph-tests-only-scratch-sm86-s1/{log.jsonl,record.json}`, `agentws/credits.json`.
 
 ---
 
