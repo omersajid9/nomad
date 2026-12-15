@@ -5,8 +5,11 @@ for: register-resident running state for online softmax (§9's "the construct th
 organizable as a region") and masks beyond rectangular tiles. The claims here are *static* ones
 only -- schema, extents, carry discipline, device capability -- because there is no GPU and no
 Trainium runtime on the machine this file was written on. Whether a lowering realizes them
-correctly is G3/G4's question, and `test_the_region_reaches_the_lowering_and_is_not_covered_yet`
-pins the honest split: the region is admitted at G1/G2 and rejected at G3 with `L-TEMPLATE`.
+correctly is G3/G4's question, and `test_the_region_reaches_the_lowering_and_is_now_covered` pins
+the honest split from the G3 side: the region is admitted at G1/G2 and, since
+`lowering/cuda/sdpa.py` landed, *lowers* at G3 with the three constructs visible in the emitted
+source. It asserted `L-TEMPLATE` while no backend covered the region; that premise is obsolete, and
+the uncovered-region half of the split is still pinned by `test_graph_open.py`.
 
 Half of this file is deliberately about *not* rejecting valid programs. A checker that rejects a
 correct online-softmax region would block the agent loop more effectively than no checker at all,
@@ -197,16 +200,56 @@ def test_the_causal_variant_is_the_non_causal_one_plus_a_mask() -> None:
     assert causal_for["trips"].startswith("(bm*tile.m + tile.m) / tile.n")
 
 
-def test_the_region_reaches_the_lowering_and_is_not_covered_yet() -> None:
-    """The intended honest split: admitted at G1/G2, `L-TEMPLATE` at G3 until a template lands."""
+@pytest.mark.parametrize("path", [SDPA, SDPA_CAUSAL], ids=["sdpa", "sdpa_causal"])
+def test_the_region_reaches_the_lowering_and_is_now_covered(path: Path) -> None:
+    """The other half of the honest split, now that `lowering/cuda/sdpa.py` has landed.
 
-    doc, _ = parse_pkir(SDPA)
+    This test used to assert `L-TEMPLATE` at `/body` -- the correct answer while no backend covered
+    the region. The layering it was protecting is unchanged and still asserted: G1/G2 ask only
+    whether the IR can express the region (the tests above), and G3 asks whether *this backend* has
+    a template. The answer at G3 is now yes, so what is pinned here is that the region lowers and
+    that the three §10 constructs survive into the emitted source. `L-TEMPLATE` for a region sm86
+    genuinely does not cover is still pinned, by `test_graph_open.py` for `norm`/`split`/`merge`.
+
+    Nothing here executes a kernel: `lower` emits CUDA C++ and this host has no NVIDIA driver.
+    Whether the kernel is numerically right is G4's question, on the GPU box.
+    """
+
+    doc, _ = parse_pkir(path)
     assert doc is not None
-    for name in ("sm86",):
-        with pytest.raises(LoweringError) as info:
-            lower(doc, load_device(name))
-        assert info.value.code == "L-TEMPLATE"
-        assert info.value.pointer == "/body"
+    kernel = lower(doc, load_device("sm86"))
+    assert kernel.function == "attn"
+    assert kernel.inputs == ("q", "k", "v")  # the 4-D head-split form's host entry
+    source = kernel.source
+    # `carry`: the running row max and sum are hoisted out of the K-loop, not re-initialized in it
+    assert source.index("mrun[r] = -INFINITY;") < source.index("for (int kt = 0;")
+    assert source.index("wmma::fill_fragment(acc[i][j]") < source.index("for (int kt = 0;")
+    # `rescale`: a read-modify-write by a per-row vector, on both carried targets
+    assert "lrun[r] = lrun[r] * alpha[r];" in source
+    assert "Cs[r][c] = Cs[r][c] * alpha[r];" in source
+    # `mask`: realized only by the causal document, and in global coordinates
+    predicated = "if (!(((bm * BM) + r) >= ((kt * BN) + c)))" in source
+    assert predicated == (path is SDPA_CAUSAL)
+    # fp32 statistics and accumulators, f16 exactly twice: P into the mma operand tile, and the store
+    assert source.count("wmma::fragment<wmma::accumulator, MMA_M, MMA_N, MMA_K, float>") == 2
+    assert source.count("__float2half") == 2
+
+
+def test_a_region_this_backend_has_no_template_for_is_still_located() -> None:
+    """The layering in the other direction: `L-TEMPLATE` is still the answer for an uncovered shape.
+
+    A tiled GEMM document carries none of §10's constructs, so routing it at the SDPA template is a
+    region mismatch -- the point being that "no template covers this" is still reported, located,
+    rather than a template guessing at a shape it was never meant to cover.
+    """
+
+    from nomad.lowering.cuda.sdpa import lower as lower_sdpa
+
+    doc, _ = parse_pkir(EXAMPLES / "qkv_proj.pkir.yaml")
+    assert doc is not None
+    with pytest.raises(LoweringError) as info:
+        lower_sdpa(doc.model_dump(by_alias=True, exclude_none=True))
+    assert info.value.code == "L-TEMPLATE"
 
 
 def test_the_new_step_kinds_are_dispatchable() -> None:

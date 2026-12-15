@@ -1,0 +1,1253 @@
+"""G2 symbolic equivalence (`V-EQUIV`): does the region compute its group's reference?
+
+Sound reporting, bounded completeness -- and here the bound is on the *shape*, not on the
+arithmetic. The check instantiates the region at one small admissible shape, interprets its body
+**exactly** -- every buffer element holds a symbolic expression over symbolic input-tensor
+elements, never a float -- evaluates the group's reference symbolically over the same inputs, and
+compares the two as canonicalized expressions. A disagreement is reported as `V-EQUIV` at the step
+that wrote the first differing output element, with both expressions.
+
+**What a report means, and what it does not.** When `V-EQUIV` fires, the region computes a
+different function from its reference *at the shape that was probed*. Agreement is the weaker
+statement: it is a decision for that one shape and is **not a proof for every shape**, in the same
+way `V-OOB`'s shape witnesses are a bug finder over parametric extents rather than a proof. Nothing
+here replaces G4: a region that agrees symbolically can still fail a differential test on
+precision, overflow, or anything else that lives in the floating-point realization rather than in
+the function the document denotes.
+
+**Why this is not a difftest moved earlier.** There is no tolerance and no float anywhere in the
+decision. Coefficients are `fractions.Fraction`, every sum is canonicalized as a multiset of
+products, and two expressions are equal exactly when their canonical forms are identical. That is
+also what keeps the check from rejecting valid realizations: portability-contract §8 lets a
+realization reassociate a sum, put `eps` inside the `rsqrt`, or fuse two declared `elementwise`
+multiplies into one product, and a multiset-of-products canonical form is invariant under all
+three. `(a+b)+c` and `a+(b+c)` are the *same* expression here, by construction.
+
+**dtype is not modelled.** `cast: f16`, a buffer's declared `dtype` and the reference's final
+rounding are all treated as the identity, so both sides are compared as exact real arithmetic. That
+is deliberate: `reference.block.group_norm_gemm` keeps the normalized activation in fp32 precisely
+because a fused region never materializes it, and holding the region to the oracle's rounding --
+or the oracle to the region's -- would reject a correct kernel. Rounding is G4's to judge, and
+`difftest.groups.GROUP_ATOL` is where its budget is derived.
+
+**Transcendentals are uninterpreted and injective.** `exp`, `rsqrt` and a reciprocal by a
+non-constant are opaque applications: `rsqrt(X)` equals `rsqrt(Y)` exactly when `X` and `Y` are
+equal expressions. Both functions really are injective, so *differing arguments give differing
+values* and the real bug class -- `rsqrt(mean + eps)` against `rsqrt(mean) + eps` -- is decided
+rather than guessed. What uninterpreted comparison cannot settle is an identity that mixes a
+transcendental with the polynomial part (`rsqrt(Q)*rsqrt(Q) = 1/Q`, `exp(a)*exp(b) = exp(a+b)`), so
+a product term carrying **more than one** opaque factor is reported as outside the class and
+**skipped**, never reported as a difference. Where both expressions are opaque-free -- every
+`linear` region -- a difference is exact polynomial disequality over the rationals and carries no
+caveat at all.
+
+Covered today:
+
+* **patterns** `("linear",)`, `("rmsnorm",)` and `("rmsnorm", "linear")`, i.e. the tiled GEMM, the
+  two-pass RMSNorm and the fused RMSNorm -> GEMM. The symbolic reference is the composition of its
+  ops' references (agent-contract §3), matching `reference.block.group_linear`,
+  `reference.block.rmsnorm` and `reference.block.group_norm_gemm`.
+* **step kinds** `fill`, `for`, `copy` (including `pad: zero`, `mask: true` and `cast`), `matmul`
+  (including `transpose_b`), `reduce`, `broadcast`, `elementwise`, `layout` (`transpose`),
+  `rescale` and `mask`.
+
+Skipped -- and a skip is never a pass (agent-contract §7):
+
+* any pattern containing `sdpa` or `softmax`. A softmax region subtracts the row maximum before the
+  `exp`, which is *mathematically* invariant and *symbolically* not: with `exp` uninterpreted,
+  `exp(s - m)` and `exp(s)` are different expressions, so both a region that subtracts the maximum
+  and one that does not would be reported against the other spelling of the reference. Rather than
+  pick a spelling and reject the other, attention and softmax regions are declined outright.
+* `layout` of kind `split`/`merge`, a `fill` or `mask` of a non-finite value (`-.inf`), a read of
+  an uninitialized buffer element, a read outside an extent that no `pad: zero` excuses, a store
+  outside an extent that no `mask: true` excuses, two blocks writing one output element
+  differently, a plan that declares a `rewrite` (the host-side transform is not modelled), a region
+  whose boundary tensors are not the group's, and any instance too large for the exact-algebra
+  budget.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any
+
+from nomad.diagnostics import Diagnostic
+from nomad.graph.plan import Group, PlanDoc
+from nomad.graph.schema import GraphDoc
+from nomad.graph.static import group_inputs, group_kinds, group_outputs
+from nomad.pkir.expr import ExprError, eval_expr, parse_slice
+from nomad.pkir.models import AXIS_INDEX, STEP_KINDS, PkirDoc, step_kind
+from nomad.verifier.shapes import pins_from_assume, satisfies, shape_coverage, tile_env
+from nomad.yaml_lines import LineMap, loc_line, loc_pointer
+
+#: RMSNorm epsilon when neither the graph op nor the caller declares one. Mirrors
+#: `reference.block.DEFAULT_EPS`, kept local so G2 does not import torch;
+#: `tests/unit/test_verifier_equiv.py` asserts the two agree.
+DEFAULT_EPS = 1e-6
+
+#: Group op-kind tuples this check decides. Anything else skips (see the module docstring).
+COVERED_PATTERNS: frozenset[tuple[str, ...]] = frozenset(
+    {("linear",), ("rmsnorm",), ("rmsnorm", "linear")}
+)
+
+#: Exact-algebra operations one region instance may spend before it is declared too large.
+MAX_ALGEBRA_OPS = 4_000_000
+#: Element visits (reads, writes, index pairings) one region instance may spend.
+MAX_ELEMENT_VISITS = 4_000_000
+#: Terms one canonical expression may carry. A region whose output is a wider polynomial than this
+#: is not something a located diagnostic could explain anyway.
+MAX_TERMS = 200_000
+#: Trips a single `for` may take, and blocks a grid may have, before the instance is declined.
+MAX_TRIPS = 4096
+MAX_BLOCKS = 256
+#: Characters of each expression a `V-EQUIV` message carries.
+MAX_EXPR_CHARS = 90
+
+#: Outer extents tried for a param that is neither pinned nor contracted, smallest first. `3` is
+#: deliberately ragged against every tile this repo declares, so `pad: zero` and `mask: true` are
+#: exercised rather than stepped around.
+_OUTER_CANDIDATES = (3, 8)
+
+_ONE = Fraction(1)
+_ZERO = Fraction(0)
+
+#: A canonical expression: a sum of `(sorted atom ids, non-zero rational coefficient)` terms,
+#: itself sorted, so equality is `==` and the form is invariant under reassociation and
+#: recommutation of both the sum and the products.
+Factors = tuple[int, ...]
+Term = tuple[Factors, Fraction]
+Expr = tuple[Term, ...]
+
+ZERO_EXPR: Expr = ()
+
+
+class Skip(Exception):
+    """This region, or this instance of it, is outside the class the check decides."""
+
+
+class Mismatch(Exception):
+    """The region provably computes something else. Carries the located explanation."""
+
+    def __init__(self, message: str, path: tuple[Any, ...], where: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.message = message
+        self.path = path
+        self.where = where
+
+
+# --------------------------------------------------------------------------------------------
+# Exact algebra: rationals over opaque atoms, canonicalized as a multiset of products.
+# --------------------------------------------------------------------------------------------
+
+
+class Algebra:
+    """Canonicalizing exact arithmetic over input elements and opaque applications.
+
+    Atoms are interned to small integers so a product is a sorted tuple of ints and an expression
+    hashes and compares in one step, however deep the application nesting goes.
+    """
+
+    __slots__ = ("_ids", "_payloads", "algebra_ops", "element_visits")
+
+    def __init__(self) -> None:
+        self._ids: dict[Any, int] = {}
+        self._payloads: list[tuple[Any, ...]] = []
+        self.algebra_ops = 0
+        self.element_visits = 0
+
+    # -- budget ------------------------------------------------------------------------------
+
+    def spend(self, cost: int) -> None:
+        self.algebra_ops += cost
+        if self.algebra_ops > MAX_ALGEBRA_OPS:
+            raise Skip(
+                f"the instance needs more than {MAX_ALGEBRA_OPS} exact-algebra operations to "
+                f"interpret"
+            )
+
+    def visit(self, cost: int = 1) -> None:
+        self.element_visits += cost
+        if self.element_visits > MAX_ELEMENT_VISITS:
+            raise Skip(f"the instance touches more than {MAX_ELEMENT_VISITS} tile elements")
+
+    # -- construction ------------------------------------------------------------------------
+
+    def _atom(self, payload: tuple[Any, ...]) -> int:
+        found = self._ids.get(payload)
+        if found is None:
+            found = len(self._payloads)
+            self._ids[payload] = found
+            self._payloads.append(payload)
+        return found
+
+    def element(self, tensor: str, index: tuple[int, ...]) -> Expr:
+        """One element of a symbolic input tensor."""
+
+        return (((self._atom(("elem", tensor, index)),), _ONE),)
+
+    def const(self, value: Fraction | int | float) -> Expr:
+        frac = value if isinstance(value, Fraction) else Fraction(value)
+        return (((), frac),) if frac else ZERO_EXPR
+
+    def as_const(self, expr: Expr) -> Fraction | None:
+        if not expr:
+            return _ZERO
+        if len(expr) == 1 and not expr[0][0]:
+            return expr[0][1]
+        return None
+
+    # -- operations --------------------------------------------------------------------------
+
+    def add(self, left: Expr, right: Expr) -> Expr:
+        if not left:
+            return right
+        if not right:
+            return left
+        self.spend(len(left) + len(right))
+        merged: dict[Factors, Fraction] = dict(left)
+        for factors, coeff in right:
+            total = merged.get(factors, _ZERO) + coeff
+            if total:
+                merged[factors] = total
+            else:
+                merged.pop(factors, None)
+        return self._pack(merged)
+
+    def neg(self, expr: Expr) -> Expr:
+        return tuple((factors, -coeff) for factors, coeff in expr)
+
+    def sub(self, left: Expr, right: Expr) -> Expr:
+        return self.add(left, self.neg(right))
+
+    def mul(self, left: Expr, right: Expr) -> Expr:
+        if not left or not right:
+            return ZERO_EXPR
+        self.spend(len(left) * len(right))
+        merged: dict[Factors, Fraction] = {}
+        for lf, lc in left:
+            for rf, rc in right:
+                factors = tuple(sorted(lf + rf))
+                total = merged.get(factors, _ZERO) + lc * rc
+                if total:
+                    merged[factors] = total
+                else:
+                    merged.pop(factors, None)
+        return self._pack(merged)
+
+    def divide(self, left: Expr, right: Expr) -> Expr:
+        constant = self.as_const(right)
+        if constant is not None:
+            if not constant:
+                raise Skip("the region divides by a literal zero")
+            return self.mul(left, self.const(_ONE / constant))
+        return self.mul(left, self.apply("recip", right))
+
+    def apply(self, name: str, argument: Expr) -> Expr:
+        """An opaque, injective unary application: equal arguments and nothing else are equal."""
+
+        return (((self._atom((name, argument)),), _ONE),)
+
+    def maximum(self, left: Expr, right: Expr) -> Expr:
+        lc, rc = self.as_const(left), self.as_const(right)
+        if lc is not None and rc is not None:
+            return self.const(max(lc, rc))
+        operands = self._max_operands(left) | self._max_operands(right)
+        if len(operands) == 1:
+            return next(iter(operands))
+        return (((self._atom(("max", frozenset(operands))),), _ONE),)
+
+    def _max_operands(self, expr: Expr) -> set[Expr]:
+        if len(expr) == 1 and expr[0][1] == _ONE and len(expr[0][0]) == 1:
+            payload = self._payloads[expr[0][0][0]]
+            if payload[0] == "max":
+                return set(payload[1])
+        return {expr}
+
+    def _pack(self, merged: dict[Factors, Fraction]) -> Expr:
+        if len(merged) > MAX_TERMS:
+            raise Skip(f"an expression grew past {MAX_TERMS} terms")
+        return tuple(sorted(merged.items()))
+
+    # -- inspection --------------------------------------------------------------------------
+
+    def opaque_degree(self, expr: Expr) -> int:
+        """The most opaque factors any one product term of `expr` carries.
+
+        `0` means the expression is a plain rational polynomial in the input elements, where a
+        disagreement is exact polynomial disequality. `1` is still decided, because `exp`, `rsqrt`
+        and reciprocal are injective. `2` or more admits identities this algebra does not know.
+        """
+
+        worst = 0
+        for factors, _ in expr:
+            opaque = sum(1 for atom in factors if self._payloads[atom][0] != "elem")
+            worst = max(worst, opaque)
+        return worst
+
+    def render(self, expr: Expr, limit: int = MAX_EXPR_CHARS) -> str:
+        if not expr:
+            return "0"
+        parts: list[str] = []
+        for factors, coeff in expr:
+            pieces = [] if coeff == _ONE and factors else [self._number(coeff)]
+            pieces += [self._render_atom(atom, 1) for atom in factors]
+            parts.append("*".join(pieces))
+            if sum(len(part) + 3 for part in parts) > limit:
+                break
+        text = " + ".join(parts)
+        if len(text) > limit:
+            text = text[: max(0, limit - 3)] + "..."
+        if len(parts) < len(expr):
+            text = f"{text} ({len(expr)} terms)"
+        return text
+
+    def _render_atom(self, atom: int, depth: int) -> str:
+        payload = self._payloads[atom]
+        if payload[0] == "elem":
+            return f"{payload[1]}[{','.join(str(part) for part in payload[2])}]"
+        if payload[0] == "max":
+            return f"max({len(payload[1])} operands)"
+        inner = "..." if depth > 1 else self.render(payload[1], 36)
+        return f"{payload[0]}({inner})"
+
+    @staticmethod
+    def _number(coeff: Fraction) -> str:
+        if coeff.denominator == 1:
+            return str(coeff.numerator)
+        return f"{coeff.numerator}/{coeff.denominator}"
+
+
+# --------------------------------------------------------------------------------------------
+# Rectangles: a step's operand, resolved against the instance.
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Rect:
+    """One step operand: a rectangle inside a tensor or a (possibly staged) buffer."""
+
+    owner: str  # "tensor" | "buffer"
+    name: str
+    stage: int | None  # None for an unstaged buffer, or a bare reference to a staged one
+    start: tuple[int, ...]
+    extent: tuple[int, ...]
+    bound: tuple[int, ...]  # the owner's own extents, which `extent` may exceed when ragged
+    text: str
+
+    @property
+    def squeezed(self) -> tuple[int, ...]:
+        return tuple(size for size in self.extent if size != 1)
+
+    @property
+    def axes(self) -> tuple[int, ...]:
+        return tuple(axis for axis, size in enumerate(self.extent) if size != 1)
+
+    def expand(self, point: tuple[int, ...]) -> tuple[int, ...]:
+        """A point of the squeezed index space, back in the rectangle's own rank."""
+
+        out = [0] * len(self.extent)
+        for axis, value in zip(self.axes, point, strict=True):
+            out[axis] = value
+        return tuple(out)
+
+
+def _rank2(rect: _Rect, what: str) -> tuple[int, int]:
+    shape = rect.squeezed
+    if len(shape) != 2:
+        raise Skip(f"{what} {rect.text!r} is not a rank-2 tile at this instance")
+    return shape[0], shape[1]
+
+
+def _rank1(rect: _Rect, what: str) -> int:
+    shape = rect.squeezed
+    if len(shape) != 1:
+        raise Skip(f"{what} {rect.text!r} is not a rank-1 vector at this instance")
+    return shape[0]
+
+
+# --------------------------------------------------------------------------------------------
+# The interpreter.
+# --------------------------------------------------------------------------------------------
+
+
+class _Interpreter:
+    """Executes one block of the region over symbolic elements, exactly."""
+
+    def __init__(self, doc: PkirDoc, alg: Algebra, instance: dict[str, int]) -> None:
+        self.doc = doc
+        self.alg = alg
+        self.instance = instance
+        self.base_env: dict[str, int | float] = {**tile_env(doc), **instance}
+        self.buffers: dict[tuple[str, int | None], dict[tuple[int, ...], Expr]] = {}
+        #: output tensor -> index -> (value, pointer path of the step that wrote it)
+        self.stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]] = {}
+
+    # -- environment -------------------------------------------------------------------------
+
+    def _int(self, expr: Any, env: dict[str, int | float], what: str) -> int:
+        try:
+            value = eval_expr(str(expr), env)
+        except (ExprError, ZeroDivisionError) as exc:
+            raise Skip(f"{what} {expr!r} cannot be evaluated at this instance: {exc}") from exc
+        if int(value) != value:
+            raise Skip(f"{what} {expr!r} is not an integer at this instance")
+        return int(value)
+
+    def _extents(self, name: str, env: dict[str, int | float]) -> tuple[str, tuple[int, ...]]:
+        tensor = self.doc.tensors.get(name)
+        if tensor is not None:
+            return "tensor", tuple(self._int(part, env, "tensor extent") for part in tensor.shape)
+        buffer = self.doc.buffers.get(name)
+        if buffer is not None:
+            return "buffer", tuple(self._int(part, env, "buffer extent") for part in buffer.shape)
+        raise Skip(f"step names {name!r}, which is neither a tensor nor a buffer")
+
+    def resolve(self, text: Any, env: dict[str, int | float], what: str) -> _Rect:
+        if not isinstance(text, str):
+            raise Skip(f"{what} {text!r} does not name a tensor or buffer")
+        text = text.strip()
+        if "[" not in text:
+            owner, bound = self._extents(text, env)
+            return _Rect(owner, text, None, (0,) * len(bound), bound, bound, text)
+        try:
+            part = parse_slice(text)
+        except ExprError as exc:
+            raise Skip(f"{what} {text!r} does not parse as a slice: {exc}") from exc
+        owner, bound = self._extents(part.name, env)
+        if part.staged_index:
+            buffer = self.doc.buffers.get(part.name)
+            if buffer is None or not buffer.stages:
+                raise Skip(f"{what} {text!r} indexes a buffer that declares no `stages`")
+            index = text.split("[", 1)[1].rsplit("]", 1)[0]
+            trip = self._int(index, env, f"{what} stage index")
+            stage = trip % int(buffer.stages)
+            return _Rect(owner, part.name, stage, (0,) * len(bound), bound, bound, text)
+        if len(part.ranges) != len(bound):
+            raise Skip(f"{what} {text!r} has rank {len(part.ranges)} against extents {list(bound)}")
+        starts: list[int] = []
+        extents: list[int] = []
+        for lo_expr, hi_expr in part.ranges:
+            if hi_expr is None:
+                raise Skip(f"{what} {text!r} has an unbounded range")
+            lo = self._int(lo_expr, env, "slice lower bound")
+            hi = self._int(hi_expr, env, "slice upper bound")
+            if hi < lo:
+                raise Skip(f"{what} {text!r} has an empty range at this instance")
+            starts.append(lo)
+            extents.append(hi - lo)
+        return _Rect(owner, part.name, None, tuple(starts), tuple(extents), bound, text)
+
+    # -- element access ----------------------------------------------------------------------
+
+    def _stages(self, rect: _Rect) -> list[int | None]:
+        if rect.stage is not None:
+            return [rect.stage]
+        buffer = self.doc.buffers.get(rect.name)
+        if buffer is not None and buffer.stages:
+            return list(range(int(buffer.stages)))
+        return [None]
+
+    def read(self, rect: _Rect, index: tuple[int, ...], *, pad: bool, what: str) -> Expr:
+        self.alg.visit()
+        globally = tuple(start + offset for start, offset in zip(rect.start, index, strict=True))
+        if any(
+            value < 0 or value >= size for value, size in zip(globally, rect.bound, strict=True)
+        ):
+            if pad:
+                return ZERO_EXPR  # `pad: zero`: out-of-extent source elements read as zero
+            raise Skip(
+                f"{what} reads {rect.name}{list(globally)} outside its extent {list(rect.bound)} "
+                f"and the step declares no `pad: zero`"
+            )
+        if rect.owner == "tensor":
+            if self.doc.tensors[rect.name].out:
+                raise Skip(f"{what} reads the region's own output tensor {rect.name!r}")
+            return self.alg.element(rect.name, globally)
+        stages = self._stages(rect)
+        if len(stages) != 1:
+            raise Skip(f"{what} reads staged buffer {rect.name!r} without naming a stage")
+        cell = self.buffers.get((rect.name, stages[0]), {}).get(globally)
+        if cell is None:
+            raise Skip(
+                f"{what} reads {rect.name}{list(globally)} before any step in the region writes it"
+            )
+        return cell
+
+    def write(
+        self,
+        rect: _Rect,
+        index: tuple[int, ...],
+        value: Expr,
+        *,
+        masked: bool,
+        what: str,
+        path: tuple[Any, ...],
+    ) -> None:
+        self.alg.visit()
+        globally = tuple(start + offset for start, offset in zip(rect.start, index, strict=True))
+        if any(
+            value_ < 0 or value_ >= size for value_, size in zip(globally, rect.bound, strict=True)
+        ):
+            if masked:
+                return  # `mask: true`: the store is predicated on the destination extent
+            raise Skip(
+                f"{what} writes {rect.name}{list(globally)} outside its extent "
+                f"{list(rect.bound)} and the step declares no `mask: true`"
+            )
+        if rect.owner == "tensor":
+            self.stores.setdefault(rect.name, {})[globally] = (value, path)
+            return
+        for stage in self._stages(rect):
+            self.buffers.setdefault((rect.name, stage), {})[globally] = value
+
+    def _zip(self, rects: list[_Rect], what: str):
+        """Pair the rectangles element by element, unit axes squeezed out (an index map)."""
+
+        shapes = {rect.squeezed for rect in rects}
+        if len(shapes) != 1:
+            spelled = "; ".join(f"{rect.text!r} {list(rect.extent)}" for rect in rects)
+            raise Skip(
+                f"{what} operands do not name the same rectangle at this instance: {spelled}"
+            )
+        shape = next(iter(shapes))
+        total = math.prod(shape) if shape else 1
+        self.alg.visit(total)
+        for point in itertools.product(*(range(size) for size in shape)):
+            yield tuple(rect.expand(point) for rect in rects)
+
+    # -- steps -------------------------------------------------------------------------------
+
+    def run(self, body: list[Any], env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        for index, step in enumerate(body):
+            try:
+                kind = step_kind(step)
+            except TypeError as exc:  # pragma: no cover - the union covers every branch
+                raise Skip(str(exc)) from exc
+            inner = getattr(step, STEP_KINDS[kind])
+            here = path + (index, kind)
+            handler = getattr(self, f"_do_{kind}", None)
+            if handler is None:
+                raise Skip(f"step kind {kind!r} is outside the class this check interprets")
+            handler(inner, env, here)
+
+    def _do_fill(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        value = float(body.value)
+        if not math.isfinite(value):
+            raise Skip(f"a `fill` of the non-finite value {body.value!r} has no exact expression")
+        rect = self.resolve(body.dst, env, "fill dst")
+        if rect.owner != "buffer":
+            raise Skip("a `fill` of a tensor is outside the class this check interprets")
+        expr = self.alg.const(Fraction(value))
+        for (index,) in self._zip([rect], "fill"):
+            self.write(rect, index, expr, masked=False, what="fill", path=path + ("dst",))
+
+    def _do_copy(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        src = self.resolve(body.src, env, "copy src")
+        dst = self.resolve(body.dst, env, "copy dst")
+        pad = body.pad == "zero"
+        masked = bool(body.mask)
+        for s_index, d_index in self._zip([src, dst], "copy"):
+            # `cast` rounds; rounding is not modelled here (see the module docstring).
+            value = self.read(src, s_index, pad=pad, what="copy src")
+            self.write(dst, d_index, value, masked=masked, what="copy dst", path=path + ("dst",))
+
+    def _do_for(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        trips = self._int(body.trips, env, "for trips")
+        if trips < 0 or trips > MAX_TRIPS:
+            raise Skip(f"loop {body.var!r} takes {trips} trips at this instance")
+        for value in range(trips):
+            self.run(body.body, {**env, body.var: value}, path + ("body",))
+
+    def _do_matmul(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        acc = self.resolve(body.acc, env, "matmul acc")
+        a = self.resolve(body.a, env, "matmul a")
+        b = self.resolve(body.b, env, "matmul b")
+        rows, cols = _rank2(acc, "matmul acc")
+        a_rows, depth = _rank2(a, "matmul a")
+        b0, b1 = _rank2(b, "matmul b")
+        # pkir-spec §3: `acc += a . b^T`, and `transpose_b` says which layout `b` arrives in.
+        declared = (b0, b1) == ((cols, depth) if body.transpose_b else (depth, cols))
+        flipped = (b0, b1) == ((depth, cols) if body.transpose_b else (cols, depth))
+        if not declared:
+            if flipped:
+                want = "[k, n]" if body.transpose_b else "[n, k]"
+                raise Mismatch(
+                    f"matmul reads {b.text!r} as "
+                    f"{'[n, k]' if body.transpose_b else '[k, n]'} because transpose_b is "
+                    f"{str(body.transpose_b).lower()}, but its extents {list(b.squeezed)} are "
+                    f"{want} against acc {list(acc.squeezed)} and a {list(a.squeezed)}: the "
+                    f"operand layout is the other way round, so the step contracts the wrong axis",
+                    path + ("transpose_b",),
+                    {
+                        "operand": b.text,
+                        "transpose_b": bool(body.transpose_b),
+                        "extents": list(b.squeezed),
+                        "acc": list(acc.squeezed),
+                        "a": list(a.squeezed),
+                    },
+                )
+            raise Skip(
+                f"matmul operand extents acc {list(acc.squeezed)}, a {list(a.squeezed)}, "
+                f"b {list(b.squeezed)} do not form a contraction under either layout"
+            )
+        if a_rows != rows:
+            raise Skip(f"matmul a has {a_rows} rows against acc's {rows}")
+        self.alg.visit(rows * cols)
+        a_terms: list[list[tuple[int, Expr]]] = []
+        for i in range(rows):
+            row: list[tuple[int, Expr]] = []
+            for k in range(depth):
+                value = self.read(a, a.expand((i, k)), pad=False, what="matmul a")
+                if value:
+                    row.append((k, value))
+            a_terms.append(row)
+        b_terms: list[dict[int, Expr]] = []
+        for j in range(cols):
+            column: dict[int, Expr] = {}
+            for k in range(depth):
+                point = (j, k) if body.transpose_b else (k, j)
+                value = self.read(b, b.expand(point), pad=False, what="matmul b")
+                if value:
+                    column[k] = value
+            b_terms.append(column)
+        for i in range(rows):
+            if not a_terms[i]:
+                continue  # every product of this row is zero: nothing to accumulate
+            for j in range(cols):
+                column = b_terms[j]
+                if not column:
+                    continue
+                index = acc.expand((i, j))
+                total = self.read(acc, index, pad=False, what="matmul acc")
+                for k, left in a_terms[i]:
+                    right = column.get(k)
+                    if right is not None:
+                        total = self.alg.add(total, self.alg.mul(left, right))
+                self.write(acc, index, total, masked=False, what="matmul acc", path=path + ("acc",))
+
+    def _do_reduce(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        src = self.resolve(body.src, env, "reduce src")
+        dst = self.resolve(body.dst, env, "reduce dst")
+        rows, cols = _rank2(src, "reduce src")
+        length = _rank1(dst, "reduce dst")
+        outer, inner = (rows, cols) if body.axis == "row" else (cols, rows)
+        if length != outer:
+            raise Skip(f"reduce dst has {length} lanes against {outer} on axis {body.axis!r}")
+        self.alg.visit(rows * cols)
+        start = None if body.init is None else self.alg.const(Fraction(float(body.init)))
+        if body.init is not None and not math.isfinite(float(body.init)):
+            raise Skip("a `reduce` whose `init` is non-finite has no exact expression")
+        for position in range(outer):
+            total = start if start is not None else (ZERO_EXPR if body.op == "add" else None)
+            for other in range(inner):
+                point = (position, other) if body.axis == "row" else (other, position)
+                value = self.read(src, src.expand(point), pad=False, what="reduce src")
+                if body.op == "add":
+                    total = self.alg.add(total or ZERO_EXPR, value)
+                else:
+                    total = value if total is None else self.alg.maximum(total, value)
+            if total is None:
+                raise Skip("a `reduce` over an empty axis has no value")
+            self.write(
+                dst, dst.expand((position,)), total, masked=False, what="reduce dst", path=path
+            )
+
+    def _do_broadcast(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        src = self.resolve(body.src, env, "broadcast src")
+        dst = self.resolve(body.dst, env, "broadcast dst")
+        length = _rank1(src, "broadcast src")
+        rows, cols = _rank2(dst, "broadcast dst")
+        axis = AXIS_INDEX[body.axis]
+        if length != (rows if axis == 0 else cols):
+            raise Skip(f"broadcast src has {length} lanes against axis {body.axis!r} of its dst")
+        self.alg.visit(rows * cols)
+        lanes = [
+            self.read(src, src.expand((lane,)), pad=False, what="broadcast src")
+            for lane in range(length)
+        ]
+        for i in range(rows):
+            for j in range(cols):
+                self.write(
+                    dst,
+                    dst.expand((i, j)),
+                    lanes[i if axis == 0 else j],
+                    masked=False,
+                    what="broadcast dst",
+                    path=path,
+                )
+
+    def _do_elementwise(
+        self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]
+    ) -> None:
+        src = self.resolve(body.src, env, "elementwise src")
+        dst = self.resolve(body.dst, env, "elementwise dst")
+        scalar: Expr | None = None
+        operand: _Rect | None = None
+        if isinstance(body.operand, str):
+            operand = self.resolve(body.operand, env, "elementwise operand")
+        elif body.operand is not None:
+            value = float(body.operand)
+            if not math.isfinite(value):
+                raise Skip("an `elementwise` operand that is non-finite has no exact expression")
+            scalar = self.alg.const(Fraction(value))
+        rects = [src, dst] + ([operand] if operand is not None else [])
+        for indices in self._zip(rects, "elementwise"):
+            s_index, d_index = indices[0], indices[1]
+            left = self.read(src, s_index, pad=False, what="elementwise src")
+            if body.op == "exp" or body.op == "rsqrt":
+                value = self.alg.apply(body.op, left)
+            else:
+                right = scalar
+                if operand is not None:
+                    right = self.read(operand, indices[2], pad=False, what="elementwise operand")
+                assert right is not None
+                value = self._binary(body.op, left, right)
+            self.write(
+                dst, d_index, value, masked=False, what="elementwise dst", path=path + ("op",)
+            )
+
+    def _binary(self, op: str, left: Expr, right: Expr) -> Expr:
+        if op in ("mul", "scale"):  # `scale` is a multiply (lowering/nki/vector_region.py)
+            return self.alg.mul(left, right)
+        if op == "add":
+            return self.alg.add(left, right)
+        if op == "sub":
+            return self.alg.sub(left, right)
+        if op == "div":
+            return self.alg.divide(left, right)
+        if op == "max":
+            return self.alg.maximum(left, right)
+        raise Skip(f"elementwise op {op!r} is outside the class this check interprets")
+
+    def _do_layout(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        if body.kind != "transpose" or body.perm is None:
+            raise Skip(f"layout kind {body.kind!r} is outside the class this check interprets")
+        src = self.resolve(body.src, env, "layout src")
+        dst = self.resolve(body.dst, env, "layout dst")
+        perm = [int(axis) for axis in body.perm]
+        source, target = src.squeezed, dst.squeezed
+        if sorted(perm) != list(range(len(source))) or len(target) != len(source):
+            raise Skip(f"layout perm {perm} is not a permutation of rank {len(source)}")
+        if any(target[axis] != source[perm[axis]] for axis in range(len(perm))):
+            raise Skip(f"layout extents {list(source)} and {list(target)} disagree under {perm}")
+        self.alg.visit(math.prod(source) if source else 1)
+        for point in itertools.product(*(range(size) for size in source)):
+            value = self.read(src, src.expand(point), pad=False, what="layout src")
+            moved = tuple(point[perm[axis]] for axis in range(len(perm)))
+            self.write(dst, dst.expand(moved), value, masked=False, what="layout dst", path=path)
+
+    def _do_rescale(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        dst = self.resolve(body.dst, env, "rescale dst")
+        axis = AXIS_INDEX[body.axis]
+        shape = dst.squeezed
+        if len(shape) not in (1, 2):
+            raise Skip(f"rescale dst {dst.text!r} is not a rank-1 or rank-2 tile")
+        if len(shape) == 1 and axis != 0:
+            raise Skip("rescale of a rank-1 dst takes axis: row")
+        factors: list[Expr]
+        if isinstance(body.factor, str):
+            rect = self.resolve(body.factor, env, "rescale factor")
+            length = _rank1(rect, "rescale factor")
+            if length != shape[axis if len(shape) == 2 else 0]:
+                raise Skip(f"rescale factor has {length} lanes against axis {body.axis!r}")
+            factors = [
+                self.read(rect, rect.expand((lane,)), pad=False, what="rescale factor")
+                for lane in range(length)
+            ]
+        else:
+            value = float(body.factor)
+            if not math.isfinite(value):
+                raise Skip("a `rescale` by a non-finite factor has no exact expression")
+            factors = [self.alg.const(Fraction(value))] * shape[axis if len(shape) == 2 else 0]
+        self.alg.visit(math.prod(shape))
+        for point in itertools.product(*(range(size) for size in shape)):
+            index = dst.expand(point)
+            current = self.read(dst, index, pad=False, what="rescale dst")
+            factor = factors[point[axis] if len(shape) == 2 else point[0]]
+            value_ = (
+                self.alg.mul(current, factor)
+                if body.op == "mul"
+                else self.alg.divide(current, factor)
+            )
+            self.write(dst, index, value_, masked=False, what="rescale dst", path=path)
+
+    def _predicate(self, where: Any, env: dict[str, int | float]) -> bool:
+        try:
+            return bool(eval_expr(str(where), env))
+        except (ExprError, ZeroDivisionError) as exc:
+            raise Skip(f"mask predicate {where!r} cannot be evaluated: {exc}") from exc
+
+    def _do_mask(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
+        value = float(body.value)
+        if not math.isfinite(value):
+            raise Skip(
+                f"a `mask` writing the non-finite value {body.value!r} has no exact expression"
+            )
+        dst = self.resolve(body.dst, env, "mask dst")
+        src = self.resolve(body.src, env, "mask src") if body.src else dst
+        if len(body.index) != len(dst.extent):
+            raise Skip("mask `index` does not name one name per axis of its dst")
+        if src.extent != dst.extent:
+            raise Skip("mask src and dst do not name the same rectangle at this instance")
+        masked = self.alg.const(Fraction(value))
+        self.alg.visit(math.prod(dst.extent) if dst.extent else 1)
+        for point in itertools.product(*(range(size) for size in dst.extent)):
+            local = dict(zip((str(name) for name in body.index), point, strict=True))
+            keep = self._predicate(body.where, {**env, **local})
+            current = self.read(src, point, pad=False, what="mask src") if keep else masked
+            self.write(dst, point, current, masked=False, what="mask dst", path=path + ("where",))
+
+
+# --------------------------------------------------------------------------------------------
+# The reference: the composition of the group's ops' references, symbolically.
+# --------------------------------------------------------------------------------------------
+
+
+def _op_eps(graph: GraphDoc, op_id: str) -> float:
+    op = graph.op(op_id)
+    declared = (op.model_extra or {}).get("eps")
+    return float(declared) if declared is not None else DEFAULT_EPS
+
+
+def _graph_shape(graph: GraphDoc, name: str, env: dict[str, int | float]) -> tuple[int, ...]:
+    try:
+        return tuple(int(eval_expr(str(part), env)) for part in graph.tensors[name].shape)
+    except (ExprError, KeyError, ZeroDivisionError, ValueError) as exc:
+        raise Skip(f"graph tensor {name!r} has no concrete shape at this instance: {exc}") from exc
+
+
+def _reference(
+    doc: PkirDoc,
+    graph: GraphDoc,
+    group: Group,
+    plan: PlanDoc,
+    env: dict[str, int | float],
+    alg: Algebra,
+) -> dict[str, dict[tuple[int, ...], Expr]]:
+    """Symbolic value of every tensor the group produces, over the same input atoms."""
+
+    values: dict[str, dict[tuple[int, ...], Expr]] = {}
+    for name in group_inputs(graph, plan, group):
+        shape = _graph_shape(graph, name, env)
+        values[name] = {
+            index: alg.element(name, index)
+            for index in itertools.product(*(range(size) for size in shape))
+        }
+    for op_id in group.ops:
+        op = graph.op(op_id)
+        if op.kind == "rmsnorm":
+            _reference_rmsnorm(graph, op, values, env, alg, _op_eps(graph, op_id))
+        elif op.kind == "linear":
+            _reference_linear(graph, op, values, env, alg)
+        else:  # pragma: no cover - COVERED_PATTERNS gates this
+            raise Skip(f"op kind {op.kind!r} has no symbolic reference")
+    return values
+
+
+def _operand(
+    values: dict[str, dict[tuple[int, ...], Expr]], name: str
+) -> dict[tuple[int, ...], Expr]:
+    found = values.get(name)
+    if found is None:
+        raise Skip(f"the group's reference needs tensor {name!r}, which no earlier op produced")
+    return found
+
+
+def _reference_rmsnorm(
+    graph: GraphDoc,
+    op: Any,
+    values: dict[str, dict[tuple[int, ...], Expr]],
+    env: dict[str, int | float],
+    alg: Algebra,
+    eps: float,
+) -> None:
+    """`h = x * rsqrt(mean_k(x^2) + eps) * g`, with `eps` inside the `rsqrt` (block.rmsnorm)."""
+
+    if len(op.in_) != 2 or len(op.out_) != 1:
+        raise Skip("the rmsnorm reference takes (x, g) and produces one tensor")
+    x = _operand(values, op.in_[0])
+    gain = _operand(values, op.in_[1])
+    shape = _graph_shape(graph, op.in_[0], env)
+    if len(shape) != 2:
+        raise Skip(f"the rmsnorm reference covers a rank-2 activation, not {list(shape)}")
+    rows, width = shape
+    if _graph_shape(graph, op.in_[1], env) != (width,):
+        raise Skip("the rmsnorm reference takes a gain of the normalized extent")
+    out: dict[tuple[int, ...], Expr] = {}
+    epsilon = alg.const(Fraction(eps))
+    for i in range(rows):
+        total: Expr = ZERO_EXPR
+        for k in range(width):
+            element = x[(i, k)]
+            total = alg.add(total, alg.mul(element, element))
+        inverse = alg.apply("rsqrt", alg.add(alg.divide(total, alg.const(width)), epsilon))
+        for k in range(width):
+            out[(i, k)] = alg.mul(alg.mul(x[(i, k)], inverse), gain[(k,)])
+    values[op.out_[0]] = out
+
+
+def _reference_linear(
+    graph: GraphDoc,
+    op: Any,
+    values: dict[str, dict[tuple[int, ...], Expr]],
+    env: dict[str, int | float],
+    alg: Algebra,
+) -> None:
+    """`y = x @ w^T` (`block.group_linear`, i.e. `F.linear`'s `[N, K]` weight layout)."""
+
+    if len(op.in_) != 2 or len(op.out_) != 1:
+        raise Skip("the linear reference takes (x, w) and produces one tensor")
+    x = _operand(values, op.in_[0])
+    w = _operand(values, op.in_[1])
+    x_shape = _graph_shape(graph, op.in_[0], env)
+    w_shape = _graph_shape(graph, op.in_[1], env)
+    if len(x_shape) != 2 or len(w_shape) != 2:
+        raise Skip(
+            f"the linear reference covers rank-2 operands, not {list(x_shape)} @ {list(w_shape)}"
+        )
+    rows, depth = x_shape
+    cols, depth_w = w_shape
+    if depth != depth_w:
+        raise Skip(f"the linear reference needs a shared contraction, not {depth} and {depth_w}")
+    alg.visit(rows * cols)
+    out: dict[tuple[int, ...], Expr] = {}
+    for i in range(rows):
+        row = [x[(i, k)] for k in range(depth)]
+        for j in range(cols):
+            total: Expr = ZERO_EXPR
+            for k in range(depth):
+                total = alg.add(total, alg.mul(row[k], w[(j, k)]))
+            out[(i, j)] = total
+    values[op.out_[0]] = out
+
+
+# --------------------------------------------------------------------------------------------
+# Instance selection.
+# --------------------------------------------------------------------------------------------
+
+
+def _bare_param(shape: list[Any], axis: int, params: set[str]) -> str | None:
+    if not shape or axis >= len(shape):
+        return None
+    part = str(shape[axis]).strip()
+    return part if part in params else None
+
+
+def _roles(graph: GraphDoc, group: Group, params: set[str]) -> tuple[set[str], set[str], set[str]]:
+    """`(contracted, row, column)` params, read off the group's own op signatures."""
+
+    contracted: set[str] = set()
+    row: set[str] = set()
+    column: set[str] = set()
+    for op_id in group.ops:
+        op = graph.op(op_id)
+        if not op.in_:
+            continue
+        activation = graph.tensors.get(op.in_[0])
+        if activation is None:
+            continue
+        last = _bare_param(activation.shape, len(activation.shape) - 1, params)
+        if last is not None:
+            contracted.add(last)
+        first = _bare_param(activation.shape, 0, params)
+        if first is not None:
+            row.add(first)
+        if op.kind == "linear" and len(op.in_) > 1:
+            weight = graph.tensors.get(op.in_[1])
+            if weight is not None:
+                lead = _bare_param(weight.shape, 0, params)
+                if lead is not None:
+                    column.add(lead)
+    return contracted, row - contracted, column - contracted
+
+
+def _instances(doc: PkirDoc, graph: GraphDoc, group: Group) -> list[tuple[dict[str, int], str]]:
+    """Admissible shapes to probe, cheapest first. Pins always win over a candidate value."""
+
+    params = [name for name in doc.params if isinstance(name, str)]
+    tile = tile_env(doc)
+    if not params:
+        return [({}, "fixed")]
+    pinned = pins_from_assume(doc, set(params), tile)
+    contracted, row, column = _roles(graph, group, set(params))
+    depth = 2 * int(doc.tile.k)  # two K-trips, so an accumulation across trips is exercised
+    out: list[tuple[dict[str, int], str]] = []
+    seen: set[tuple[tuple[str, int], ...]] = set()
+
+    def offer(binding: dict[str, int], label: str) -> None:
+        key = tuple(sorted(binding.items()))
+        if key in seen or not satisfies(doc, {**tile, **binding}):
+            return
+        seen.add(key)
+        out.append((binding, label))
+
+    for outer in _OUTER_CANDIDATES:
+        offer(
+            {
+                name: pinned.get(
+                    name,
+                    depth if name in contracted else min(outer, _tile_for(doc, name, row, column)),
+                )
+                for name in params
+            },
+            f"sub-tile (outer {outer})",
+        )
+    offer(
+        {
+            name: pinned.get(
+                name, depth if name in contracted else _tile_for(doc, name, row, column)
+            )
+            for name in params
+        },
+        "tile aligned",
+    )
+    for witness in shape_coverage(doc).witnesses[:2]:
+        offer({**witness, **pinned}, "shape witness")
+    return out
+
+
+def _tile_for(doc: PkirDoc, name: str, row: set[str], column: set[str]) -> int:
+    if name in row:
+        return int(doc.tile.m)
+    if name in column:
+        return int(doc.tile.n)
+    return max(int(doc.tile.m), int(doc.tile.n), int(doc.tile.k))
+
+
+# --------------------------------------------------------------------------------------------
+# The gate entry points.
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EquivalenceResult:
+    """What `V-EQUIV` decided for one region, including when it decided nothing.
+
+    `status` is `agrees` (the region computes its reference at `instance`), `differs` (it provably
+    does not, and `diagnostics` says where) or `skipped` (outside the covered class, and `reason`
+    says which part). A `skipped` region is **not** a region that passed.
+    """
+
+    status: str
+    reason: str
+    instance: dict[str, int] | None
+    diagnostics: list[Diagnostic]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "reason": self.reason,
+            "instance": dict(self.instance) if self.instance is not None else None,
+            "proves": (
+                "the region computes its group's reference at this one instance, which is not a "
+                "proof for every shape"
+                if self.status == "agrees"
+                else None
+            ),
+        }
+
+
+def _diag(
+    doc: PkirDoc,
+    group: Group,
+    display: str,
+    lines: LineMap,
+    path: tuple[Any, ...],
+    message: str,
+    where: dict[str, Any],
+    hint: str,
+) -> Diagnostic:
+    return Diagnostic(
+        code="V-EQUIV",
+        message=message,
+        file=display,
+        line=loc_line(lines, path),
+        pointer=loc_pointer(path),
+        group=group.id if isinstance(group, Group) else group,
+        hint=hint,
+        where=where,
+    )
+
+
+def _compare(
+    doc: PkirDoc,
+    graph: GraphDoc,
+    group: Group,
+    plan: PlanDoc,
+    instance: dict[str, int],
+    alg: Algebra,
+    stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]],
+) -> None:
+    """Raise `Mismatch` at the first output element the region and the reference disagree on."""
+
+    env: dict[str, int | float] = {**tile_env(doc), **instance}
+    expected = _reference(doc, graph, group, plan, env, alg)
+    for name in group_outputs(graph, plan, group):
+        shape = _graph_shape(graph, name, env)
+        want_all = expected.get(name)
+        if want_all is None:
+            raise Skip(f"the group's reference produces no value for output {name!r}")
+        got_all = stores.get(name, {})
+        for index in itertools.product(*(range(size) for size in shape)):
+            want = want_all[index]
+            found = got_all.get(index)
+            if found is None:
+                raise Mismatch(
+                    f"the region never writes {name}{list(index)} at shape "
+                    f"{_spell(instance)}, so that output element keeps whatever was in memory "
+                    f"while the reference gives {alg.render(want, 40)}",
+                    ("body",),
+                    {"tensor": name, "index": list(index), "shape": dict(instance)},
+                )
+            got, path = found
+            if got == want:
+                continue
+            if max(alg.opaque_degree(got), alg.opaque_degree(want)) > 1:
+                raise Skip(
+                    f"{name}{list(index)} multiplies two transcendental results in one term, "
+                    f"which uninterpreted comparison cannot settle"
+                )
+            raise Mismatch(
+                f"{name}{list(index)} at shape {_spell(instance)} is "
+                f"{alg.render(got)} but its {'->'.join(group_kinds(graph, group))} reference is "
+                f"{alg.render(want)}",
+                path,
+                {
+                    "tensor": name,
+                    "index": list(index),
+                    "shape": dict(instance),
+                    "region": alg.render(got, 140),
+                    "reference": alg.render(want, 140),
+                },
+            )
+
+
+def _spell(instance: dict[str, int]) -> str:
+    return ", ".join(f"{name} = {value}" for name, value in sorted(instance.items())) or "fixed"
+
+
+def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> dict[str, Any]:
+    """Run every block of the grid, and return the output-tensor elements they wrote."""
+
+    env: dict[str, int | float] = {**tile_env(doc), **instance}
+    probe = _Interpreter(doc, alg, instance)
+    extents = {key: probe._int(getattr(doc.grid, key), env, f"grid.{key}") for key in ("bm", "bn")}
+    blocks = max(0, extents["bm"]) * max(0, extents["bn"])
+    if blocks <= 0 or blocks > MAX_BLOCKS:
+        raise Skip(f"the grid has {blocks} blocks at this instance")
+    stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]] = {}
+    for bm in range(extents["bm"]):
+        for bn in range(extents["bn"]):
+            block = _Interpreter(doc, alg, instance)
+            block.run(doc.body, {**env, "bm": bm, "bn": bn}, ("body",))
+            for name, written in block.stores.items():
+                target = stores.setdefault(name, {})
+                for index, value in written.items():
+                    earlier = target.get(index)
+                    if earlier is not None and earlier[0] != value[0]:
+                        raise Skip(
+                            f"two blocks write {name}{list(index)} with different values, so the "
+                            f"result depends on the order the grid runs in"
+                        )
+                    target[index] = value
+    return stores
+
+
+def equivalence_report(
+    doc: PkirDoc,
+    group: Group,
+    graph: GraphDoc,
+    plan: PlanDoc,
+    display: str,
+    lines: LineMap,
+) -> EquivalenceResult:
+    """Decide `V-EQUIV` for one region, or say why it was not decided.
+
+    Never raises: a region outside the covered class comes back `skipped` with the reason, which is
+    the one thing a caller must not read as a pass.
+    """
+
+    kinds = tuple(group_kinds(graph, group))
+    if kinds not in COVERED_PATTERNS:
+        covered = "; ".join(" -> ".join(key) for key in sorted(COVERED_PATTERNS))
+        return _skipped(
+            f"group covers {' -> '.join(kinds) or '(no ops)'}, and V-EQUIV decides {covered}"
+        )
+    if plan.rewrites:
+        rules = ", ".join(sorted(rule.rule for rule in plan.rewrites))
+        return _skipped(
+            f"the plan declares rewrite(s) {rules}, whose host-side transform of the group's "
+            f"inputs this check does not model"
+        )
+    boundary = set(group_inputs(graph, plan, group)) | set(group_outputs(graph, plan, group))
+    missing = sorted(boundary - set(doc.tensors))
+    if missing:
+        return _skipped(
+            f"the region does not declare the group's boundary tensor(s) {missing}, which is G1's "
+            f"S-CAPABILITY rather than an equivalence fact"
+        )
+    candidates = _instances(doc, graph, group)
+    if not candidates:
+        return _skipped(f"no shape satisfying assume {list(doc.assume)} could be constructed")
+    first_reason = ""
+    for instance, label in candidates:
+        alg = Algebra()
+        try:
+            stores = _interpret(doc, instance, alg)
+            _compare(doc, graph, group, plan, instance, alg, stores)
+        except Skip as exc:
+            first_reason = first_reason or f"at {label} shape {_spell(instance)}: {exc}"
+            continue
+        except Mismatch as exc:
+            return EquivalenceResult(
+                status="differs",
+                reason=exc.message,
+                instance=instance,
+                diagnostics=[
+                    _diag(
+                        doc,
+                        group,
+                        display,
+                        lines,
+                        exc.path,
+                        exc.message,
+                        exc.where,
+                        "compare the step against its op's reference in "
+                        "`nomad.reference.block`; the shape above is small enough to work by hand",
+                    )
+                ],
+            )
+        return EquivalenceResult(
+            status="agrees",
+            reason=(
+                f"the region computes its {'->'.join(kinds)} reference exactly at {label} shape "
+                f"{_spell(instance)}; agreement at one instance is not a proof for every shape"
+            ),
+            instance=instance,
+            diagnostics=[],
+        )
+    return _skipped(first_reason or "no instance of this region could be interpreted")
+
+
+def _skipped(reason: str) -> EquivalenceResult:
+    return EquivalenceResult(status="skipped", reason=reason, instance=None, diagnostics=[])
+
+
+def verify_equivalence(
+    doc: PkirDoc,
+    group: Group,
+    graph: GraphDoc,
+    plan: PlanDoc,
+    display: str,
+    lines: LineMap,
+) -> list[Diagnostic]:
+    """`V-EQUIV` diagnostics for one region: one when it provably differs, none otherwise.
+
+    An empty list means *either* "agrees at the probed instance" *or* "outside the covered class".
+    Use `equivalence_report` when the caller needs to tell those apart, which it should.
+    """
+
+    return equivalence_report(doc, group, graph, plan, display, lines).diagnostics

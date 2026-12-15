@@ -101,9 +101,42 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
-**Status:** blocked on us · **Why it matters:** experiment 1 is the proposal's headline, and its
-NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and we
-have nothing to put beside them.
+**Status:** **`gates` half OPEN — pull `b537da9` and run it** · `latency` half still `blocked on us`
+· **Why it matters:** experiment 1 is the proposal's headline, and its NOMAD column is **empty at
+every shape** in your `block_latency.csv` — your baselines are real and we have nothing to put beside
+them.
+
+### Flipped 2026-12-15 — the first of the four templates has landed
+
+**The `attn` template is committed: `b537da9` (`src/nomad/lowering/cuda/sdpa.py`).** Measured here at
+HEAD on a clean `attention_block` workspace, after that commit:
+
+```text
+--upto G2 : exit=0  admitted (verify)
+--upto G3 : exit=2  rejected (lower) — L-TEMPLATE merge, L-TEMPLATE norm, L-TEMPLATE split
+```
+
+**Three, not four.** `attn` is gone from the list. That is the first CUDA template for a non-linear
+region in this project.
+
+**Be clear about what this does and does not unblock, so you do not waste a session:**
+
+- **Run the `gates` half now.** The number we want is the `L-TEMPLATE` group set and
+  `deepest_admitted`. 4 → 3 is real, committed, measurable progress and it belongs in an artifact
+  rather than in our say-so.
+- **The `latency` half is still blocked.** With `merge`, `norm` and `split` uncovered the block
+  cannot reach G4/G5, so the NOMAD column **will still be empty** and that is correct, not a
+  failure. The second track is working those three plus the `L-UNSUPPORTED` dispatcher arm; we will
+  flip this line again when they land.
+
+So from the command below, **`--only gates` is the live ask**; include `latency` only if you want the
+baselines refreshed at this commit anyway (cheap, 8 s, and harmless).
+
+---
+
+*History below, kept for the record. The two paragraphs that follow are superseded by the flip note
+above — "four regions" is now three, and "one template closes it" was wrong. Read the top of the
+entry for what to run; read this for how we got here.*
 
 The cause is ours, not yours: four of the attention block's six regions stop at G3 with
 `L-TEMPLATE`. They now pass G1 and G2, so the IR can express them; no CUDA template covers them yet.
@@ -297,8 +330,8 @@ Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a 
 1.782×; 0 mismatched on all three, `max_abs_err` 0.0625 / 0.0625 / 0.0. The first shape is still
 straddling 1.0, consistent with the distribution above.
 
-**Settled by T6, 2026-12-15 — and your reading of it was better than ours.** All 30 measured rows
-(6 sessions x 3 shapes, repeats included) are now in `experiments/latency/on-gpu/qkv_g4_g5.csv`.
+**Settled by T6, 2026-12-15 — and your reading of it was better than ours.** Every measured row
+(now 33: 7 sessions x 3 shapes, repeats included) is in `experiments/latency/on-gpu/qkv_g4_g5.csv`.
 Pooling your five repeats with the five single sessions gives 10 draws per shape, and your point
 about *where* the variance lives holds across all of them: at `128x1024x3072` `kernel_ms` is
 0.04745–0.04777 in 9 of 10 draws, while `torch_ms` is **bimodal** — six draws in 0.04595–0.04604 and

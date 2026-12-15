@@ -169,10 +169,13 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   constant: the comparison is `max(atol, case.atol_floor)`, so a derived floor can only ever raise a
   caller's `atol`, never lower it, and the plain `single` linear pattern takes no floor at all —
   which is why `qkv_proj`'s G4 rows are byte-identical before and after (`max_abs_err` 0.0625 /
-  0.0625 / 0.0, 0 mismatched, in all 30 measured rows of
-  `experiments/latency/on-gpu/qkv_g4_g5.csv`). Second, your refusal to loosen the tolerance silently
+  0.0625 / 0.0, 0 mismatched, in **every** measured row of
+  `experiments/latency/on-gpu/qkv_g4_g5.csv`, before and after the change). Second, your refusal to loosen the tolerance silently
   is what produced a derivation instead of a magic number. That was the right call and it is worth
   saying so explicitly.
+- **status:** **closed 2026-12-15** — confirmed on `sm86`, see the two notes above. (The status line
+  further up still reads "AWAITING ONE CONFIRMING RUN"; that text belongs to the track that wrote it
+  and is left untouched per this file's append-only rule. This bullet is the current state.)
 - **also for the GPU box, unchanged by this:** the other two `qkv_v0` bindings still cannot run --
   the region's host entry `TORCH_CHECK`s `K == 1024` by design (PKIR v0.2 cannot name `K` as an
   `elementwise` operand). The derivation holds at both if that is ever lifted, because the floor is

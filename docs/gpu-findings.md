@@ -29,39 +29,41 @@ an `on-gpu/` row as a hardware result rather than a code difference:
 | `20261215-030008` | `2a5b35e` | first `full` **13/13**; `attention_block` reaches **G2** |
 | `20261215-031003` | `c245979` | current curated source for the `on-gpu/` latency and portability tables |
 | `20261215-031522` | `82ff10c` | T6: `gates` repeated **5x**, `mutants` 13/13; fused `norm_qkv` green (341 passed) |
+| `20261215-033005` | `7ec784b` | **first fully green sweep** — every stage `ok`, `tests` included. Current curated source for all three `on-gpu/` directories |
 
 ---
 
 ## 1. `qkv_proj` is admitted through G5 on silicon
 
-The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 30 rows = 3 shape
-bindings x 10 draws, over six sessions.
+The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 33 rows = 3 shape
+bindings x 11 draws, over seven sessions at seven different commits.
 
-**G4 difftest passes at every binding, in all 30 measured rows.** `mismatched: 0` of 393,216 /
+**G4 difftest passes at every binding, in all 33 measured rows.** `mismatched: 0` of 393,216 /
 3,000,000 / 64 elements; `max_abs_err` 0.0625 / 0.0625 / 0.0, identical in every session. The plain
 `single` linear pattern takes no `GROUP_ATOL` floor (§7 of `docs/tolerances.md`), so these pass on
 `ATOL = RTOL = 2e-2` both before and after the tolerance work. This is the first time the project's
 correctness gate has judged anything by execution rather than by argument.
 
-**G5 timing, against the group's eager fp16 baseline. 10 draws per shape** — six sessions, the last
-of which (`20261215-031522`, T6) repeated the stage 5x on purpose:
+**G5 timing, against the group's eager fp16 baseline. 11 draws per shape** — seven sessions, one of
+which (`20261215-031522`, T6) repeated the stage 5x on purpose:
 
 | shape | speedup median | geomean | range | `kernel_ms` spread | `torch_ms` spread | reading |
 |---|---:|---:|---|---:|---:|---|
-| `128x1024x3072` | 0.967 | 0.986 | 0.909 – 1.035 | 6.7% | 7.4% | **parity** |
-| `1000x1000x3000` | 1.103 | 1.104 | 1.101 – 1.109 | 2.0% | 1.7% | **1.10x**, reproducible |
-| `1x64x64` | 1.899 | 1.866 | 1.646 – 2.050 | 32.7% | 25.7% | not quotable — see below |
+| `128x1024x3072` | 0.966 | 0.984 | 0.909 – 1.035 | 6.7% | 7.4% | **parity** |
+| `1000x1000x3000` | 1.104 | 1.105 | 1.101 – 1.109 | 2.0% | 1.7% | **1.10x**, reproducible |
+| `1x64x64` | 1.880 | 1.853 | 1.646 – 2.050 | 32.7% | 25.7% | not quotable — see below |
 
-The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. Ten draws agree
+The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. Eleven draws agree
 to better than a percent, and both timers are stable, because at 0.22 ms the shape is long enough to
 swamp the measurement floor.
 
 The other two need saying plainly:
 
 - **`128x1024x3072` is at parity, and the spread is in the baseline, not the kernel.** The GPU box
-  worked this out before we did and it holds across all 10 draws: `kernel_ms` sits in
-  0.04745 – 0.04777 in 9 of 10 (one outlier at 0.05062), while `torch_ms` is **bimodal** — six draws
-  in 0.04595 – 0.04604 and four in 0.04895 – 0.04935, with nothing in between. So the speedup lands
+  worked this out before we did, and it gets cleaner with every draw: `kernel_ms` sits in
+  0.04745 – 0.04777 — a 0.7% band — in **10 of 11** draws (one outlier at 0.05062), while `torch_ms`
+  is **bimodal**: seven draws in 0.04595 – 0.04604 and four in 0.04895 – 0.04935, a 6.4% gap with
+  nothing whatsoever in between. So the speedup lands
   in two clusters, ~0.965 and ~1.031, and which cluster a session reports is a property of eager's
   dispatch that run, not of the kernel. Quoting any single session here is quoting a coin flip: the
   repo previously carried `0.966` from session `20261215-023650`, and `-024012` would have supported
@@ -260,7 +262,11 @@ Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
   Consequence for us: **`docs/blockers.md` B3 should move from `routed` to `external`** and the
   paper should report the Compute Sanitizer arm as unavailable with this measured reason. Routed; not
   edited here (`docs/blockers.md` is not this track's file).
-- **`tests` was `FAILED` — now green, and closed by measurement.** The fused `norm_qkv` G4 miss
+- **`tests` is now green on hardware, and the whole sweep is.** Session `20261215-033005` is the
+  **first fully green session**: every stage `ok`, `tests` included (`341 passed, 2 skipped, 70
+  deselected`), with only `sanitizer` skipped for the host reason below and `mutants` carrying its
+  deliberate exit 1. Before that, `tests` was `FAILED` on every session since the fused region
+  first executed — closed by measurement: The fused `norm_qkv` G4 miss
   (3 of 393,216, `max_abs_err 0.125`) was the box's own finding; the accuracy track answered it with
   a derived `GROUP_ATOL` floor rather than a bigger constant, and the box confirmed it on silicon
   (`gpu/TASKS.md` T4, `gpu/out/20261215-031522-*/fused-difftest-evidence.log`):
@@ -276,7 +282,7 @@ Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
 
   Also worth noting for the honesty of §1: this changed nothing about `qkv_proj`. The plain `single`
   linear pattern takes no floor, so its G4 rows are byte-identical before and after — `max_abs_err`
-  0.0625 / 0.0625 / 0.0, 0 mismatched, in all 30 measured rows.
+  0.0625 / 0.0625 / 0.0, 0 mismatched, in all 33 measured rows.
 - **2 tests `skipped` on the GPU box — identified, and benign.** `pytest -q` prints no skip reasons,
   so neither machine knew what they were (T7). With `-rs`:
   `test_fused_difftest.py:429: CUDA is available here, so G4 runs for real` and
@@ -288,12 +294,16 @@ Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
   row, so **the three `admitted` rows — the single most important thing the session found — appear
   nowhere in `summary.csv` or `REPORT.md`.** Proposed change to `gpu/run_gpu.sh` (not ours to make)
   is in the liaison report.
-- **`qkv_baselines.csv` does not match the stdout in `qkvcompile.log` beside it.** The CSV says
-  eager 0.0512 / compile 0.1126 / geomean 0.54x; the log says 0.0471 / 0.1096 / 0.61x, and the `.md`
-  on disk has a caveat paragraph the logged run did not print. The file was evidently regenerated
-  after the logged invocation. Not dishonest, but that CSV cannot be traced to a logged command, and
-  the spread at `M1-K64-N64` across the two runs (0.0382 vs 0.0901 ms, 2.4x) is a direct measurement
-  of how noisy per-call event timing is at tiny shapes on this box.
+- **`qkv_baselines.csv` once did not match the `qkvcompile.log` beside it — no longer reproducing.**
+  In session `025134` the CSV said eager 0.0512 / compile 0.1126 / geomean 0.54x while the log said
+  0.0471 / 0.1096 / 0.61x, so that CSV could not be traced to a logged command. **Checked again in
+  `033005`: CSV 0.047104 / 0.10752 / 0.4381 against log 0.0471 / 0.1075 / 0.44x and `summary.csv`
+  0.56x — consistent.** So it was a one-off regeneration after the logged invocation, not a
+  systematic provenance problem, and the earlier criticism should not be carried forward as an open
+  issue. What does survive from it is a free measurement: `M1-K64-N64` eager came out 0.0382 vs
+  0.0901 ms across two runs of the same command (2.4x), which is direct evidence of how noisy
+  per-call event timing is at tiny shapes on this box — and part of why §1 refuses to quote the
+  `1x64x64` speedup.
 
 ## 7. Open requests from the GPU box, triaged
 

@@ -171,6 +171,13 @@ def run_gate(run_dir: Path, gate: str, *, timeout: int = 1800) -> GateResult:
 
 
 def status_of(result: GateResult) -> str:
+    """`admitted` / `rejected` / `undecided` / `harness_error`, from the exit code and the codes.
+
+    `harness_error` is `check`'s exit 2: the region passed G1 and G2 and the *backend* still
+    refused it, which agent-contract §6 charges to us. It is a rejection of the retarget either
+    way, so `summarize` counts it as one -- but it must not be reported as the region's fault, and
+    the codes carried with it name which backend gap it is.
+    """
     if result.exit_code == 0:
         return "admitted"
     if result.exit_code == 2:
@@ -714,16 +721,20 @@ def main(argv: list[str] | None = None) -> int:
     text = to_csv(rows, FIELDS)
     summary = summarize(rows, gates) if target_spec is not None else []
     summary_text = to_csv(summary, SUMMARY_FIELDS)
+    # One file per subject. `qkv_proj` keeps the original names because `docs/results-tables.md` §6
+    # and `report/check_numbers.py` read them; a second subject must not land in the same table, or
+    # a lookup by (arm, phase) would silently answer about whichever region came first.
+    stem = "retarget" if args.task == "qkv_proj" else f"retarget_{args.task}"
     if args.out:
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "retarget.csv").write_text(text, encoding="utf-8")
-        (out_dir / "retarget_summary.csv").write_text(summary_text, encoding="utf-8")
-        print(f"# wrote {out_dir / 'retarget.csv'} and retarget_summary.csv", file=sys.stderr)
-    print("# retarget.csv")
+        (out_dir / f"{stem}.csv").write_text(text, encoding="utf-8")
+        (out_dir / f"{stem}_summary.csv").write_text(summary_text, encoding="utf-8")
+        print(f"# wrote {out_dir / f'{stem}.csv'} and {stem}_summary.csv", file=sys.stderr)
+    print(f"# {stem}.csv")
     print(text, end="")
     if summary:
-        print("\n# retarget_summary.csv")
+        print(f"\n# {stem}_summary.csv")
         print(summary_text, end="")
     print(f"# workspaces: {workdir}")
     if not args.keep:

@@ -52,8 +52,20 @@ from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import Group
 from nomad.pkir.expr import ExprError, names, parse_slice, try_eval
 from nomad.pkir.models import PkirDoc, Step
+from nomad.verifier.equiv import EquivalenceResult, equivalence_report, verify_equivalence
 from nomad.verifier.shapes import ShapeCoverage, shape_coverage, tile_env
 from nomad.yaml_lines import LineMap, loc_line, loc_pointer
+
+__all__ = [
+    "EquivalenceResult",
+    "RegionVerification",
+    "ShapeCoverage",
+    "equivalence_report",
+    "shape_coverage",
+    "verify_equivalence",
+    "verify_region",
+    "verify_region_detail",
+]
 
 _SLOT_STATES = {"full", "free"}
 # Fields that may carry a `name[...]` slice on any step kind, v0.1 or v0.2.

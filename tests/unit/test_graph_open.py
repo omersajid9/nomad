@@ -11,9 +11,11 @@ What this file pins is the *layering*, in both directions:
 
 * G1 asks only whether the IR can express the region, so all four reach `check_pkir` and their
   scaffolds are clean there and at G2;
-* G3 still asks whether this backend has a template, and still says no, located, with
-  `L-TEMPLATE` -- which is the correct answer for a region no backend covers yet, not a failure
-  to work around;
+* G3 still asks whether *this backend* has a template, and answers per region: `attn` lowers, now
+  that `lowering/cuda/sdpa.py` covers the online-softmax region, and `norm`, `split` and `merge`
+  are still refused, located, with `L-TEMPLATE` -- which is the correct answer for a region no
+  backend covers yet, not a failure to work around. `COVERED` is the boundary between the two, and
+  both sides of it are asserted;
 * an op kind the IR genuinely cannot spell is still `S-UNSUPPORTED`. The set is enumerated.
 
 Nothing here runs a kernel. This host has no GPU and no on-device Trainium: G3 emits source, and
@@ -51,6 +53,11 @@ UNFUSED = ("norm", "qkv", "split", "attn", "merge", "out")
 
 #: The ops the four newly-opened regions cover, and the op kind each one is.
 OPENED = {"norm": "rmsnorm", "split": "layout", "attn": "sdpa", "merge": "layout"}
+
+#: Of those four, the ones the sm86 backend now has a template for. `attn` moved into this set when
+#: `lowering/cuda/sdpa.py` landed; the other three are still answered `L-TEMPLATE` at G3, which is
+#: what keeps the "expressible, but not covered by this backend" state under test.
+COVERED = {"attn"}
 
 needs_trn2 = pytest.mark.skipif(
     not (DEVICES / "trn2.yaml").is_file(),
@@ -314,13 +321,14 @@ def test_the_fused_attention_group_folds_the_split_and_merge_into_the_region(tmp
 # ------------------------------------------------------- G3 is where the template question lives
 
 
-@pytest.mark.parametrize("group_id", sorted(OPENED))
-def test_each_opened_region_reaches_a_located_l_template(group_id: str) -> None:
+@pytest.mark.parametrize("group_id", sorted(set(OPENED) - COVERED))
+def test_each_uncovered_region_reaches_a_located_l_template(group_id: str) -> None:
     """The honest outcome for a region no backend covers: G1/G2 clean, `L-TEMPLATE` at G3.
 
-    This is the same split `test_pkir_sdpa.py` pins for the hand-written SDPA region. It is not a
-    failure being worked around: the sm86 backend has templates for a tiled GEMM and a fused
-    RMSNorm -> GEMM, and says so about everything else.
+    It is not a failure being worked around: the sm86 backend has templates for a tiled GEMM, a
+    fused RMSNorm -> GEMM and the fused online-softmax attention region, and says so, located,
+    about everything else. `attn` is excluded because it is now covered -- see
+    `test_each_covered_region_lowers`, which asserts the *other* half of the same split.
     """
 
     graph, plan = unfused_plan()
@@ -329,3 +337,23 @@ def test_each_opened_region_reaches_a_located_l_template(group_id: str) -> None:
         lower(PkirDoc.model_validate(doc), load_device("sm86"))
     assert info.value.code == "L-TEMPLATE"
     assert info.value.pointer == "/body"
+
+
+@pytest.mark.parametrize("group_id", sorted(COVERED))
+def test_each_covered_region_lowers(group_id: str) -> None:
+    """The regions whose G3 answer has become "yes": they emit CUDA, they do not raise.
+
+    `attn` is the `single` `sdpa` group, lowered by `lowering/cuda/sdpa.py` as the fused
+    online-softmax region of `examples/sdpa.pkir.yaml`. The scaffold reads the 4-D head-split
+    tensors, so its host entry takes `(q, k, v)`, which is also the group's input arity -- the fact
+    G4 checks before it calls the artifact.
+    """
+
+    graph, plan = unfused_plan()
+    doc = scaffold(graph, plan, group_id)
+    kernel = lower(PkirDoc.model_validate(doc), load_device("sm86"))
+    assert kernel.function == group_id
+    assert kernel.inputs == ("q", "k", "v")
+    assert "online (streaming) softmax" in kernel.source
+    # the carried state is declared outside the K-loop, which is what `carry: true` means
+    assert kernel.source.index("mrun[r] = -INFINITY;") < kernel.source.index("for (int kt = 0;")

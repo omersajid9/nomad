@@ -225,9 +225,11 @@ def test_attention_block_unfused_is_admitted_at_g1(tmp_path):
 def test_attention_block_unfused_reaches_the_lowering(tmp_path):
     """G3 is where "no template for this region" is answered, and it answers it, located.
 
-    The four regions the sm86 backend has no template for are rejected with `L-TEMPLATE` naming
-    their own file; the two linear ones lower. Nothing here runs a kernel: this host has no GPU,
-    and `nomad check --upto G4` on a region that does lower returns `D-UNAVAILABLE`.
+    Three of the block's six unfused regions -- `norm`, `split` and `merge` -- have no sm86
+    template and are rejected with `L-TEMPLATE` naming their own file. The other three lower: the
+    two linear ones, and `attn`, which `lowering/cuda/sdpa.py` covers as the fused online-softmax
+    region. Nothing here runs a kernel: this host has no GPU, and `nomad check --upto G4` on a
+    region that does lower returns `D-UNAVAILABLE`.
     """
 
     run = block_run(tmp_path)
@@ -238,12 +240,12 @@ def test_attention_block_unfused_reaches_the_lowering(tmp_path):
     assert {d.file for d in report.bounded()} == {
         "kernels/norm.pkir.yaml",
         "kernels/split.pkir.yaml",
-        "kernels/attn.pkir.yaml",
         "kernels/merge.pkir.yaml",
     }
     assert all(d.line > 0 for d in report.bounded())
-    assert (run / "lowered" / "qkv.cu").is_file() and (run / "lowered" / "out.cu").is_file()
-    assert not (run / "lowered" / "attn.cu").exists()
+    for name in ("qkv.cu", "out.cu", "attn.cu"):
+        assert (run / "lowered" / name).is_file(), name
+    assert not (run / "lowered" / "split.cu").exists()
 
 
 def test_an_unknown_op_kind_is_still_unsupported(tmp_path):
