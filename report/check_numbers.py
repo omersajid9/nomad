@@ -1226,6 +1226,71 @@ def _retry_policy_has_not_run() -> tuple[set[str], set[str]]:
     return digests, cells
 
 
+def _admission_path_is_fail_closed() -> dict[str, object]:
+    """Sec.3: the harness cannot write an admission it did not decide. A SOURCE fact, like the
+    ``driver.py imports explain`` check -- it pins a property of the code, not a measurement.
+
+    Everything downstream trusts ``diagnostics/latest.json``: six probe-and-read loops across
+    ``experiments/`` and ``gpu/`` read its ``verdict`` and nothing else. Two audits of those loops
+    found eight places where absence was scored as a decided outcome, so the obvious question is
+    whether the file they trust has the same defect. It does not, and the reason is structural
+    rather than disciplined:
+
+    * ``_admit`` takes NO ``diagnostics`` parameter. An admitted report carrying diagnostics is not
+      something the code declines to write -- it is not expressible.
+    * ``_reject`` takes ``diagnostics`` as a REQUIRED POSITIONAL. A rejection without them is not
+      expressible either.
+    * G4 fails closed in both directions: ``_oracle_unavailable`` rejects BEFORE any comparison when
+      the host cannot run the oracle, and an empty comparison rejects AFTER with ``D-UNAVAILABLE``.
+      A non-decision is encoded as a rejection whose code says it was not decided, and that code is
+      distinct from ``D-MISMATCH``, so no consumer reading only ``codes`` can confuse "wrong" with
+      "unknown".
+
+    The per-site guard precedence for G0-G3 was verified by reading rather than by AST: each of the
+    four admits at 706/746/785/841 is the else-branch of ``if g0:``/``if g1:``/``if g2:``/``if g3:``
+    at 695/736/774/825, where ``gN`` is that gate's own diagnostic list. Pinned here are the facts a
+    refactor could silently break; the line numbers are in this docstring so a reader can re-check
+    the branch structure, which is the part no assertion covers.
+
+    THE ONE EXCEPTION IS REAL AND IS G5. ``check.py:1111`` admits at ``gate: timing`` for any
+    non-CUDA backend having timed nothing, and a cost model that raises still admits. That is
+    policy (agent-contract Sec.6), it is labelled three ways (``estimated``/``measured``/``source``
+    plus a verbatim reason), and ``experiments/trn2_device/fallback/`` exhibits it:
+    ``verdict: admitted`` with ``measured: False``, ``source: cost-model``. It is
+    counted here rather than excused, because an admission that timed nothing is exactly the shape
+    this paper criticizes in other people's work.
+    """
+    source = (ROOT / "src/nomad/harness/check.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    funcs = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name in {"_admit", "_reject"}
+    }
+    admit, reject = funcs["_admit"], funcs["_reject"]
+    calls: dict[str, int] = {}
+    unavailable_in_reject = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in {"_admit", "_reject"}:
+                calls[node.func.id] = calls.get(node.func.id, 0) + 1
+            if node.func.id == "_reject" and "D-UNAVAILABLE" in ast.dump(node):
+                unavailable_in_reject = True
+    return {
+        "an admitted report cannot carry diagnostics: _admit has no such parameter": (
+            "diagnostics" not in {a.arg for a in admit.args.args + admit.args.kwonlyargs}
+        ),
+        "a rejection must carry them: _reject takes diagnostics positionally": (
+            "diagnostics" in {a.arg for a in reject.args.args}
+        ),
+        "_admit call sites": calls.get("_admit", 0),
+        "G4 encodes a non-decision as a rejection carrying D-UNAVAILABLE": unavailable_in_reject,
+        "G5 admits without timing for non-CUDA backends (policy, labelled)": (
+            'if backend != "cuda":' in source
+        ),
+    }
+
+
 def _ablation_t10_crosscheck() -> dict[str, object]:
     """Sec.5.5: T10's 12 final documents re-gated through the full static stack, token-free.
 
@@ -4196,6 +4261,18 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _retry_policy_has_not_run,
         ({"", "a913070cbb60e2fa"}, {""}),
         "Sec.5.5",
+    ),
+    (
+        "the admission path is fail-closed by construction, with G5 the labelled exception",
+        _admission_path_is_fail_closed,
+        {
+            "an admitted report cannot carry diagnostics: _admit has no such parameter": True,
+            "a rejection must carry them: _reject takes diagnostics positionally": True,
+            "_admit call sites": 8,
+            "G4 encodes a non-decision as a rejection carrying D-UNAVAILABLE": True,
+            "G5 admits without timing for non-CUDA backends (policy, labelled)": True,
+        },
+        "Sec.3",
     ),
     (
         "T10 re-gated: 12 of 12 rejected at G1, 60 S-CAPABILITY, one defect in four spellings",

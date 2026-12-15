@@ -187,6 +187,17 @@ the part, so every Trainium roofline comes out \code{null}; three unsourceable c
 \section{The ordered gate stack}
 \label{sec:gates}
 
+\textbf{The admission path fails closed by construction}, which matters because every consumer here
+decides what happened by reading \code{verdict} out of \code{diagnostics/latest.json}. For G0--G4 a
+report cannot claim an admission it did not decide, and the reason is structural rather than
+disciplined: \code{\_admit} \textbf{takes no diagnostics parameter at all} while \code{\_reject}
+requires one positionally, so the bad report is not declined but \emph{inexpressible}; G4
+additionally rejects a non-decision with \code{D-UNAVAILABLE}, distinct from \code{D-MISMATCH} so
+that \emph{unknown} cannot read as \emph{wrong}. \textbf{G5 is the exception}: for non-CUDA backends
+the timing gate admits having timed nothing, labelled \code{measured: false} /
+\code{source: cost-model}. Appendix~\ref{sec:gatesfull} gives both, with the committed artifact that
+exhibits the exception.
+
 Admission is a sequence, not a predicate. Each gate asks one question, and a failure stops the stack
 and returns a diagnostic carrying a code, a file, a line, a JSON Pointer into the YAML, a group, and a
 message bounded to 300 characters. Reports are capped at five diagnostics; raw compiler output goes
@@ -234,7 +245,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{163 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{164 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -1075,6 +1086,35 @@ reports the one place our implementation currently breaks the rule.
 
 \subsection{The gate stack in full}
 \label{sec:gatesfull}
+
+\paragraph{Why a report cannot claim an admission it did not decide, and the one place it can.}
+Six probe-and-read loops across \code{experiments/} and \code{gpu/} decide what happened by reading
+\code{verdict} out of \code{diagnostics/latest.json} and nothing else, so this file is the premise
+the rest of the evaluation rests on. Auditing those six loops found \textbf{eight} places where the
+absence of evidence was scored as a decided outcome --- a probe that died read from a predecessor's
+report, an empty diagnostic list printed as ``every region passed'' --- which makes the obvious
+question whether the file they trust has the same defect. It does not, for G0--G4, and not because
+we were careful. There are exactly two report producers, and their \emph{signatures} do the work:
+\code{\_reject} takes its diagnostic list as a required positional argument, and \code{\_admit}
+takes no diagnostics parameter at all. An admission carrying diagnostics, or a rejection without
+them, is not a report the code declines to write; it is one it cannot express. At G0--G3 each of the
+four admissions is the else-branch of ``this gate produced diagnostics''. G4 fails closed in
+\emph{both} directions: a host that cannot run the oracle at all is rejected \emph{before} any
+comparison, and a comparison that produced nothing is rejected \emph{after} it with
+\code{D-UNAVAILABLE} --- a non-decision encoded as a rejection whose code says it was not decided,
+and a different code from \code{D-MISMATCH} so that a consumer reading only \code{codes} cannot
+confuse \emph{wrong} with \emph{unknown}.
+
+\textbf{G5 is the exception, and we count it rather than excuse it.} For any non-CUDA backend the
+timing gate admits having timed nothing, and a cost model that \emph{raises} still admits --- the
+estimate is feedback and never a gate. It is labelled three ways in the report (\code{estimated},
+\code{measured: false}, \code{source: cost-model}) beside a verbatim reason, and
+\code{experiments/trn2\_device/fallback/} is a committed artifact that exhibits precisely this:
+\code{admitted} at \code{timing}, \code{measured: false}. \emph{An admission that measured nothing
+is the shape this paper criticizes in other people's work}, so those labels are load-bearing rather
+than decorative --- and the checker pins them \textbf{as sets}, not by ignoring them, which is what
+makes the guard real: copying this fallback over the on-silicon artifact flips \code{execution} to
+\code{cpu-simulator} and \code{measured} to \code{false} and fails two checks.
 
 \begin{table}[t]
 \caption{The gate stack, its codes, and which of the two hosts can execute each gate.

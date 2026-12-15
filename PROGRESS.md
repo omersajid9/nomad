@@ -70,6 +70,57 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## The harness itself is fail-closed — and that is now a paper claim with a guard
+
+Swept `gpu/` and the `src/nomad/` report-writing path for the same pattern. The narrow question was
+the one that matters: **can the harness write a report saying `admitted` when it did not decide?**
+Everything downstream trusts that file — six probe-and-read loops read `verdict` and nothing else.
+
+**For G0–G4 the answer is no, and not because we were careful.** There are exactly two report
+producers and their *signatures* do the work:
+
+- `_reject` takes its diagnostic list as a **required positional**.
+- `_admit` **takes no diagnostics parameter at all.**
+
+So an admission carrying diagnostics, or a rejection without them, is not a report the code declines
+to write — it is one it **cannot express**. At G0–G3 each of the four admissions is the else-branch
+of "this gate produced diagnostics" (verified at 695/736/774/825 → 706/746/785/841). G4 fails closed
+in both directions: a host that cannot run the oracle is rejected *before* any comparison, and a
+comparison that produced nothing is rejected *after* with `D-UNAVAILABLE` — a non-decision encoded
+as a rejection whose code says so, distinct from `D-MISMATCH` so *unknown* cannot read as *wrong*.
+
+**G5 is the exception and the paper now counts it rather than excusing it.** For non-CUDA backends
+the timing gate admits having timed nothing, and a cost model that *raises* still admits.
+`experiments/trn2_device/fallback/gates.json` exhibits it: `admitted` at `timing` with
+`measured: False`, `source: cost-model`. An admission that measured nothing is the shape this paper
+criticizes in other work, so the labels are load-bearing — and the checker pins them **as sets**
+(`_trn2_g4`, `_trn2_g5`), which is the mechanism rather than luck: copying the fallback over the
+on-silicon artifact flips `execution`→`cpu-simulator` and `measured`→`False` and fails two checks.
+
+- New guard `_admission_path_is_fail_closed` (check #164, a **source** fact like the `driver.py`
+  one). Pins both signatures, the 8 `_admit` call sites, `D-UNAVAILABLE`-inside-`_reject`, and the
+  G5 exception. A refactor that made the bad report expressible now fails the checker.
+- Written up in §3 as four sentences, with the full argument in Appendix~`sec:gatesfull` — the body
+  is already over the page limit and the appendix is not, so the detail went where it is free.
+  Body stays at 6 pages; total 27 → 28.
+
+### Four findings in `gpu/`, one realised but already pinned
+
+`run_gpu.sh:340` is the only stage not using the correct `stage()` helper: it records `ok`/`FAILED`
+on **file existence** rather than exit code, and `run_study.py` returns exit 1 for *four different
+things* — one of which (`admitted`) is the headline result and three of which mean nothing was
+judged. **Realised: 37 of 429 stage rows across 40 sessions read `status: ok` with a nonzero exit.**
+Three sessions carry a genuine non-decision while `REPORT.md` says `ok`. Already published, though:
+it is the `m09` case that check #50 pins (`'m09 before is a harness error': True`, 3 earlier
+sweeps), and it does **not** reach `experiments/` — the curated `on-gpu/mutants.csv` is
+byte-identical to a post-fix session with 0 `harness_error` rows. Left as a documented finding.
+
+Also latent, not fired, each verified rather than assumed: an awk `END` that prints only the full
+arm if the `tests-only` row is absent (three lines under a comment warning that "a note that prints
+only the arm that did well is advocacy"); `_gates.py:124` reading a stale `admitted` inside the
+loop's *break* condition, which would overstate `deepest_admitted` — the field the box quotes in
+prose; and a captured corruption reason that the next function drops.
+
 ## Audited all 19 experiment runners for "absence scored as a result": 8 hits, 3 fixed
 
 After finding that bug twice in two days, swept all of `experiments/**/*.py` (19 files, 6904 lines)
