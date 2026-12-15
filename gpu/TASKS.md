@@ -138,6 +138,14 @@ region in this project.
   failure. The second track is working those three plus the `L-UNSUPPORTED` dispatcher arm; we will
   flip this line again when they land.
 
+  **Do not infer the flip from `src/` — we got that wrong once and it is worth you not repeating.**
+  `src/nomad/lowering/cuda/split_merge.py` is already **committed**, exporting the same `match` /
+  `lower` pair as every other template, and it changes **nothing**: `template_for` has no arm that
+  reaches it and `TEMPLATES` does not list it, so `split` and `merge` still fall through to
+  `tiled_gemm` and still reject. We measured it rather than assuming — the `L-TEMPLATE` count at HEAD
+  is still 3. A committed module is not a wired one. **This status line is the signal; `git pull` and
+  read it.**
+
 So from the command below, **`--only gates` is the live ask**; include `latency` only if you want the
 baselines refreshed at this commit anyway (cheap, 8 s, and harmless).
 

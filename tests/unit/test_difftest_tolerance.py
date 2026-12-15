@@ -119,7 +119,8 @@ def test_a_mismatch_records_the_threshold_it_failed() -> None:
     result = compare(y, ref, "1", atol=0.1, rtol=0.0)
     assert not result.ok and result.mismatched == 1
     assert (result.atol, result.rtol) == (0.1, 0.0)
-    assert result.max_abs_err > result.atol  # the record is self-contained: the verdict is checkable
+    # The record is self-contained: the verdict can be re-derived from the numbers it carries.
+    assert result.max_abs_err > result.atol
 
 
 # --------------------------------------------- the derived per-binding floor reaches the record

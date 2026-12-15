@@ -192,6 +192,31 @@ copies of this string currently differ **by date, not by host**.
 
 Either way the empty column is blocked on us, not on hardware — `gpu/TASKS.md` T5.
 
+### How far the block gets, measured after each template lands
+
+The GPU box's `gates.csv` is the artifact of record for this, but its sessions lag `main`, so this
+track re-measures on a clean `attention_block` workspace here whenever a template commits. G0–G3 are
+host-independent, so these numbers transfer; they are *this* host's, and the box confirms them.
+
+| state | `--upto G2` | `--upto G3` | uncovered groups |
+|---|---|---|---|
+| before PKIR v0.2 | rejected at G1, 4x `S-UNSUPPORTED` | — | all 4, and the IR could not express them |
+| v0.2 constructs | **admitted** | exit 2, 4x `L-TEMPLATE` | `attn`, `merge`, `norm`, `split` |
+| `b537da9` (`sdpa.py`) | admitted | exit 2, **3x** `L-TEMPLATE` | `merge`, `norm`, `split` |
+
+`b537da9` is the first CUDA template for a non-linear region in this project. The remaining three are
+in flight.
+
+**A trap worth recording, because this track fell into it once.** `src/nomad/lowering/cuda/split_merge.py`
+is **committed and exports the same `match` / `lower` pair as the other templates — and changes
+nothing yet**, because `template_for` has no arm that reaches it and `TEMPLATES` does not list it.
+`split` and `merge` still fall through to `tiled_gemm` and still reject. Measured, not assumed: the
+`L-TEMPLATE` count is still 3 at HEAD.
+
+So **"the module is committed" is not the flip condition; "the dispatcher routes to it" is.** For
+`sdpa.py` the two coincided and this track briefly treated file presence as the signal. It does not
+generalise, and the honest check is the one above: build a workspace and count the groups.
+
 ## 4. Experiment 3 reproduces across hosts
 
 `experiments/portability/on-gpu/retarget_summary.csv` runs the `portable` arm on the GPU box and

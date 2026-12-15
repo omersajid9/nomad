@@ -310,12 +310,20 @@ class Algebra:
         return worst
 
     def render(self, expr: Expr, limit: int = MAX_EXPR_CHARS) -> str:
+        """A readable prefix of `expr`, with the term count when it is cut short.
+
+        Factors are ordered by their *rendered* name rather than by interning order, so two
+        expressions that differ only deep inside a transcendental argument do not read as if they
+        differed in the order of a product -- which is exactly the complaint this check must never
+        appear to be making.
+        """
+
         if not expr:
             return "0"
         parts: list[str] = []
         for factors, coeff in expr:
-            pieces = [] if coeff == _ONE and factors else [self._number(coeff)]
-            pieces += [self._render_atom(atom, 1) for atom in factors]
+            names = sorted(self._render_atom(atom, 1) for atom in factors)
+            pieces = ([] if coeff == _ONE and factors else [self._number(coeff)]) + names
             parts.append("*".join(pieces))
             if sum(len(part) + 3 for part in parts) > limit:
                 break
@@ -334,6 +342,45 @@ class Algebra:
             return f"max({len(payload[1])} operands)"
         inner = "..." if depth > 1 else self.render(payload[1], 36)
         return f"{payload[0]}({inner})"
+
+    def difference(self, left: Expr, right: Expr, limit: int = 110) -> str:
+        """Why two expressions differ, drilling into a transcendental argument when that is why.
+
+        Rendering both sides is not enough when the whole difference sits inside a `rsqrt`: the
+        two spellings then look identical once truncated. When the difference is carried by one
+        opaque application per side, under the same function, this reports how far apart their
+        *arguments* are, which is the fact a reader needs.
+        """
+
+        delta = self.sub(left, right)
+        pair = self._opaque_pair(delta, left)
+        if pair is not None:
+            name, mine, theirs = pair
+            return (
+                f"the argument of {name} differs: the region's exceeds the reference's by "
+                f"{self.render(self.sub(mine, theirs), limit)}"
+            )
+        return f"they differ by {self.render(delta, limit)}"
+
+    def _opaque_pair(self, delta: Expr, left: Expr) -> tuple[str, Expr, Expr] | None:
+        """`(function, region argument, reference argument)` when that is the whole difference."""
+
+        opaque = {
+            atom
+            for factors, _ in delta
+            for atom in factors
+            if self._payloads[atom][0] not in ("elem", "max")
+        }
+        if len(opaque) != 2:
+            return None
+        mine = {atom for factors, _ in left for atom in factors} & opaque
+        if len(mine) != 1:
+            return None
+        ours = next(iter(mine))
+        theirs = next(iter(opaque - mine))
+        if self._payloads[ours][0] != self._payloads[theirs][0]:
+            return None
+        return self._payloads[ours][0], self._payloads[ours][1], self._payloads[theirs][1]
 
     @staticmethod
     def _number(coeff: Fraction) -> str:
@@ -889,11 +936,43 @@ def _op_eps(graph: GraphDoc, op_id: str) -> float:
     return float(declared) if declared is not None else DEFAULT_EPS
 
 
-def _graph_shape(graph: GraphDoc, name: str, env: dict[str, int | float]) -> tuple[int, ...]:
+def _declared_shape(doc: PkirDoc, name: str, env: dict[str, int | float]) -> tuple[int, ...]:
+    """A boundary tensor's extents, from the *region's own* declaration.
+
+    The region's `params` and the graph's need not be the same names -- `attention_block` declares
+    `B, S, D, H` while every tiled region declares `M, N, K` -- so the graph's shapes cannot be
+    evaluated in the instance at all. The region's own `tensors` block is the right authority
+    anyway: G1 has already checked that it names exactly the group's boundary.
+    """
+
+    tensor = doc.tensors.get(name)
+    if tensor is None:
+        raise Skip(f"the region declares no boundary tensor {name!r}")
     try:
-        return tuple(int(eval_expr(str(part), env)) for part in graph.tensors[name].shape)
-    except (ExprError, KeyError, ZeroDivisionError, ValueError) as exc:
-        raise Skip(f"graph tensor {name!r} has no concrete shape at this instance: {exc}") from exc
+        return tuple(int(eval_expr(str(part), env)) for part in tensor.shape)
+    except (ExprError, ZeroDivisionError, ValueError) as exc:
+        raise Skip(f"tensor {name!r} has no concrete shape at this instance: {exc}") from exc
+
+
+@dataclass
+class _Reference:
+    """The group's reference, built op by op over the same symbolic input elements."""
+
+    alg: Algebra
+    values: dict[str, dict[tuple[int, ...], Expr]]
+    shapes: dict[str, tuple[int, ...]]
+
+    def operand(self, name: str) -> dict[tuple[int, ...], Expr]:
+        found = self.values.get(name)
+        if found is None:
+            raise Skip(f"the reference needs tensor {name!r}, which no earlier op produced")
+        return found
+
+    def shape(self, name: str) -> tuple[int, ...]:
+        found = self.shapes.get(name)
+        if found is None:
+            raise Skip(f"the reference needs the extents of {name!r}, which nothing declares")
+        return found
 
 
 def _reference(
@@ -904,55 +983,48 @@ def _reference(
     env: dict[str, int | float],
     alg: Algebra,
 ) -> dict[str, dict[tuple[int, ...], Expr]]:
-    """Symbolic value of every tensor the group produces, over the same input atoms."""
+    """Symbolic value of every tensor the group produces, over the same input atoms.
 
-    values: dict[str, dict[tuple[int, ...], Expr]] = {}
+    The composition of the group's ops' references (agent-contract §3). Internal tensors -- the
+    normalized activation a fused region never materializes -- take the shape their producing op
+    gives them, since the region declares only its boundary.
+    """
+
+    reference = _Reference(alg=alg, values={}, shapes={})
     for name in group_inputs(graph, plan, group):
-        shape = _graph_shape(graph, name, env)
-        values[name] = {
+        shape = _declared_shape(doc, name, env)
+        reference.shapes[name] = shape
+        alg.visit(math.prod(shape) if shape else 1)
+        reference.values[name] = {
             index: alg.element(name, index)
             for index in itertools.product(*(range(size) for size in shape))
         }
     for op_id in group.ops:
         op = graph.op(op_id)
         if op.kind == "rmsnorm":
-            _reference_rmsnorm(graph, op, values, env, alg, _op_eps(graph, op_id))
+            _reference_rmsnorm(reference, op, _op_eps(graph, op_id))
         elif op.kind == "linear":
-            _reference_linear(graph, op, values, env, alg)
+            _reference_linear(reference, op)
         else:  # pragma: no cover - COVERED_PATTERNS gates this
             raise Skip(f"op kind {op.kind!r} has no symbolic reference")
-    return values
+    return reference.values
 
 
-def _operand(
-    values: dict[str, dict[tuple[int, ...], Expr]], name: str
-) -> dict[tuple[int, ...], Expr]:
-    found = values.get(name)
-    if found is None:
-        raise Skip(f"the group's reference needs tensor {name!r}, which no earlier op produced")
-    return found
-
-
-def _reference_rmsnorm(
-    graph: GraphDoc,
-    op: Any,
-    values: dict[str, dict[tuple[int, ...], Expr]],
-    env: dict[str, int | float],
-    alg: Algebra,
-    eps: float,
-) -> None:
+def _reference_rmsnorm(reference: _Reference, op: Any, eps: float) -> None:
     """`h = x * rsqrt(mean_k(x^2) + eps) * g`, with `eps` inside the `rsqrt` (block.rmsnorm)."""
 
     if len(op.in_) != 2 or len(op.out_) != 1:
         raise Skip("the rmsnorm reference takes (x, g) and produces one tensor")
-    x = _operand(values, op.in_[0])
-    gain = _operand(values, op.in_[1])
-    shape = _graph_shape(graph, op.in_[0], env)
+    alg = reference.alg
+    x = reference.operand(op.in_[0])
+    gain = reference.operand(op.in_[1])
+    shape = reference.shape(op.in_[0])
     if len(shape) != 2:
         raise Skip(f"the rmsnorm reference covers a rank-2 activation, not {list(shape)}")
     rows, width = shape
-    if _graph_shape(graph, op.in_[1], env) != (width,):
+    if reference.shape(op.in_[1]) != (width,):
         raise Skip("the rmsnorm reference takes a gain of the normalized extent")
+    alg.visit(rows * width)
     out: dict[tuple[int, ...], Expr] = {}
     epsilon = alg.const(Fraction(eps))
     for i in range(rows):
@@ -960,24 +1032,20 @@ def _reference_rmsnorm(
         inverse = alg.apply("rsqrt", alg.add(alg.divide(total, alg.const(width)), epsilon))
         for k in range(width):
             out[(i, k)] = alg.mul(alg.mul(x[(i, k)], inverse), gain[(k,)])
-    values[op.out_[0]] = out
+    reference.values[op.out_[0]] = out
+    reference.shapes[op.out_[0]] = shape
 
 
-def _reference_linear(
-    graph: GraphDoc,
-    op: Any,
-    values: dict[str, dict[tuple[int, ...], Expr]],
-    env: dict[str, int | float],
-    alg: Algebra,
-) -> None:
+def _reference_linear(reference: _Reference, op: Any) -> None:
     """`y = x @ w^T` (`block.group_linear`, i.e. `F.linear`'s `[N, K]` weight layout)."""
 
     if len(op.in_) != 2 or len(op.out_) != 1:
         raise Skip("the linear reference takes (x, w) and produces one tensor")
-    x = _operand(values, op.in_[0])
-    w = _operand(values, op.in_[1])
-    x_shape = _graph_shape(graph, op.in_[0], env)
-    w_shape = _graph_shape(graph, op.in_[1], env)
+    alg = reference.alg
+    x = reference.operand(op.in_[0])
+    w = reference.operand(op.in_[1])
+    x_shape = reference.shape(op.in_[0])
+    w_shape = reference.shape(op.in_[1])
     if len(x_shape) != 2 or len(w_shape) != 2:
         raise Skip(
             f"the linear reference covers rank-2 operands, not {list(x_shape)} @ {list(w_shape)}"
@@ -992,7 +1060,8 @@ def _reference_linear(
         row = [x[(i, k)] for k in range(depth)]
         for j in range(cols):
             out[(i, j)] = alg.total(alg.mul(row[k], w[(j, k)]) for k in range(depth))
-    values[op.out_[0]] = out
+    reference.values[op.out_[0]] = out
+    reference.shapes[op.out_[0]] = (rows, cols)
 
 
 # --------------------------------------------------------------------------------------------
@@ -1007,32 +1076,47 @@ def _bare_param(shape: list[Any], axis: int, params: set[str]) -> str | None:
     return part if part in params else None
 
 
-def _roles(graph: GraphDoc, group: Group, params: set[str]) -> tuple[set[str], set[str], set[str]]:
-    """`(contracted, row, column)` params, read off the group's own op signatures."""
+def _roles(
+    doc: PkirDoc, graph: GraphDoc, group: Group, params: set[str]
+) -> tuple[set[str], set[str], set[str]]:
+    """`(contracted, row, column)` params, read off the region's own boundary declarations.
+
+    The contracted extent is the last axis of an op's activation, the row extent its first, and the
+    column extent a `linear` weight's leading axis. A name the region does not declare -- a fused
+    region's internal activation -- contributes nothing rather than a guess.
+    """
 
     contracted: set[str] = set()
     row: set[str] = set()
     column: set[str] = set()
     for op_id in group.ops:
         op = graph.op(op_id)
-        if not op.in_:
-            continue
-        activation = graph.tensors.get(op.in_[0])
-        if activation is None:
-            continue
-        last = _bare_param(activation.shape, len(activation.shape) - 1, params)
-        if last is not None:
-            contracted.add(last)
-        first = _bare_param(activation.shape, 0, params)
-        if first is not None:
-            row.add(first)
+        activation = doc.tensors.get(op.in_[0]) if op.in_ else None
+        if activation is not None:
+            last = _bare_param(activation.shape, len(activation.shape) - 1, params)
+            if last is not None:
+                contracted.add(last)
+            first = _bare_param(activation.shape, 0, params)
+            if first is not None:
+                row.add(first)
         if op.kind == "linear" and len(op.in_) > 1:
-            weight = graph.tensors.get(op.in_[1])
+            weight = doc.tensors.get(op.in_[1])
             if weight is not None:
                 lead = _bare_param(weight.shape, 0, params)
                 if lead is not None:
                     column.add(lead)
+                depth = _bare_param(weight.shape, len(weight.shape) - 1, params)
+                if depth is not None:
+                    contracted.add(depth)
     return contracted, row - contracted, column - contracted
+
+
+def _tile_for(doc: PkirDoc, name: str, row: set[str], column: set[str]) -> int:
+    if name in row:
+        return int(doc.tile.m)
+    if name in column:
+        return int(doc.tile.n)
+    return max(int(doc.tile.m), int(doc.tile.n), int(doc.tile.k))
 
 
 def _instances(doc: PkirDoc, graph: GraphDoc, group: Group) -> list[tuple[dict[str, int], str]]:
@@ -1043,7 +1127,7 @@ def _instances(doc: PkirDoc, graph: GraphDoc, group: Group) -> list[tuple[dict[s
     if not params:
         return [({}, "fixed")]
     pinned = pins_from_assume(doc, set(params), tile)
-    contracted, row, column = _roles(graph, group, set(params))
+    contracted, row, column = _roles(doc, graph, group, set(params))
     depth = 2 * int(doc.tile.k)  # two K-trips, so an accumulation across trips is exercised
     out: list[tuple[dict[str, int], str]] = []
     seen: set[tuple[tuple[str, int], ...]] = set()
@@ -1055,37 +1139,23 @@ def _instances(doc: PkirDoc, graph: GraphDoc, group: Group) -> list[tuple[dict[s
         seen.add(key)
         out.append((binding, label))
 
-    for outer in _OUTER_CANDIDATES:
-        offer(
-            {
-                name: pinned.get(
-                    name,
-                    depth if name in contracted else min(outer, _tile_for(doc, name, row, column)),
-                )
-                for name in params
-            },
-            f"sub-tile (outer {outer})",
-        )
-    offer(
-        {
+    def bind(outer: int | None) -> dict[str, int]:
+        return {
             name: pinned.get(
-                name, depth if name in contracted else _tile_for(doc, name, row, column)
+                name,
+                depth
+                if name in contracted
+                else min(outer or 1 << 30, _tile_for(doc, name, row, column)),
             )
             for name in params
-        },
-        "tile aligned",
-    )
+        }
+
+    for outer in _OUTER_CANDIDATES:
+        offer(bind(outer), f"sub-tile (outer {outer})")
+    offer(bind(None), "tile aligned")
     for witness in shape_coverage(doc).witnesses[:2]:
         offer({**witness, **pinned}, "shape witness")
     return out
-
-
-def _tile_for(doc: PkirDoc, name: str, row: set[str], column: set[str]) -> int:
-    if name in row:
-        return int(doc.tile.m)
-    if name in column:
-        return int(doc.tile.n)
-    return max(int(doc.tile.m), int(doc.tile.n), int(doc.tile.k))
 
 
 # --------------------------------------------------------------------------------------------
@@ -1106,12 +1176,17 @@ class EquivalenceResult:
     reason: str
     instance: dict[str, int] | None
     diagnostics: list[Diagnostic]
+    #: Instances that were offered and declined, with why. A region that *agrees* at a tile-aligned
+    #: shape after its ragged shape was declined has not been checked on the ragged path, and this
+    #: is where that shows.
+    declined: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "reason": self.reason,
             "instance": dict(self.instance) if self.instance is not None else None,
+            "declined": list(self.declined),
             "proves": (
                 "the region computes its group's reference at this one instance, which is not a "
                 "proof for every shape"
@@ -1150,14 +1225,14 @@ def _compare(
     plan: PlanDoc,
     instance: dict[str, int],
     alg: Algebra,
+    expected: dict[str, dict[tuple[int, ...], Expr]],
     stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]],
 ) -> None:
     """Raise `Mismatch` at the first output element the region and the reference disagree on."""
 
     env: dict[str, int | float] = {**tile_env(doc), **instance}
-    expected = _reference(doc, graph, group, plan, env, alg)
     for name in group_outputs(graph, plan, group):
-        shape = _graph_shape(graph, name, env)
+        shape = _declared_shape(doc, name, env)
         want_all = expected.get(name)
         if want_all is None:
             raise Skip(f"the group's reference produces no value for output {name!r}")
@@ -1182,16 +1257,17 @@ def _compare(
                     f"which uninterpreted comparison cannot settle"
                 )
             raise Mismatch(
-                f"{name}{list(index)} at shape {_spell(instance)} is "
-                f"{alg.render(got)} but its {'->'.join(group_kinds(graph, group))} reference is "
-                f"{alg.render(want)}",
+                f"{name}{list(index)} at shape {_spell(instance)} is not what its "
+                f"{'->'.join(group_kinds(graph, group))} reference computes: "
+                f"{alg.difference(got, want, 120)}",
                 path,
                 {
                     "tensor": name,
                     "index": list(index),
                     "shape": dict(instance),
-                    "region": alg.render(got, 140),
-                    "reference": alg.render(want, 140),
+                    "region": alg.render(got, 160),
+                    "reference": alg.render(want, 160),
+                    "difference": alg.difference(got, want, 160),
                 },
             )
 
@@ -1263,14 +1339,18 @@ def equivalence_report(
     candidates = _instances(doc, graph, group)
     if not candidates:
         return _skipped(f"no shape satisfying assume {list(doc.assume)} could be constructed")
-    first_reason = ""
+    declined: list[str] = []
     for instance, label in candidates:
         alg = Algebra()
         try:
+            # The reference first: it is the cheaper half, and an instance whose extents it cannot
+            # take is declined before the body is interpreted at all.
+            env: dict[str, int | float] = {**tile_env(doc), **instance}
+            expected = _reference(doc, graph, group, plan, env, alg)
             stores = _interpret(doc, instance, alg)
-            _compare(doc, graph, group, plan, instance, alg, stores)
+            _compare(doc, graph, group, plan, instance, alg, expected, stores)
         except Skip as exc:
-            first_reason = first_reason or f"at {label} shape {_spell(instance)}: {exc}"
+            declined.append(f"{label} shape {_spell(instance)}: {exc}")
             continue
         except Mismatch as exc:
             return EquivalenceResult(
@@ -1290,6 +1370,7 @@ def equivalence_report(
                         "`nomad.reference.block`; the shape above is small enough to work by hand",
                     )
                 ],
+                declined=tuple(declined),
             )
         return EquivalenceResult(
             status="agrees",
@@ -1299,8 +1380,15 @@ def equivalence_report(
             ),
             instance=instance,
             diagnostics=[],
+            declined=tuple(declined),
         )
-    return _skipped(first_reason or "no instance of this region could be interpreted")
+    return EquivalenceResult(
+        status="skipped",
+        reason=declined[0] if declined else "no instance of this region could be interpreted",
+        instance=None,
+        diagnostics=[],
+        declined=tuple(declined),
+    )
 
 
 def _skipped(reason: str) -> EquivalenceResult:

@@ -305,31 +305,70 @@ question --- so the check moved gates rather than disappearing.
 
 \section{Evaluation}
 
-\subsection{Methodology, and what this host cannot do}
+\subsection{Methodology, and the two hosts}
 
 Every table below is produced by a scripted, non-interactive runner under
-\code{experiments/}, writing CSVs that the paper reads. Three rules hold throughout.
-\textbf{(i)} A gate that cannot run here is a \emph{row}, not a gap: it appears with
-\code{status=unavailable} or \code{undecided} and the harness's own reason string.
+\code{experiments/}, writing CSVs that the paper reads. Four rules hold throughout.
+\textbf{(i)} A gate that cannot run on a host is a \emph{row}, not a gap: it appears with
+\code{status=unavailable} or \code{undecided} and the harness's own reason string, and an
+\code{undecided} is never folded into a \code{caught}.
 \textbf{(ii)} Predictions and observations are different columns:
 \code{mutants/manifest.yaml} fixes \code{expected\_first\_gate} before the study runs and is never
-edited to match the outcome, so a mutant caught somewhere else is a recorded finding.
+edited to match the outcome, so a mutant caught somewhere else --- or \emph{not} caught where we
+said it would be --- is a recorded finding.
 \textbf{(iii)} Nothing about the stack is hardcoded in the runners: gate order comes from
 \code{nomad.harness.check.GATES}.
+\textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged or
+overwritten into each other. They answer the same question on different hardware and, for E2, their
+\emph{disagreement} is the result (\S\ref{sec:gatestudy}); the GPU copies live in
+\code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
-Each runner writes a timestamped raw tree under \code{results/}, which is then copied to the
-curated tables under \code{experiments/}. Every figure below is pinned to the run of
-2026-12-15T07:50--07:55Z (\code{results/\{bug\_injection,portability,ablation\}}), re-derived by
-\code{report/check\_numbers.py}; all 52 artifact-backed figures match. At the time of writing the
-\code{experiments/} copy had been overwritten with an \emph{earlier} 07:29Z run, predating two
-landed fixes, and the checker reports that divergence rather than quietly preferring whichever
-copy agrees with the paper. Where the two disagree we additionally re-ran the case directly and
-cite what the live code does.
+\code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
+tables and exits non-zero on drift; it also compares the curated \code{experiments/} copy against
+the raw \code{results/} copy and reports any divergence rather than preferring whichever agrees
+with the paper.
 
-The evaluation host is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}.
-\code{nvcc} exists, so G3 emits both CUDA and PTX, but \code{torch.cuda.is\_available()} is false.
-Consequently \code{sm86} G4 and G5 cannot run, Compute Sanitizer cannot run, and block latency
-cannot be measured. These are pending the \code{sm86} box, not results.
+\paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
+GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,
+so an \code{sm86} kernel reaches G4 and stops at \code{D-UNAVAILABLE}. Trainium itself is now fully
+live here. \code{nki.runtime}'s ``\emph{only shipped for amd64 Linux}'' \code{ImportError} was
+misleading --- the host met every condition it names --- and collapsed three separate gaps into one
+message: \code{nrtpy} was not a declared dependency of \code{nki}, \code{libnrt.so.1} was not on the
+loader path, and the system \code{libnrt~2.34.10} was too old for \code{neuronx-cc~2.29}'s NEFF
+feature bit~31, which fails only at \code{nrt\_load}. That last one passes every \emph{static}
+availability probe, which is why \code{lowering/nki/runtime.py} gates on a \code{selfcheck()} that
+compiles and runs a tiny kernel instead ($\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ against
+exactly $0.0$ for the same kernel under \code{nki.simulate}, so the two oracles stay
+distinguishable).
+
+\paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
+\code{torch 2.15.0+cu132}, under WSL2. The runner records
+\code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
+\code{sm86.yaml} describes --- and seven sessions at seven different commits are curated into
+\code{experiments/*/on-gpu/}. G0--G3 are host-independent, so a disagreement between an
+\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one,
+and every \code{on-gpu/} directory carries its session's \code{git\_head} so a reader can tell
+which. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
+
+\paragraph{The G4 tolerance is derived, not chosen.}
+\label{sec:tolerance}
+The fused RMSNorm$\rightarrow$QKV region failed its own G4 on first contact with silicon: 3
+elements of 393{,}216, $\mathrm{max\_abs\_err} = 0.125$. The question ``is the kernel wrong or is
+the test wrong?'' was settled by derivation rather than by trying constants. A tensor-core
+realization must round the normalized activation into an f16 MMA operand, costing an absolute
+error proportional to the \emph{operands} --- which therefore survives undiminished when the dot
+product cancels, exactly where $\mathrm{rtol}\,|\mathrm{ref}|$ contributes nothing. The floor is
+$(u_{16} + \gamma_K(u_{32}))\max_{ij}\sum_k |h_{ik}||w_{jk}|$, one extra fp32 GEMM of the operand
+magnitudes, and it is \emph{per shape binding}, not a constant. A CPU model of the emitted
+algorithm predicted $\approx$0.344 at $128\times1024\times3072$; the GPU measured
+\textbf{0.34662}, and the kernel's own $\mathrm{max\_abs\_err}$ of 0.125 is 0.36 of that bound ---
+so the bound was not fitted to the failure, which a constant chosen to go green would have been.
+The three elements that missed the old $2\times10^{-2}$ sit at $|\mathrm{ref}| \le 0.282$ against
+$\mathrm{rms}\,|\mathrm{ref}| = 31.3$ and $\max|\mathrm{ref}| = 154.875$: cancelled dot products.
+The plain \code{single} linear pattern takes no floor --- its operands arrive from memory already
+in f16, so it has no such term --- and its G4 rows are byte-identical before and after the change.
+Source: \code{docs/tolerances.md};
+\code{gpu/out/20261215-031522-*/fused-difftest-evidence.log}.
 
 \subsection{E2: gates versus tests}
 \label{sec:gatestudy}
@@ -337,88 +376,132 @@ cannot be measured. These are pending the \code{sm86} box, not results.
 Thirteen mutants, each a single defect injected by JSON Pointer into a workspace that was first
 confirmed \emph{admitted}, re-checked in a fresh process. \code{full} runs G0--G5; \code{tests-only}
 runs G0, G3, G4, G5 --- what a KernelBench-style loop sees. A \code{m00} control passes through the
-same pipeline unmutated, without which a \code{D-UNAVAILABLE} row would be unreadable.
-Table~\ref{tab:e2summary} gives the counts and Table~\ref{tab:e2delta} the per-mutant detail.
+same pipeline unmutated, without which a \code{D-UNAVAILABLE} row would be unreadable. The whole
+study was run twice, once per host. Table~\ref{tab:e2summary} gives the counts and
+Table~\ref{tab:e2delta} the per-mutant detail.
 
 \begin{table}[t]
-\caption{E2 outcomes. \code{undecided} means a gate could not execute here
-(\code{D-UNAVAILABLE}); it is never folded into \code{caught}. Source:
-\code{results/bug\_injection/summary.csv} (run 2026-12-15T07:50Z).}
+\caption{E2 outcomes, \textbf{by host}. \code{undecided} means a gate could not execute on that
+host (\code{D-UNAVAILABLE}); it is never folded into \code{caught}. The two hosts disagree, and
+\textbf{the row that matters is the last one}: with G4 and G5 live, a tests-only loop does not leave
+three mutants undecided, it \emph{admits} them. Sources:
+\code{experiments/bug\_injection/summary.csv} (A) and \code{.../on-gpu/summary.csv} (B).}
 \label{tab:e2summary}
 \small
-\begin{tabular}{@{}llrrrr@{}}
+\begin{tabular}{@{}llrrrrr@{}}
 \toprule
-Gates & Class & $n$ & caught & undecided & admitted \\
+ & & \multicolumn{3}{c}{caught} & & \\
+\cmidrule(lr){3-5}
+Host & Gates & str.\ (6) & sem.\ (7) & all (13) & undec. & adm. \\
 \midrule
-\code{full}       & structural & 6  & 6  & 0 & 0 \\
-\code{full}       & semantic   & 7  & 6  & 1 & 0 \\
-\code{full}       & \textbf{all} & \textbf{13} & \textbf{12} (92.3\%) & 1 & \textbf{0} \\
+A \code{trn2} & \code{full}       & 6 & 6 & 12 (92.3\%) & 1 & 0 \\
+A \code{trn2} & \code{tests-only} & 5 & 2 & 7 (53.8\%)  & 6 & 0 \\
 \addlinespace
-\code{tests-only} & structural & 6  & 5  & 1 & 0 \\
-\code{tests-only} & semantic   & 7  & 2  & 5 & 0 \\
-\code{tests-only} & \textbf{all} & \textbf{13} & \textbf{7} (53.8\%) & 6 & \textbf{0} \\
+B \code{sm86} & \code{full}       & 6 & 7 & \textbf{13 (100\%)} & 0 & \textbf{0} \\
+B \code{sm86} & \code{tests-only} & 5 & 5 & 10 (76.9\%) & 0 & \textbf{3} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{table*}[t]
-\caption{E2 per-mutant first rejecting gate, full stack versus tests-only.
-\emph{Visible to execution?} is decided by hashing the generated backend source against the
-control's: if a mutant's artifact is byte-identical to the control's, no execution-based gate can
-distinguish it \emph{on any host}, GPU or not. Source:
-\code{results/bug\_injection/\{gate\_delta,mutants\}.csv} (run 2026-12-15T07:50Z).}
+\caption{E2 per-mutant first rejecting gate, \code{full} versus \code{tests-only}, on both hosts.
+``\code{G5} admitted'' means the mutant passed every gate a tests-only loop runs \emph{and
+executed}: it is a false admission, not an undecided row. \emph{Artifact vs control} hashes the
+generated backend source against the unmutated control's: \code{identical} means no execution-based
+gate can distinguish the mutant \emph{on any host}; \code{absent} means no artifact was produced
+because the mutant was rejected before G3. Sources:
+\code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv} and the \code{on-gpu/} pair.}
 \label{tab:e2delta}
 \small
-\begin{tabular}{@{}llllll@{}}
+\begin{tabular}{@{}lllllll@{}}
 \toprule
-Mutant & Class & \code{full} & \code{tests-only} & Delta & Visible to execution? \\
+ & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
+\cmidrule(lr){4-5}
+Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on B & Artifact vs control \\
 \midrule
-\code{m01-unknown-key}       & structural & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & same & unknown (rejected before G3) \\
-\code{m02-acc-dtype-f16}     & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
-\code{m03-capacity-overflow} & structural & G1 \code{S-CAPACITY}    & G3 \code{L-RESOURCE}    & gates catch it earlier & unknown (rejected before G3) \\
-\code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & \textbf{no (artifact identical to control)} \\
-\code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
-\code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
-\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
-\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
-\code{m09-no-transpose}      & semantic   & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & unknown (rejected before G3) \\
-\code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
-\code{m11-skipped-k-tile}    & semantic   & G4 \code{D-UNAVAILABLE} & G4 \code{D-UNAVAILABLE} & same (\emph{undecided here}) & yes (artifact differs) \\
-\code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
-\code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
+\code{m01-unknown-key}       & structural & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & same & \code{absent} \\
+\code{m02-acc-dtype-f16}     & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m03-capacity-overflow} & structural & G1 \code{S-CAPACITY}    & G3 \code{L-RESOURCE}    & G3 \code{L-RESOURCE}    & gates catch it earlier & \code{absent} \\
+\code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \textbf{\code{identical}} \\
+\code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & gates catch it earlier & \code{differs} \\
+\code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m09-no-transpose}      & semantic   & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & \code{absent} \\
+\code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m11-skipped-k-tile}    & semantic   & G4 (A: \code{D-UNAVAILABLE}; B: \code{D-MISMATCH}) & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & same & \code{differs} \\
+\code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$1 \emph{(1 of 3 bindings)} & gates catch it earlier & \code{differs} \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:e2delta} is the project's most defensible result, and it says five things.
+\paragraph{The gap is narrower than we used to report it, and we report the narrower number.}
+On a host that cannot run G4, the full stack catches 12 of 13 and a tests-only loop catches 7, and
+five mutants separate them. \textbf{That 12-vs-7 was never a claim about the gate stack. It was a
+claim about a host that cannot run G4}, and quoting it as a gate-stack advantage would be wrong: on
+\code{sm86} silicon, \code{m05}, \code{m11} and \code{m13} are all caught by difftest alone. The
+honest pair is \textbf{13-vs-10}, and the advantage it describes is \textbf{3} mutants, not 5.
 
-\textbf{Five of thirteen are caught only because the gates exist.} \code{m04}, \code{m05},
-\code{m06}, \code{m12} and \code{m13} are rejected at G1 or G2 under the full stack and reach
-G4 undecided under tests-only.
+\textbf{What replaces it is stronger, because it is a different kind of claim.} The three rows that
+do not resolve in tests-only's favour resolve against it entirely: \code{m04}, \code{m06} and
+\code{m12} reach G5 and \emph{exit~0}. A GPU-less table could only say they were undecided; the GPU
+says they are admitted.
 
-\textbf{One of those five is invisible to execution on any host.} \code{m04-plan-pattern}
-mislabels a group's fusion pattern. Its generated CUDA is byte-identical to the control's
-(\code{lowered\_sha256 = e45f3f1dceddc91a} for both), so a difftest, a timing loop, and Compute
-Sanitizer would all admit it even with a working GPU. It is a plan-level defect and only a
-plan-level gate can see it.
+\paragraph{\code{m06}: a race differential testing cannot see at any tolerance.} This is the single
+best argument for G2 \code{V-RACE} in the project, and it needs stating precisely, because the
+obvious stronger version of it is false. The mutation drops the epilogue store's \code{wait} on
+\code{C.full}; G2 rejects it with ``\emph{store from `C' must wait for `C.full'}''. Under
+\code{tests-only}, G2 is disabled, the mutant lowers to source that \emph{differs} from the control
+(so this is not \code{m04}'s situation), compiles, runs, and is admitted at G5. The reason this is
+not a tolerance problem is that \textbf{a race is not an error term.} Loosening or tightening
+$\mathrm{atol}$/$\mathrm{rtol}$ cannot help: on this hardware, on these inputs, the racing store
+happened to land in an order that produced numerically correct output. A differential test samples
+one interleaving per execution and reports what that interleaving computed; there is no threshold at
+which ``the answer was right this time'' becomes ``the synchronization is wrong''.
+And the companion observation keeps the claim honest: \textbf{\code{m05} is also a race, and
+difftest does catch it} --- \code{worst |err| inf}, 384{,}508 of 393{,}216 elements differing, and
+the count moves run to run as a racing kernel's output should. So ``difftest cannot see races'' is
+false as a blanket statement. The defensible claim is narrower and stronger: \emph{some} races are
+execution-visible and some are not, a difftest cannot tell you which kind you have, and the only
+thing that decides \code{m06} is a static concurrency argument. One of two races slipping through is
+a 50\% miss rate on the defect class this project cares most about.
 
-\textbf{Three more are caught earlier.} \code{m02}, \code{m03} and \code{m10} all move
-G3$\rightarrow$G1. \code{m10} is the clearest, and we re-ran it on its own to confirm: a copy
-reading $2\times$\code{tile.k} columns into a \code{tile.k}-wide stage is rejected at G1
-\code{S-SLICE} with ``\emph{copy moves a [64, 64] rectangle from \code{x[\ldots kt*tile.k :
-kt*tile.k + 2*tile.k]} into \code{A[kt]}, whose extents are [64, 32]; they disagree on axis 1}'' ---
-a diagnostic naming the field and the disagreeing axis, rather than a template string-match at G3.
+\paragraph{\code{m04}: invisible to execution on any host, now proven by executing it.}
+\code{m04-plan-pattern} mislabels a group's fusion pattern (\emph{``group `qkv\_proj' has ops
+['linear'] but pattern `norm\_gemm' expects rmsnorm $\rightarrow$ linear''}). Its generated CUDA is
+byte-identical to the control's (\code{lowered\_sha256 = e45f3f1dceddc91a} for both), so a difftest,
+a timing loop and Compute Sanitizer must all admit it even with a working GPU. The GPU-less table
+argued that from a hash; the GPU proved it by admitting the kernel. It is a plan-level defect and
+only a plan-level gate can see it.
 
-\textbf{Two mutants moved \emph{earlier than we predicted}, and that is the finding.} The manifest
-predicted \code{m12-missing-pad} and \code{m13-missing-mask} at G4 \code{D-MISMATCH}, following the
-midterm analysis. Both are in fact caught at G2 \code{V-OOB}, because the loop-dependent memory
-safety check instantiates a ragged witness ($M=136$, $bm=2$) at which the unpadded source slice
-provably leaves the tensor extent. On a GPU-less host, these two were previously indistinguishable
-from a correct kernel, since the only gate that could see them returned \code{D-UNAVAILABLE}.
+\paragraph{\code{m13}: an argument about shape witnesses, not about tolerances.} \code{m13} drops
+the output mask and \emph{is} caught at G4 under tests-only --- but at only \textbf{one of the
+three} bound shapes: one \code{D-MISMATCH} against three bindings, naming
+$1000\times1000\times3000$ (4{,}925 of 3{,}000{,}000 elements, worst $|err|$ 118.6), while
+$128\times1024\times3072$ passes. The mask only matters where the tile does not divide the extent,
+so a shape set that happens to tile evenly is blind to it. \textbf{A tests-only loop carrying a
+single shape admits \code{m13}} --- and a single shape is what a KernelBench-style loop typically
+carries. That is a claim about the adequacy of the witness set, and the gate stack sidesteps it:
+G2 rejects \code{m13} with \code{V-OOB} by reasoning about the extents symbolically, at every shape,
+without needing a witness that exposes it.
 
-\textbf{No mutant was admitted in either configuration}, which is the property the runner exits
-non-zero on. The single \code{full} mutant left undecided, \code{m11-skipped-k-tile}, needs G4;
-its artifact differs from the control's, so a GPU session can decide it.
+\paragraph{Two predictions, both left unedited, one of them wrong.} The manifest predicted
+\code{m12-missing-pad} and \code{m13-missing-mask} at G4 \code{D-MISMATCH}. Under the full stack
+both are caught \emph{earlier}, at G2 \code{V-OOB}, because the loop-dependent memory-safety check
+instantiates a ragged witness ($M=136$, $bm=2$) at which the unpadded slice provably leaves the
+tensor extent. But under tests-only on silicon \textbf{\code{m12} was admitted}, so the prediction
+that G4 would catch it was simply wrong --- wrong in the gate stack's favour. The manifest still
+reads \code{expected\_first\_gate: G4} and \code{agreement: MISS: admitted}; we do not edit a
+prediction to match an outcome, in either direction.
+
+\textbf{No mutant was admitted under the full stack on either host}, which is the property the
+runner exits non-zero on. \code{m02}, \code{m03} and \code{m10} are caught earlier rather than only
+with gates; \code{m10} is the clearest, and we re-ran it on its own to confirm: a copy reading
+$2\times$\code{tile.k} columns into a \code{tile.k}-wide stage is rejected at G1 \code{S-SLICE} with
+``\emph{copy moves a [64, 64] rectangle from \code{x[\ldots kt*tile.k : kt*tile.k + 2*tile.k]} into
+\code{A[kt]}, whose extents are [64, 32]; they disagree on axis 1}'' --- a diagnostic naming the
+field and the disagreeing axis, rather than a template string-match at G3.
 
 \code{m07} and \code{m08} are structural facts --- two staged buffers feeding one matmul must agree
 on \code{stages}; a stride must respect the device's copy granule --- and the static gate now
@@ -461,12 +544,16 @@ The headline is the last row of Table~\ref{tab:e3}: a region authored portably -
 under the reserved \code{default} key, buffer tiers named by role --- retargets
 \code{sm86}$\rightarrow$\code{trn2} for \textbf{one file changed (\code{devicespec.yaml}) and zero
 PKIR edits}. We verified this independently of the runner: the
-same file, md5 \code{654d986c\ldots}, is admitted at G3 on \code{sm86} --- the deepest gate this
-host can run for CUDA --- (emitting
+same file, md5 \code{654d986c\ldots}, is admitted on \code{sm86} --- emitting
 \code{qkv\_proj.cu}, 6{,}893\,B, and \code{qkv\_proj.ptx}, 23{,}074\,B, \code{.version 9.2
-.target sm\_86}, from \code{nvcc 13.2.86}) and at G1 on \code{trn2}; with the Neuron toolchain on
-\code{PATH} it is admitted through \textbf{G5} on \code{trn2}, emitting \code{qkv\_proj.py}
-(3{,}616\,B) and a \code{neuronx-cc}-compiled \code{qkv\_proj.neff} (6{,}994\,B).
+.target sm\_86}, from \code{nvcc 13.2.86}, and executing through \textbf{G5} on Host B --- and
+through \textbf{G5} on \code{trn2} on Host A, emitting \code{qkv\_proj.py} (3{,}616\,B) and a
+\code{neuronx-cc}-compiled \code{qkv\_proj.neff} ($\approx$7\,kB; the NEFF is not byte-reproducible
+across runs, 6{,}991\,B in the committed device run). The GPU box reproduces the \code{portable}
+arm's ladder exactly --- \code{files\_changed = 1} (\code{devicespec.yaml}),
+\code{pkir\_edits = 0}, admitted to G3
+(\code{experiments/portability/on-gpu/retarget\_summary.csv}) --- which is expected, since G0--G3
+are host-independent, and is worth having on the record as a free cross-host reproduction.
 
 The rows above it are the honest part, and they are a finding rather than noise. \emph{The
 scaffold our own harness emits is not portable}, for two reasons the gates name precisely. It puts
@@ -496,20 +583,37 @@ DeviceSpec key and a PKIR pointer, and none names a vendor instruction. The ladd
 is therefore \emph{``one file, zero PKIR edits, provided the region was authored portably in the
 first place''} --- and the cost of not having been is two files and one PKIR edit, paid once.
 
-\paragraph{Trainium correctness is simulated, and says so.} At G4 the \code{trn2} oracle is
-\code{nki.simulate}, which runs on the CPU. Over three shapes it reports
-\code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (0 of 393{,}216 elements mismatched),
-$0.0625$ at the ragged $1000\times1000\times3000$ (0 of 3{,}000{,}000), and
-$2.44\times10^{-4}$ at $1\times64\times64$. ($0.0625$ is one f16 ULP at the output magnitude;
-the closeness rule is relative, which is why zero elements are mismatched.) The report carries
-\code{oracle: \{runner: nki.simulate, execution: cpu-simulator, simulated: true\}}, and the lowered
-artifact carries \code{provenance.execution: cpu-simulator}. \textbf{No Trainium result in this
-paper is from silicon}; \code{nki.runtime} does not bind the system \code{libnrt} on this box.
+\paragraph{Trainium correctness is measured on silicon.} G4 on \code{trn2} executes the compiled
+NEFF on an attached NeuronCore, and the oracle block says so:
+\code{\{runner: nrtpy on an attached NeuronCore, execution: device, simulated: false\}}. Over three
+shapes it reports \code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (\textbf{0 of
+393{,}216} elements mismatched), $0.0625$ at the ragged $1000\times1000\times3000$ (0 of
+3{,}000{,}000), and $2.44\times10^{-4}$ at $1\times64\times64$ (0 of 64). ($0.0625$ is one f16 ULP
+at the output magnitude; the closeness rule is relative, which is why zero elements are mismatched.)
+The CPU oracle has not been retired --- it is the only oracle on a machine with no devices, and the
+mutation study depends on it --- and the two are deliberately distinguishable: the same kernel
+returns $\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ on the device and exactly $0.0$ under
+\code{nki.simulate}, because the simulator is bit-exact where the device's transcendental unit
+approximates. Source: \code{experiments/trn2\_device/\{g4\_difftest.csv, gates.json,
+environment.json\}}.
 
-\paragraph{Trainium timing is an estimate, and says so.} G5 on \code{trn2} reports
-\code{timing\_source: \{estimated: true, measured: false, source: cost-model, reason: "no timed
-execution path for backend 'nki' on this host"\}} and \code{geomean\_speedup: null}. Because
-\code{trn2.yaml}'s \code{cost.peak\_flops} is deliberately empty, no roofline is produced at all.
+\paragraph{Trainium timing is measured, and its speedup column is still \code{null}.} G5 on
+\code{trn2} now reports \code{timing\_source: \{estimated: false, measured: true, source:
+nrtpy-device-benchmark\}}: 9.0936\,ms at $128\times1024\times3072$, 73.2606\,ms at
+$1000\times1000\times3000$ and 0.0243\,ms at $1\times64\times64$, each the mean of 20 iterations
+after 5 warmups, with run-to-run standard deviations of 0.0012, 0.0035 and 0.00037\,ms.
+\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap: there is no
+device-side baseline to divide by --- \code{torch-neuronx} is not installed --- and a host-side
+eager number measured on the CPU is not a Trainium number. The first shape achieves 88.56\,GFLOP/s.
+The installed compiler ships its own peak for the part
+(\code{nki/compiler/ncc\_driver.py}: $128\times128\times2\times2.4\times10^{9}$ =
+78.64\,TFLOP/s per NeuronCore, with \code{neuronx-cc~2.29.16866.0}), which is a vendor-shipped
+figure from a version-pinned artifact rather than published documentation, and we record it with
+that provenance. \textbf{We do not quote the ratio as a result.} The lowered \code{trn2} kernel is a
+staged $64\times64\times32$ tiled GEMM written to be \emph{checkable}, not tuned for the PE array;
+a utilization headline would undersell the portability claim and oversell the kernel as an attempt
+at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately empty, so the
+cost model still produces no roofline at all.
 
 \subsection{E1: block latency and the cost model}
 

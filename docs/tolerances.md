@@ -206,6 +206,15 @@ derivation is here and the swap is one function.
 5. Measure the margin, and publish what the tolerance stops catching along with what it catches.
 6. If the derived floor is not well below the thing the test is supposed to see, the region's
    accuracy is the problem, not the tolerance.
+7. **Record the threshold with the verdict.** `ShapeResult` now carries the `atol` and `rtol` that
+   `compare` actually used, and `harness/check.py` copies them into `metrics.difftest` with the
+   rest of the result, so `diagnostics/latest.json` says what a "G4: match" matched *to*. Once
+   rule 3 makes the absolute tolerance a function of the case's operands, a recorded verdict
+   without its own threshold cannot be re-derived by anyone reading the artifact — the reader
+   would have to re-run the data to learn what the bar was, which is exactly the unfalsifiable
+   claim this file exists to avoid. Both fields are `None` when **no element was compared** (a
+   crash, or a shape/dtype mismatch), so an absent threshold always reads as "nothing was judged"
+   and never as "the default was used".
 
 ## 8. What is not verified
 

@@ -41,8 +41,16 @@
 # Numerics, which the differential test judges (pkir-spec §5): scores, statistics and the output
 # accumulate in f32; `exp` is capability-gated with the accuracy bound in
 # `capabilities.transcendental.max_rel_error`; `P` is rounded to f16 exactly once, on its way into
-# the mma operand tile, and the store rounds once more. Rows past S read as zero under `pad: zero`,
-# so a padded key contributes `exp(0 - m)` to a row that the store then masks out.
+# the mma operand tile, and the store rounds once more.
+#
+# Padding, corrected: an earlier version of this comment claimed "a padded key contributes
+# `exp(0 - m)` to a row that the store then masks out". That is wrong, and it is wrong about the
+# AXIS. Keys past S read as zero under `pad: zero` and therefore score 0.0, and `exp(0 - m)` lands
+# in the softmax denominator of *every* query row, valid ones included. The store's `mask: true`
+# is on the query axis -- it zeroes padded output rows -- so it cannot undo contamination arriving
+# along the reduction axis. The region therefore carries an explicit `mask` on the ragged key edge;
+# see the step in the K-loop. Verified numerically: at S=77 the unmasked form puts 202 of 616
+# valid-row elements outside tolerance.
 #
 # Portability: tiers are named by their portable ROLES and `placement` uses only the reserved
 # `default` key, so retargeting edits no PKIR. A carried buffer's tier is deliberately NOT
@@ -131,6 +139,23 @@ body:
             transpose_b: true
             wait: [Qs.full, Ks.full]
             signal: [Qs.free, Ks.free]
+        # Mask the ragged KEY edge, before the row max and the exponential.
+        #
+        # `pad: zero` makes a key past `S` read as zeros, so it scores exactly 0.0 -- and
+        # `exp(0 - m)` is a LARGE contribution to the softmax denominator of EVERY query row,
+        # including the valid ones. The store's `mask: true` is on the query axis and cannot undo
+        # it: it zeroes padded output ROWS, while the contamination is on the reduction axis.
+        # Measured at S=77, tile.n=32 (19 padded columns of 96): 202 of 616 valid-row elements
+        # outside tolerance, denominator inflated 1.23x on row 0.
+        #
+        # The causal variant needs no such step: its predicate already excludes every key index
+        # above the query index, and a key past S is above every valid query.
+        - mask:
+            role: vec
+            dst: Sc
+            index: [q_idx, k_idx]
+            where: "kt*tile.n + k_idx < S"
+            value: -.inf
         - reduce: {role: vec, src: Sc, dst: rmax, op: max, axis: row}
         - elementwise: {role: vec, src: rmax, dst: mnew, op: max, operand: m}
         - elementwise: {role: vec, src: m, dst: dmax, op: sub, operand: mnew}
