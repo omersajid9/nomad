@@ -13,6 +13,13 @@ TWO COPIES OF EVERY TABLE EXIST.
 disagree, and on 2026-12-15 they did, in both directions at different times. This script checks
 BOTH and reports the divergence, because silently preferring whichever one agrees with the paper is
 exactly the failure mode the paper is about.
+Curation also RENAMES two of them -- the runner writes one ``ablation.csv`` per output directory --
+so the second copy is not always at the same relative path. ``_RESULTS_PATH_MAP`` carries those two
+and ``_NO_RESULTS_COUNTERPART`` the three tables that genuinely have one copy on this host. Until
+2026-12-15 neither existed, and both halves of this design were therefore inert for five tables:
+``--source results`` aborted on a missing artifact, and the divergence report -- which looks only
+at the same relative path -- found nothing there, took its ``continue``, and said nothing. A
+comparison that cannot fail is worse than no comparison, because it reads as a passing one.
 
 A THIRD KIND OF TABLE HAS NO SECOND COPY: ``experiments/*/on-gpu/*.csv``, curated from the GPU
 box's sessions (``experiments/README.md`` §5.1). Those are read through ``_on_gpu`` and ignore
@@ -323,9 +330,45 @@ _BLOCK_REASON_HOST_B = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY_HOST_B
 _BLOCK_REASON_GEOMEAN_HOST_B = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON_HOST_B
 
 
+#: Tables that curation RENAMES, so ``results/<relative>`` is the wrong place to look for them.
+#: The runner writes one ``ablation.csv`` per output directory and curation files it under a name
+#: that says which population it is; see ``_EXPERIMENT_FILES`` for why these are separate files.
+#: Without this map both halves of the dual-source design fail SILENTLY-ish: ``--source results``
+#: dies with a missing-artifact error, and -- worse, because it is quiet -- ``_divergence`` finds
+#: no file at the same path, hits its ``continue``, and reports no disagreement for a pair it never
+#: compared. Both copies are in fact byte-identical today; that is a check, not an assumption.
+_RESULTS_PATH_MAP = {
+    "ablation/ablation_gen2b.csv": "ablation-gen2b/ablation.csv",
+    "ablation/ablation_mt65536.csv": "ablation-mt65536/ablation.csv",
+}
+
+#: Tables with NO raw counterpart on this host, read from ``experiments/`` under both modes.
+#: ``--source results`` is a cross-check of two copies, so where there is only one copy the honest
+#: answer is to say which copy was read, not to invent a second or to abort the whole run over a
+#: table that was never going to have one. ``main`` prints these whenever ``--source results`` is
+#: used, because a fallback nobody can see is how a one-copy table gets mistaken for a checked one.
+_NO_RESULTS_COUNTERPART = {
+    # Measured directly on the trn2 host at a stated HEAD, never produced by the mutant runner.
+    "bug_injection/m12_cross_device.csv",
+    # The E4 six-op generation; no run directory under results/ on this node.
+    "ablation/ablation_block.csv",
+    # T10 was run on the GPU box, which pushes to gpu/out/ and never writes this node's results/.
+    "ablation/ablation_t10.csv",
+}
+
+
+def _results_counterpart(relative: str) -> Path | None:
+    """``results/`` path for a curated table, or ``None`` if it has no raw counterpart."""
+    if relative in _NO_RESULTS_COUNTERPART:
+        return None
+    return ROOT / "results" / _RESULTS_PATH_MAP.get(relative, relative)
+
+
 def _resolve(relative: str) -> Path:
     if SOURCE == "results":
-        return ROOT / "results" / relative
+        raw = _results_counterpart(relative)
+        if raw is not None:
+            return raw
     return ROOT / "experiments" / relative
 
 
@@ -4634,8 +4677,8 @@ def _divergence() -> list[str]:
     out: list[str] = []
     for relative in sorted(_EXPERIMENT_FILES):
         curated = ROOT / "experiments" / relative
-        raw = ROOT / "results" / relative
-        if not curated.is_file() or not raw.is_file():
+        raw = _results_counterpart(relative)
+        if raw is None or not curated.is_file() or not raw.is_file():
             continue
         if curated.read_bytes() != raw.read_bytes():
             out.append(relative)
@@ -4667,6 +4710,26 @@ def main() -> int:
             "  the untracked side, not a conflict between artifacts. Pin against experiments/.\n"
             "  It is still printed because it is how a half-finished re-copy becomes visible.\n"
             f"  Checking the {args.source!r} copy.\n"
+        )
+
+    if args.source == "results":
+        present = sorted(
+            r
+            for r in _EXPERIMENT_FILES
+            if (raw := _results_counterpart(r)) is not None and raw.is_file()
+        )
+        print(
+            f"Reading the 'results' copy: {len(present)} of {len(_EXPERIMENT_FILES)} curated "
+            f"tables have a raw counterpart on this host.\n"
+            f"  The remaining {len(_EXPERIMENT_FILES) - len(present)} are read from "
+            f"'experiments' because there is only one copy to read:"
+        )
+        for relative in sorted(_EXPERIMENT_FILES - set(present)):
+            why = "no raw counterpart" if relative in _NO_RESULTS_COUNTERPART else "not run here"
+            print(f"  - {relative} ({why})")
+        print(
+            "  So a green run in this mode does NOT mean every number was checked twice.\n"
+            "  It means the tables that exist in both copies agree with the paper.\n"
         )
 
     for note in _qkv_narrowing_note():

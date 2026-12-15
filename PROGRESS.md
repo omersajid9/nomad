@@ -70,6 +70,28 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## The dual-source check was inert for 5 of 14 tables — now it actually compares
+
+`check_numbers.py --source results` cross-checks the paper against the raw runner output instead of
+the curated copy. It had never worked: it aborted with `FileNotFoundError` on 5 tables. Root cause
+is that **curation renames two of them** — the runner writes one `ablation.csv` per output
+directory, so `results/ablation-gen2b/ablation.csv` becomes `experiments/ablation/ablation_gen2b.csv`.
+
+- **The quiet half was the bad half.** The crash was visible. But `_divergence()` — the function
+  that reports curated-vs-raw disagreement — looks only at the *same* relative path, so for those
+  two renamed tables it found no file, hit its `continue`, and **reported no disagreement for a pair
+  it had never compared**. A comparison that cannot fail reads as a passing one.
+- Fixed with `_RESULTS_PATH_MAP` (the 2 renamed) and `_NO_RESULTS_COUNTERPART` (the 3 with
+  genuinely one copy on this host: `m12_cross_device` measured directly on trn2, `ablation_block`
+  with no run dir here, `ablation_t10` run on the GPU box which writes `gpu/out/`, not `results/`).
+- **Both modes now green at 162/162**, and the renamed pairs turn out **byte-identical** to their
+  curated copies — which is now a verified fact rather than an assumption.
+- `--source results` now prints what it did *not* check: "11 of 14 curated tables have a raw
+  counterpart on this host… a green run in this mode does NOT mean every number was checked twice."
+  A fallback nobody can see is how a one-copy table gets mistaken for a twice-checked one.
+- Falsifiability-tested read-only (`tmp/negtest_source.py`, 8/8): pointing the map at a file that
+  differs **does** produce a divergence, so the empty baseline is real agreement, not dead code.
+
 ## Fourth magnitude band widened by an arriving session — and the freeze does not cover it
 
 Session `154008` pushed the `compile`-vs-eager GEMM ratio to **0.3156**, below the published
