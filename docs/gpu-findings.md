@@ -1945,3 +1945,31 @@ Three things follow, in increasing order of usefulness.
    graph-level surface untouched — both documents, 19 for 19 — which is the difference between "it
    declined the one extra action" and "it never engaged the extra layer at all". If §5.5 has room for
    four words, `graph.yaml` belongs beside `plan.yaml`.
+
+## 15. "Eight sessions had `tests` FAILED" was a count standing in for four different stories
+
+This track has been carrying *8 × `tests` FAILED* as one number since the first stage sweep. Reading
+the failing test **names** out of each `tests.log` splits it into four unrelated groups, and the split
+settles a paper claim that the undifferentiated count could not:
+
+| sessions | failing test(s) | what it was |
+|---|---|---|
+| `024012` `025134` `030008` `031003` | `test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu` | **the fused G4 tolerance finding** — exactly four, all before `033005` |
+| `041005` | `test_harness_workspace.py::test_the_block_lowers_once_the_normalized_axis_is_pinned` | one block-lowering test, transient |
+| `043008` `044007` | `test_a_post_g2_lowering_failure_is_charged_to_the_harness`, `test_attention_block_unfused_reaches_the_lowering`, `test_the_block_lowers_once_the_normalized_axis_is_pinned` | the **`V-EQUIV` regressions** filed in `gpu/REQUESTS.md` and resolved |
+| `053008` | `test_cli.py::test_explore_lists_feasible_orders`, `test_rewrites.py::test_depth_limit`, `test_rewrites.py::test_feasible_sequences_are_order_sensitive` | **never filed by anyone**, never triaged, and green again at HEAD |
+
+**The paper claim it settles.** `main.tex` says the fused GPU difftest *"failed in four early sweeps
+and has passed in every sweep since `033005`"*. From the count alone that looks false — `041005`,
+`043008`, `044007` and `053008` all have `tests` FAILED and all are after `033005`. From the names it
+is **exactly right**: `test_the_fused_kernel_matches_its_reference_on_the_gpu` fails in four sessions,
+all of them before `033005`, and in none since. A reader checking the claim against the stage column
+would have reported a defect that is not there.
+
+**And one group was nobody's finding.** `053008`'s three failures are in `test_cli` and
+`test_rewrites` — a rewrite-enumeration and CLI regression that appeared on the box, was never filed
+in `gpu/REQUESTS.md`, never appeared in `gpu/TASKS.md`, and is green at HEAD (561 passed). It cost
+nothing because it fixed itself, which is exactly why it went unnoticed: **a stage status of `FAILED`
+is a pointer, not a finding, and we had been reading the pointer.** The standing instruction to read
+their `summary.csv` per session is the right one; this adds that the stage name is not enough, and the
+cost of going one level deeper is one `grep` per session.
