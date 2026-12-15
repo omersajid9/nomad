@@ -448,28 +448,40 @@ The block below is refreshed automatically by the watchdog on every poll.
 
 ---
 
-## Running now (9 parallel tracks, file-disjoint)
+## Track status (file-disjoint). **Only rows marked otherwise are still running.**
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
 | 16 | Pad-neutrality taint check at G2 | V-EQUIV | **done, pushed** | — | Catches the **attention** padded-key defect in **0.14 s with no hardware**, against the real pre-fix document from git. 52 tests. Now on: making the unguarded CUDA read loud. |
 | 17 | `attn` score scale + examples + catalog withdrawal | CUDA-SDPA | **done, pushed** | — | Diagnosed 97.3%-wrong as a **missing `1/sqrt(Dh)` score scale**, verified at three layers, landed in `f622b90`. |
-| 18 | Cut the paper to 5 pages; land T9 + corrections | REPORT | 65% | ~60 min | Restructure, not a trim. 0 drifts, and no limitation dropped — only moved. |
-| 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Block G4 **dispatched** against the pushed fix. Built `block_g4.py` after finding `run_gpu.sh` had no invocable block stage — our bug, not the box's. |
+| 18 | Cut the paper to 5 pages | REPORT | **the only blocking item** | — | Body 12,946 vs a measured 3,750 budget. E4 moved to the appendix; four correctness defects found by E4-BLOCK's review and all fixed. No limitation dropped — only moved. |
+| 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Block G4 reproduces every sweep and the block is now **admitted at G5**. Open: T11, the `rows_counted = 12` sweep, T10 — the last unrun experiment. |
 | 20 | Per-binding documents (`norm` D=256, `tile.k: 32`) | CUDA-BLOCK | **done, pushed** | — | **All four binding-2 refusals closed**; 6 regions × 2 bindings pass G0–G3 + ptx. Also refused `pad: zero` on three counts — see below. |
-| 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | **stage 1 in flight** | row 1 running | Row 1 fired alone (~$0.03) to reconcile `api_calls == steps_used + retries` **before** committing the other five. Both dry arms clean, zero spend. |
+| 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | **done, pushed** | — | 6 rows on one start state, reconciled 6/6 under `api_calls == steps_ledger + retries` (the `steps_used` form was vacuous on error rows). `plan.yaml` in **0 of 6**; the 65,536 probe closes the budget confound. |
 | 22 | Bounded retry on unusable completions | AGENT-RETRY | **done** | — | `driver_sha256` → `c9e85fe119f17ca7`. 11 stubbed tests, zero spend. |
-| 23 | Per-binding document *selection* at G3/G4 | BINDING-SELECT | 25% | ~60 min | The enabler: a group may name several documents; gates pick the one whose `assume` the binding satisfies. **Never silently skip a binding.** |
-| 24 | Artifact README + scripts | ARTIFACT | 30% | ~45 min | A *budgeted* proposal deliverable that was unstarted. Must be exact about which of three hardware situations reproduces what. |
+| 23 | Per-binding document *selection* at G3/G4 | BINDING-SELECT | **done, pushed** | — | A group may name several documents; gates pick the one whose `assume` the binding satisfies, and a binding no document covers is `S-PARTITION` at G1. **This is what made the G5 admission possible.** |
+| 24 | Artifact README + scripts | ARTIFACT | **done, pushed** | — | `ARTIFACT.md` + `scripts/{hw_probe,repro_cpu,agent_dryrun}.sh`, claim → command → expected output, exact about which of three hardware situations reproduces what. |
 
 **Not started, deliberately:** Volta third device — a proposal *stretch*, explicitly unbudgeted.
 
-### FROZEN: do not change what `nomad init attention_block` emits
+### ~~FROZEN: do not change what `nomad init attention_block` emits~~ — **LIFTED 2026-12-15**
 
-**In force from 2026-12-15 12:30 until E4's matrix is written.** The start tree at HEAD (`4058b58`) is
-six documents, `per_binding` defaulting to `False`, and the unedited scaffold rejecting at G2 with
-`V-EQUIV kernels/norm.pkir.yaml:216`. Anything that changes those bytes — `harness/templates.py`,
-`harness/workspace.py`, the region documents — goes through the orchestrator first.
+**The freeze has expired: it was in force "until E4's matrix is written", and E4's matrix is written**
+(six rows on `e7539fcaab90b7b5`, plus the 65,536 probe). It is struck rather than deleted because the
+reason it existed is still worth reading, below.
+
+**Lifting it is the point of this edit, not a formality.** An expired prohibition that still reads as
+live is worse than a stale measurement: a stale number misinforms, a stale *prohibition* stops
+someone doing correct work, and they will not know to question it. Three of these were found in
+`gpu/TASKS.md` the same afternoon — live "RUN IT" instructions under headers saying done — and this
+file had one too. **Standing rule, project-wide: when two statements disagree about whether something
+may be done, the later-dated one wins, the earlier one is wrong, and the reader reports it rather
+than reconciling it.**
+
+What it said while in force: the start tree was six documents, `per_binding` defaulting to `False`,
+and the unedited scaffold rejecting at G2 with `V-EQUIV kernels/norm.pkir.yaml:216` — still true at
+HEAD, and still what `init` emits. Anything changing those bytes used to go through the orchestrator
+first.
 
 **Why, measured rather than precautionary.** Every agent-ablation row records `start_sha256`. The
 scaffold moved mid-stage today (the SDPA score-scale repair rewrote `attn.pkir.yaml`) and stage 1's
@@ -840,11 +852,14 @@ real improvement for a *small* change, no restructuring. Gated by explicit instr
 everything the proposal requires is done. The index already maps each paper to the spec anchors it
 supports, so the survey starts from `docs/refs/index.md`, not from the PDFs.
 
-**Two provenance gaps, both being fixed, both stated in the paper rather than hidden:** a G4
-*rejection* records `oracle: null` because `check.py` attaches the oracle on the admit path only
-(exact at 14 of 14 records) — so every `D-MISMATCH` behind the headline has no execution provenance
-in its own artifact; and the agent runner writes no `env.json`, so an agent session's code state is
-not recoverable from its own artifacts.
+**Two provenance gaps — ~~both being fixed~~ both CLOSED, verified at HEAD.** They were: a G4
+*rejection* recorded `oracle: null`, because `check.py` attached the oracle on the admit path only
+(exact at 14 of 14 records), so every `D-MISMATCH` behind the headline had no execution provenance in
+its own artifact; and the agent runner wrote no `env.json`, so an agent session's code state was not
+recoverable from its own artifacts. **Both are fixed:** `check.py:1018` now carries the oracle on the
+reject path with the reason — *"the oracle belongs on the reject path more than on the admit path"* —
+and `agent_ablation.py` writes a per-session `env.json`, which is why `env_gen2b.json` and
+`env_mt65536.json` exist at all. **The paper should now state them as closed, not as open.**
 
 ## Done
 
