@@ -778,7 +778,8 @@ class VectorReader:
     def layout(self, steps: Sequence, index: int, base: str, *, kind: str) -> TileStep:
         body, pointer = self.step(steps, index, "layout", base)
         got = str(body.get("kind", ""))
-        expect(got == kind, f"{pointer}/kind", f"expected kind: {kind}")
+        # The "not covered" answer comes first: a `split` here is better reported as a construct
+        # this backend does not realize than as the wrong kind for this position in the region.
         if got != "transpose":
             raise LoweringError(
                 "L-TEMPLATE",
@@ -787,6 +788,7 @@ class VectorReader:
                 "tile, and a NeuronCore tile's axis 0 is its partition axis, so neither is the "
                 "reindexing it is on a flat address space. Only `transpose` is realized here",
             )
+        expect(got == kind, f"{pointer}/kind", f"expected kind: {kind} at this step")
         perm = tuple(int(axis) for axis in (body.get("perm") or ()))
         expect(perm == (1, 0), f"{pointer}/perm", "the NKI backend realizes perm: [1, 0]")
         src, src_stage = self._buffer_ref(str(body["src"]), f"{pointer}/src")

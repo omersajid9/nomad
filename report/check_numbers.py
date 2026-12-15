@@ -41,7 +41,10 @@ ROOT = Path(__file__).resolve().parent.parent
 #: Which tree the CSVs are read from. Set by --source; see the module docstring.
 SOURCE = "experiments"
 
-#: experiments/<exp>/<file> -> results/<exp>/<file>
+#: experiments/<exp>/<file> -> results/<exp>/<file>.
+#: ``ablation/ablation_config.csv`` is deliberately absent: the E4 configuration arm exists only
+#: under ``experiments/``, so there is nothing to compare it against. ``_ablation_editable`` reads
+#: it directly and raises if it disappears.
 _EXPERIMENT_FILES = {
     "bug_injection/summary.csv",
     "bug_injection/mutants.csv",
@@ -128,17 +131,24 @@ def _cost_unsupported() -> int:
 
 
 def _ablation_editable(cell: str) -> str:
-    """Editable set, from the *older* ablation schema.
+    """Editable set, from the ablation track's *configuration* arm.
 
-    The agent matrix that landed 2026-12-15T08:16Z replaced this schema; the column survives only
-    in the curated ``experiments/`` copy, which is the file the paper cites for this claim.
+    The E4 runner splits into two files: ``ablation_config.csv`` records what each cell permits
+    with no agent at all (the action-space measurement the paper cites), and ``ablation.csv`` /
+    ``ablation_summary.csv`` record the measured agent matrix. Only ``experiments/`` carries the
+    config arm, so this accessor is pinned there and ignores ``--source``.
     """
-    path = ROOT / "experiments/ablation/ablation.csv"
+    path = ROOT / "experiments/ablation/ablation_config.csv"
+    if not path.is_file():
+        raise FileNotFoundError(
+            "missing artifact: experiments/ablation/ablation_config.csv -- the action-space claim "
+            "in Sec.5.5 has no source"
+        )
     with path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if rows and "agent_editable" not in rows[0]:
         raise KeyError(
-            "experiments/ablation/ablation.csv no longer carries 'agent_editable'; "
+            "experiments/ablation/ablation_config.csv no longer carries 'agent_editable'; "
             "the paper's action-space claim in Sec.5.5 needs a new source"
         )
     for row in rows:

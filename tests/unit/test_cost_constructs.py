@@ -42,9 +42,7 @@ def fused_run(tmp_path: Path, device: str = "sm86") -> Path:
     """A one-group `norm_gemm` workspace holding the worked fused region."""
     graph_path = tmp_path / f"graph-{device}.yaml"
     graph_path.write_text(yaml.safe_dump(graph_norm_qkv(), sort_keys=False), encoding="utf-8")
-    run = init_run(
-        "norm_qkv", tmp_path / f"run-{device}", graph_path=graph_path, device=device
-    )
+    run = init_run("norm_qkv", tmp_path / f"run-{device}", graph_path=graph_path, device=device)
     plan = yaml.safe_load((run / "plan.yaml").read_text())
     plan["groups"] = [
         {

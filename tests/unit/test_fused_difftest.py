@@ -9,10 +9,10 @@ that gap:
 2. `nomad.difftest.groups` builds a case of *the group's* arity, asks the lowered artifact what its
    host entry takes instead of assuming two, and refuses to call it when the two disagree.
 
-**Nothing here claims the fused CUDA kernel is numerically correct.** This host has no NVIDIA driver,
-so the kernel cannot execute; the faithful candidate below is a CPU stand-in that exercises the
-*wiring*, and the one test that would run the real kernel carries the `gpu` marker and is deselected
-here. The honest end state on this host is the `D-UNAVAILABLE` rejection pinned at the bottom.
+**Nothing here claims the fused CUDA kernel is numerically correct.** This host has no NVIDIA
+driver, so the kernel cannot execute; the faithful candidate below is a CPU stand-in that exercises
+the *wiring*, and the one test that would run the real kernel carries the `gpu` marker and is
+deselected here. The honest end state on this host is the `D-UNAVAILABLE` rejection at the bottom.
 """
 
 from __future__ import annotations
@@ -322,6 +322,44 @@ def test_the_fused_region_reaches_g4_and_stops_at_d_unavailable(tmp_path) -> Non
     assert report.gate == "difftest"
     assert [diag.code for diag in report.diagnostics] == ["D-UNAVAILABLE"]
     assert report.metrics["lowered"]["norm_qkv"]["source"] == "lowered/norm_qkv.cu"
+
+
+def test_a_post_g2_lowering_failure_is_charged_to_the_harness(tmp_path) -> None:
+    """Agent-contract §6: a G3 failure after G1 and G2 passed is a lowering bug, so exit 2.
+
+    The agent cannot act on it and must not be told it was its mistake -- `transpose_b: false` is a
+    region G1 and G2 both admit and the sm86 template does not cover.
+    """
+    run = fused_run(tmp_path)
+    kernel = run / "kernels" / "norm_qkv.pkir.yaml"
+    doc = yaml.safe_load(kernel.read_text())
+    doc["body"][6]["for"]["body"][7]["matmul"]["transpose_b"] = False
+    kernel.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+    assert run_check(run, upto="G2")[0] == 0
+    code, report = run_check(run, upto="G3")
+    assert code == 2
+    assert report.gate == "lower"
+    assert [diag.code for diag in report.diagnostics] == ["L-TEMPLATE"]
+
+
+def test_the_lowering_exit_rule_spares_the_agent_fixable_code() -> None:
+    """`L-RESOURCE` stays exit 1 -- the agent fixes it by changing tiles or placement.
+
+    Pinned on the rule rather than end to end: every over-subscription this template can reach is
+    already a G1 `S-CAPACITY` rejection, so G3 never sees it on the examples we have.
+    """
+    from nomad.diagnostics import Diagnostic
+    from nomad.harness.check import _lower_exit_code
+
+    def diag(code: str) -> Diagnostic:
+        return Diagnostic(code=code, message="", file="k.pkir.yaml", line=1, pointer="/buffers")
+
+    assert _lower_exit_code([diag("L-RESOURCE")], "full") == 1
+    assert _lower_exit_code([diag("L-TEMPLATE")], "full") == 2
+    assert _lower_exit_code([diag("L-RESOURCE"), diag("L-TEMPLATE")], "full") == 2
+    # Under `gates: tests-only` G1 and G2 never ran, so a G3 failure implicates nothing.
+    assert _lower_exit_code([diag("L-TEMPLATE")], "tests-only") == 1
 
 
 @pytest.mark.gpu

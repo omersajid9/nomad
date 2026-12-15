@@ -50,12 +50,22 @@ EXPLAIN: dict[str, str] = {
         "layout transforms, or a norm-GEMM epilogue). It is scaffolded but cannot be admitted "
         "until PKIR v0.2."
     ),
-    "V-OOB": "Verifier: a slot or operand names a buffer the region does not declare.",
+    "V-OOB": (
+        "Verifier: an index provably leaves the bounds of the buffer or tensor it addresses, or a "
+        "slot or operand names a buffer the region does not declare. Buffer indexing is decided "
+        "exactly; tensor indexing is checked against a bounded set of shape witnesses, so an "
+        "absent diagnostic is not a proof of safety. Add the missing `pad`/`mask`, or fix the "
+        "slice."
+    ),
     "V-RACE": (
         "Verifier: a declared copy/matmul/store edge is missing, or a slot is malformed. "
         "Async producers must signal full; staged consumers must wait for free."
     ),
-    "V-DEADLOCK": "Verifier: slot cycle (reserved; the v0 slot verifier does not emit it yet).",
+    "V-DEADLOCK": (
+        "Verifier: the declared wait/signal slots form a cycle, so no execution order satisfies "
+        "them and the region would hang. Break the cycle: a staged consumer waits for `free` and "
+        "signals `full`, never the reverse."
+    ),
     "V-EQUIV": (
         "Verifier: symbolic equivalence is reserved; G4 currently supplies the oracle check."
     ),

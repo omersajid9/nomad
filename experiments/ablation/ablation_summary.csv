@@ -1,0 +1,9 @@
+cell,mode,gates,task,start,device,runs,admitted,admitted_pct,agent_statuses,deepest_gate_admitted,first_rejecting_gates,steps_mean,steps_min,steps_max,submissions_mean,prompt_tokens_mean,completion_tokens_mean,total_tokens_mean,cost_usd_mean,cost_usd_min,cost_usd_max,cost_usd_total,provider_cost_usd_total,wall_clock_s_mean,wall_clock_s_min,wall_clock_s_max
+graph/full,graph,full,qkv_proj,scratch,sm86,3,2,66.7,admittedx2;agent-errorx1,G0x1;G3x2,D-UNAVAILABLEx2;S-CAPABILITY|S-CAPABILITYx1,2.667,1.0,5.0,2.333,7704,1.635e+04,2.405e+04,0.003408,0.002392,0.004832,0.010225,0.014408,58.5,38.7,83.9
+graph/full,graph,full,qkv_proj,unfused,sm86,3,2,66.7,admittedx2;agent-errorx1,G3x3,D-UNAVAILABLEx3,1,1.0,1.0,0.6667,3047,2.258e+04,2.562e+04,0.004570,0.003269,0.006608,0.013711,0.018002,72.7,55.9,98.1
+graph/tests-only,graph,tests-only,qkv_proj,scratch,sm86,3,1,33.3,admittedx1;agent-errorx2,G0x2;G3x1,D-UNAVAILABLEx1;L-TEMPLATEx2,1,1.0,1.0,0.3333,2389,2.044e+04,2.283e+04,0.004132,0.003015,0.005909,0.012395,0.029948,64.17,45.3,91.7
+graph/tests-only,graph,tests-only,qkv_proj,unfused,sm86,3,3,100.0,admittedx3,G3x3,D-UNAVAILABLEx3,1,1.0,1.0,1,3048,2.085e+04,2.39e+04,0.004225,0.003409,0.004662,0.012676,0.022323,66.5,48.0,86.5
+kernel/full,kernel,full,qkv_proj,scratch,sm86,3,1,33.3,admittedx1;agent-errorx2,G0x1;nonex2,-x2;S-CAPABILITY|S-CAPABILITYx1,1.333,1.0,2.0,0.6667,3484,2.703e+04,3.051e+04,0.005469,0.003696,0.006597,0.016406,0.027824,88.53,57.7,105.5
+kernel/full,kernel,full,qkv_proj,unfused,sm86,3,1,33.3,admittedx1;runner-errorx2,-x2;G3x1,-x3,2,2.0,2.0,2,6312,2.155e+04,2.786e+04,0.004423,0.004423,0.004423,0.004423,0.002643,78.9,78.9,78.9
+kernel/tests-only,kernel,tests-only,qkv_proj,scratch,sm86,3,0,0.0,runner-errorx3,-x3,-x3,,,,,,,,,,,,,,,
+kernel/tests-only,kernel,tests-only,qkv_proj,unfused,sm86,3,0,0.0,runner-errorx3,-x3,-x3,,,,,,,,,,,,,,,

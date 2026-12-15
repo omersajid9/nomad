@@ -117,22 +117,30 @@ def _role_bytes(device: DeviceSpec, tier_bytes: dict[str, int], role: str) -> in
 def _occupancy(
     device: DeviceSpec, tier_bytes: dict[str, int], placement: Placement | None
 ) -> int | None:
-    """Regions resident per parallel unit, over only the terms the device declares (contract §7).
+    """Regions resident per parallel unit, or ``None`` when the device declares no residency.
 
-    The two terms are the on-chip staging capacity (the ``scratch``-role tier) and the resident
-    worker budget (``runtime.workers_per_unit_max``). A device declaring neither yields ``None``:
-    a guessed occupancy is indistinguishable from a measured one in the final table.
+    Occupancy is only a quantity on a device that *has* block residency: one that states how many
+    workers stay resident per parallel unit (``runtime.workers_per_unit_max`` -- an SM's warp
+    budget) and a region that states how many workers it uses (``placement.workers``). That pair is
+    the rule; the on-chip staging capacity (the ``scratch``-role tier) only caps it.
+
+    Trainium has no SM-style residency of several regions per NeuronCore, and ``trn2.yaml`` omits
+    ``workers_per_unit_max`` on purpose and says so in a comment. The capacity ratio on its own --
+    ``sbuf_capacity // footprint`` -- is a footprint fact, not an occupancy, and reporting it as one
+    put a fabricated ``occupancy_hint: 774`` inside an admitted trn2 report. That is the guessed
+    ``or 48`` default this model already had removed once (contract §7), so absence propagates:
+    no declared residency, no number.
     """
 
-    terms: list[int] = []
+    workers_per_unit = device.runtime.workers_per_unit_max
+    if workers_per_unit is None or placement is None:
+        return None
+    terms = [workers_per_unit // placement.workers]
     for name, size in tier_bytes.items():
         tier = device.memory_tiers[name]
         if size > 0 and "scratch" in tier.roles:
             terms.append(tier.capacity_bytes // size)
-    workers_per_unit = device.runtime.workers_per_unit_max
-    if workers_per_unit is not None and placement is not None:
-        terms.append(workers_per_unit // placement.workers)
-    return min(terms) if terms else None
+    return min(terms)
 
 
 # --------------------------------------------------------------------- device rates
@@ -477,8 +485,10 @@ def estimate(run_dir: str | Path, group_id: str | None = None) -> dict[str, Any]
             groups.append({"group": group.id, "status": "unparsed", "diagnostics": diags})
             continue
         op = gemm_op(graph, group)
-        act_shape = _shape(graph.tensors[op.in_[0]].shape, env)
-        weight_shape = _shape(graph.tensors[op.in_[1]].shape, env)
+        # A group with no contraction to read shapes off -- an `attention` region's first op is a
+        # `layout` with one input -- is reported as unshaped, not indexed past the end.
+        act_shape = _shape(graph.tensors[op.in_[0]].shape, env) if op.in_ else None
+        weight_shape = _shape(graph.tensors[op.in_[1]].shape, env) if len(op.in_) > 1 else None
         if (
             act_shape is None
             or weight_shape is None
