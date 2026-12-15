@@ -1233,6 +1233,49 @@ def _m12_is_indistinguishable_from_control() -> dict[str, object]:
     }
 
 
+def _e2_control_is_admitted_under_both_arms() -> dict[str, object]:
+    """Sec.5.2/A.8: the unmutated control passes BOTH arms -- what makes 13 of 13 a result.
+
+    This was the load-bearing unguarded fact in E2, found by asking which claims the checker does
+    NOT cover rather than which it does. Plenty here pins the control's IDENTITY -- that ``m00`` is
+    excluded from the 13 (``_mutant_prediction_agreement``), that ``m04``'s lowered artifact shares
+    its digest, that ``m12``'s tests-only record is indistinguishable from it -- and nothing pinned
+    its OUTCOME.
+
+    **A gate stack that rejected everything would score 13 of 13 on the mutants and be worthless.**
+    "Caught 100%" is only a result conditional on the control being admitted, so the condition
+    belongs in a check rather than in the reader's trust. It is the experiment's false-positive arm
+    and it has exactly one subject, which is probably why it reads as bookkeeping instead of as the
+    control it is.
+
+    Pinned per arm, not pooled, and the ``full`` arm is the one that matters: ``tests-only`` skips
+    G1 and G2, so its admission says nothing about whether the static gates reject clean code. The
+    gate name is pinned too -- ``admitted`` alone would be satisfied by a run that stopped early
+    with nothing to say, and ``timing`` is the only value meaning it went the whole way through G5.
+
+    ``summary.csv`` cannot answer this: it has rows for ``structural``, ``semantic`` and ``all``,
+    and **no ``control`` row at all**, so the control's outcome exists only in ``mutants.csv``. A
+    reader auditing the study from the summary table alone cannot see that the control passed.
+    """
+    rows = [
+        r
+        for r in _on_gpu("bug_injection/on-gpu/mutants.csv")
+        if r["mutant_id"] == "m00-control-no-mutation"
+    ]
+    by_arm = {r["gates"]: r for r in rows}
+    summary_classes = {r["class"] for r in _on_gpu("bug_injection/on-gpu/summary.csv")}
+    return {
+        "the control appears once per arm": sorted(by_arm) == ["full", "tests-only"],
+        "and both arms admit it, all the way to timing, exit 0": {
+            (r["status"], r["observed_gate_name"], r["exit_code"]) for r in rows
+        }
+        == {("admitted", "timing", "0")},
+        "it is labelled control, not a mutant class": {r["class"] for r in rows} == {"control"},
+        # The summary table a reader audits from cannot show this, which is the reason for the pin.
+        "summary.csv has no control row": "control" not in summary_classes,
+    }
+
+
 def _m04_shares_the_control_digest() -> dict[str, bool]:
     """m04's lowered artifact is byte-identical to the control's -- the EQUALITY, not the digest.
 
@@ -2826,6 +2869,17 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "every retry is empty-content": True,
         },
         "Sec.5.5, Sec.6",
+    ),
+    (
+        "the E2 control passes BOTH arms -- the condition that makes 13 of 13 a result",
+        _e2_control_is_admitted_under_both_arms,
+        {
+            "the control appears once per arm": True,
+            "and both arms admit it, all the way to timing, exit 0": True,
+            "it is labelled control, not a mutant class": True,
+            "summary.csv has no control row": True,
+        },
+        "Sec.5.2, Sec.A.8",
     ),
     (
         "how the 13 registered mutant predictions came out -- Sec.6",

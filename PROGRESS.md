@@ -1247,6 +1247,35 @@ record their commit") as EXACT against `compile_sessions.csv`. That sentence no 
 was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
 as a statement about the project it is the very error being corrected. Disregard it.
 
+### ⚠️ E2's most load-bearing fact was unguarded: the control's admission
+
+E2's per-mutant table is comprehensively pinned — all 13 rows, m11's `363,626` by equality, m05/m13
+by *variability* rather than value (a docstring records that pinning those to numbers was "wrong in
+kind" and had to be re-stamped twice). Class attribution checks out: 6 structural, 7 semantic, and
+`class`/`named_class` agree across both files for all 13, with `named_class` a human label rather
+than a competing taxonomy.
+
+**What nothing pinned was that the unmutated control passes.** `m00-control-no-mutation` is
+`admitted` at gate `timing`, `exit 0`, under **both** arms. Plenty guards its *identity* — excluded
+from the 13, `m04` shares its digest, `m12`'s record is indistinguishable from it — and nothing
+guarded its *outcome*.
+
+**A gate stack that rejected everything would score 13 of 13 and be worthless.** "Caught 100%" is a
+result only on condition that the control is admitted, so the condition belongs in a check, not in
+the reader's trust. It is the experiment's false-positive arm, it has exactly one subject, and that
+is probably why it reads as bookkeeping rather than as the control it is.
+
+Now pinned per arm — **`full` is the arm that matters**, since `tests-only` skips G1 and G2 and so
+says nothing about whether the static gates reject clean code — and the *gate name* is pinned too,
+because `admitted` alone would be satisfied by a run that stopped early with nothing to say.
+
+**And a reader auditing E2 from `summary.csv` cannot see any of this: that table has rows for
+`structural`, `semantic` and `all`, and no `control` row at all.** The control's outcome exists only
+in `mutants.csv`. That absence is itself pinned, so the summary growing a control row becomes a
+visible event rather than a silent one.
+
+Found by asking which claims the checker does **not** cover. Checker count 154 → 155.
+
 ### E1 appendix sweep: 10 of 12 claims were ALREADY pinned — the two that were not are now
 
 Checking `check_numbers.py` before auditing (rather than after) paid off immediately: **10 of the 12
