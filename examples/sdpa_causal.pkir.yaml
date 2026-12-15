@@ -105,7 +105,7 @@ buffers:
   acc: {tier: accumulator, shape: [tile.m, tile.k], dtype: f32, carry: true}
   C: {tier: scratch, shape: [tile.m, tile.k], dtype: f32, stride: [tile.k + 4, 1]}
 placement:
-  default: {workers: 4, specialize: false, worker_tile: {unit: [tile.m / 2, tile.n]}}
+  default: {workers: 4, specialize: false, worker_tile: {unit: [tile.m / 2, tile.k / 2]}}
 body:
   - copy:
       role: load
@@ -154,8 +154,12 @@ body:
         # constant, not a shape binding's. The reference `sdpa` op scales the scores before the
         # softmax, and omitting this step is not a conservative choice: unscaled scores make the
         # softmax nearly one-hot, so the region returns about one row of V where the reference
-        # averages all S of them. Measured at B=2 S=77 D=1024 H=16: 153,543 of 157,696 elements
-        # (97.4%) outside tolerance at max|err| 3.45, against 0 of 157,696 with this step.
+        # averages all S of them. Two figures, and they are different kinds of claim. MEASURED on
+        # sm_86 at B=2 S=77 D=1024 H=16 (run 20261215-050410, real device oracle), unscaled:
+        # 153,435 of 157,696 elements (97.3%) outside tolerance at max|err| 4.048. MODELLED on CPU
+        # from the document as written: 153,543 at max|err| 3.45 -- 0.07% from the measurement,
+        # which is what identified this as the defect. The model also says 0 of 157,696 with this
+        # step present; that half has NOT been measured and must not be quoted as though it had.
         #
         # It must NOT be folded into the exponent: softmax is invariant under a shared row OFFSET,
         # which is what the online-softmax rescale below exploits, but not under a row SCALE.

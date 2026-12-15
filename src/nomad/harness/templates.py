@@ -42,13 +42,16 @@ because the justification written here is what let it survive:
   dimension left the scaffold unable to write ``1/sqrt(D/H)``. That reasoning is **false**: in this
   region the head dimension *is* ``tile.k``, and the emitted host entry refuses any other value
   (``TORCH_CHECK(HD == BK)``), so ``1/sqrt(tile.k)`` is a document-*internal* constant owing nothing
-  to a shape binding. The omission cost 153,543 of 157,696 elements at G4 -- unscaled scores make
-  the softmax nearly one-hot, so the region returns about one row of ``V`` where the reference
-  averages 77. Do not file this with the divisor and ``tile.k`` below: those are pinned by nothing
+  to a shape binding. The omission cost 153,435 of 157,696 elements at G4 (measured, run
+  20261215-050410; a CPU model of the unscaled document predicts 153,543, 0.07% apart) -- unscaled
+  scores make the softmax nearly one-hot, so the region returns about one row of ``V`` where the
+  reference averages 77. Do not file this with the divisor and ``tile.k`` below: those are pinned by nothing
   and refusing is correct, this one was pinned by the document itself all along
-  (``docs/blockers.md`` B13 draws the line). **Repaired:** ``_sdpa_doc`` now emits an
-  ``elementwise`` scale of ``1/sqrt(tile.k)`` on the score tile, before the row max, and the same
-  measurement over the same inputs reports 0 of 157,696 outside tolerance. The catalog's
+  (``docs/blockers.md`` B13 draws the line). **Repaired in the document:** ``_sdpa_doc`` now emits
+  an ``elementwise`` scale of ``1/sqrt(tile.k)`` on the score tile, before the row max. A CPU model
+  of the repaired document reports 0 of 157,696 outside tolerance over the same inputs; **that has
+  not been measured on hardware** and the G4 re-run that would confirm it is ``gpu/TASKS.md`` T5.
+  Do not read this bullet as saying the region's G4 passes. The catalog's
   ``fold_attn_scale`` is **not** an alternative repair and never was: ``graph/rewrites.py`` sets
   ``attn_scale_folded`` and nothing reads it, so the rule performs no transform -- and anything that
   starts consuming it must remove this step, or the scores get scaled twice;
@@ -1050,8 +1053,12 @@ def _sdpa_doc(
     # Omitting this step was a real defect, not a conservative choice: the reference `sdpa` op
     # scales by `1/sqrt(D/H)` before the softmax, so an unscaled region computes an almost one-hot
     # softmax and returns approximately a single row of `V` where the oracle averages all of them.
-    # Measured at `B=2 S=77 D=1024 H=16`: 153,543 of 157,696 elements (97.4%) outside tolerance at
-    # max|err| 3.45, against 0 of 157,696 once this step is present.
+    # Two figures, and they are different kinds of claim. MEASURED on sm_86 (run 20261215-050410,
+    # real device oracle), unscaled: 153,435 of 157,696 elements (97.3%) outside tolerance at
+    # max|err| 4.048. MODELLED on CPU from the document as written: 153,543 at max|err| 3.45 --
+    # 0.07% from the measurement, which is what identified this as the defect. The model also says
+    # 0 of 157,696 once this step is present; that half has NOT been measured yet and must not be
+    # quoted as though it had. The G4 re-run that would confirm it is gpu/TASKS.md T5.
     #
     # It must not be folded into the exponent instead: softmax is invariant under a shared row
     # *offset*, which is what the online-softmax rescale exploits, but not under a row *scale*.
@@ -1181,7 +1188,13 @@ def _sdpa_doc(
             "default": {
                 "workers": 4,
                 "specialize": False,
-                "worker_tile": {"unit": ["tile.m / 2", "tile.n"]},
+                # `tile.k / 2`, not `tile.n`: `unit` must tile the CARRIED ACCUMULATOR
+                # `acc[tile.m, tile.k]` into exactly `workers` units. The two are equal in value
+                # at the block's first binding (tile.n == 32 == tile.k / 2), so this changes no
+                # emitted source there -- verified byte-identical -- but `tile.n` is right only by
+                # coincidence and becomes a 2x1 grid for 4 workers at a 32-wide head. See
+                # `_fit_worker_unit`, which repairs a document that declares the coincidence.
+                "worker_tile": {"unit": ["tile.m / 2", "tile.k / 2"]},
             }
         },
         "body": [
@@ -1630,10 +1643,11 @@ def worker_unit_repaired(doc: dict[str, Any]) -> dict[str, Any]:
 
     The CUDA SDPA template requires ``unit`` to tile the **carried accumulator** -- ``acc``, shaped
     ``[tile.m, tile.k]`` -- into exactly ``workers`` units, and reports `L-TEMPLATE` at
-    ``/placement/default/workers`` naming the grid it got when it does not. The scaffold writes
-    ``[tile.m / 2, tile.n]``, which is right only because ``tile.n`` *happens* to equal
-    ``tile.k / 2`` at the block's first binding; halve ``tile.k`` for a 32-wide head and the unit
-    silently becomes a 2x1 grid for 4 workers. `tile.k / 2` is the expression that is right at both
+    ``/placement/default/workers`` naming the grid it got when it does not. ``_sdpa_doc`` now
+    writes ``[tile.m / 2, tile.k / 2]`` directly, so its own output needs no repair; this still
+    fires for a *hand-written* document that declares ``[tile.m / 2, tile.n]``, which is right only
+    because ``tile.n`` *happens* to equal ``tile.k / 2`` at the block's first binding -- halve
+    ``tile.k`` for a 32-wide head and that unit silently becomes a 2x1 grid for 4 workers. `tile.k / 2` is the expression that is right at both
     (identical in value at 64, correct at 32), so that is what this writes -- but only when the
     declared one does not already partition correctly, so an unspecialized document is untouched.
 

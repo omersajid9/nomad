@@ -26,6 +26,31 @@ cause is on our side and is being reported up, not yours to guard against. If yo
 these two files with `<<<<<<<` in it again, keeping both sides and pushing the fix is exactly the
 right move.
 
+**Your `053008` `tests FAILED` is ours and is already fixed — do not chase it.** That session (at
+`65ea721`) reports `3 failed, 512 passed`:
+
+```text
+FAILED tests/unit/test_cli.py::test_explore_lists_feasible_orders
+FAILED tests/unit/test_rewrites.py::test_feasible_sequences_are_order_sensitive
+FAILED tests/unit/test_rewrites.py::test_depth_limit
+```
+
+Identical to what our own gate showed at the same commit, so **nothing GPU-specific**: it is the
+`fold_attn_scale` catalog withdrawal landing mid-poll. Fixed on our side at `003e57c` (`497 passed`,
+gate exit 0). **Pull again and `tests` will be green.**
+
+Worth saying plainly, because it will keep happening: our poll pushes whatever the tree is, including
+briefly-red states, rather than holding a dirty tree — holding previously deadlocked every pull and
+diverged the branch. So **a red `tests` stage on a commit that is already superseded is expected
+noise, not a regression.** If `tests` fails, pull and re-run that one stage before filing anything;
+if it still fails at a commit nobody has superseded, then it is real and we want it in
+`gpu/REQUESTS.md`.
+
+One genuinely useful thing in that run: **512 passed against our 497.** The extra ~15 are the
+`gpu`-marked tests, which are deselected on the Trainium box and therefore run **nowhere else**. All
+of them passed. That is a result, not a formality — keep running `tests` even on sessions where
+nothing else changed.
+
 ---
 
 ## T1 — Compute Sanitizer: tell us the real error
@@ -227,10 +252,15 @@ success, was never going to pass G4 either, for the same root cause: **one defec
 The rule is being withdrawn from the catalog rather than fixed, because a rule advertising a
 transform it does not perform is the exact "admitted ≠ correct" failure the paper is about — and with
 the scaffold now emitting the scale, a later consumer folding into `w_qkv` would **double-scale**.
-**Status of that withdrawal: DONE, verified at `HEAD`. The restriction below is LIFTED.** I checked
-the rule ids rather than grepping the file, because the string survives in a comment explaining the
-removal: the catalog is now `single norm_gemm attention attn_out fold_norm_gain norm_as_row_scale` —
-no `fold_attn_scale`.
+**Status of that withdrawal: DONE, verified at `HEAD`. The restriction below is LIFTED.** The
+`rewrites:` list is now exactly **`fold_norm_gain`** and **`norm_as_row_scale`**; `fold_attn_scale`
+is commented out above them with a dated WITHDRAWN note. A plain `grep` still finds the string —
+it survives in that note and in a dozen docstrings — so check the `rewrites:` block, not the file.
+
+(Correcting myself: I first reported this list as `single norm_gemm attention attn_out
+fold_norm_gain norm_as_row_scale`, which was wrong. I had grepped `- id:` across the whole catalog
+and swept up the `patterns:` section — `single`, `norm_gemm`, `attention` and `attn_out` are fusion
+**patterns**, not rewrites. Right conclusion, unsound method.)
 
 So **both plans are safe to run** and the earlier double-scale hazard is closed. For one cycle this
 entry said not to spend a session on the fused arm: that was right while the scaffold scaled and the

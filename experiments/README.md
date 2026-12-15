@@ -273,6 +273,25 @@ measurements rather than simulator output, and `start = unfused` confirms the pl
 rather than the fused three-region arm. Those three columns are carried per row precisely so that a
 later reader does not have to take any of it on trust.
 
+**The bug this table had for about ten minutes, recorded because the next person will reach for the
+same thing.** The first version decided `own_binding` by testing whether the pinned `D` appeared in
+the shape string. It printed **"6 pass, 0 mismatch, 0 refused"** — a clean sweep. It was wrong:
+`qkv`'s D=1024 shape is `154x1024x3072` and contains the literal, but `attn`'s is `2x16x77x64x2x2`
+and `merge`'s is `2x16x77x64`, which express the *head* dimension and not `D`. So the test classified
+the one real failure as off-binding and **deleted the project's only block-level defect from the
+block's own summary table.**
+
+Nothing would have caught it. There was no exception, no empty file, no count mismatch — just a
+plausible table that happened to be a lie. It was caught only because the raw reports had been read
+by hand an hour earlier, which is not a method. **The tell is the one worth remembering: a
+convenient number that agrees with no measurement you took yourself.** A clean sweep on a run already
+known to contain a 97.3% mismatch should have been unbelievable on its face.
+
+The fix is to read the binding order out of `task.yaml` (`block_v0` declares D=1024 then D=256) and
+map by row position, since G4 evaluates bindings in declared order. If the row count ever stops
+matching the binding count the script writes a loud warning to stderr and leaves `own_binding`
+**blank** rather than guessing — a blank column is a question, a wrong column is an answer.
+
 **Provenance, stated rather than filled in.** This is the one `on-gpu/` artifact that does **not**
 carry its session's `env.json`, because the session does not have one: `gpu/out/20261215-050410-*`
 contains only the two workspaces, having been assembled by hand rather than by `gpu/run_gpu.sh`

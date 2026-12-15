@@ -21,8 +21,9 @@ class Facts:
 
     #: Set by `fold_attn_scale` and **recorded, deliberately not consumed**. Nothing reads this
     #: field: the rule tracks that the transform is *feasible*, and performs none. That is why an
-    #: SDPA region planned with the rule applied was still scored unscaled, which cost 153,543 of
-    #: 157,696 elements at the block's first G4 -- a rule in the agent's action space that claims a
+    #: SDPA region planned with the rule applied was still scored unscaled, which cost 153,435 of
+    #: 157,696 elements at the block's first G4 (measured on sm_86, run 20261215-050410; a CPU model
+    #: of the same document predicts 153,543) -- a rule in the agent's action space that claims a
     #: numerical transform and performs none is exactly the "admitted but not correct" failure this
     #: project exists to criticise, so the rule is withdrawn from the catalog rather than left to
     #: look effective.

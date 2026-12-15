@@ -91,17 +91,22 @@ All checks passed!
 156 files already formatted
 
 $ uv run pytest -m "not gpu and not nki" -q
-3 failed, 486 passed, 92 deselected in 117.33s     # <- the literal line we got; read on
+499 passed, 92 deselected in 118.71s
+
+$ bash tmp/ci_gate.sh                 # all three of the above, exactly as CI runs them
+                                      # exit 0, no output: that is what clean looks like
 ```
 
-All three observed on Host A on 2026-12-15. The third line is quoted as we actually saw it rather
-than as we would like it to read, which needs two caveats.
+All observed on Host A on 2026-12-15. Two caveats about that test line, because it took several
+attempts to get a clean one.
 
 **The count moves hour to hour.** Several tracks were landing tests while this artifact was
 written: the collected total went 556 → 580 → 581 within half an hour, and the selected count went
-464 → 486. Treat it as "the suite is green", never as a constant. The authoritative check is
+464 → 486 → 499. Treat it as "the suite is green", never as a constant. The authoritative check is
 `bash tmp/ci_gate.sh` (ruff check + ruff format + pytest, exactly what `.github/workflows/ci.yml`
-runs) exiting 0.
+runs) exiting 0. One caution if you run it on a busy tree: it writes `tmp/.pytest_out`,
+`tmp/.suite_line` and `tmp/.ci_bad_files` at fixed paths, so two copies running at once overwrite
+each other's record — trust the exit code of *your* invocation, not those files.
 
 **It was not green in every run we took, and that is worth being specific about.** Over the
 half-hour this file was written, the same command returned `32 failed`
@@ -314,13 +319,18 @@ B3 in `docs/blockers.md` and as gap G5 in `docs/results-tables.md` §10.
 | E3-b | the as-scaffolded spelling is **not** portable, and the diagnostic says why in DeviceSpec terms | same | `as-scaffolded` / `retarget-devicespec-only`: G1 rejects with `S-CAPACITY`, `S-CAPABILITY`×3, `S-PLACEMENT`; reason *"register footprint 16384 B exceeds `memory_tiers.register.capacity_bytes` 256 B"* | any | **yes** |
 | E3-c | a repair that buys the target by breaking the source is reported as a **fork**, not a retarget | same | the two `as-scaffolded` `source-recheck-after-placement-rekey*` rows reject on sm86 with `S-PLACEMENT`; the `default-placement` `source-recheck-after-tier-roles` row does not, and says *"the repaired region is still admitted on sm86: one workspace serves both devices"* | any | **yes** |
 | E3-d | file and PKIR-edit counts are **measured by hashing**, not asserted | `experiments/portability/retarget.py`, `files_changed_list` column | names the files, not just a count | any | **yes** |
-| E3-e | the **fused** region retargets mechanically and is then rejected for a real capacity reason | `uv run python experiments/portability/retarget.py --to trn2 --task norm_qkv` | `S-PLACEMENT` drops out; `S-CAPACITY` remains (33,024 B of `register`-role buffers against trn2's 256 B) | any | **yes** — `retarget_norm_qkv_summary.csv`; **`NOT RUN HERE`** (only the default task was re-run) |
+| E3-e | the **fused** region retargets mechanically and is then rejected for a real capacity reason — a mixed result, not a win | `uv run python experiments/portability/retarget.py --to trn2 --task norm_qkv --out <dir> --workdir <ws>` | `portable` / `retarget-devicespec-only`: 1 file, 0 PKIR edits, `S-PLACEMENT` gone, and G1 rejects with bare `S-CAPACITY` — *"register footprint 33024 B exceeds `memory_tiers.register.capacity_bytes` 256 B"*. The `tier-roles` repair declines to invent an edit: *"no PKIR field matched … this rejection is not a re-keying problem"*. The `register`→`scratch` repair reaches G2 on trn2 and then **breaks sm86** (`L-TEMPLATE`, `register f32`) — a fork, not a retarget | any | **yes**, and it re-ran **byte-identical** to `experiments/portability/retarget_norm_qkv_summary.csv` |
 
-Observed on Host A — this one reproduces **byte-for-byte** against the committed table:
+Observed on Host A. **E3 is the most reproducible experiment in the project**: both the GEMM task
+and the fused task re-ran byte-for-byte against their committed curated tables, because the whole
+measurement is gates plus file hashes and touches no device.
 
 ```console
 $ bash scripts/repro_cpu.sh --only e3
 e3       PASS  files=1 pkir_edits=0 deepest=G3; byte-identical to the committed experiments/ copy
+
+$ uv run python experiments/portability/retarget.py --to trn2 --task norm_qkv --out <dir> --workdir <ws>
+# exit 0; retarget_norm_qkv_summary.csv diffs clean against experiments/portability/
 ```
 
 ### 4.4 Proposal evaluation (4) — kernel-only vs graph-level agent
