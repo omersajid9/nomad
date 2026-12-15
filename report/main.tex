@@ -351,8 +351,8 @@ Mutant & Class & \code{full} & \code{tests-only} & Delta & Visible to execution?
 \code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & \textbf{no (artifact identical to control)} \\
 \code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
 \code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{caught only with gates} & yes (artifact differs) \\
-\code{m07-stages-mismatch}   & structural & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & unknown (rejected before G3) \\
-\code{m08-bad-stride}        & structural & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & unknown (rejected before G3) \\
+\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
+\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
 \code{m09-no-transpose}      & semantic   & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & unknown (rejected before G3) \\
 \code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & gates catch it earlier & unknown (rejected before G3) \\
 \code{m11-skipped-k-tile}    & semantic   & G4 \code{D-UNAVAILABLE} & G4 \code{D-UNAVAILABLE} & same (\emph{undecided here}) & yes (artifact differs) \\
@@ -392,10 +392,16 @@ from a correct kernel, since the only gate that could see them returned \code{D-
 non-zero on. The single \code{full} mutant left undecided, \code{m11-skipped-k-tile}, needs G4;
 its artifact differs from the control's, so a GPU session can decide it.
 
-We also record where the gate stack is \emph{later} than we would like: \code{m07} and \code{m08}
-are structural facts (two staged buffers feeding one matmul must agree on \code{stages}; a stride
-must respect the device's copy granule) that only the CUDA template notices, at G3
-\code{L-TEMPLATE}. The prediction of G1 stands in the manifest unedited, as a to-do.
+\code{m07} and \code{m08} are structural facts --- two staged buffers feeding one matmul must agree
+on \code{stages}; a stride must respect the device's copy granule --- and the static gate now
+catches both at G1 \code{S-CAPABILITY}, naming the conflict (\emph{``declare 2 and 3 stages''}) and
+the granule (\emph{``36 elements = 72\,B, not a multiple of 16\,B''}). An earlier draft of this
+paper reported them at G3 \code{L-TEMPLATE}, i.e.\ later than the manifest predicted. That was a
+stale artifact, not a finding: the \code{experiments/} copy predated the landed check. We note it
+because the manifest's \emph{prediction} of G1 was recorded before the check existed and is now
+met, so these two rows moved from ``caught later than predicted'' to \code{match} --- which is the
+direction a pre-registered prediction is supposed to be allowed to move, and the reason we keep the
+predictions unedited.
 
 \subsection{E3: portability}
 \label{sec:portability}

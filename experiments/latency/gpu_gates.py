@@ -50,6 +50,7 @@ COLUMNS = [
     "torch",
     "commit",
     "session",
+    "repeat",
 ]
 
 #: How G5 measures. Stated here because it is NOT the same method as `block_latency.py`:
@@ -71,13 +72,32 @@ def _blob(cell: str) -> dict[str, list[dict[str, object]]]:
     return json.loads(cell)
 
 
-def rows_for(session: Path) -> list[dict[str, object]]:
-    gates_csv = session / "gates.csv"
-    env_json = session / "env.json"
-    if not gates_csv.is_file():
+def gates_csvs(session: Path) -> list[tuple[str, Path]]:
+    """`(repeat, path)` for every gates table in a session, `r1` first.
+
+    A session run with repeats writes the first pass to `gates.csv` and the rest to
+    `gates-repeats/r<n>.csv`. Repeats are the only defence against quoting one draw of a noisy
+    timer as a result, so they are read, not ignored.
+    """
+    first = session / "gates.csv"
+    if not first.is_file():
         raise FileNotFoundError(f"no gates.csv in {session}")
+    found = [("r1", first)]
+    found += [(p.stem, p) for p in sorted((session / "gates-repeats").glob("r*.csv"))]
+    return found
+
+
+def rows_for(session: Path) -> list[dict[str, object]]:
+    env_json = session / "env.json"
     env = json.loads(env_json.read_text(encoding="utf-8")) if env_json.is_file() else {}
 
+    out: list[dict[str, object]] = []
+    for repeat, gates_csv in gates_csvs(session):
+        out.extend(_rows_of(gates_csv, repeat, session, env))
+    return out
+
+
+def _rows_of(gates_csv: Path, repeat: str, session: Path, env: dict) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
     with gates_csv.open(newline="", encoding="utf-8") as handle:
         for record in csv.DictReader(handle):
@@ -112,6 +132,7 @@ def rows_for(session: Path) -> list[dict[str, object]]:
                             "torch": env.get("torch", ""),
                             "commit": (env.get("git_head") or "")[:7],
                             "session": session.name,
+                            "repeat": repeat,
                         }
                     )
                 # A shape that was timed but not difftested would otherwise vanish silently.
@@ -138,6 +159,7 @@ def rows_for(session: Path) -> list[dict[str, object]]:
                             "torch": env.get("torch", ""),
                             "commit": (env.get("git_head") or "")[:7],
                             "session": session.name,
+                            "repeat": repeat,
                         }
                     )
     return out

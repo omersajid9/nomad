@@ -133,15 +133,24 @@ def time_cpu(fn: Callable[[], object], iters: int, warmup: int) -> dict[str, flo
 def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
     """Load the NOMAD block implementation from an admitted workspace.
 
-    PKIR v0.1 lowers only single `linear` regions, so the attention block's rmsnorm / layout / sdpa
-    groups are rejected at G1 with `S-UNSUPPORTED` and no admitted block workspace exists yet.
-    Returns `(None, reason)` in that case; the reason goes straight into the CSV.
+    No admitted `attention_block` workspace exists yet, so there is nothing to time. Returns
+    `(None, reason)` in that case; the reason goes straight into the CSV.
+
+    The reason text was corrected on 2026-12-15: it used to say the block's `norm` / `split` /
+    `attn` / `merge` groups are rejected at G1 with `S-UNSUPPORTED`, which stopped being true when
+    PKIR v0.2 constructs landed. The block now **passes G0-G2** and is rejected at G3 with four
+    `L-TEMPLATE` diagnostics, measured on `sm86` (`gpu/out/20261215-031003-*/gates.csv`:
+    `attention_block SUMMARY admitted G2`). The distinction matters: `S-UNSUPPORTED` says the IR
+    cannot express the region, `L-TEMPLATE` says it can and no backend template covers it. Curated
+    GPU tables from before that date keep whatever their session wrote (`experiments/README.md`
+    §5.1, rule 3), so the two copies of this string may differ by wording without differing by host.
     """
     if run_dir is None:
         return None, (
             "no --run-dir given: there is no admitted attention_block workspace to time. "
-            "PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are "
-            "S-UNSUPPORTED), so the NOMAD column has no implementation yet."
+            "The block passes G0-G2; its norm/split/attn/merge groups are rejected at G3 with "
+            "L-TEMPLATE (no CUDA template covers them yet), so the NOMAD column has no "
+            "implementation to time."
         )
     root = Path(run_dir)
     result = root / "result.json"

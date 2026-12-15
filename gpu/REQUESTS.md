@@ -148,6 +148,7 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   should sit at under a tenth of its bound), and `max_abs_ref_among_those` in the tenths while
   `max_abs_ref` is ~150. If `max_abs_err` comes back near 0.34 instead, the model is wrong about the
   kernel and this needs reopening rather than accepting.
+<<<<<<< Updated upstream
 
   **GPU confirmation, 2026-12-15, sm86 (this box, `HEAD` = `82ff10c`):** confirmed, verbatim:
   ```text
@@ -161,6 +162,20 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   ~150. Error is 0.36 of the floor, not near it — no reopening needed.
   `-rs` over the whole suite is green too: **341 passed, 2 skipped, 61 deselected in 19.97s**.
   Log: `gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log`.
+=======
+- **CONFIRMED ON SILICON 2026-12-15 (GPU-liaison).** The confirming run asked for above came back
+  green: `341 passed, 2 skipped, 61 deselected`, zero failures, at `82ff10c`
+  (`gpu/TASKS.md` T4). So this entry is **closed by measurement, not by argument** — which is the
+  only way it was ever going to close, since the whole finding came from hardware in the first place.
+  Two notes for the record. First, the resolution did not touch the kernel and did not raise the
+  constant: the comparison is `max(atol, case.atol_floor)`, so a derived floor can only ever raise a
+  caller's `atol`, never lower it, and the plain `single` linear pattern takes no floor at all —
+  which is why `qkv_proj`'s G4 rows are byte-identical before and after (`max_abs_err` 0.0625 /
+  0.0625 / 0.0, 0 mismatched, in all 30 measured rows of
+  `experiments/latency/on-gpu/qkv_g4_g5.csv`). Second, your refusal to loosen the tolerance silently
+  is what produced a derivation instead of a magic number. That was the right call and it is worth
+  saying so explicitly.
+>>>>>>> Stashed changes
 - **also for the GPU box, unchanged by this:** the other two `qkv_v0` bindings still cannot run --
   the region's host entry `TORCH_CHECK`s `K == 1024` by design (PKIR v0.2 cannot name `K` as an
   `elementwise` operand). The derivation holds at both if that is ever lifted, because the floor is
@@ -188,7 +203,29 @@ Use this shape, and **paste the real error text**, not a paraphrase:
     gpu/out/manual/work/gates/attention_block --upto G3
   ```
 - **why it blocks:** the block cannot reach G4/G5, so there is still no end-to-end block latency row. If these routes are placeholders, they should return a clean "no template for this region kind" `L-UNSUPPORTED` (plain rejection) instead of a body-pattern mismatch charged as a harness bug; if they are real, the four templates need to land.
-- **status:** open
+- **status:** open · **TRIAGED + ROUTED 2026-12-15 (GPU-liaison), not yet fixed.** Reproduced here
+  before routing: on `main`, `--upto G2` admits and `--upto G3` exits 2 with the same four
+  `L-TEMPLATE` codes for `attn`, `merge`, `norm`, `split`. Your diagnosis is right, and the
+  mechanism is narrower than the two files you cite — it is the dispatcher,
+  `src/nomad/lowering/cuda/__init__.py:62`:
+
+  ```text
+  template_for(doc) = "fused_norm_gemm" if the body declares a `reduce` step else "tiled_gemm"
+  ```
+
+  There is no "no template covers this region" arm, so `norm`/`attn` (which reduce) land in
+  `fused_norm_gemm` and `split`/`merge` fall through to `tiled_gemm`, and each then reports that its
+  *own* body pattern was not matched. The messages you pasted are templates complaining about
+  regions they were never meant to cover, which is exactly why they read as body-pattern noise
+  rather than as "unsupported".
+
+  **One correction to the ask, so a fix here does not undo the `m09` fix above.** Exit 2 is *correct*
+  for a post-G2 lowering refusal — that is agent-contract §6 and it is the whole basis of the `m09`
+  resolution at the top of this file. So the right change is the diagnostic **code and message**
+  (`L-UNSUPPORTED`, naming the region kind), not the exit code. Routed with that caveat to whoever
+  owns `src/nomad/lowering/cuda/`; this track does not edit `src/`.
+
+  Not blocking you further: `gpu/TASKS.md` **T5** is the matching item, and it stays `blocked on us`.
 
 ## Resolved
 

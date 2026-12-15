@@ -33,7 +33,12 @@
 # host-side check (pkir-spec §8). K = 1024 is `d_model` of the reference block's first shape;
 # N = 3 * 1024 is its fused q|k|v width.
 #
-# Tiers are named by their portable ROLES (`scratch`, `register`), so retargeting edits no PKIR.
+# Portability: tiers are named by their portable ROLES (`scratch`, `register`, `accumulator`) and
+# `placement` uses only the reserved `default` key with the worker-generic spelling
+# (`workers` / `worker_tile.unit`), so retargeting this region edits no PKIR — it is the fused arm
+# of experiment E3 (contract §2, §3). `warps` / `warp_tile.mma` remain accepted aliases, and the
+# CUDA template reads the normalized `worker_tile.unit`, so the emitted source is unchanged by the
+# spelling: naming a device here is what would cost a PKIR edit, not naming warps.
 pkir: 0
 kernel: norm_qkv
 params: [M, N, K]
@@ -64,7 +69,7 @@ buffers:
   acc: {tier: accumulator, shape: [tile.m, tile.n], dtype: f32}
   C: {tier: scratch, shape: [tile.m, tile.n], dtype: f32, stride: [tile.n + 4, 1]}
 placement:
-  sm86: {warps: 4, specialize: false, warp_tile: {mma: [tile.m / 2, tile.n / 2]}}
+  default: {workers: 4, specialize: false, worker_tile: {unit: [tile.m / 2, tile.n / 2]}}
 body:
   - fill: {role: vec, dst: sq, value: 0.0}
   - for:
@@ -126,7 +131,7 @@ body:
             wait: [Gs.free]
             signal: [Gs.full]
         - broadcast: {role: vec, src: inv, dst: rs, axis: row, wait: [inv.full]}
-        - broadcast: {role: vec, src: Gs, dst: gt, axis: col, wait: [Gs.full]}
+        - broadcast: {role: vec, src: Gs, dst: gt, axis: col, wait: [Gs.full], signal: [Gs.free]}
         - elementwise: {role: vec, src: gt, dst: st, op: mul, operand: rs}
         - elementwise:
             role: vec

@@ -17,6 +17,14 @@ device instructions, so the same diagnostics serve every backend.
   never flags a clean region, but over parametric shapes it is a bug finder at those witnesses, not
   a proof for every shape. An overrun is excused exactly where the IR excuses it (`pad: zero` on a
   source, `mask: true` on a destination), which is the same rule G1 applies.
+* **Instantiation, and saying when there is none** (`ShapeCoverage`). Both of the above need a
+  concrete `params` binding, so a region for which no admissible shape can be constructed gets no
+  diagnostics *because nothing ran*, which is indistinguishable from a pass unless it is reported.
+  `shape_coverage` therefore (a) honours an `assume` equality as a pin rather than discarding every
+  ladder value that contradicts it, and widens to the literals `assume` names when the two-tile
+  ladder admits nothing at all, and (b) returns the fact when even that finds nothing, so a caller
+  can record "not checked" instead of "clean". `verify_region_detail` is the entry point that
+  carries it; `verify_region` keeps the plain diagnostic list.
 * **Deadlock freedom** (`V-DEADLOCK`). Over the wait/signal slot graph of the region, a `wait` no
   step can ever satisfy. Two shapes: a slot that no step in the region signals (`full` has no
   initial credit, so it is unsatisfiable outright; `free` holds initially, so it is unsatisfiable
@@ -42,15 +50,14 @@ from typing import Any
 
 from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import Group
-from nomad.pkir.expr import ExprError, eval_expr, names, parse_slice, try_eval
+from nomad.pkir.expr import ExprError, names, parse_slice, try_eval
 from nomad.pkir.models import PkirDoc, Step
+from nomad.verifier.shapes import ShapeCoverage, shape_coverage, tile_env
 from nomad.yaml_lines import LineMap, loc_line, loc_pointer
 
 _SLOT_STATES = {"full", "free"}
 # Fields that may carry a `name[...]` slice on any step kind, v0.1 or v0.2.
 _SLICE_FIELDS = ("src", "dst", "a", "b", "operand")
-_MAX_WITNESSES = 32
-_MAX_WITNESS_TRIES = 2048
 _MAX_INDEX_VALUES = 16
 _MAX_EXPR_CHARS = 90
 
@@ -191,44 +198,10 @@ def _check_slots(
 # --------------------------------------------------------------------------------------------
 
 
-def _tile_env(doc: PkirDoc) -> dict[str, int | float]:
-    return {"tile.m": doc.tile.m, "tile.n": doc.tile.n, "tile.k": doc.tile.k}
-
-
 def _witnesses(doc: PkirDoc) -> list[dict[str, int]]:
-    """Shape instantiations for `params` that satisfy every `assume` predicate.
+    """The admissible shapes of `shape_coverage`, as a list."""
 
-    Trip counts and tensor extents are symbolic in `params`, so bounding a loop requires a concrete
-    shape. The candidates are two tiles wide (never sub-tile, so a region is not blamed for shapes
-    smaller than its own tile) and cover the three divisibility cases the ragged-tile obligation
-    turns on: exactly tile aligned, element aligned but tile ragged, and fully ragged.
-    """
-    tile = _tile_env(doc)
-    base = 2 * max(int(value) for value in tile.values())
-    candidates = (base, base + 8, base + 1)
-    params = [name for name in doc.params if isinstance(name, str)]
-    if not params:
-        return [{}]
-    out: list[dict[str, int]] = []
-    for tries, values in enumerate(itertools.product(candidates, repeat=len(params))):
-        if len(out) >= _MAX_WITNESSES or tries >= _MAX_WITNESS_TRIES:
-            break
-        witness = dict(zip(params, values, strict=True))
-        env: dict[str, int | float] = {**tile, **witness}
-        legal = True
-        for predicate in doc.assume:
-            try:
-                if not eval_expr(str(predicate), env):
-                    legal = False
-                    break
-            except (ExprError, ZeroDivisionError):
-                # An assumption we cannot evaluate may well exclude this shape: drop the witness
-                # rather than risk blaming a region for a shape its caller never passes.
-                legal = False
-                break
-        if legal:
-            out.append(witness)
-    return out
+    return [dict(witness) for witness in shape_coverage(doc).witnesses]
 
 
 def _index_values(count: int) -> list[int]:
@@ -268,7 +241,7 @@ def _find_escape(
     witnesses: list[dict[str, int]],
 ) -> _Escape | None:
     """First trip at which an affine range leaves ``extents``, or None if it never does."""
-    tile = _tile_env(doc)
+    tile = tile_env(doc)
     params = {name for name in doc.params if isinstance(name, str)}
     for axis, (lo_expr, hi_expr) in enumerate(part.ranges):
         if hi_expr is None or axis >= len(extents):
@@ -321,11 +294,11 @@ def _check_memory_safety(
     display: str,
     lines: LineMap,
     group: str,
+    witnesses: list[dict[str, int]],
 ) -> list[Diagnostic]:
     diags: list[Diagnostic] = []
-    witnesses = _witnesses(doc)
     if not witnesses:
-        return diags
+        return diags  # nothing to instantiate; `ShapeCoverage` reports that it did not run
     grid = {"bm": doc.grid.bm, "bn": doc.grid.bn}
     for ref in steps:
         for field in _SLICE_FIELDS:
@@ -415,10 +388,10 @@ def _check_deadlock(
     lines: LineMap,
     group: str,
     missing_signals: set[str],
+    witnesses: list[dict[str, int]],
 ) -> list[Diagnostic]:
     diags: list[Diagnostic] = []
-    witnesses = _witnesses(doc)
-    tile = _tile_env(doc)
+    tile = tile_env(doc)
     signals: dict[str, list[_StepRef]] = {}
     waits: list[tuple[str, _StepRef]] = []
     for ref in steps:
@@ -497,13 +470,62 @@ def _check_deadlock(
     return diags
 
 
+@dataclass(frozen=True)
+class RegionVerification:
+    """Everything G2 decided about one region: its diagnostics *and* what it could not decide.
+
+    `diagnostics` is what the gate rejects on. `coverage` is the honesty half: it says whether the
+    shape-dependent checks were instantiated at all, so "no diagnostics" can be told apart from
+    "nothing ran". `equivalence` carries the same for `V-EQUIV` once a caller supplies the graph.
+    """
+
+    diagnostics: list[Diagnostic]
+    coverage: ShapeCoverage
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "codes": [diag.code for diag in self.diagnostics],
+            "shapes": self.coverage.as_dict(),
+        }
+
+
+def verify_region_detail(
+    doc: PkirDoc,
+    group: Group,
+    display: str,
+    lines: LineMap,
+) -> RegionVerification:
+    """`verify_region`, plus the `ShapeCoverage` saying which checks could be instantiated."""
+
+    coverage = shape_coverage(doc)
+    return RegionVerification(
+        diagnostics=_verify_region(doc, group, display, lines, coverage),
+        coverage=coverage,
+    )
+
+
 def verify_region(
     doc: PkirDoc,
     group: Group,
     display: str,
     lines: LineMap,
 ) -> list[Diagnostic]:
-    """Return G2 diagnostics for one region, empty when its declared edges are complete."""
+    """Return G2 diagnostics for one region, empty when its declared edges are complete.
+
+    An empty list is *not* a proof: use `verify_region_detail` when the caller wants to record
+    which checks could be instantiated at all for this region's shapes.
+    """
+
+    return verify_region_detail(doc, group, display, lines).diagnostics
+
+
+def _verify_region(
+    doc: PkirDoc,
+    group: Group,
+    display: str,
+    lines: LineMap,
+    coverage: ShapeCoverage,
+) -> list[Diagnostic]:
     diags: list[Diagnostic] = []
     buffers = doc.buffers
     steps = list(_iter_steps(doc.body, ("body",), (), [0]))
@@ -629,6 +651,7 @@ def verify_region(
                         )
                     )
 
-    diags.extend(_check_memory_safety(doc, steps, display, lines, group_id))
-    diags.extend(_check_deadlock(doc, steps, display, lines, group_id, missing_signals))
+    witnesses = [dict(witness) for witness in coverage.witnesses]
+    diags.extend(_check_memory_safety(doc, steps, display, lines, group_id, witnesses))
+    diags.extend(_check_deadlock(doc, steps, display, lines, group_id, missing_signals, witnesses))
     return diags

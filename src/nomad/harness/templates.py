@@ -28,8 +28,13 @@ Two gaps are deliberate and both are visible in the emitted document:
   rewrite (one weight transform at load) or an ``elementwise`` scale step the agent adds; with a
   symbolic head dimension the scaffold cannot write the constant and does not invent one.
 
-The three v0.2/v0.3 templates are written device-independently -- portable tier *roles* and the
-reserved ``default`` placement key -- so retargeting them edits no PKIR (contract §3).
+Every template above except the v0.1 tiled GEMM is written device-independently -- portable tier
+*roles* and the reserved ``default`` placement key -- so retargeting them edits no PKIR
+(contract §3). That now includes the **fused** ``norm_gemm`` region, which is the strongest form of
+experiment E3: a multi-op region, not only a plain GEMM, retargets for one file changed and zero
+PKIR edits. The tiled GEMM and the uncovered-pattern skeleton still key ``placement`` by device
+name, which is what ``nomad scaffold`` emits for a v0.1 document and what the experiment's
+``as-scaffolded`` arm measures the cost of.
 """
 
 from __future__ import annotations
@@ -202,7 +207,6 @@ def _norm_gemm_doc(
     weight: str,
     out: str,
     kernel: str,
-    device: str,
     *,
     eps: float,
     extent: int | None,
@@ -215,6 +219,11 @@ def _norm_gemm_doc(
     check. When the graph does not state the axis as an integer the scaffold leaves it unpinned,
     and G3 reports a located ``L-TEMPLATE`` at the operand telling the agent what to add. That is
     a starting point to edit, not a kernel claimed to be correct.
+
+    Takes **no device name**: like the other v0.2/v0.3 templates it writes portable tier roles and
+    the reserved ``default`` placement key, so a scaffolded fused region retargets with zero PKIR
+    edits (contract §3). That is the fused arm of experiment E3, and it is why the parameter the
+    v0.1 ``_gemm_doc`` still takes is absent here.
     """
     assume = ["K % 8 == 0"] if extent is None else [f"K == {extent}", "K % 8 == 0"]
     return {
@@ -273,10 +282,10 @@ def _norm_gemm_doc(
             },
         },
         "placement": {
-            device: {
-                "warps": 4,
+            "default": {
+                "workers": 4,
                 "specialize": False,
-                "warp_tile": {"mma": ["tile.m / 2", "tile.n / 2"]},
+                "worker_tile": {"unit": ["tile.m / 2", "tile.n / 2"]},
             }
         },
         "body": [
@@ -420,6 +429,14 @@ def _norm_gemm_doc(
                                 "dst": "gt",
                                 "axis": "col",
                                 "wait": ["Gs.full"],
+                                # `Gs` is unstaged, so it carries one `free` credit that the
+                                # `kt` copy above re-acquires every trip. This broadcast is its
+                                # only consumer, so it must release the credit or the second
+                                # trip blocks forever. Dropping this `signal` is a real
+                                # deadlock: `assume: K == 1024` only *hides* it, because the
+                                # witness generator probes shapes two tiles wide and so never
+                                # instantiates the loop. Pin K == 128 and `V-DEADLOCK` fires.
+                                "signal": ["Gs.free"],
                             }
                         },
                         {
@@ -1374,7 +1391,6 @@ def kernel_doc_for_group(
             weight,
             out,
             group.id,
-            device,
             eps=_norm_eps(graph, group),
             extent=_norm_extent(graph, activation),
         )

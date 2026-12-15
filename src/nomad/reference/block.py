@@ -156,9 +156,15 @@ def group_norm_gemm(
     The composition of the `rmsnorm` and `linear` op references (agent-contract §3), in fp32 and
     rounded to `x.dtype` exactly once. The normalized activation `h` is *not* rounded on the way
     into the GEMM: a fused realization keeps it on chip, so rounding it here would hold the kernel
-    to an intermediate the fusion deliberately never materializes. A realization that does round it
-    (the sm86 template rounds `h` once, into the mma operand tile) stays inside G4's 2e-2 tolerance,
-    which is the tolerance `capabilities.transcendental.max_rel_error` is justified against.
+    to an intermediate the fusion deliberately never materializes.
+
+    A realization that *does* round it (the sm86 template rounds `h` once, into the mma operand
+    tile) does **not** fit a 2e-2 absolute tolerance: on an RTX 3070 it missed 3 of 393,216
+    elements at `M=128 K=1024 N=3072`. The operand-quantization term is `u16 * sum_k |h_k||w_k|`,
+    which scales with `K` and with the operand magnitudes, so it does not shrink where the dot
+    product cancels -- and a cancelled output is exactly where a constant 2e-2 has no room left.
+    The tolerance is therefore derived per binding, not fixed; see `docs/tolerances.md` and
+    `GROUP_ATOL` in `nomad.difftest.groups`.
     """
     h = rmsnorm(x.float(), g.float(), eps=eps)
     return F.linear(h, w.float()).to(x.dtype)

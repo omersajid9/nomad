@@ -65,9 +65,10 @@ of our claims read differently there. They are kept side by side, not replaced:
 
 - **The gate-vs-tests-only gap narrows.** `bug_injection/summary.csv` (no GPU) reads `full` 12/13
   caught against `tests-only` 7/13, with 6 `undecided`. `bug_injection/on-gpu/summary.csv` reads
-  `full` 12/13 against `tests-only` **10/13**, with 0 undecided. Execution decides all six rows the
-  GPU-less host could not, and it decides three of them (`m05`, `m11`, `m13`) *in favour of
-  tests-only*. The honest headline is the narrower gap: 12-vs-10, not 12-vs-7.
+  `full` **13/13** against `tests-only` **10/13**, with 0 undecided on either side. Execution decides
+  all six rows the GPU-less host could not, and it decides three of them (`m05`, `m11`, `m13`) *in
+  favour of tests-only*. So the honest pair is 13-vs-10, an advantage of **3** mutants — not the 5
+  that 12-vs-7 implies. Report the narrower figure.
 - **…but the undecided rows resolve to `admitted`, not to `caught`.** On silicon `tests-only`
   **admits** `m04`, `m06` and `m12` — three known-broken kernels through G5, exit 0. The GPU-less
   table cannot say that: `undecided` is not evidence of a miss. This is the stronger half of the
@@ -363,6 +364,10 @@ depending on which one you quoted.
    can always answer "what ran this, and at which commit". `bug_injection/on-gpu/host.json` adds
    `gates_executable_here: [G0..G5]` with `gates_unavailable_here: []`, against the GPU-less
    `bug_injection/host.json`, which lists `G4`, `G5` as unavailable **with the reason**.
+   The copy is per directory, not per tree, precisely because the three directories can come from
+   *different* sessions: a session run with `--only gates,mutants` refreshes `bug_injection/on-gpu/`
+   and leaves the other two on their last session. Each `env.json` names the session that produced
+   the CSVs beside it, so never promote one to the whole tree.
 3. **Preserve `unavailable` / `skipped` reason strings verbatim.** A stage the GPU session could not
    run keeps the sentence the session wrote. It is never blanked, zeroed, or interpolated, and it is
    never replaced by this host's reason for the same gap: `block_latency.csv`'s NOMAD column is empty

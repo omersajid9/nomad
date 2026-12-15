@@ -133,7 +133,163 @@ experiment E3 reports.
 
 ```sh
 /opt/aws/neuron/bin/neuron-ls          # devices, cores, memory, NUMA affinity
+/opt/aws/neuron/bin/neuron-ls -a       # + the PID and RUNTIME VERSION holding each device
 /opt/aws/neuron/bin/neuron-top         # live utilization
 /opt/aws/neuron/bin/neuron-monitor     # JSON metrics stream
 /opt/aws/neuron/bin/neuron-profile     # profiles a NEFF
 ```
+
+## 7. On-device execution (`.conda/nomad-trn-dev`) — resolved
+
+> §3 above says on-device execution is **unavailable** on this node. **That is no longer true.**
+> A NKI kernel has executed on NeuronDevice 0 of this host. §3 is left as written because it
+> records what was true of `.conda/nomad-nki`, which is still a simulator-only environment; this
+> section is the environment that reaches the silicon.
+
+### 7.1 What was actually missing
+
+Not `libneuronxla`, and not `torch-neuronx`. Three separate things, in the order they bite:
+
+1. **`nrtpy`.** `nki.runtime` is a thin re-export of the `nrtpy` wheel, and `nrtpy` is *not* a
+   declared dependency of `nki`, so a `pip install nki` leaves it out. The misleading
+   "only shipped for amd64 Linux" `ImportError` is `nki/runtime/__init__.py` collapsing any
+   `ImportError` from `from nrtpy import ...` into one platform message.
+2. **`libnrt.so.1` on the loader path.** With `nrtpy` installed the import still fails with
+   `ImportError: libnrt.so.1: cannot open shared object file`. The library is present as
+   `/opt/aws/neuron/lib/libnrt.so.1`, which is simply not on `LD_LIBRARY_PATH`. Neither `nrtpy` nor
+   `libneuronxla` bundles a `libnrt` — checked by listing both wheels.
+3. **A `libnrt` new enough for the compiler's NEFF.** With the *system* runtime
+   (`libnrt.so.2.34.10.0`) the kernel compiles and then fails at load:
+
+   ```text
+   ERROR NEFF:neff_parse  This NEFF (version: 2.0, features: 0x80000000) has been compiled by a
+   newer version of Neuron compiler. Features supported by this Neuron Runtime: 0x3fffffff.
+   nrtpy._nrtpy.NrtError: NRT Error NRT_UNSUPPORTED_NEFF_VERSION(10): Failed to load model
+   ```
+
+   `neuronx-cc` 2.29.16866.0 sets NEFF feature bit 31; `libnrt` 2.34.10.0 implements bits 0–29
+   (`strings libnrt.so.2.34.10.0 | grep NEFF_FEATURE` stops at `TRANSPOSE_2D_TILING (1ULL << 29)`).
+   Fixed by unpacking the newer `aws-neuronx-runtime-lib` **into the repo** and putting it first on
+   `LD_LIBRARY_PATH` — no root, no change to `/opt/aws/neuron`, nothing installed system-wide.
+
+`libneuronxla` and `torch-neuronx` are deliberately **not** installed: `libneuronxla` is the PJRT
+plugin for the torch/JAX-XLA path and ships no runtime, and `torch-neuronx` pins `torch==2.9.*`,
+which would downgrade the `torch 2.15.0+cpu` the reference implementations run on. The NKI device
+path needs neither.
+
+### 7.2 Building the environment
+
+Sequentially, and with both caches in-root — two concurrent builds have corrupted a torch install
+on this box before (§1).
+
+```sh
+ROOT=/fsx/mosajid/projects/nomad
+export TMPDIR=$ROOT/tmp CONDA_PKGS_DIRS=$ROOT/.conda/pkgs PIP_CACHE_DIR=$ROOT/.conda/pipcache
+NEURON_PIP=https://pip.repos.neuron.amazonaws.com
+PY=$ROOT/.conda/nomad-trn-dev/bin/python
+
+/fsx/mosajid/miniconda3/bin/conda create -p $ROOT/.conda/nomad-trn-dev python=3.11 -y
+$PY -m pip install "numpy>=2.0" "pydantic>=2.7" "pyyaml>=6.0" "pytest>=8.0" "ruff>=0.6"
+$PY -m pip install "nki==0.8.0+44686950052.g5b291982" \
+                   "neuronx-cc==2.29.16866.0+afdc7c06" \
+                   "nrtpy==2.36.8+bc66b3e0" --extra-index-url=$NEURON_PIP
+$PY -m pip install "torch==2.15.0+cpu" --index-url https://download.pytorch.org/whl/cpu
+cd $ROOT && $PY -m pip install -e . --no-deps
+
+# The runtime library, unpacked in-root (6.4 MB deb; sha256 verified against the apt index).
+mkdir -p tmp/trn_dev/deb && cd tmp/trn_dev/deb
+APT=https://apt.repos.neuron.amazonaws.com/pool/main/a
+curl -sO $APT/aws-neuronx-runtime-lib/aws-neuronx-runtime-lib_2.36.8.0-bc66b3e06_amd64.deb
+curl -sO $APT/aws-neuronx-collectives/aws-neuronx-collectives_2.36.0.0-b015ace79_amd64.deb
+sha256sum *.deb   # 125df528...e328c7 and ec64b6d3...c899c9, per dists/noble/main/binary-amd64/Packages
+cd $ROOT && for d in tmp/trn_dev/deb/*.deb; do
+  dpkg-deb -x "$d" .conda/nomad-trn-dev/neuron-runtime
+done
+```
+
+`neuronx-cc` and `nki` are pinned to the **same versions `.conda/nomad-nki` has**, so a device
+result and a simulator result differ only in where they ran. The collectives library is only there
+to silence a teardown-time `Incompatible version of aws-neuronx-collectives. Compatibility id: 92,
+expected: 94` from the newer runtime; it does not affect results.
+
+Versions, as verified:
+
+| package | version | note |
+|---|---|---|
+| `nki` | 0.8.0+44686950052.g5b291982 | same as `nomad-nki` |
+| `neuronx-cc` | 2.29.16866.0+afdc7c06 | same as `nomad-nki` |
+| `nrtpy` | 2.36.8+bc66b3e0 | **new** — the missing glue |
+| `aws-neuronx-runtime-lib` | 2.36.8.0-bc66b3e06 | unpacked in-repo, not installed |
+| `aws-neuronx-collectives` | 2.36.0.0-b015ace79 | unpacked in-repo, not installed |
+| `torch` | 2.15.0+cpu | same as `nomad-nki` |
+| `numpy` | 1.26.4 | pinned down by `neuronx-cc`, same as `nomad-nki` |
+| python | 3.11.14 | |
+| neuron driver | 2.32.6.0 | `/sys/module/neuron/version`; loads the 2.36.8 runtime fine |
+
+### 7.3 Required environment
+
+`experiments/trn2_device/env.sh` exports exactly this; source it rather than retyping it.
+
+```sh
+export PATH=$ROOT/.conda/nomad-trn-dev/bin:$PATH          # else neuronx-cc is invoked as `None`
+export LD_LIBRARY_PATH=$ROOT/.conda/nomad-trn-dev/neuron-runtime/opt/aws/neuron/lib:/opt/aws/neuron/lib
+export NEURON_LOGICAL_NC_CONFIG=1                         # must match the compiler's --lnc 1
+export NEURON_RT_VISIBLE_CORES=0                          # claim one core, leave 63 free
+```
+
+Two traps worth knowing:
+
+* `NEURON_CC_FLAGS="--cache_dir=..."` (§2) **breaks** the NKI driver path: it forwards the string to
+  `neuronx-cc compile`, which rejects it with `[NCC_EARG002] the following argument(s) are
+  unrecognized: --cache_dir=...` and exit 70. Leave it unset for device runs.
+* An initialized Neuron Runtime holds its core for the life of the process. A parent that has run
+  the device selfcheck makes every `nomad check` child fail with
+  `NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime`, which the child then honestly, and
+  uselessly, reports as "device unavailable". Probe in a short-lived child process — that is what
+  `experiments/trn2_device/run_device_gates.py::probe_device_out_of_process` is for.
+
+### 7.4 Smoke test
+
+```sh
+cd $ROOT && source experiments/trn2_device/env.sh
+$PY -c "from nomad.lowering.nki.runtime import selfcheck; s = selfcheck(); print(s.available, s.reason)"
+# -> True None
+$PY -m pytest -m nki tests/nki/test_nki_device.py -q      # 9 passed
+```
+
+`selfcheck()` compiles and runs a 2x1 `nl.exp` on the device and reports max |err| ~2.0e-6 against
+numpy. The same kernel under `nki.simulate` returns **0.0** — the simulator is bit-exact where the
+device's transcendental unit is an approximation, which is a cheap independent check that the
+result came off silicon and not out of the CPU model.
+
+Third-party confirmation, from the driver rather than from our own code:
+
+```text
+$ /opt/aws/neuron/bin/neuron-ls -a        # while a NEFF is loaded
+| 0 | 8 | 0-7 | 96 GB | ... | 3255492 | ... | /fsx/mosajid/projects/nomad/.conda/no... | 2.36.8 |
+```
+
+### 7.5 Which oracle a gate run used
+
+`nomad check` on an `nki` device now prefers the NeuronCore and falls back to `nki.simulate`, and
+the two are never interchangeable in the output:
+
+| | device reachable | device unreachable |
+|---|---|---|
+| `lowered/GROUP.json` `provenance.execution` | `device` | `cpu-simulator` |
+| report `metrics.oracle.runner` | `nrtpy on an attached NeuronCore` | `nki.simulate` |
+| report `metrics.oracle.simulated` | `false` | `true` |
+| G5 `metrics.timing_source` | `{measured: true, source: nrtpy-device-benchmark}` | `{measured: false, source: cost-model}` |
+
+`metrics.oracle.device` carries the probe's own reason in both cases, so an unreachable device
+always says *why* in the report. G3 still writes `cpu-simulator`, because at G3 nothing has run
+yet; `device` is written only after G4 has executed on silicon.
+
+```sh
+cd $ROOT && source experiments/trn2_device/env.sh
+$PY experiments/trn2_device/run_device_gates.py --upto G5
+```
+
+writes `environment.json`, `gates.json`, `g4_difftest.csv` and `g5_timing.csv` under
+`experiments/trn2_device/`. `experiments/trn2_device/fallback/` holds the same sweep with
+`LD_LIBRARY_PATH` unset — i.e. this host in its pre-fix state — as the paired negative control.

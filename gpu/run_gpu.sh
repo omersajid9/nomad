@@ -233,8 +233,13 @@ if wants mutants; then
   rc=$?
   end=$(date +%s)
   if [ -f "$OUT/mutants/mutants.csv" ] && [ -f "$OUT/mutants/summary.csv" ]; then
-    note=$(awk -F, '$1=="full" && $2=="all" {printf "full %s/%s caught, %s error, %s%%", $4, $3, $7, $8}' \
-      "$OUT/mutants/summary.csv")
+    # Report BOTH arms. Summarising only `full` buried this study's most important rows: the
+    # mutants a tests-only loop ADMITS are the whole point of the comparison, and a note that
+    # prints only the arm that did well is not a summary, it is advocacy.
+    note=$(awk -F, '
+      $1=="full"       && $2=="all" {f=sprintf("full %s/%s caught, %s error", $4, $3, $7)}
+      $1=="tests-only" && $2=="all" {t=sprintf("tests-only %s/%s caught, %s ADMITTED, %s undecided", $4, $3, $6, $5)}
+      END {print (t == "" ? f : f "; " t)}' "$OUT/mutants/summary.csv")
     record mutants ok "$rc" "$((end - start))" mutants/ "$note (study exit $rc)"
   else
     record mutants FAILED "$rc" "$((end - start))" mutants/ "study produced no mutants.csv/summary.csv"

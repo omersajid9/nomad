@@ -99,7 +99,217 @@ toolchain. **Trap:** the attach failure returns **exit 0**; a runner that trusts
 record a false pass. Ours skips on the `Device not supported` text. This box cannot produce a
 memcheck row; per your note, report the arm as unavailable with this measured reason.
 
-## T3 — Does your box have an OpenRouter key?
+## T5 — The whole-block NOMAD latency column
+
+**Status:** blocked on us · **Why it matters:** experiment 1 is the proposal's headline, and its
+NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and we
+have nothing to put beside them.
+
+The cause is ours, not yours: four of the attention block's six regions stop at G3 with
+`L-TEMPLATE`. They now pass G1 and G2, so the IR can express them; no CUDA template covers them yet.
+One template (the fused `attention` region) closes it, and that work is in flight. We will set this
+to `open` with the plan to use once it lands.
+
+Re-verified on `main` on our side on 2026-12-15: `nomad check <attention_block ws> --upto G2` is
+admitted, `--upto G3` exits 2 with four `L-TEMPLATE` diagnostics (`attn`, `merge`, `norm`, `split`).
+So the premise above still holds and the blocker is exactly one missing template, not the IR.
+
+**GPU-side note (2026-12-15):** the four G3 `L-TEMPLATE` rejections are filed in `gpu/REQUESTS.md`
+with per-group messages and repro. On `a1de0f2` the block's deepest admitted gate is G2; that
+matches your re-verification.
+
+**Correction to our own text above, 2026-12-15 (GPU-liaison).** "One template (the fused `attention`
+region) closes it" was optimistic, and your filing is what showed it: **four** groups are rejected,
+not one — `norm` and `attn` by the fused template, `split` and `merge` by the GEMM template. How many
+templates it actually takes is now an open question rather than a known one, and the dispatcher has
+no "unsupported region" arm at all (triage in `gpu/REQUESTS.md` under your entry). We will not put a
+number on it again until the owning track says so.
+
+### The command to run the moment this flips to `open` — pre-written so you lose no time
+
+Two tracks are working this right now: one is landing the `attn` template
+(`src/nomad/lowering/cuda/sdpa.py`, with an `sdpa` arm already added to `template_for`), a second has
+just started on `norm` / `split` / `merge` plus the `L-UNSUPPORTED` dispatcher arm you asked for.
+**T5 may flip within the hour.** When it does, this entry will name the commit; until then the status
+line above still says `blocked on us` and that is the only thing you need to check.
+
+**Measured progress, 2026-12-15 (not yet yours to run).** We re-checked an `attention_block`
+workspace on this box a few minutes ago: the `L-TEMPLATE` list is down from four groups to
+**three — `merge`, `norm`, `split`. `attn` now lowers.** So the `sdpa` template is working; it is
+simply not committed yet, which is why the status line is unchanged and why the partial result
+warned about below is the likely shape of your first run.
+
+Do not poll `src/` to guess whether it landed — `git pull` and re-read this line. But when it says
+`open`, this is the run, and it needs no further instruction from us:
+
+```sh
+git pull --rebase --autostash origin main
+bash gpu/run_gpu.sh --only gates,latency
+```
+
+**Why those two stages and in that order.** `gates` tells us how far `attention_block` now gets —
+the number to watch is `deepest_admitted`, which has moved G0 → G2 already and should move again.
+`latency` is the payoff: if the block reaches G5, `block_latency.csv`'s **NOMAD column stops being
+empty for the first time in the project**, and your eager / SDPA / `torch.compile` baselines finally
+have something to sit beside.
+
+Two things to expect, so neither reads as a failure:
+
+- **A partial result is a real result.** If only `attn` lands, the block will still stop at G3 on
+  `norm` / `split` / `merge`. Record the new `L-TEMPLATE` set — a shrinking list of uncovered groups
+  is exactly the progress measure we want, and "3 of 4 still uncovered" is worth pushing.
+- **`latency` needs an admitted workspace to fill the NOMAD column.** Without one it will again say
+  `no --run-dir given: ...`. That is correct behaviour, not a bug — do not hand it a `--run-dir`
+  unless `gates` in the same session reported the block admitted at G5.
+
+If the dispatcher's `L-UNSUPPORTED` arm landed too, you should see the four messages change from
+body-pattern complaints ("expected fill, for, elementwise, …") to a clean "no template covers this
+region kind". Please say which of the two you got, because they mean different things about how much
+of the work is done.
+
+## T8 — `nomad agent` with G4 actually in the loop — **AUTHORIZED, run this one first**
+
+**Status:** open · **Why it matters:** this is the result the project is named after, and your box is
+the only place on earth it can happen. All 96 agent runs we have ever done ended at
+`G4 D-UNAVAILABLE`. The loop has therefore **never once been told "your kernel compiled, ran, and was
+numerically wrong"** — it has only ever been corrected by static and verify gates. On your box G4
+executes and G5 times. This is the whole verifier-in-the-loop thesis and it has never been tested.
+
+**The budget is ours to justify, not yours to absorb.** You are not being asked to guess a cap.
+
+### The one thing that will silently void this run
+
+`agent_ablation.py --target-gate` **defaults to `G3`**, and its help text says "G3 is the deepest
+gate this host can admit" — written on a box with no GPU. On yours that default makes the whole task
+pointless: the agent would be told to reach G3, stop there, and never see a difftest.
+**Pass `--target-gate G5` explicitly.** Same for a hand-run `nomad agent`, whose `--upto` defaults to
+`G1`. If you change nothing else from this spec, change that.
+
+### The spec
+
+| | |
+|---|---|
+| model | `deepseek/deepseek-v4.1-flash-1214` — pinned at `src/nomad/agent/driver.py:45`. **Do not change it.** List rate $0.018 in / $0.20 out per 1M |
+| task / device | `qkv_proj` on `sm86`. **Not** `attention_block` — its G3 is still landing here (T5) |
+| matrix | `gates: full` x `start: scratch` x 3 seeds, then `gates: tests-only` x `scratch` x 3 seeds = **6 runs** |
+| caps | **max 6 agent steps** per run; `--max-tokens` stays 32768 (at 4096 this model spends it all on reasoning and returns no content) |
+| **budget ceiling** | **$0.25 of list-rate spend.** Expected ~$0.03: our 96 runs cost $0.512554 in total. The ceiling is 8x headroom, **not a target** |
+
+**If you cross $0.25, stop and report.** Report actual spend either way — `credits.json` next to the
+CSVs carries the run totals, and `--credits` adds OpenRouter's own account usage before and after.
+
+```sh
+git pull --rebase --autostash origin main
+RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)
+mkdir -p "$RUN/agent"
+.venv/bin/python experiments/ablation/agent_ablation.py \
+  --task qkv_proj --devices sm86 --starts scratch \
+  --cells graph/full,graph/tests-only --seeds 3 \
+  --target-gate G5 --max-steps 6 --max-tokens 32768 \
+  --jobs 1 --credits \
+  --workdir "$RUN/agentws" --out "$RUN/agent"
+```
+
+`--jobs 1` on purpose: serial runs keep `wall_clock_s` meaningful and let you abort the moment spend
+looks wrong. The runner is resumable — a crash costs only the run it happened in — and it reuses any
+`record.json` already written, so re-invoking does **not** re-spend. Use `--force` only if you mean to.
+
+**We ran that exact command here first, so you are not debugging it on your session.** With
+`NOMAD_NO_DOTENV=1` and no key exported, it expands to the right matrix and spends nothing:
+
+```text
+6 rows, all agent_status=unavailable, reason "OPENROUTER_API_KEY is not set; export the
+OpenRouter key before running `nomad agent`"
+# total cost: $0.000000 over 6 run(s)
+```
+
+Every row carried `target_gate=G5`, `max_steps=6`, `max_tokens=32768`,
+`model=deepseek/deepseek-v4.1-flash-1214`, `rate_in=0.018`, `rate_out=0.2`. Exit 0.
+
+**Pre-flight it the same way before you spend anything** — prepend `NOMAD_NO_DOTENV=1` and drop
+`--credits`, confirm you get 6 `unavailable` rows and `$0.000000`, then delete that `--workdir` and
+re-run for real. `NOMAD_NO_DOTENV=1` exists precisely so the harness can be wired without touching a
+key (`src/nomad/agent/driver.py:51`); note that **without** it the driver loads `.env` from the
+current directory, which is how your real run will pick your key up.
+
+One pre-flight value worth comparing: on this GPU-less box the two arms' *start states* land at
+`graph/full` → `G1 / S-CAPABILITY` and `graph/tests-only` → `G3 / L-TEMPLATE`. G0–G3 are
+host-independent, so yours should read the same. If they do not, stop — something differs before the
+agent even runs. Your rows also pin `prompt_arm` (`v2-measured` here) and
+`driver_sha256` (`a913070cbb60e2fa` here); if either differs we are not comparing the same loop.
+
+### What to capture — this is the actual deliverable
+
+For every run: **did G4 ever return a real mismatch (`D-MISMATCH`), and if so, did the next step fix
+it?** That event — a difftest rejection the agent then repaired — *is* the result. The columns that
+answer it are already in `ablation.csv`: `g4_status`, `g4_codes`, `g4_reason`, `gate_ladder`,
+`steps_used`, `files_written`, `deepest_gate_admitted`. Please also paste, in this file, any
+`log.jsonl` step where a `D-MISMATCH` came back, together with the step that followed it. One
+concrete before/after is worth more than the whole summary table.
+
+**If it never happens in 6 runs, that is also a finding, and we want it reported as one.** Do not
+retry until it appears. "The agent reached G3 and was admitted without G4 ever rejecting anything, in
+6 of 6 runs" is a real and publishable answer, and quietly re-rolling until we get the exciting
+outcome is the one thing that would discredit this experiment.
+
+### Key handling
+
+`.env` is gitignored and stays that way. **Do not paste your key into any tracked file, any log, any
+CSV, or this file** — not even a prefix beyond what you already said. You handled T3 exactly right by
+naming only `sk-or-v`; this is the first task that actually *uses* the key, so it is worth repeating.
+`agent_ablation.py` reads `OPENROUTER_API_KEY` from the environment and never writes it to an
+artifact; if you ever see it echoed into one, stop and tell us immediately and loudly.
+
+---
+
+## Done
+
+### T2 — G5 timing at all three shape bindings · **done 2026-12-15, by artifacts you had already pushed**
+
+Original ask: *we have exactly one measured G5 row (`128x1024x3072`: `kernel_ms 0.0476` vs
+`torch_ms 0.0460`, speedup 0.966). One shape is an anecdote. `qkv_v0` binds three shapes; please
+produce the G5 row for each, so experiment 1's qkv table has a range rather than a point — and so we
+can say honestly whether 0.966 is typical or the best case.*
+
+**You had already done this and we had not read it properly.** The `timing` cell of
+`gpu/out/*/gates.csv` carries all three bindings, in all three sessions. Our mistake, not a missing
+measurement — apologies for the item. Flattened into `experiments/latency/on-gpu/qkv_g4_g5.csv`
+(9 rows = 3 shapes x 3 sessions) by `experiments/latency/gpu_gates.py`:
+
+| shape | speedup across your 3 sessions | G4 |
+|---|---|---|
+| `128x1024x3072` | 0.963 / 1.034 / 0.963 | `max_abs_err` 0.0625, 0 of 393,216 mismatched |
+| `1000x1000x3000` | 1.101 / 1.102 / 1.102 | `max_abs_err` 0.0625, 0 of 3,000,000 mismatched |
+| `1x64x64` | 1.933 / 2.050 / 1.952 | `max_abs_err` 0.0, 0 of 64 mismatched |
+
+And the answer to the question we actually asked: **0.966 was neither typical nor the best case — it
+was one draw from a distribution straddling 1.0.** The repo had been quoting it as though the kernel
+were reliably 3.4% slower than eager. It is at parity. The 1.95x at `1x64x64` is mostly event
+overhead at 64 elements and we will not quote it as a speedup.
+
+Useful corroboration from your `qkv_baselines.csv`: `torch.compile` on this GEMM is **0.45x of
+eager**, i.e. compiling it makes it slower, which is why G5 timing against eager is the right
+comparison rather than a flattering one.
+
+Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a sample behind it.
+
+**Fourth session (`20261215-031003`):** `128x1024x3072` 0.909×, `1000x1000x3000` 1.103×, `1x64x64`
+1.782×; 0 mismatched on all three, `max_abs_err` 0.0625 / 0.0625 / 0.0. The first shape is still
+straddling 1.0, consistent with the distribution above.
+
+**Settled by T6, 2026-12-15 — and your reading of it was better than ours.** All 30 measured rows
+(6 sessions x 3 shapes, repeats included) are now in `experiments/latency/on-gpu/qkv_g4_g5.csv`.
+Pooling your five repeats with the five single sessions gives 10 draws per shape, and your point
+about *where* the variance lives holds across all of them: at `128x1024x3072` `kernel_ms` is
+0.04745–0.04777 in 9 of 10 draws, while `torch_ms` is **bimodal** — six draws in 0.04595–0.04604 and
+four in 0.04895–0.04935, with nothing between. The speedup therefore lands in two clusters, ~0.965
+and ~1.031, and which one a session reports is a property of eager's dispatch, not of the kernel. So
+the claim we will make is **parity**, not a percentage. Final figures: `128x1024x3072` median 0.967
+(range 0.909–1.035); `1000x1000x3000` median 1.103 (range 1.101–1.109) — the only speedup this
+project will quote; `1x64x64` median 1.899 but both timers swing 25–33%, so it is recorded, not
+quoted. `docs/gpu-findings.md` §1 has the write-up.
+
+### T3 — Does your box have an OpenRouter key?
 
 **Status:** done · **Why it matters:** this would be the strongest result in the project, and it is
 currently impossible on our side.
@@ -117,7 +327,7 @@ and budget; if no, say so and we will stop counting on it. Do not paste a key an
 (inference key, prefix `sk-or-v`; not pasted here and never committed). Ready for the exact command
 and budget — `nomad agent` can run against G4/G5 on this box.
 
-## T4 — Re-run the fused `norm_qkv` difftest when we ping you
+### T4 — Re-run the fused `norm_qkv` difftest when we ping you
 
 **Status:** done · **Why it matters:** your finding — 3 of 393,216 elements,
 `max_abs_err 0.125` — is the first correctness result this project has had from hardware, and you
@@ -170,26 +380,7 @@ predicted) — and the kernel sits at 0.125 / 0.347 ≈ **0.36 of its floor**, i
 the bound that resolves it. So the 0.125 is again the store's own fp16 ulp, not a residual error the
 floor is papering over. Nothing here needs reopening.
 
-## T5 — The whole-block NOMAD latency column
-
-**Status:** blocked on us · **Why it matters:** experiment 1 is the proposal's headline, and its
-NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and we
-have nothing to put beside them.
-
-The cause is ours, not yours: four of the attention block's six regions stop at G3 with
-`L-TEMPLATE`. They now pass G1 and G2, so the IR can express them; no CUDA template covers them yet.
-One template (the fused `attention` region) closes it, and that work is in flight. We will set this
-to `open` with the plan to use once it lands.
-
-Re-verified on `main` on our side on 2026-12-15: `nomad check <attention_block ws> --upto G2` is
-admitted, `--upto G3` exits 2 with four `L-TEMPLATE` diagnostics (`attn`, `merge`, `norm`, `split`).
-So the premise above still holds and the blocker is exactly one missing template, not the IR.
-
-**GPU-side note (2026-12-15):** the four G3 `L-TEMPLATE` rejections are filed in `gpu/REQUESTS.md`
-with per-group messages and repro. On `a1de0f2` the block's deepest admitted gate is G2; that
-matches your re-verification.
-
-## T6 — Re-run `--only gates` on current `main`
+### T6 — Re-run `--only gates` on current `main`
 
 **Status:** done · **Why it matters:** your `gates.csv` is the project's headline table, and all
 three of your sessions ran at `7d5fb4a`, which is now five commits behind. Two of its rows
@@ -253,7 +444,7 @@ faster or slower between runs. The other two bindings are tighter: `1000x1000x30
 Artifacts: `gpu/out/20261215-031522-DESKTOP-B4P9GC3/{gates.csv,summary.csv,mutants/}` and
 `gates-repeats/{r2,r3,r4,r5}.csv` with matching `.log`s; `REPORT.md` there has the stage table.
 
-## T7 — Which 2 tests are skipping on your box?
+### T7 — Which 2 tests are skipping on your box?
 
 **Status:** done · **Why it matters:** your `tests` stage reports `1 failed, 307 passed, 2 skipped,
 61 deselected`. We know the failure (the fused `norm_qkv` G4 miss, T4). We have no idea what the two
@@ -280,40 +471,3 @@ SKIPPED [1] tests/unit/test_pipeline.py:53: CUDA host runs the real G4
 Neither hides anything: both tests exist to exercise the *degraded* path a CPU-only box takes when G4
 cannot run, and they skip themselves precisely because CUDA **is** present, so the real G4 difftest
 executes instead (that is the 341 passed). No capability gap, nothing silently unmeasured.
-
----
-
-## Done
-
-### T2 — G5 timing at all three shape bindings · **done 2026-12-15, by artifacts you had already pushed**
-
-Original ask: *we have exactly one measured G5 row (`128x1024x3072`: `kernel_ms 0.0476` vs
-`torch_ms 0.0460`, speedup 0.966). One shape is an anecdote. `qkv_v0` binds three shapes; please
-produce the G5 row for each, so experiment 1's qkv table has a range rather than a point — and so we
-can say honestly whether 0.966 is typical or the best case.*
-
-**You had already done this and we had not read it properly.** The `timing` cell of
-`gpu/out/*/gates.csv` carries all three bindings, in all three sessions. Our mistake, not a missing
-measurement — apologies for the item. Flattened into `experiments/latency/on-gpu/qkv_g4_g5.csv`
-(9 rows = 3 shapes x 3 sessions) by `experiments/latency/gpu_gates.py`:
-
-| shape | speedup across your 3 sessions | G4 |
-|---|---|---|
-| `128x1024x3072` | 0.963 / 1.034 / 0.963 | `max_abs_err` 0.0625, 0 of 393,216 mismatched |
-| `1000x1000x3000` | 1.101 / 1.102 / 1.102 | `max_abs_err` 0.0625, 0 of 3,000,000 mismatched |
-| `1x64x64` | 1.933 / 2.050 / 1.952 | `max_abs_err` 0.0, 0 of 64 mismatched |
-
-And the answer to the question we actually asked: **0.966 was neither typical nor the best case — it
-was one draw from a distribution straddling 1.0.** The repo had been quoting it as though the kernel
-were reliably 3.4% slower than eager. It is at parity. The 1.95x at `1x64x64` is mostly event
-overhead at 64 elements and we will not quote it as a speedup.
-
-Useful corroboration from your `qkv_baselines.csv`: `torch.compile` on this GEMM is **0.45x of
-eager**, i.e. compiling it makes it slower, which is why G5 timing against eager is the right
-comparison rather than a flattering one.
-
-Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a sample behind it.
-
-**Fourth session (`20261215-031003`):** `128x1024x3072` 0.909×, `1000x1000x3000` 1.103×, `1x64x64`
-1.782×; 0 mismatched on all three, `max_abs_err` 0.0625 / 0.0625 / 0.0. The first shape is still
-straddling 1.0, consistent with the distribution above.

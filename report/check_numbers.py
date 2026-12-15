@@ -305,7 +305,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "E2 'gates catch it earlier'",
         lambda: _delta_count("gates catch it earlier"),
-        3,
+        5,
         "Tab.3, Sec.5.2",
     ),
     (
@@ -419,16 +419,20 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "yes (lowered artifact differs from control)",
         "Sec.5.2",
     ),
+    # m07/m08 were recorded as caught at G3 (`L-TEMPLATE`), i.e. LATER than the manifest predicted.
+    # That was a stale artifact: a fresh local run and the GPU box's silicon run both catch them at
+    # G1 (`S-CAPABILITY`), which is exactly what the manifest predicted, so `agreement` is now
+    # `match` rather than "caught LATER than predicted". Triangulated three ways before changing.
     (
-        "m07 full gate (later than predicted)",
+        "m07 full gate (matches prediction)",
         lambda: _delta_field("m07-stages-mismatch", "full_gate"),
-        "G3",
+        "G1",
         "Sec.5.2",
     ),
     (
-        "m08 full gate (later than predicted)",
+        "m08 full gate (matches prediction)",
         lambda: _delta_field("m08-bad-stride", "full_gate"),
-        "G3",
+        "G1",
         "Sec.5.2",
     ),
     ("m09 full gate", lambda: _delta_field("m09-no-transpose", "full_gate"), "G3", "Tab.3"),

@@ -27,43 +27,49 @@ an `on-gpu/` row as a hardware result rather than a code difference:
 | `20261215-024012` | `595c074` | — |
 | `20261215-025134` | `7d5fb4a` | pre-dates the `m09` fix; `full` reads 12/13 + 1 error |
 | `20261215-030008` | `2a5b35e` | first `full` **13/13**; `attention_block` reaches **G2** |
-| `20261215-031003` | `c245979` | current curated source for `experiments/*/on-gpu/` |
+| `20261215-031003` | `c245979` | current curated source for the `on-gpu/` latency and portability tables |
+| `20261215-031522` | `82ff10c` | T6: `gates` repeated **5x**, `mutants` 13/13; fused `norm_qkv` green (341 passed) |
 
 ---
 
 ## 1. `qkv_proj` is admitted through G5 on silicon
 
-The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 15 rows = 3 shape
-bindings x 5 sessions.
+The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 30 rows = 3 shape
+bindings x 10 draws, over six sessions.
 
-**G4 difftest passes at every binding, in all five sessions.** `mismatched: 0` of 393,216 /
+**G4 difftest passes at every binding, in all 30 measured rows.** `mismatched: 0` of 393,216 /
 3,000,000 / 64 elements; `max_abs_err` 0.0625 / 0.0625 / 0.0, identical in every session. The plain
 `single` linear pattern takes no `GROUP_ATOL` floor (§7 of `docs/tolerances.md`), so these pass on
 `ATOL = RTOL = 2e-2` both before and after the tolerance work. This is the first time the project's
 correctness gate has judged anything by execution rather than by argument.
 
-**G5 timing, against the group's eager fp16 baseline, over 5 sessions:**
+**G5 timing, against the group's eager fp16 baseline. 10 draws per shape** — six sessions, the last
+of which (`20261215-031522`, T6) repeated the stage 5x on purpose:
 
-| shape | median | geomean | range | below 1.0 | reading |
-|---|---:|---:|---|---:|---|
-| `128x1024x3072` | 0.966 | 0.967 | 0.909 – 1.034 | 4 of 5 | a few percent **slower** than eager |
-| `1000x1000x3000` | 1.102 | 1.102 | 1.101 – 1.103 | 0 of 5 | **1.10x**, and reproducible to ±0.1% |
-| `1x64x64` | 1.933 | 1.925 | 1.782 – 2.050 | 0 of 5 | not quotable — see below |
+| shape | speedup median | geomean | range | `kernel_ms` spread | `torch_ms` spread | reading |
+|---|---:|---:|---|---:|---:|---|
+| `128x1024x3072` | 0.967 | 0.986 | 0.909 – 1.035 | 6.7% | 7.4% | **parity** |
+| `1000x1000x3000` | 1.103 | 1.104 | 1.101 – 1.109 | 2.0% | 1.7% | **1.10x**, reproducible |
+| `1x64x64` | 1.899 | 1.866 | 1.646 – 2.050 | 32.7% | 25.7% | not quotable — see below |
 
-The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. It is the only
-binding whose five draws agree to better than a percent, and it is the only one long enough
-(0.22 ms) to swamp the measurement floor.
+The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. Ten draws agree
+to better than a percent, and both timers are stable, because at 0.22 ms the shape is long enough to
+swamp the measurement floor.
 
 The other two need saying plainly:
 
-- `128x1024x3072` runs in ~0.046 ms, close to the per-launch floor, and its five draws spread 13%.
-  Four of five land below 1.0, so the kernel is probably slightly slower than eager here, but **no
-  single session's number is the result.** The `0.966` quoted elsewhere in the repo was session
-  `20261215-023650` alone; session `-024012` would have supported "3.4% faster" and `-031003` "9.1%
-  slower" equally well. This is why `gpu_gates.py` takes `--session` repeatedly.
-- `1x64x64` is 64 elements. The ~1.9x is launch and event overhead, not arithmetic, and the GPU
-  box's own `qkv_baselines.md` says the same ("for the tiny shape read the ratio, not the absolute
-  value"). It is in the table because it was measured; it is not evidence of a fast kernel.
+- **`128x1024x3072` is at parity, and the spread is in the baseline, not the kernel.** The GPU box
+  worked this out before we did and it holds across all 10 draws: `kernel_ms` sits in
+  0.04745 – 0.04777 in 9 of 10 (one outlier at 0.05062), while `torch_ms` is **bimodal** — six draws
+  in 0.04595 – 0.04604 and four in 0.04895 – 0.04935, with nothing in between. So the speedup lands
+  in two clusters, ~0.965 and ~1.031, and which cluster a session reports is a property of eager's
+  dispatch that run, not of the kernel. Quoting any single session here is quoting a coin flip: the
+  repo previously carried `0.966` from session `20261215-023650`, and `-024012` would have supported
+  "3.4% faster" just as well. This is why `gpu_gates.py` reads every repeat.
+- **`1x64x64` is 64 elements.** The ~1.9x is launch and event overhead, not arithmetic — both timers
+  swing 25–33% run to run. The GPU box's own `qkv_baselines.md` says the same ("for the tiny shape
+  read the ratio, not the absolute value"). It is in the table because it was measured; it is not
+  evidence of a fast kernel.
 
 Two things about the G5 method, both verified in `src/` (read-only) rather than assumed:
 
@@ -94,14 +100,14 @@ The result this project exists to produce, and it could not be produced here.
 
 Counts re-derived from `on-gpu/mutants.csv` by this track, not copied from `summary.csv`. The
 `full` 13/13 is measured, in both of the sessions that postdate the `m09` fix (`20261215-030008` at
-`2a5b35e` and `-031003` at `c245979`); the `tests-only` 10/13 + 3 admitted is identical in all five
-sessions, across five different commits.
+`2a5b35e`, `-031003` at `c245979` and `-031522` at `82ff10c`); the `tests-only` 10/13 + 3 admitted
+is identical in all six sessions, across six different commits.
 
 **The gap narrows, and we report the narrower number.** 12-vs-7 was never a claim about the gate
 stack; it was a claim about a host that cannot run G4. With G4 live, `m05-dropped-barrier`,
-`m11-skipped-k-tile` and `m13-missing-mask` are all caught by difftest alone, so the defensible
-figure is **12-vs-10**. Anything citing 12-vs-7 as the gate advantage is citing a hardware
-limitation.
+`m11-skipped-k-tile` and `m13-missing-mask` are all caught by difftest alone. On silicon the honest
+pair is **13-vs-10**, and the advantage it describes is 3 mutants, not 5. Anything citing 12-vs-7 as
+the gate advantage is citing a hardware limitation.
 
 **What replaces it is stronger, and it is a different kind of claim.** The three rows that do *not*
 resolve in tests-only's favour resolve against it entirely — they reach G5 and exit 0:
@@ -109,28 +115,63 @@ resolve in tests-only's favour resolve against it entirely — they reach G5 and
 | mutant | defect | why difftest misses it |
 |---|---|---|
 | `m04-plan-pattern` | illegal fusion plan | lowered source **byte-identical to the control** (`lowered_sha256` equal). No execution-based gate can see it on any host. The GPU-less table argued this from a hash; the GPU proved it by admitting the kernel. |
-| `m06-missing-store-wait` | dropped store wait (race) | the artifact *differs* from the control, executes, and still passes G4 and G5. A real race that differential testing does not detect. This is the single strongest argument for G2 `V-RACE` in the project. |
+| `m06-missing-store-wait` | dropped store wait (race) | the artifact *differs* from the control, executes, and still passes G4 **and** G5. **Lead with this one.** |
 | `m12-missing-pad` | missing zero-pad | `mutants/manifest.yaml` **predicted** `G4 / D-MISMATCH` would catch it. On silicon it was admitted. The prediction was wrong, in the gate stack's favour. |
 
-`m12` is worth stating plainly because it is a prediction we got wrong and did not edit:
-`expected_first_gate` still reads `G4` and the `agreement` column reads `MISS: admitted`.
+### `m06` — a race that differential testing cannot see at any tolerance
 
-Two more rows changed character rather than verdict:
+This is the single best argument for G2 `V-RACE` in the project, and it needs stating precisely,
+because the obvious weaker version of the claim is false.
 
-- `m05-dropped-barrier` — also a race, and here difftest **does** catch it (`worst |err| inf`). So
-  "difftest cannot see races" is false as a blanket claim; `m06` and `m05` differ.
-- `m13-missing-mask` — caught at G4, but only at the `1000x1000x3000` binding (4,949 of 3,000,000
-  elements), **not** at `128x1024x3072`. Whether execution catches it is a property of the shape set,
-  not of the defect. A tests-only loop with one shape would have admitted it.
+The mutation drops the store's `wait` on `C.full` (`{group}.pkir.yaml/body/3/copy/wait`). G2 rejects
+it with `V-RACE` — "store from 'C' must wait for 'C.full'". Under `tests-only`, G2 is disabled, the
+mutant lowers to source that **differs** from the control (`lowered_vs_control: differs`, so it is
+not the `m04` situation), the kernel compiles, runs, and is **admitted at G5 with exit 0**.
+
+The reason this is not a tolerance problem is that **a race is not an error term.** Loosening or
+tightening `ATOL`/`RTOL` cannot help: on this hardware, on these inputs, in these runs, the racing
+store happened to land in an order that produced numerically correct output. A differential test
+samples one interleaving per execution and reports what that interleaving computed. There is no
+threshold at which "the answer was right this time" becomes "the synchronisation is wrong", so no
+amount of difftest tuning converts this into a catch — which is exactly why it takes a *static*
+concurrency argument, i.e. a gate, rather than a bigger test suite.
+
+And the companion observation keeps the claim honest: **`m05-dropped-barrier` is also a race, and
+difftest does catch it** — `worst |err| inf`, and 378,838 of 393,216 elements in the curated session
+(384,143 in `025134`: the count moves run to run, as a racing kernel's output should). So "difftest cannot see
+races" is false as a blanket statement. The defensible claim is narrower and stronger: *some* races
+are execution-visible and some are not, difftest cannot tell you which kind you have, and the only
+thing that decides `m06` is G2. One of two races slipping through is a 50% miss rate on the defect
+class the proposal cares most about.
+
+### `m13` — an argument about shape witnesses, not about tolerances
+
+`m13-missing-mask` drops the output mask and *is* caught at G4 under `tests-only` — but only at the
+`1000x1000x3000` binding — 5,117 of 3,000,000 elements differ, worst `|err|` 135.2 (4,949 and 123.5
+in `025134`; the count tracks the random input draw). At `128x1024x3072` it passes. One `D-MISMATCH` code against three bound shapes, and it names the
+`1000x1000x3000` case, in every session.
+
+So whether execution catches this defect is a property of **which shapes the task happened to bind**,
+not of the defect and not of the tolerance. The mask only matters where the tile does not divide the
+extent, so a shape set that happens to tile evenly is blind to it. **A tests-only loop with a single
+shape witness admits `m13`** — and a single shape is what a KernelBench-style loop typically carries.
+That is a claim about the adequacy of the witness set, and it is one the gate stack sidesteps
+entirely: G2 rejects `m13` with `V-OOB` by reasoning about the extents symbolically, at every shape,
+without needing a witness that exposes it.
+
+`m12` is worth stating plainly for the same reason it is uncomfortable: it is a prediction we got
+wrong and did not edit. `expected_first_gate` still reads `G4` and `agreement` reads
+`MISS: admitted`.
 
 ## 3. Experiment 1's baselines are real; its NOMAD column is still empty
 
 `experiments/latency/on-gpu/block_latency.csv` and `baselines.csv` replace 31 `unavailable` rows
-with measured eager / SDPA / `torch.compile` medians over 6 shapes. Geomean vs eager: **SDPA 1.74x,
-`torch.compile` 1.78x** (the session's own `baselines.md`); `torch.compile` is fastest at 4 of 6
-shapes, SDPA at 2.
+with measured eager / SDPA / `torch.compile` medians over 6 shapes. Geomean vs eager in the curated
+session: **SDPA 1.73x, `torch.compile` 1.74x** (the session's own `baselines.md`); `torch.compile`
+is fastest at 4 of 6 shapes, SDPA at 2. These are *baselines*, not NOMAD results.
 
-The NOMAD column is empty at every shape, and the reason string is **not** the GPU-less one:
+The NOMAD column is empty at every shape, and the reason is **not** the GPU-less one — this is the
+case `experiments/README.md` §5.1 rule 3 exists for. The GPU session's own string reads:
 
 ```text
 no --run-dir given: there is no admitted attention_block workspace to time. PKIR v0.1 lowers only
@@ -138,8 +179,16 @@ single linear regions (norm/split/attn/merge are S-UNSUPPORTED), so the NOMAD co
 implementation yet.
 ```
 
-That is blocked on us, not on hardware — tracked as `gpu/TASKS.md` T5. The reason string in the
-committed table is kept verbatim, including the now-stale `S-UNSUPPORTED` wording (see §5).
+**The second sentence of that string was wrong, and we wrote it, not the GPU box.** It is emitted by
+`experiments/latency/block_latency.py:nomad_candidate`, and it stopped being true when the PKIR v0.2
+constructs landed: the block is not rejected at G1 with `S-UNSUPPORTED`, it is **admitted through
+G2** and rejected at G3 with four `L-TEMPLATE`. The GPU box measured exactly that
+(`attention_block SUMMARY admitted G2` in the last two sessions) and filed it. Corrected in the
+source and in `experiments/latency/block_latency.csv`; the `on-gpu/` copy keeps the old wording until
+the box next runs the stage, because a curated table carries what its session wrote. So the two
+copies of this string currently differ **by date, not by host**.
+
+Either way the empty column is blocked on us, not on hardware — `gpu/TASKS.md` T5.
 
 ## 4. Experiment 3 reproduces across hosts
 
@@ -149,23 +198,30 @@ reports **`files_changed = 1` (`devicespec.yaml`), `pkir_edits = 0`, admitted to
 host-independent, but it is a free cross-host reproduction of the paper's E3 headline and worth
 having on the record.
 
-## 5. What is stale in the GPU sessions, and why that is not a measurement problem
+## 5. Predictions this track made from stale sessions, and how they came out
 
-All three sessions ran at commit `7d5fb4a`, five commits behind `main`. Verified here on current
-`main`:
+The first three sessions pre-dated several fixes. Two claims were predicted here from a local re-run
+and then **confirmed on silicon** by sessions `20261215-030008` / `-031003`. Recording both halves,
+because a prediction that turned out right is still not the same kind of claim as a measurement.
 
-- **`m09-no-transpose` is no longer a `harness_error`.** The GPU's `full` row reads 12/13 + 1 error
-  only because it predates the fix in `e040930`. Re-run locally at `main`:
-  `m09-no-transpose  G3 L-TEMPLATE  caught  match`, exit 2, `full 1/1 caught, 0 errors`. On current
-  `main` the GPU's `full` arm should read **13/13**; it is not claimed until the box re-runs.
-- **`attention_block` now passes G1 and G2.** The GPU's `gates.csv` shows it rejected at G1 with 4x
-  `S-UNSUPPORTED`, `deepest_admitted = G0`. On current `main` it is admitted at G1 and G2 and stops
-  at G3 with 4x `L-TEMPLATE` ("expected fill, for, elementwise, …"). The committed `on-gpu/` tables
-  deliberately exclude `gates.csv` for this reason (`experiments/README.md` §5.2); only `qkv_proj`'s
-  G4/G5 numbers, which no later commit can have changed, are lifted out of it.
-- **`m07-stages-mismatch` / `m08-bad-stride` moved from G3 to G1.** Both the GPU box and a fresh run
-  on current `main` report `G1 / S-CAPABILITY`; the committed GPU-less `gate_delta.csv` still says
-  `G3 / L-TEMPLATE`. Routed to the orchestrator — it changes two numbers the paper quotes.
+| | predicted here, from a local re-run at `main` | measured on `sm_86` |
+|---|---|---|
+| `m09-no-transpose` under `full` | `caught` at `G3 / L-TEMPLATE`, so `full` should read 13/13 — fix in `e040930`, not claimed until the box printed it | `full 13/13 caught, 0 error, 100.0%`, both sessions |
+| `attention_block` deepest admitted gate | G2, not G0 — G1 and G2 now admit it and G3 rejects with 4x `L-TEMPLATE` | `attention_block SUMMARY admitted G2`, exit 2, 4x `L-TEMPLATE`, both sessions |
+
+This is why `experiments/*/on-gpu/` deliberately excludes `gates.csv` (`experiments/README.md` §5.2):
+its `attention_block` rows describe the gate stack as of that session's commit, and the three early
+sessions would have put `deepest_admitted = G0` into a committed table. Only `qkv_proj`'s G4/G5
+numbers are lifted out of it, because no later commit can have changed them.
+
+One stale row is **still outstanding and is ours, not theirs**:
+
+- **`m07-stages-mismatch` / `m08-bad-stride` moved from G3 to G1.** All three of the GPU sessions,
+  `results/bug_injection/gate_delta.csv`, and a fresh run on `main` agree on `G1 / S-CAPABILITY`. The
+  committed GPU-less `experiments/bug_injection/gate_delta.csv` still says `G3 / L-TEMPLATE`, and
+  `report/check_numbers.py` pins the paper to the stale value. Routed to the orchestrator rather than
+  fixed here: refreshing the table alone would leave the paper contradicting its own artifact, which
+  is the one thing `check_numbers.py` exists to prevent.
 
 ## 6. Open gaps the GPU box reported without filing
 
@@ -185,15 +241,48 @@ Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
   Windows WDDM driver model, and "Device not supported" is the sanitizer refusing the *device*, not
   a permissions failure — so the `EnableDebuggerInterface.bat` advice in the first line is a Windows
   instruction that does not apply to a GeForce part under WSL. `gpu/run_gpu.sh` already probes for
-  exactly these two strings and records `skipped` with the reason rather than a false `FAILED`, which
-  is the correct behaviour. Queued as `gpu/TASKS.md` T1; `docs/blockers.md` B3 should move from
-  `routed` to `external` if the box confirms it.
-- **`tests` is `FAILED`, 1 of 310.** The fused `norm_qkv` G4 miss — 3 of 393,216 elements,
-  `max_abs_err 0.125` — already filed as the open item in `gpu/REQUESTS.md` and owned by the
-  accuracy track. Note that it is the *only* failure: 307 passed, including the `gpu`-marked tests
-  that have never run on any other machine.
-- **2 tests `skipped` on the GPU box, reasons not captured.** `pytest -q` does not print skip
-  reasons, so neither machine knows what they were. Queued as `gpu/TASKS.md` T7.
+  exactly these two strings and records `skipped` with the reason rather than a false `FAILED`.
+
+  **Settled by the GPU box, 2026-12-15 (T1), and the answer is: genuinely unavailable.** The binary
+  is present and working (NVIDIA Compute Sanitizer 2026.1.1.0, build 38000597, `--version` exits 0),
+  but it cannot attach. Corroborating facts they measured, which rule out the alternatives: only
+  `/dev/dxg` exists — there is no `/dev/nvidia0` or `/dev/nvidiactl`; driver 610.88; and the Windows
+  side has no CUDA toolkit, no `compute-sanitizer.exe` and only a Store-alias `python.exe`, so there
+  is no native-Windows fallback without standing up a second toolchain. **This is a host limit, not a
+  missing package and not a permission.** Full transcript: `gpu/out/20261215-031003-*/sanitizer-t1.log`.
+
+  **One thing they found that we did not ask for, and it is the most useful part of the answer: the
+  attach failure returns exit 0.** A runner that trusted the exit code would have recorded a clean
+  memcheck pass over a run that never attached to the device. Their runner skips on the
+  `Device not supported` *text* instead, which is why this is a `skipped` with a reason and not a
+  fabricated green row. Worth copying wherever else we shell out to a sanitizer-like tool.
+
+  Consequence for us: **`docs/blockers.md` B3 should move from `routed` to `external`** and the
+  paper should report the Compute Sanitizer arm as unavailable with this measured reason. Routed; not
+  edited here (`docs/blockers.md` is not this track's file).
+- **`tests` was `FAILED` — now green, and closed by measurement.** The fused `norm_qkv` G4 miss
+  (3 of 393,216, `max_abs_err 0.125`) was the box's own finding; the accuracy track answered it with
+  a derived `GROUP_ATOL` floor rather than a bigger constant, and the box confirmed it on silicon
+  (`gpu/TASKS.md` T4, `gpu/out/20261215-031522-*/fused-difftest-evidence.log`):
+  **`341 passed, 2 skipped, 61 deselected`, zero failures.**
+
+  The evidence dict is worth keeping because it shows the bound was not fitted to the failure. The
+  floor came out at **0.34662** against ≈0.344 predicted from a CPU model of the emitted algorithm,
+  and the kernel's actual error is **0.125 — about 0.36 of its own bound**, i.e. nowhere near the
+  threshold that resolves it. The 3 elements that missed the old `2e-2` sit at `max |ref|` 0.282
+  (tenths) against `rms |ref|` 31.3 and `max |ref|` 154.9: cancelled dot products, where
+  `atol + rtol*|ref|` collapses but the operand-proportional term does not. A tolerance chosen to go
+  green would have landed just above 0.125; a derived one landed at 2.8x that for a stated reason.
+
+  Also worth noting for the honesty of §1: this changed nothing about `qkv_proj`. The plain `single`
+  linear pattern takes no floor, so its G4 rows are byte-identical before and after — `max_abs_err`
+  0.0625 / 0.0625 / 0.0, 0 mismatched, in all 30 measured rows.
+- **2 tests `skipped` on the GPU box — identified, and benign.** `pytest -q` prints no skip reasons,
+  so neither machine knew what they were (T7). With `-rs`:
+  `test_fused_difftest.py:429: CUDA is available here, so G4 runs for real` and
+  `test_pipeline.py:53: CUDA host runs the real G4`. Both exist to exercise the *degraded* path a
+  CPU-only box takes when G4 cannot run, and they skip themselves precisely because CUDA **is**
+  present. No capability gap, nothing silently unmeasured.
 - **The `mutants` stage records `ok` with `exit 1`.** That is deliberate and documented in
   `gpu/run_gpu.sh`, and the note carries `(study exit 1)`. But the note summarises only the `full`
   row, so **the three `admitted` rows — the single most important thing the session found — appear
@@ -206,13 +295,48 @@ Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
   the spread at `M1-K64-N64` across the two runs (0.0382 vs 0.0901 ms, 2.4x) is a direct measurement
   of how noisy per-call event timing is at tiny shapes on this box.
 
-## 7. What this track could not verify
+## 7. Open requests from the GPU box, triaged
+
+`gpu/REQUESTS.md` is their issue queue; this is what triage concluded. Verified independently before
+acting on either — a claim this track has not checked is not a fact.
+
+**`attention_block` clears G0–G2 but G3 rejects all four non-linear groups** (filed `1698369`).
+*Claim reproduced here exactly*: on `main`, `nomad check <ws> --upto G2` is admitted and `--upto G3`
+exits 2 with four `L-TEMPLATE` diagnostics for `attn`, `merge`, `norm`, `split`.
+
+Their diagnosis — that `norm`/`attn` are being matched by the fused template and `split`/`merge` by
+the GEMM template — is right, and the mechanism is a three-line dispatcher
+(`src/nomad/lowering/cuda/__init__.py:62`):
+
+```text
+template_for(doc) = "fused_norm_gemm" if the body declares a `reduce` step else "tiled_gemm"
+```
+
+There is no "no template covers this region" arm. `norm` and `attn` reduce, so they land in
+`fused_norm_gemm`, which then reports that its own 9-step body pattern was not matched; `split` and
+`merge` do not reduce, so they fall through to `tiled_gemm`, which reports a top-level step count.
+Both messages come from a template that was never meant to cover the region. Routed to the
+orchestrator with the exact change; **not** this track's file.
+
+One caution carried with that routing: the GPU box asked for "a plain rejection (exit 1)". Exit 2 is
+correct for a post-G2 lowering refusal and is the precedent the `m09` resolution rests on
+(agent-contract §6 — a lowering failure is charged to the compiler, not to the agent). The fix is to
+the diagnostic code and message, not to the exit code; changing the exit code would reopen `m09`.
+
+## 8. What this track could not verify
 
 - **Every GPU timing and difftest number is taken on the artifact's word.** There is no NVIDIA GPU
-  on this host, so none of §1, §2's G4 rows, or §3 can be independently re-measured here. What was
-  checked is that the three sessions are mutually consistent, that the counts in `summary.csv`
-  re-derive from `mutants.csv` row by row, and that `env.json` reports a device matching
-  `sm86.yaml`.
+  on this host, so none of §1, §2's G4 rows, or §3 can be independently re-measured here. What *was*
+  checked: the six sessions are mutually consistent; every count in each `summary.csv` re-derives
+  from its own `mutants.csv` row by row; `env.json` reports a device matching `sm86.yaml`
+  (`matches_sm86_devicespec: true`); and the two claims in §5 were predicted from a local re-run
+  before the hardware confirmed them, which is weak corroboration that the box is running our code.
 - **`qkv_baselines.csv` is uncorroborated** for the reason in §6.
-- **The fused `norm_qkv` tolerance question is not analysed here** — it belongs to the accuracy
-  track (`gpu/TASKS.md` T4).
+- **The fused `norm_qkv` tolerance derivation is not reviewed here** — it belongs to the accuracy
+  track. This track verified only that the code and `docs/tolerances.md` are committed at `6fcffc3`,
+  that the comparison is `max(atol, case.atol_floor)` so a floor can only raise a tolerance, and that
+  the `gpu`-marked test prints the `evidence` dict the box is being asked to paste back
+  (`gpu/TASKS.md` T4). Whether the bound is *correct* is not a judgement made here.
+- **No independent check of the Compute Sanitizer conclusion.** §6 rests entirely on the GPU box's
+  transcript. It is internally consistent and the `/dev/dxg`-only observation is hard to fake by
+  accident, but nothing here can confirm it.
