@@ -6,7 +6,7 @@
 block that lowers; `test_graph_open.py` and `test_harness_workspace.py` assert that end of it, and
 this file asserts the templates themselves.
 
-Four things are checked here:
+Five things are checked here:
 
 1. the regions match and emit, and the emitted device source really compiles for sm_86
    (`nvcc -ptx`, which needs no GPU);
@@ -22,7 +22,12 @@ Four things are checked here:
    both the read and the write guard it, and a layout region has no reduction for a padded element
    to contaminate at all;
 4. the located refusals: the RMSNorm mean divisor against its `assume` pin, a lossy `cast` on a
-   layout copy, and the dtype of the statistic chain.
+   layout copy, and the dtype of the statistic chain;
+5. the dispatcher's `L-UNSUPPORTED` arm, which is what makes all of the above *honest*: a region no
+   template covers says exactly that at `/body` and still exits 2 (agent-contract §6), rather than
+   falling into whichever template reduces and being told its body is malformed. The three
+   `softmax*.pkir.yaml` examples keep that arm reachable, and the counterfactual -- what the
+   RMSNorm matcher says about them when it is handed one -- is pinned beside it.
 
 Correctness against the PyTorch reference is a G4 question and cannot be answered on this machine:
 there is no NVIDIA driver here, so nothing in this file executes a kernel.
@@ -38,15 +43,19 @@ import torch
 import yaml
 
 from nomad.devicespec.spec import load_device
+from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
-from nomad.harness.lower import compile_ptx, find_nvcc
+from nomad.harness.check import _lower_exit_code
+from nomad.harness.lower import compile_ptx, find_nvcc, lower_run
 from nomad.harness.templates import kernel_doc_for_group
 from nomad.lowering import target_for
 from nomad.lowering.common import LoweringError
+from nomad.lowering.cuda import lower as lower_cuda
 from nomad.lowering.cuda import template_for
 from nomad.lowering.cuda.rmsnorm import lower as lower_rmsnorm
 from nomad.lowering.cuda.split_merge import lower as lower_layout
+from nomad.pkir.models import parse_pkir
 from nomad.reference.block import BlockShape, graph_attention_block, make_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +67,11 @@ needs_nvcc = pytest.mark.skipif(find_nvcc() is None, reason="nvcc is not availab
 #: The block binding the templates are exercised at: `block_v0`'s first shape, whose sequence
 #: length is deliberately *not* a multiple of `tile.m` (77 over 64), so the ragged edge is live.
 SHAPE = BlockShape(batch=2, seq=77, d_model=1024, n_heads=16)
+
+#: Regions no CUDA template covers, which is what keeps the `L-UNSUPPORTED` arm reachable. All
+#: three reduce without an `rsqrt`, so they are exactly the documents a `reduce`-only RMSNorm arm
+#: would have misrouted; `softmax_transposed` also declares a `layout` step without being one.
+UNCOVERED_EXAMPLES = ("softmax.pkir.yaml", "softmax_col.pkir.yaml", "softmax_transposed.pkir.yaml")
 
 
 def scaffold(group_id: str) -> dict:
@@ -109,6 +123,82 @@ def test_the_dispatcher_routes_each_block_region_to_its_own_template() -> None:
     # `L-UNSUPPORTED`. A softmax reduces but has no `rsqrt`, so it is not an RMSNorm region.
     assert template_for(yaml.safe_load((EXAMPLES / "softmax.pkir.yaml").read_text())) is None
     assert template_for({"body": []}) is None
+
+
+@pytest.mark.parametrize("example", UNCOVERED_EXAMPLES)
+def test_an_uncovered_region_reports_l_unsupported_and_exits_2(example: str, tmp_path) -> None:
+    """A region no template covers says so, at `/body`, and the refusal is still charged to us.
+
+    Run through `harness.lower.lower_run` and `harness.check._lower_exit_code` rather than read off
+    the raise, because the exit code is the whole point: agent-contract §6 charges a post-G2 G3
+    refusal to the harness with exit **2**, and `L-UNSUPPORTED` must not accidentally join
+    `L-RESOURCE` in the agent-fixable set. The `tests-only` arm is the contract's other half --
+    there G1 and G2 never ran, so a G3 refusal says nothing about the lowering.
+    """
+
+    path = tmp_path / "kernels" / "softmax.pkir.yaml"
+    path.parent.mkdir()
+    path.write_text((EXAMPLES / example).read_text(encoding="utf-8"), encoding="utf-8")
+    doc, parse_diags = parse_pkir(path, display="kernels/softmax.pkir.yaml")
+    assert parse_diags == [] and doc is not None  # the refusal below is G3's, not G0's
+    plan = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": "softmax",
+            "groups": [
+                {
+                    "id": "softmax",
+                    "pattern": "single",
+                    "ops": ["softmax"],
+                    "pkir": "kernels/softmax.pkir.yaml",
+                }
+            ],
+        }
+    )
+
+    artifacts, diags = lower_run(tmp_path, plan, {"softmax": doc}, load_device("sm86"))
+    assert artifacts == {}
+    assert [d.code for d in diags] == ["L-UNSUPPORTED"]
+    assert diags[0].pointer == "/body"
+    assert diags[0].file == "kernels/softmax.pkir.yaml"
+    assert diags[0].group == "softmax"
+    assert diags[0].line > 0  # located in the document, not just named
+    # It names what the region declares and what the device covers, so the reader can tell "no
+    # template for this" from "this template says your body is wrong".
+    assert "no CUDA template covers a region whose body declares" in diags[0].message
+    assert "reduce" in diags[0].message and "sm86 covers" in diags[0].message
+
+    assert _lower_exit_code(diags, "full") == 2
+    assert _lower_exit_code(diags, "tests-only") == 1
+    resource = [Diagnostic(code="L-RESOURCE", message="x", file=diags[0].file, line=1, pointer="/")]
+    assert _lower_exit_code(resource, "full") == 1  # the discrimination is live, not vacuous
+
+
+@pytest.mark.parametrize("example", UNCOVERED_EXAMPLES)
+def test_without_the_rsqrt_discriminator_a_softmax_would_be_misdiagnosed(example: str) -> None:
+    """Why the RMSNorm arm requires a `reduce` *and* an `elementwise rsqrt`, as a test.
+
+    A softmax reduces and has no `matmul`, so a dispatcher that routed on `reduce` alone would hand
+    it to `lowering/cuda/rmsnorm.py` -- which then complains about **its own** step pattern, i.e.
+    accuses a perfectly well-formed document of being malformed. That is the exact class of untruth
+    `L-UNSUPPORTED` exists to kill, so the counterfactual is pinned here next to the real behaviour.
+    """
+
+    doc = yaml.safe_load((EXAMPLES / example).read_text(encoding="utf-8"))
+
+    # The counterfactual: routed to the RMSNorm matcher, the document is blamed for its own body.
+    with pytest.raises(LoweringError) as misdiagnosis:
+        lower_rmsnorm(doc, SM86)
+    assert misdiagnosis.value.code == "L-TEMPLATE"
+    assert "expected fill, for, elementwise" in misdiagnosis.value.message
+
+    # What actually happens: the arm is not taken, and the refusal is about coverage.
+    assert template_for(doc) is None
+    with pytest.raises(LoweringError) as refusal:
+        lower_cuda(doc, SM86)
+    assert refusal.value.code == "L-UNSUPPORTED"
+    assert refusal.value.pointer == "/body"
+    assert "expected fill" not in refusal.value.message
 
 
 def test_the_split_region_matches_and_states_its_geometry() -> None:

@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -43,7 +43,7 @@ import torch
 from nomad.difftest.harness import ShapeResult, compare
 from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
-from nomad.graph.static import group_inputs, group_kinds
+from nomad.graph.static import group_inputs, group_kinds, group_outputs
 from nomad.pkir.expr import try_eval
 from nomad.reference.block import DEFAULT_EPS, GROUP_BASELINES, GROUP_REFERENCES, rmsnorm
 
@@ -77,8 +77,11 @@ class GroupCase:
     shape_id: str
     names: tuple[str, ...]  # the graph tensor each positional argument carries
     inputs: tuple[torch.Tensor, ...]  # the candidate's positional arguments, in host-entry order
-    reference: torch.Tensor  # the fp32 oracle, rounded to the activation dtype once
-    baseline: Callable[..., torch.Tensor] | None  # eager fp16 latency baseline, options bound
+    #: The oracle. One tensor for a single-output region (the fp32 reference, rounded to the
+    #: activation dtype once); a tuple for a region whose op declares several outputs, one per
+    #: output in graph order -- the attention head `split` is the only such region today.
+    reference: torch.Tensor | tuple[torch.Tensor, ...]
+    baseline: Callable[..., Any] | None  # eager fp16 latency baseline, options bound
     atol_floor: float = 0.0  # `GROUP_ATOL`: the absolute error this realization cannot avoid
 
     @property
@@ -188,6 +191,28 @@ def _eps(graph: GraphDoc, group: Group) -> float:
         if declared is not None:
             return float(declared)
     return DEFAULT_EPS
+
+
+def _head_axes(
+    graph: GraphDoc, plan: PlanDoc, group: Group, binding: dict[str, int]
+) -> dict[str, int]:
+    """`{"batch": B, "heads": H}` for a `layout` group whose input is the flat activation.
+
+    The split direction's oracle is under-determined by its input: `[B*S, parts*D]` names neither
+    the batch nor the head count, which is the same reason the lowered host entry takes them as
+    arguments. They are read off the group's declared *output* shape -- `[B, H, S, D/H]` in the
+    graph, evaluated under this binding -- so they are facts of the document rather than a
+    convention invented at the G4 boundary. Returns `{}` for the merge direction, which needs
+    nothing: `[B, H, S, Dh]` carries its whole geometry.
+    """
+    inputs = group_inputs(graph, plan, group)
+    if len(inputs) != 1 or len(graph.tensors[inputs[0]].shape) != 2:
+        return {}
+    for name in group_outputs(graph, plan, group):
+        shape = _shape(graph.tensors[name].shape, binding)
+        if len(shape) == 4:
+            return {"batch": int(shape[0]), "heads": int(shape[1])}
+    return {}
 
 
 def _gamma(n: int, u: float) -> float:
@@ -314,6 +339,8 @@ def group_case(
         )
     names, inputs = _inputs(graph, plan, group, binding, device=device, seed=seed)
     options: dict[str, Any] = {"eps": _eps(graph, group)} if "rmsnorm" in kinds else {}
+    if "layout" in kinds:
+        options |= _head_axes(graph, plan, group, binding)
     try:
         expected = reference(*inputs, **options)
     except (RuntimeError, TypeError) as exc:
@@ -397,9 +424,62 @@ def _run_case(
             torch.cuda.synchronize()
     except Exception as exc:
         return ShapeResult(case.shape_id, ok=False, error=f"{type(exc).__name__}: {exc}")
+    tolerance = {"atol": max(atol, case.atol_floor), "rtol": rtol}
+    if isinstance(case.reference, tuple):
+        return _compare_many(y, case.reference, case.shape_id, normalize, **tolerance)
     if normalize is not None:
         y = normalize(y)
-    return compare(y, case.reference, case.shape_id, atol=max(atol, case.atol_floor), rtol=rtol)
+    return compare(y, case.reference, case.shape_id, **tolerance)
+
+
+def _compare_many(
+    got: Any,
+    reference: tuple[torch.Tensor, ...],
+    shape_id: str,
+    normalize: Callable[[Any], torch.Tensor] | None,
+    *,
+    atol: float,
+    rtol: float,
+) -> ShapeResult:
+    """Compare a multi-output region part by part and fold the verdicts into one row.
+
+    A region whose op declares several outputs -- the attention head `split` declares `q`, `k`, `v`
+    -- hands back one tensor per output, so a single `compare` cannot judge it. Each part is
+    compared on its own and the results are folded: `ok` is the conjunction, the counts sum, and
+    `worst_index` is prefixed with the index of the part it came from so a failure says *which*
+    output was wrong. A candidate that returns the wrong number of parts is a shape error, which is
+    what `compare` already calls a mismatch with no numeric verdict.
+    """
+    parts = list(got) if isinstance(got, (tuple, list)) else [got]
+    if len(parts) != len(reference):
+        return ShapeResult(
+            shape_id,
+            ok=False,
+            error=f"got {len(parts)} output tensor(s), expected {len(reference)}",
+        )
+    folded: list[ShapeResult] = []
+    for index, (part, want) in enumerate(zip(parts, reference, strict=True)):
+        if normalize is not None:
+            part = normalize(part)
+        result = compare(part, want, shape_id, atol=atol, rtol=rtol)
+        folded.append(
+            result
+            if result.worst_index is None
+            else replace(result, worst_index=(index, *result.worst_index))
+        )
+    worst = max(folded, key=lambda result: result.max_abs_err)
+    errors = [f"output {i}: {r.error}" for i, r in enumerate(folded) if r.error]
+    return ShapeResult(
+        shape_id,
+        ok=all(result.ok for result in folded),
+        error="; ".join(errors) or None,
+        max_abs_err=worst.max_abs_err,
+        mismatched=sum(result.mismatched for result in folded),
+        numel=sum(result.numel for result in folded),
+        worst_index=worst.worst_index,
+        atol=atol if not errors else None,
+        rtol=rtol if not errors else None,
+    )
 
 
 def _cases(

@@ -241,6 +241,76 @@ def eager_sdpa(
     return F.scaled_dot_product_attention(q, k, v, is_causal=causal)
 
 
+def group_layout(
+    x: torch.Tensor, *, batch: int | None = None, heads: int | None = None
+) -> torch.Tensor | tuple[torch.Tensor, ...]:
+    """`layout` group: the attention head split/merge, as a pure index map.
+
+    One reference for both directions, because they are one region: the sm86 template matches them
+    with the same matcher and the PKIR differs only in which side of the move is the flat tensor
+    (`lowering/cuda/split_merge.py`). The direction is read off the **declared rank of the input**,
+    which is a fact of the graph rather than a guess about the group -- a 4-D `[B, H, S, Dh]` input
+    can only be the merge and a 2-D `[B*S, parts*D]` input can only be the split. The index maps are
+    the template's own, transcribed:
+
+        split   q/k/v[b, h, s, d] = qkv[b * S + s, (t * H + h) * Dh + d]     t = 0, 1, 2
+        merge   o2[b * S + s, h * Dh + d] = o[b, h, s, d]
+
+    **There are no numerics.** Every element is moved unchanged in its declared dtype: no
+    conversion, no arithmetic, no accumulation. So this reference does *not* round-trip through
+    fp32 the way the arithmetic references do -- there is nothing to round -- and the region's error
+    budget is exactly zero. `GROUP_ATOL` therefore has no entry for `("layout",)` and must not grow
+    one: a floor only ever *raises* a tolerance, and this pattern needs none. Any difference from
+    this reference is a wrong index, not rounding, and a wrong index does not get smaller as the
+    tolerance grows.
+
+    **The split direction needs its shape params, and that is intrinsic rather than an omission.**
+    `[B*S, 3*D]` determines neither `B` nor `H`, so no function of that tensor alone can produce
+    `[B, H, S, Dh]` -- the oracle is under-determined for exactly the reason the template's host
+    entry takes `(flat, batch, heads)`. `difftest.groups.group_case` resolves both from the group's
+    declared *output* shape under the shape binding, so they are read off the graph and not
+    conventions invented at the boundary. Called without them, this raises rather than picking a
+    plausible factorization.
+    """
+    if x.dim() == 4:  # merge: [B, H, S, Dh] -> [B*S, H*Dh]
+        b, h, s, dh = x.shape
+        return x.permute(0, 2, 1, 3).reshape(b * s, h * dh).contiguous()
+    if x.dim() != 2:
+        raise RuntimeError(
+            f"a layout group's input is the flat [B*S, parts*D] activation or the per-head "
+            f"[B, H, S, Dh] one; got rank {x.dim()} {tuple(x.shape)}"
+        )
+    if batch is None or heads is None:
+        raise RuntimeError(
+            "the split direction needs `batch` and `heads`: [B*S, parts*D] determines neither, so "
+            "no function of it alone yields [B, H, S, Dh]; pass them from the shape binding"
+        )
+    rows, cols = x.shape
+    parts, seq = 3, rows // batch
+    head_dim = cols // (parts * heads)
+    if batch * seq != rows or parts * heads * head_dim != cols:
+        raise RuntimeError(
+            f"[{rows}, {cols}] does not factor as [batch {batch} * seq, {parts} * heads {heads} "
+            f"* head_dim]; the binding and the tensor disagree"
+        )
+    # columns are indexed `(t * H + h) * Dh + d`: parts major, then heads, then the head dimension
+    staged = x.view(batch, seq, parts, heads, head_dim)
+    return tuple(staged[:, :, t].permute(0, 2, 1, 3).contiguous() for t in range(parts))
+
+
+def eager_layout(
+    x: torch.Tensor, *, batch: int | None = None, heads: int | None = None
+) -> torch.Tensor | tuple[torch.Tensor, ...]:
+    """Latency baseline for a `layout` group: the same index map, which is what eager torch does.
+
+    A reshape/permute/contiguous chain *is* the eager spelling of this region -- there is no
+    smarter thing for PyTorch to dispatch to, because the work is one pass of copies. So unlike
+    `eager_sdpa` this is not a hard baseline, it is the same algorithm, and a speedup over it means
+    only that the emitted kernel moves bytes better than `torch.contiguous`.
+    """
+    return group_layout(x, batch=batch, heads=heads)
+
+
 #: Fusion pattern -> group reference, keyed by the op *kinds* the group covers, so a difftest
 #: harness dispatches on the group's structure and never on its id. The key order is the group's
 #: op order; the reference's positional arguments are the group's inputs in graph order, which is
@@ -256,20 +326,30 @@ def eager_sdpa(
 #: offset `(h + t*H)*tile.k` is an index and padding cannot repair an index). A kernel that executes
 #: must be judged, so the entry is registered. Leaving it absent made `group_case` raise and G4
 #: report `D-CRASH`, which reads as a harness fault rather than as the missing reference it was.
-GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
+#:
+#: One entry's return type is wider than the rest: `("layout",)`'s split direction produces the
+#: three head tensors its op declares, so the value type admits a tuple. A reference returning a
+#: tuple is a statement that the region has several outputs, not a convenience.
+GROUP_REFERENCES: dict[
+    tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]
+] = {
     ("linear",): group_linear,
     ("rmsnorm",): group_rmsnorm,
     ("rmsnorm", "linear"): group_norm_gemm,
     ("sdpa",): group_sdpa,
+    ("layout",): group_layout,
 }
 
 #: Fusion pattern -> eager latency baseline, same keys and argument order as `GROUP_REFERENCES`.
 #: `GROUP_REFERENCES` judges correctness, these are what a lowered region is timed against; using
 #: the fp32 oracle as a timing baseline would flatter every kernel measured against it.
-GROUP_BASELINES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
+GROUP_BASELINES: dict[
+    tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]
+] = {
     ("linear",): eager_linear,
     ("rmsnorm", "linear"): eager_norm_gemm,
     ("sdpa",): eager_sdpa,
+    ("layout",): eager_layout,
 }
 
 

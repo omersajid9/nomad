@@ -78,14 +78,15 @@ checked from the declared extents before anything is built.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from nomad.diagnostics import Diagnostic
+from nomad.diagnostics import MAX_MESSAGE, Diagnostic
 from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import group_inputs, group_kinds, group_outputs
@@ -145,13 +146,25 @@ class Skip(Exception):
 
 
 class Mismatch(Exception):
-    """The region provably computes something else. Carries the located explanation."""
+    """The region provably computes something else. Carries the located explanation.
 
-    def __init__(self, message: str, path: tuple[Any, ...], where: dict[str, Any]) -> None:
+    `repair` is the edit that closes the gap when the difference names one (`Algebra.repair`). It
+    is carried separately as well as appended to `message`, because `Diagnostic.message` is bounded
+    at 300 characters and the repair must survive a truncation of the evidence.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: tuple[Any, ...],
+        where: dict[str, Any],
+        repair: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.path = path
         self.where = where
+        self.repair = repair
 
 
 # --------------------------------------------------------------------------------------------
@@ -406,6 +419,114 @@ class Algebra:
         if self._payloads[ours][0] != self._payloads[theirs][0]:
             return None
         return self._payloads[ours][0], self._payloads[ours][1], self._payloads[theirs][1]
+
+    # -- the repair ---------------------------------------------------------------------------
+
+    def repair(self, got: Expr, want: Expr, instance: Mapping[str, int]) -> str | None:
+        """The edit that closes the gap, when the *shape* of the residual names one.
+
+        A residual is evidence, not an instruction. `L-TEMPLATE` -- the G3 diagnostic that used to
+        answer the unpinned RMSNorm divisor one gate later -- ended by naming its own repair, and a
+        stricter diagnostic that is harder to act on is a bad trade. So four residual shapes are
+        read back into the edit that produces them, and nothing else claims one:
+
+        * the whole difference sits inside one transcendental argument, and that argument is a
+          rational multiple of the reference's apart from its constant term (the `eps`). A sum that
+          is `n` times the reference's mean is a sum that was never divided by `n` -- and when some
+          parameter of the probed instance *is* `n`, the extent to divide by has a name.
+        * the two transcendental arguments agree except for a constant. A term the reference adds
+          *inside* the function is outside it, which is `eps` on the wrong side of an `rsqrt`.
+        * the element is a rational multiple of the reference. A factor is missing outright.
+        * the residual is exactly some of the reference's own products, with their signs flipped and
+          nothing else. The region never accumulates them: a trip or a tile of the contracted axis
+          is skipped.
+
+        Each test is an equality over canonical expressions, so a clause is only ever appended when
+        it is *provably* the residual's shape -- never guessed from the step kinds.
+        """
+
+        pair = self._opaque_pair(self.sub(got, want), got)
+        if pair is not None:
+            name, mine, theirs = pair
+            varying, reference = self._varying(mine), self._varying(theirs)
+            if varying == reference:
+                shift = self.as_const(self.sub(mine, theirs))
+                if shift is not None and shift != 0:
+                    return (
+                        f"the arguments differ by the constant {float(shift):.3g} alone: a term "
+                        f"the reference adds inside the {name} is outside it"
+                    )
+                return None
+            factor = self._ratio(varying, reference)
+            if factor is not None and factor != _ONE:
+                extent = self._named_extent(factor, instance)
+                if extent is None:
+                    return (
+                        f"its argument is {self._number(factor)}x the reference's: divide the "
+                        f"reduced sum by the extent it is reduced over"
+                    )
+                return (
+                    f"its argument is {self._number(factor)}x the reference's: divide the reduced "
+                    f'sum by {extent}, declaring `assume: ["{extent} == <length>"]`'
+                )
+            return None
+        factor = self._ratio(got, want)
+        if factor is not None and factor != _ONE:
+            return (
+                f"the region computes {self._number(factor)}x its reference at this element, so a "
+                f"factor of {self._number(1 / factor)} is missing from the step that scales it"
+            )
+        delta = self.sub(got, want)
+        reference = dict(want)
+        if (
+            delta
+            and len(delta) < len(reference)
+            and all(reference.get(monomial) == -coeff for monomial, coeff in delta)
+        ):
+            return (
+                f"the region accumulates {len(reference) - len(delta)} of the reference's "
+                f"{len(reference)} products and omits {len(delta)}: a trip or a tile of the "
+                f"contracted axis is never accumulated"
+            )
+        return None
+
+    @staticmethod
+    def _varying(expr: Expr) -> Expr:
+        """`expr` without its constant term -- for RMSNorm, the sum without the `eps`."""
+
+        return tuple((factors, coeff) for factors, coeff in expr if factors)
+
+    @staticmethod
+    def _ratio(left: Expr, right: Expr) -> Fraction | None:
+        """`f` with `left == f * right`, or `None` when no single rational relates them."""
+
+        if not left or not right or len(left) != len(right):
+            return None
+        other = dict(right)
+        factor: Fraction | None = None
+        for monomial, coeff in left:
+            theirs = other.get(monomial)
+            if theirs is None:
+                return None
+            here = coeff / theirs
+            if factor is not None and here != factor:
+                return None
+            factor = here
+        return factor
+
+    @staticmethod
+    def _named_extent(factor: Fraction, instance: Mapping[str, int]) -> str | None:
+        """The probed parameter whose value *is* the factor, so the repair can name it.
+
+        Exactly one, or none: at a small instance two parameters can share a value by accident, and
+        naming the wrong axis to divide by is worse than naming none.
+        """
+
+        if factor.denominator == 1:
+            named = sorted(name for name, value in instance.items() if value == factor.numerator)
+            if len(named) == 1:
+                return named[0]
+        return None
 
     @staticmethod
     def _number(coeff: Fraction) -> str:
@@ -729,12 +850,17 @@ class _Interpreter:
         if not declared:
             if flipped:
                 want = "[k, n]" if body.transpose_b else "[n, k]"
+                repair = (
+                    f"declare transpose_b: {str(not body.transpose_b).lower()} here, or stage "
+                    f"{b.text!r} in {'[k, n]' if body.transpose_b else '[n, k]'} order"
+                )
                 raise Mismatch(
                     f"matmul reads {b.text!r} as "
                     f"{'[n, k]' if body.transpose_b else '[k, n]'} because transpose_b is "
                     f"{str(body.transpose_b).lower()}, but its extents {list(b.squeezed)} are "
                     f"{want} against acc {list(acc.squeezed)} and a {list(a.squeezed)}: the "
-                    f"operand layout is the other way round, so the step contracts the wrong axis",
+                    f"operand layout is the other way round, so the step contracts the wrong "
+                    f"axis; {repair}",
                     path + ("transpose_b",),
                     {
                         "operand": b.text,
@@ -742,7 +868,9 @@ class _Interpreter:
                         "extents": list(b.squeezed),
                         "acc": list(acc.squeezed),
                         "a": list(a.squeezed),
+                        "repair": repair,
                     },
+                    repair,
                 )
             raise Skip(
                 f"matmul operand extents acc {list(acc.squeezed)}, a {list(a.squeezed)}, "
@@ -1290,12 +1418,26 @@ def _compare(
             want = want_all[index]
             found = got_all.get(index)
             if found is None:
+                repair = (
+                    "widen `grid` or the storing `copy`'s destination rectangle so every element "
+                    "of the output is written at this shape"
+                )
                 raise Mismatch(
-                    f"the region never writes {name}{list(index)} at shape "
-                    f"{_spell(instance)}, so that output element keeps whatever was in memory "
-                    f"while the reference gives {alg.render(want, 40)}",
+                    _fit(
+                        f"the region never writes {name}{list(index)} at shape "
+                        f"{_spell(instance)}, so that output element keeps whatever was in "
+                        f"memory while the reference gives ",
+                        functools.partial(alg.render, want),
+                        repair,
+                    ),
                     ("body",),
-                    {"tensor": name, "index": list(index), "shape": dict(instance)},
+                    {
+                        "tensor": name,
+                        "index": list(index),
+                        "shape": dict(instance),
+                        "repair": repair,
+                    },
+                    repair,
                 )
             got, path = found
             if got == want:
@@ -1310,10 +1452,13 @@ def _compare(
                     f"{name}{list(index)} is built from a `max`, which is not injective, so "
                     f"unequal expressions are not yet an unequal function"
                 )
-            raise Mismatch(
+            repair = alg.repair(got, want, instance)
+            head = (
                 f"{name}{list(index)} at shape {_spell(instance)} is not what its "
                 f"{'->'.join(group_kinds(graph, group))} reference computes: "
-                f"{alg.difference(got, want, 120)}",
+            )
+            raise Mismatch(
+                _fit(head, functools.partial(alg.difference, got, want), repair),
                 path,
                 {
                     "tensor": name,
@@ -1322,12 +1467,32 @@ def _compare(
                     "region": alg.render(got, 160),
                     "reference": alg.render(want, 160),
                     "difference": alg.difference(got, want, 160),
+                    "repair": repair,
                 },
+                repair,
             )
 
 
 def _spell(instance: dict[str, int]) -> str:
     return ", ".join(f"{name} = {value}" for name, value in sorted(instance.items())) or "fixed"
+
+
+def _fit(head: str, evidence: Callable[[int], str], repair: str | None) -> str:
+    """`head` + as much residual as fits beside `repair`, inside `MAX_MESSAGE`.
+
+    The residual is the evidence and the repair is the next step; a diagnostic that carries only
+    one of them is half a diagnostic. `Diagnostic.message` is cut at 300 characters, so rather than
+    let that cut fall wherever it lands -- which is always on the repair, because the repair comes
+    last -- the residual is re-rendered shorter until both fit. Its `(n terms)` marker is produced
+    by `Algebra.render` and says how much was elided, so a shorter residual stays honest.
+    """
+
+    tail = f"; {repair}" if repair else ""
+    for limit in (120, 90, 64, 44, 30, 20, 12, 1):
+        message = f"{head}{evidence(limit)}{tail}"
+        if len(message) <= MAX_MESSAGE:
+            return message
+    return message
 
 
 def _interpret(doc: PkirDoc, instance: dict[str, int], alg: Algebra) -> dict[str, Any]:
@@ -1420,7 +1585,10 @@ def equivalence_report(
                         exc.path,
                         exc.message,
                         exc.where,
-                        "compare the step against its op's reference in "
+                        # The repair leads, so it survives `Diagnostic`'s own 300-character cut
+                        # even when the message's residual had to be shortened to make room.
+                        (f"{exc.repair}. " if exc.repair else "")
+                        + "Compare the step against its op's reference in "
                         "`nomad.reference.block`; the shape above is small enough to work by hand",
                     )
                 ],

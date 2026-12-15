@@ -22,6 +22,7 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
 | B10 | The paper has never been typeset | external | — | No LaTeX toolchain on this node. Do not claim "5 pages" until it builds. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
+| B13 | An `elementwise` operand cannot name a parameter | open | v0.4 | Forces the RMSNorm mean divisor to be a literal, so one document serves one shape binding. Second place the frozen schema has bitten us (first: portability-contract §10.6) — see §B13. |
 
 ---
 
@@ -183,3 +184,31 @@ and it was correctly refused.
 So the claim for the paper is: **the fused region retargets for one file and zero PKIR edits, and is
 admitted to G0 on trn2.** Two things stand in the way and neither is a spelling problem — a tier
 role whose capacity genuinely differs by 1000×, and a missing NKI fused template.
+
+---
+
+## B13 — an `elementwise` operand cannot name a parameter, so a mean divisor is a literal
+
+An `elementwise` step's `operand` must be a number. A normalized axis, however, is often a *symbol*:
+`graph_attention_block` states its model dimension as the parameter `D`. So an RMSNorm region cannot
+say "divide the sum of squares by the length of the axis I just reduced" — it must write a literal,
+and that literal is sound only while `assume` pins the axis to the same length. Both CUDA RMSNorm
+templates therefore refuse a divisor that disagrees with the pin, located at `/body/*/elementwise/
+operand`, and `harness/templates.py` ships `operand: 1.0` as a **deliberate** placeholder rather
+than guessing (commented at both sites, because otherwise it reads as an unfinished default).
+
+Two costs, both real and both worth stating rather than hiding:
+
+1. **One document serves one shape binding.** `block_v0` binds `D` to **1024 and 256**, so no single
+   literal — and no single `assume: ["D == n"]` — is correct for the task. A two-shape block row
+   needs two runs over two documents. Filling the placeholder in from the first binding would make
+   the document *quietly wrong* at the second, which is strictly worse than loudly incomplete: a
+   wrong divisor is a wrong `rsqrt` argument, i.e. a numerical defect a gate has to catch.
+2. **It spends an agent repair on a schema limitation.** The scaffolded block cannot lower until an
+   agent writes the pin and the divisor — two lines that teach nothing about kernel authoring.
+
+**Decision: v0.3 stays frozen, same reasoning as portability-contract §10.6** — five CUDA templates
+and the NKI templates all match on exact step sequences, and widening the operand surface means
+re-verifying all of them. The v0.4 change is to let an operand name a symbol the document's shape
+environment already binds (`operand: {symbol: D}` or similar), so the divisor is *derived from the
+binding* instead of pinned against it. That removes the placeholder, the pin, and both costs above.

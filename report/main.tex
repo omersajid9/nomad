@@ -3,8 +3,8 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% report/check_numbers.py re-derives every CSV-derived figure below (102 of them) and fails on
-% drift; the 19 that come from running a tool, or from raw runner output that .gitignore excludes,
+% report/check_numbers.py re-derives every CSV-derived figure below (119 of them) and fails on
+% drift; the 21 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
@@ -14,6 +14,13 @@
 % box. Their E2 tables DISAGREE and that disagreement is a result (Sec.5.2): on a host that cannot
 % run G4 the gates look like a 5-mutant advantage, and on silicon they are a 3-mutant one.
 % Never merge the two tables, and never quote 12-vs-7 as a gate-stack result.
+%
+% THE 3/3-vs-0/3 AGENT RESULT (Tab.6c) IS n = 6 AND p = 0.100. It is the strongest-looking number
+% in the paper and it is not significant. Every sentence that states it also states its n, on
+% purpose. Do not promote it to the abstract's first claim, do not pool its runs with the 96-run
+% matrix (max_steps and target_gate differ), and do not say the agent "iterated on" or "repaired"
+% a mismatch: per shape binding it repaired 0 of the 5 it was shown, and 5 of 6 trajectories
+% ended worse. Its two arms are also confounded with how much the model reasons -- see Sec.5.5.
 
 \documentclass[sigconf,nonacm,10pt]{acmart}
 
@@ -343,11 +350,16 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{102 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{119 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
-exact enumeration rather than restating. It also compares the curated \code{experiments/} copy
+exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
+into \code{experiments/}; for those the script reads the committed session directory by its pinned
+session id --- including each run's raw \code{log.jsonl}, because for the agent session the summary
+table and the log disagree about what the loop saw and only the log answers the question the section
+asks. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
-agrees with the paper. A further 19 figures come from running a tool, or from raw runner output
+agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
+further 21 figures come from running a tool, or from raw runner output
 that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
 the command that reproduces each, and are a review step rather than an automated one.
 
@@ -869,6 +881,7 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 \textbf{not significant at $0.05$}. Both arms: \code{graph}, \code{scratch}, \code{target\_gate: G5},
 \code{max\_steps} 6, identical \code{driver\_sha256} and \code{start\_sha256}; they differ only in
 the gate set. Source: \code{gpu/out/20261215-034029-DESKTOP-B4P9GC3/}.}
+\end{table}
 
 \paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
 (577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.8\% of all
@@ -1001,7 +1014,10 @@ reach G5. The \code{tests-only} arm's three end rejected at G4 with 300{,}936--3
 elements wrong. \textbf{Fisher two-tailed $p = 0.100$, at $n = 6$.} That is the direction the thesis
 predicts and it is not significant at $0.05$; more seeds are being collected, and until they land
 this is a measured observation with six runs behind it rather than a demonstrated effect. We
-deliberately do not make it this paper's headline claim.
+deliberately do not make it this paper's headline claim. For the record of what would settle it:
+holding the split, five seeds per arm gives $p = 0.008$ and eight gives $p = 1.6\times10^{-4}$, so
+the question is answerable at a sample this experiment can afford --- and the reason we are not
+reporting that sample is that we have not run it.
 
 \paragraph{The loop received the feedback and did not act on it. This is the part that is new, and
 it does not need statistics.} The baseline is worth stating exactly, because it is what makes one

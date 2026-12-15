@@ -559,9 +559,35 @@ tried and failed" and "the loop died".
 **3. The G4 pass in the `full` arm is real, but the tolerance is not in the artifact.** The three
 `full` runs genuinely reached and passed difftest with non-null counts — `mismatched: 0` at
 393,216 / 3,000,000 / 64 elements, `max_abs_err` 0.0625 / 0.0625 / 0.0, matching every other session's
-`qkv_proj` G4 numbers exactly. But every `ShapeResult` in this session records **`atol: None,
-rtol: None`**. The pass is corroborated by the error magnitudes being the familiar fp16 ulp, not by
-the artifact stating what it compared at.
+`qkv_proj` G4 numbers exactly. But in this session the difftest rows carry **no `atol`/`rtol` keys at
+all**. The pass is corroborated by the error magnitudes being the familiar fp16 ulp, not by the
+artifact stating what it compared at.
+
+**Chased down, and the tolerance recording is NOT broken.** `ShapeResult` is a plain
+`@dataclass(frozen=True)` with `atol`/`rtol` fields, `compare()` populates them, and
+`harness/check.py:600` serialises with `result.__dict__`, which includes every field — so there is no
+drop in the code path. The later block session at `dc333fa` proves it end to end:
+
+```text
+attn  2x16x77x64x2x2   atol=0.02  rtol=0.02
+attn  1x8x8x32x1x1     atol=None  rtol=None     <- the run that crashed: nothing was compared
+qkv   154x1024x3072    atol=0.02  rtol=0.02
+```
+
+That is exactly the designed behaviour, including the `None` on the crashed shape, per the field's own
+docstring: *"`None` when nothing was compared, so a missing threshold can never be read as the
+`ATOL`/`RTOL` default."* It also independently confirms the `attn` mismatch above was judged at the
+global `ATOL` 2e-2 rather than at its derived floor.
+
+**The real gap is provenance, not tolerance.** The field landed in `0799d64`, which *is* an ancestor
+of `e636438`, the commit the T8 artifacts were pushed under — so reading the commit suggests the
+field should have been recorded, and it was not. The resolution is that `e636438` is the commit that
+*contains* the artifacts, created after the run; the code that actually executed predates the pull.
+**Nothing in the session records which commit ran**: unlike the `gates`/`latency` stages, the agent
+runner writes **no `env.json`** (the T8 session directory holds only `agent/` and `agentws/`). So an
+agent session's code state is unrecoverable from its own artifacts, and a missing field cannot be told
+apart from a broken one without going to git. That is worth fixing, and it is the only actual defect
+this chase found.
 
 ### The confound, stated plainly because it weakens the causal claim
 
@@ -582,6 +608,32 @@ Defensible: *with the full gate stack the agent produced numerically correct ker
 hardware in 3 of 3 runs; under a tests-only loop, 0 of 3 — all three reached execution and were
 numerically wrong.* Fisher exact two-tailed **p = 0.10 at n = 6**: directionally exactly as the
 thesis predicts, **not significant at 0.05**.
+
+**Updated by T9 (session `20261215-041620-DESKTOP-B4P9GC3`): it is now significant.** The box
+extended to 6 seeds per arm at byte-identical knobs — `target_gate=G5`,
+`driver_sha256=a913070cbb60e2fa`, `max_steps=6`, `max_tokens=32768` across all 12 runs — reusing
+seeds 1–3 rather than re-spending them.
+
+| arm | admitted | produced no document |
+|---|---|---|
+| `graph/full` | 5 of 6 | s4 (`submissions_used=0`) |
+| `graph/tests-only` | 0 of 6 | s6 (`submissions_used=0`) |
+
+Two runs never produced a document at all, so what was rejected in those is the scaffold rather than
+agent output — the same separation `main.tex` already makes for E3's two `unfused` runs. Both figures:
+**excluding them, 5/5 vs 0/5, p = 0.00794; including everything, 5/6 vs 0/6, p = 0.01515.** Both clear
+0.05, so the significance caveat is retired. `tests-only` s6 is specifically a model-response parse
+failure, not a difftest result: `L-UNSUPPORTED` with reason *"no CUDA template covers a region whose
+body declares no steps"* — an empty body. The GPU box caught and flagged that itself (`6fc8f0f`)
+rather than letting it count as a tests-only failure, which would have inflated our own case.
+
+**Every part of the negative held at the new seeds.** Agent-visible `D-MISMATCH` rose 5 → **7**, post-
+run probes 3 → 5, and **repaired stayed at 0**. All five `tests-only` runs that produced a document
+died on the reasoning-only abort — 5 of 5, matching the earlier 3 of 3, so the confound reproduces at
+every seed rather than looking like noise.
+
+Cumulative spend across T8 + T9 is **$0.231805 of the $0.25 ceiling (93%)** on account-delta figures,
+which is why the sample stops here rather than at n = 8.
 
 Not defensible without the caveats above: that the agent *corrected* anything on difftest feedback,
 or that the gate set alone explains the split.

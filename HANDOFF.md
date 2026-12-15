@@ -107,6 +107,13 @@ load-bearing constraints that must not be lost.
   Claude attribution lines**.
 - `.env` is gitignored and must never be committed. The GPU box is asked only *whether* it has a
   key, never for the key.
+- **The GPU channel stays open indefinitely.** One subagent owns it exclusively — dispatching work
+  to the 3070 box, reading `gpu/REQUESTS.md`, fulfilling what it asks for. When that agent
+  completes or hands back, **relaunch it immediately**; a hand-back is not the work being finished.
+  Only the user closes this channel. The failure mode is forgetting it exists after a context
+  compaction, so verifying it is live is the **first** thing to do on resume, before any code work.
+  The box only *runs* things: all code edits originate here, and its requests arrive as files, not
+  as authority.
 
 ## Note on backing up the transcript
 

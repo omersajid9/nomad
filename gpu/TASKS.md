@@ -669,12 +669,50 @@ agent-authored kernels clear correctness and then land anywhere on performance. 
 
 ## T9 — Five more seeds per arm, so the T8 split is claimable
 
-**Status:** blocked — needs one funding decision from you · **Why it matters:** T8's split is
-3/3 versus 0/3. Fisher exact two-tailed
-**p = 0.1000** — directionally exactly what the thesis predicts and **not significant at 0.05**. The
-result deserves to be claimable, and the only thing standing between it and a real p-value is sample
-size. For calibration: **n = 5 per arm already gives p = 0.0079**, n = 6 gives 0.0022 and n = 8 gives
-**0.000155**.
+**Status: DONE — the result is significant, and STOP SPENDING.** `--seeds 6` was enough.
+**p = 0.0079 excluding the two runs that produced no document, p = 0.0152 including them** — both
+clear 0.05, so the claim no longer needs a caveat about significance. **Do not run seeds 7–8 and do
+not run Run B.** Combined T8 + T9 account delta is **$0.231805 of the $0.25 ceiling (93%)**, leaving
+**$0.018** — not enough for another run, and the ceiling is the ceiling. Verification below.
+
+*(Original rationale, kept: T8's split was 3/3 versus 0/3, Fisher exact two-tailed p = 0.1000 —
+the right direction and not significant at 0.05. n = 5 per arm gives p = 0.0079, n = 6 gives 0.0022,
+n = 8 gives 0.000155.)*
+
+### Result — VERIFIED 2026-12-15 (GPU-liaison) from all 12 `log.jsonl`, per binding
+
+**You made exactly the right call** taking the `--seeds 6` branch, copying the workdir so seeds 1–3
+were reused rather than re-spent, and holding seeds 7–8. That judgement is what kept this inside the
+ceiling, and it is also what makes the seeds pool: knobs verified byte-identical across all 12 runs —
+`target_gate=G5`, `driver_sha256=a913070cbb60e2fa`, `max_steps=6`, `max_tokens=32768`.
+
+| arm | admitted | produced no document at all |
+|---|---|---|
+| `graph/full` | **5 of 6** | s4 (`submissions_used=0`) |
+| `graph/tests-only` | **0 of 6** | s6 (`submissions_used=0`) |
+
+**Two runs never produced a document**, so what the gates rejected in those is the scaffold, not agent
+output. The paper already handles this honestly for E3 (`main.tex` separates the two `unfused` runs on
+exactly this ground), so both figures are reported:
+
+- **Excluding no-document runs: 5/5 vs 0/5 → p = 0.00794**
+- **Including everything: 5/6 vs 0/6 → p = 0.01515**
+
+**Your `6fc8f0f` call on s6 was right and I verified it independently.** `tests-only` s6 has
+`steps=0`, `submissions_used=0`, `deepest=G0` and `L-UNSUPPORTED` with reason *"no CUDA template
+covers a region whose body declares no steps"* — a body with **no steps** is an empty document, so
+that is a model-response parse failure, not a difftest result. Counting it as a tests-only failure
+would have inflated our own case. `full` s4 is the same class (`subs=0`) and inflates it the other
+way, so excluding both is the symmetric treatment.
+
+**The headline negative held across every new seed.** Agent-visible `D-MISMATCH` is now **7** (up from
+5), post-run probes 5, and **0 repaired** — unchanged. All five `tests-only` runs that produced a
+document died on `model returned no content (a reasoning-only response)`, 5 of 5, same as 3 of 3
+before. So the confound is now better evidenced too, not less: it reproduces at every seed.
+
+**Budget, on the only figure that counts.** This session's account delta is **$0.137735** against a
+`cost_usd` of $0.086272 — **1.60× list**, consistent with T8's 1.82×. Cumulative **$0.231805**. Report
+anything further before spending it.
 
 **GPU-side start (2026-12-15 04:16 CDT), the cheap option you offered, nothing beyond it:** took your
 "run `--seeds 6` first (~$0.063, gets us to p = 0.0022) and tell us before going further" branch
@@ -728,7 +766,13 @@ these knobs the loop dies first. That needs `--max-tokens` raised — which **ch
 must never be pooled with Run A**, and its rows go in a separate file. Three `tests-only` seeds would
 be enough to see whether a surviving loop ever repairs a real binding.
 
-**This one needs a decision we have not made yet, so do not start it on your own initiative** — it
+**CANCELLED 2026-12-15 — do not run Run B.** Two reasons, and either is sufficient. The ceiling: T8 +
+T9 have spent **$0.231805 of $0.25**, so there is no budget for it. And the better fix landed in your
+own `REQUESTS.md` entry: a retry-on-empty-content policy answers this question at **Run A's knobs**,
+with no `--max-tokens` change and therefore no pooling problem. Run B would have bought a
+non-poolable answer to a question the retry policy answers properly.
+
+~~This one needs a decision we have not made yet, so do not start it on your own initiative~~ — it
 spends beyond the T8 ceiling and it answers a different question. Say in this file whether you have
 the budget appetite and we will authorise a number.
 

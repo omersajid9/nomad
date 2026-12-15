@@ -463,11 +463,20 @@ def test_the_fused_region_reaches_g4_and_stops_at_d_unavailable(tmp_path) -> Non
     assert report.metrics["lowered"]["norm_qkv"]["source"] == "lowered/norm_qkv.cu"
 
 
-def test_a_post_g2_lowering_failure_is_charged_to_the_harness(tmp_path) -> None:
-    """Agent-contract §6: a G3 failure after G1 and G2 passed is a lowering bug, so exit 2.
+def test_dropping_the_weight_transpose_is_now_caught_at_g2(tmp_path) -> None:
+    """`transpose_b: false` is a semantic defect, and G2 stopped letting it through to G3.
 
-    The agent cannot act on it and must not be told it was its mistake -- `transpose_b: false` is a
-    region G1 and G2 both admit and the sm86 template does not cover.
+    This test used to assert the opposite end of the ladder: that G1 and G2 both **admit**
+    `transpose_b: false` and G3 refuses it as `L-TEMPLATE`, exit 2, which agent-contract §6 charges
+    to us rather than to the agent. That was never a property of the defect. Dropping the transpose
+    makes the region compute `x @ w` where its reference computes `x @ w.T` -- a different function
+    on a non-symmetric weight -- so the only reason it reached G3 was that G2 could compare declared
+    shapes and slots but not *meaning*. `V-EQUIV` closed that, and this is the honest assertion.
+
+    §6's end-to-end coverage does not disappear with the fixture: it moves onto a region that is
+    genuinely equivalent and genuinely uncoverable, which is what `L-UNSUPPORTED` reports for the
+    `softmax*.pkir.yaml` family. The exit rule itself stays pinned directly by
+    `test_the_lowering_exit_rule_spares_the_agent_fixable_code` below.
     """
     run = fused_run(tmp_path)
     kernel = run / "kernels" / "norm_qkv.pkir.yaml"
@@ -475,11 +484,12 @@ def test_a_post_g2_lowering_failure_is_charged_to_the_harness(tmp_path) -> None:
     doc["body"][6]["for"]["body"][7]["matmul"]["transpose_b"] = False
     kernel.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
 
-    assert run_check(run, upto="G2")[0] == 0
-    code, report = run_check(run, upto="G3")
-    assert code == 2
-    assert report.gate == "lower"
-    assert [diag.code for diag in report.diagnostics] == ["L-TEMPLATE"]
+    code, report = run_check(run, upto="G2")
+    assert code == 1, report.summary()  # the agent wrote it, so the agent fixes it: exit 1
+    assert report.gate == "verify"
+    assert [diag.code for diag in report.diagnostics] == ["V-EQUIV"]
+    # The region, not the harness, is named -- and it is named before anything is lowered.
+    assert not (run / "lowered").exists() or not any((run / "lowered").glob("*.cu"))
 
 
 def test_the_lowering_exit_rule_spares_the_agent_fixable_code() -> None:

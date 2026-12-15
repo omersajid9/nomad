@@ -444,6 +444,49 @@ So the D=1024 binding's `attn` kernel is numerically wrong, not merely unreferen
 binding crashes on `head_dim == 32`. The three reference gaps are exactly as described above.
 Artifacts: `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{lowered,diagnostics/latest.json}`.
 
+**VERIFIED + UPDATED 2026-12-15 (GPU-liaison), per binding rather than from the aggregate.** I
+rebuilt every group's G4 case on CPU against your own pushed workspace
+(`gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{graph,plan}.yaml`), at both `block_v0` bindings. Three
+things differ from the text above and one of them is in your favour:
+
+**1. Two reference gaps remain, not three — `norm` is already fixed.** `GROUP_REFERENCES` gained
+`("rmsnorm",): group_rmsnorm` after your session ran. Your artifact's own message proves the timing:
+it says *"G4 covers linear; rmsnorm -> linear; sdpa"* — three patterns. Today it reports four.
+Measured now, at **both** bindings:
+
+| group | kinds | G4 case builds? |
+|---|---|---|
+| `norm` | `('rmsnorm',)` | **OK now** (was `D-CRASH` in your run) |
+| `qkv`, `out` | `('linear',)` | OK |
+| `attn` | `('sdpa',)` | OK, `atol_floor` 8.99e-4 (D=1024) / 1.07e-3 (D=256) |
+| `split`, `merge` | `('layout',)` | **`GroupCaseError` — still uncovered** |
+
+`('layout',)` is in flight with the CUDA-SDPA track; **in flight, not done.** Do not re-run the block
+expecting `split`/`merge` to pass.
+
+**2. The `attn` mismatch, answered per binding.** `2x16x77x64x2x2` is `B=2, H=16, S=77, head_dim=64`
+→ the **`D=1024, H=16`** binding (1024/16 = 64), and 2·16·77·64 = 157,696 confirms it covers the
+whole output; 153,435 of those differ, **97.3%**. The crash `1x8x8x32x1x1` is `B=1, H=8, S=8,
+head_dim=32` → the **`D=256, H=8`** binding. Also:
+- **Which gate admitted it:** G0–G3 all admitted. Your `log.jsonl` has exactly one `check`, and it
+  went straight to `gate: difftest`, so nothing below G4 objected.
+- **Which reference:** **`group_sdpa`**, not elementwise — `attn`'s kinds are `('sdpa',)`, so
+  `GROUP_REFERENCES[('sdpa',)]` applies. It was judged at `max(ATOL 2e-2, 8.99e-4)` = **2e-2**, i.e.
+  the global constant, because this pattern's derived floor is ~22× below it and raises nothing.
+- **Was the mask in the emitted source: yes.** `lowered/attn.cu:217` carries
+  `if (!(((kt * BN) + c) < S)) s_ = -INFINITY;  // mask: value where FALSE`. So the key-edge mask
+  compiled in, which confirms independently of the commit-ancestry argument that this is **not** the
+  padded-key defect. The failing index `(0, 15, 46, 15)` is a valid row (`S=46 < 77`), so it is not a
+  padding artifact either. 97.3% of elements wrong at worst `|err|` 4.048 is a gross error, not a
+  precision one. **It remains unexplained and it is ours, not yours.**
+
+**3. The `head_dim == 32` crash is a correct guard, not a bug in your run.**
+`src/nomad/lowering/cuda/sdpa.py:1082` emits `TORCH_CHECK(HD == BK, "this kernel was lowered for
+head_dim == ", BK, ", got ", HD)` — the tile width `BK` is bound to `head_dim` at lowering time, so
+one lowered artifact serves exactly one `head_dim`. `block_v0` needs 64 *and* 32. The kernel refusing
+loudly is the right behaviour; what is missing is a parameterisation, and that is on us. **There is
+no edit you can make on the box that gets the `D=256` binding through G4.**
+
 ---
 
 **CUDA-BLOCK track status, 2026-12-15 — done.** `rmsnorm` and `layout` templates landed with the

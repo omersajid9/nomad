@@ -21,6 +21,16 @@ the reverse: the two answer the same question on different hardware and, for E2,
 *disagreement* is the paper's result. Likewise ``experiments/trn2_device/`` carries the on-silicon
 Trainium run and ``experiments/ablation/ablation_config.csv`` the no-model configuration arm.
 
+A FOURTH KIND IS NOT A TABLE AT ALL: two GPU sessions the paper cites have not been curated into
+``experiments/`` yet, so they are read out of ``gpu/out/<session-id>/`` directly, pinned by full
+session id in ``_SESSION_DIRS`` (see the note there). For the 6-run agent session this goes down to
+each run's raw ``log.jsonl``, and that is not incidental. The session's summary CSV describes the
+*post-run probe ladder*; §5.5's claims are about what the loop saw *while it was running*, and the
+two give different answers -- 8 ``D-MISMATCH`` checks in the logs, of which 3 are the harness's own
+probe and only 5 were ever visible to the agent, and a per-code reading of the CSV suggests the
+agent repaired a binding when per-binding it repaired none. Checking the summary would have
+confirmed a claim the logs refute, so these checks read the logs.
+
 WHERE A CHECK IS ROUNDED, THAT IS DELIBERATE. The GPU track appends sessions to its curated tables
 as the box runs, so a check pinned to five decimal places would fire on a fresh session rather than
 on a changed claim. Checks over those tables therefore pin the precision the paper actually
@@ -148,8 +158,11 @@ def _session_logs(session: str, pattern: str) -> dict[str, list[dict]]:
     if not runs:
         raise FileNotFoundError(f"no agent workspaces under {base.relative_to(ROOT)}/{pattern}")
     return {
-        p.name: [json.loads(line) for line in (p / "log.jsonl").read_text(encoding="utf-8").
-                 splitlines() if line.strip()]
+        p.name: [
+            json.loads(line)
+            for line in (p / "log.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         for p in runs
     }
 
@@ -795,8 +808,19 @@ def _t8_admitted(gates: str) -> tuple[int, int]:
 
 def _t8_arms_comparable() -> bool:
     """The two arms differ in `gates` and in nothing else that could explain the split."""
-    held = ("model", "prompt_arm", "driver_sha256", "target_gate", "max_steps", "max_tokens",
-            "start_sha256", "mode", "start", "device", "task")
+    held = (
+        "model",
+        "prompt_arm",
+        "driver_sha256",
+        "target_gate",
+        "max_steps",
+        "max_tokens",
+        "start_sha256",
+        "mode",
+        "start",
+        "device",
+        "task",
+    )
     rows = _t8_rows()
     return all(len({r[k] for r in rows}) == 1 for k in held)
 
@@ -853,8 +877,11 @@ def _t8_visible_mismatches() -> tuple[int, int, int]:
         final = json.loads(
             (_session_path(_SESSION_T8, "agentws") / run / "run.json").read_text(encoding="utf-8")
         )["submission"]
-        hits = [r for r in records if r.get("gate") == "difftest" and "D-MISMATCH" in (
-            r.get("codes") or [])]
+        hits = [
+            r
+            for r in records
+            if r.get("gate") == "difftest" and "D-MISMATCH" in (r.get("codes") or [])
+        ]
         total += len(hits)
         probes += sum(1 for r in hits if r.get("submission") == final)
     return total, probes, total - probes
@@ -956,6 +983,24 @@ def _block_g4_attn_mismatch() -> tuple[int, int, float]:
         if case["shape"] == "2x16x77x64x2x2":
             return case["mismatched"], case["numel"], round(case["max_abs_err"], 3)
     raise KeyError("no attn case at 2x16x77x64x2x2")
+
+
+def _sdpa_ragged_key_mask() -> tuple[bool, bool, bool]:
+    """Sec.6's counterexample: the ragged-key-edge defect, and the repair now in the document.
+
+    Three things are pinned, because the paper quotes the document rather than a CSV: that the
+    ``mask`` step on the key axis is still there (remove it and the defect returns), that its
+    predicate is the key-index bound and not a query-axis one (the whole point is the AXIS), and
+    that the document still records the figures Sec.6 quotes. This is a weaker kind of check than
+    the rest of this file -- it pins a source file, not a measurement -- and it is here because
+    the alternative is quoting a number with nothing behind it at all.
+    """
+    text = (ROOT / "examples/sdpa.pkir.yaml").read_text(encoding="utf-8")
+    return (
+        'where: "kt*tile.n + k_idx < S"' in text,
+        "value: -.inf" in text,
+        "202 of 616" in text and "1.23x" in text,
+    )
 
 
 def _block_g4_passing_counts() -> dict[str, list[int]]:
@@ -1642,8 +1687,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     # sentence; this check exists so that the number cannot drift into looking like one.
     (
         "Tab.6c gates: full vs tests-only, admitted with a real G4 in the loop",
-        lambda: (_t8_admitted("full"), _t8_admitted("tests-only"),
-                 round(_fisher(3, 0, 0, 3), 4)),
+        lambda: (_t8_admitted("full"), _t8_admitted("tests-only"), round(_fisher(3, 0, 0, 3), 4)),
         ((3, 3), (0, 3), 0.1),
         "Tab.6c, Sec.5.5, abstract",
     ),
@@ -1723,8 +1767,14 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "block G4 per region -- two pass, one wrong, three have no reference to compare against",
         _block_g4_by_region,
-        {"qkv": "pass", "out": "pass", "attn": "mismatch",
-         "norm": "no-reference", "split": "no-reference", "merge": "no-reference"},
+        {
+            "qkv": "pass",
+            "out": "pass",
+            "attn": "mismatch",
+            "norm": "no-reference",
+            "split": "no-reference",
+            "merge": "no-reference",
+        },
         "Sec.5.4, Sec.6",
     ),
     (
@@ -1738,6 +1788,12 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _block_g4_passing_counts,
         {"qkv": [473088, 6144], "out": [157696, 2048]},
         "Sec.5.4",
+    ),
+    (
+        "sdpa ragged-key mask: predicate on the KEY axis, -inf fill, 202/616 and 1.23x recorded",
+        _sdpa_ragged_key_mask,
+        (True, True, True),
+        "Sec.6 (the counterexample to static admission)",
     ),
     # ---- DeviceSpec honesty markers ------------------------------------------------
     ("trn2 fields marked UNVERIFIED", _unverified_fields, 3, "Sec.2.3, Sec.6"),
@@ -1873,6 +1929,23 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "Sec.4's 'over 18,000 lines': a bound rather than a digit, because four tracks are still "
         "landing code (it moved by 739 lines during one editing session)",
         "find src/nomad -name '*.py' | xargs wc -l | tail -1",
+    ),
+    (
+        "Sec.5.4: all six attention_block regions lower -- `admitted at lower`, five templates "
+        "registered (tiled_gemm, fused_norm_gemm, sdpa, rmsnorm, layout), after the two document "
+        "edits the G3 diagnostic itself asks for (assume D == 1024 and the matching mean divisor). "
+        "This is the fastest-moving number in the paper: 4 -> 3 -> 1 -> 0 during one draft, so "
+        "RE-RUN IT LAST. The lowered sizes in the block G4 record above are the committed proof "
+        "that six regions emitted code on 2026-12-15, which is the form the paper quotes",
+        "nomad init attention_block <ws> --device sm86 && nomad check <ws> --upto G3",
+    ),
+    (
+        "Sec.5.5's T8 is n = 6 and an expansion is in flight (filed as T9 on the GPU box). For "
+        "whoever updates it: at 5 seeds per arm a 5/5-vs-0/5 split gives Fisher p = 0.0079 and at "
+        "8 it gives 0.000155, so the expanded sample can settle this -- and if it does, Sec.5.5's "
+        "'not significant at 0.05' sentence and Table 6c BOTH change, together with the abstract. "
+        "Do not pool the new seeds with these six if max_tokens was raised: that is a changed knob",
+        'python3 -c "from report.check_numbers import _fisher; print(_fisher(5,0,0,5))"',
     ),
 ]
 

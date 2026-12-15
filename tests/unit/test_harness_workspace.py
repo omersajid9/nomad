@@ -222,32 +222,42 @@ def test_attention_block_unfused_is_admitted_at_g1(tmp_path):
     assert boundaries["merge"] == ["o", "o2"]
 
 
-def test_attention_block_unfused_reaches_the_lowering(tmp_path):
-    """G3 is where "no template for this region" is answered, and what is left of that answer.
+def test_the_unpinned_normalized_axis_is_caught_at_g2_not_g3(tmp_path):
+    """The scaffold's deliberate hole is answered by G2 symbolically, a gate before lowering.
 
-    Five of the block's six unfused regions lower as scaffolded: the two linear ones, `attn`
-    (`lowering/cuda/sdpa.py`), and `split`/`merge` (`lowering/cuda/split_merge.py`). The sixth,
-    `norm`, is refused -- and not for want of a template. `lowering/cuda/rmsnorm.py` covers it; the
-    *scaffold* is deliberately incomplete, because PKIR v0.2 cannot name a tensor extent as an
-    `elementwise` operand and this graph states the normalized axis as the parameter `D`. So the
-    refusal is located at the divisor and names its own repair, which
-    `test_the_block_lowers_once_the_normalized_axis_is_pinned` then applies.
+    `norm`'s scaffold leaves the RMSNorm mean divisor at a placeholder, because `block_v0` binds
+    `D` to **two** values (1024 and 256) and PKIR v0.3 cannot name a tensor extent as an
+    `elementwise` operand -- so no literal is right for the task, and the document is deliberately
+    incomplete rather than unfinished (`harness/templates.py` says so at both operand sites).
 
-    Nothing here runs a kernel: this host has no GPU, and `nomad check --upto G4` on a region that
-    does lower returns `D-UNAVAILABLE`.
+    This test used to assert the hole surfaced at **G3 as `L-TEMPLATE`** on
+    `/body/2/elementwise/operand`, exit 2. That was not a property of the defect, it was the
+    deepest gate that could see it: G2 could compare declared shapes and slots but not *meaning*.
+    With `V-EQUIV` symbolic equivalence in place, G2 now rejects it for the right reason and names
+    the residual -- the argument of `rsqrt` exceeds the reference's by `63/64 * sum(x*x)`, which is
+    exactly a mean divided by 1 where it should be divided by 64. Earlier, cheaper, and about the
+    computation instead of about template coverage.
+
+    The pinned arm -- that one edit to one document clears both G2 and G3 and emits CUDA for all six
+    regions -- is `test_the_block_lowers_once_the_normalized_axis_is_pinned` below. The two together
+    are what make the gate's earliness a measured property rather than a claim.
+
+    Nothing here runs a kernel: this host has no GPU.
     """
 
     run = block_run(tmp_path)
     code, report = run_check(run, upto="G3")
-    assert code == 2, report.summary()  # §6: a G3 refusal after G1+G2 passed is charged to us
-    assert report.gate == "lower"
-    assert {d.code for d in report.bounded()} == {"L-TEMPLATE"}
+    assert code == 1, report.summary()  # a G2 rejection is the agent's to fix, so exit 1
+    assert report.gate == "verify"
+    assert {d.code for d in report.bounded()} == {"V-EQUIV"}
+    # Located, not global: five of the six regions are equivalent to their references.
     assert {d.file for d in report.bounded()} == {"kernels/norm.pkir.yaml"}
-    assert {d.pointer for d in report.bounded()} == {"/body/2/elementwise/operand"}
     assert all(d.line > 0 for d in report.bounded())
-    for name in ("qkv.cu", "out.cu", "attn.cu", "split.cu", "merge.cu"):
-        assert (run / "lowered" / name).is_file(), name
-    assert not (run / "lowered" / "norm.cu").exists()
+    # The residual is evidence, not just a verdict -- it says which term is wrong and by how much.
+    message = " ".join(d.message for d in report.bounded())
+    assert "rsqrt" in message and "63/64" in message
+    # G2 rejected, so nothing lowered at all -- not even the five regions that would have.
+    assert not (run / "lowered").exists() or not any((run / "lowered").glob("*.cu"))
 
 
 def test_the_block_lowers_once_the_normalized_axis_is_pinned(tmp_path):
