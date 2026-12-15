@@ -9,20 +9,20 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 08:44:48
+**Last watchdog poll:** 2026-12-15 08:49:04
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 7 | 3111 |
+| CUDA-FUSED | 7 | 3112 |
 | NKI-NORM | 7 | 3484 |
 | SDPA | 3 | 1945 |
 | REPORT | 5 | 2393 |
-| AGENT-EVAL | 6 | 1450 |
+| AGENT-EVAL | 6 | 1491 |
 | FUSED-G4 | 4 | 1194 |
 | GRAPH-OPEN | 3 | 1285 |
 | TRN-DEVICE | 0 | 0 |
 
-**CPU suite:** `3 failed, 291 passed, 82 deselected in 33.82s`
+**CPU suite:** `FAILED tests/unit/test_lowering_fused.py::test_an_unfused_group_still_scaffolds_the_skeleton 2 failed, 316 passed, 82 deselected in 36.66s`
 <!-- AUTO:END -->
 
 ---
