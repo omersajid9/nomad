@@ -455,6 +455,44 @@ run, keys the event on a `cmd: check` record whose `codes` contain `D-MISMATCH` 
 check for the same run, checks spend against both the ceiling and the expected range, and scans every
 artifact for an API-key-shaped string. The key scan over all 96 existing runs is clean.
 
+## 9b. The first whole-block G4, and a claim of mine it demolished
+
+Session `20261215-041509-DESKTOP-B4P9GC3` at `dc333fa`. This entry exists because **this track made a
+claim that cost the GPU box a session**, and the correction belongs next to the claim.
+
+I verified that `attention_block` lowers all six regions at G3 after the two edits its own diagnostic
+asks for, and then wrote — in `gpu/TASKS.md` and `gpu/REQUESTS.md` — that *"the only thing between
+this and the project's first whole-block G4/G5 numbers is a CUDA runtime."* The first half was
+measured. **The second half was an inference I never checked**, and it is false. G3 admitting says
+nothing about whether G4 has a reference to compare against.
+
+Run on hardware, G4 rejects the block with five diagnostics:
+
+| code | region | detail |
+|---|---|---|
+| `D-CRASH` | `attn` | `1x8x8x32x1x1`: lowered for `head_dim == 64`, got 32 |
+| `D-MISMATCH` | `attn` | `2x16x77x64x2x2`: 153,435 of 157,696 differ, worst `\|err\|` 4.048 |
+| `D-CRASH` | `merge` | `layout`: no group reference |
+| `D-CRASH` | `norm` | `rmsnorm`: no group reference |
+| `D-CRASH` | `split` | `layout`: no group reference |
+
+Three are reference gaps — `GROUP_REFERENCES` has no `rmsnorm` or `layout` entry — which the
+CUDA-BLOCK track filed against its own deliverable, independently and at the same time. Two are real:
+
+- **The `attn` kernel is numerically wrong at the `D = 1024` binding.** The obvious explanation is
+  ruled out: `8e9d683`, the key-edge `mask` fix, **is an ancestor of `dc333fa`**, so this is not the
+  padded-key defect. 153,435 of 157,696 elements at worst `|err|` 4.048 is not a tolerance question
+  either. It is unexplained, and it is the first whole-block G4 result the project has ever had.
+- **`head_dim == 64` is hardcoded in the sdpa template** — the *same two-binding assumption* that the
+  `norm` divisor had, one level deeper. `block_v0` gives `D/H` = 1024/16 = 64 and 256/8 = 32, so
+  pinning `D` fixes the divisor and leaves the template specialised to one binding.
+
+The lesson is the one already recorded in §3 and at `gpu/TASKS.md` T5 about `split_merge.py`, and I
+repeated it in a new costume. There it was *a committed module is not a wired one*; here it is **a
+gate admitting is not the next gate being runnable**. Both times I treated a verified fact about one
+layer as a prediction about the next, and both times the prediction was wrong in the optimistic
+direction. What a run shows is bounded by what it ran.
+
 ## 10. T8: the loop finally saw a mismatch. It did not repair one.
 
 Session `20261215-034029-DESKTOP-B4P9GC3` at `e636438`, 6 runs, `qkv_proj` on `sm86`,

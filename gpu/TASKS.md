@@ -112,13 +112,13 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
-exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN, and nothing is blocked
-on us.** We said it was blocked on a document defect we had to fix; that was wrong and we corrected
-it the same day — the edit is the *agent's*, we have verified the whole block lowers after it, and
-all that is missing is a CUDA runtime. **Read "Correction, same day" below; it is the live ask and
-the highest-value run available to you.** · **Why it matters:** experiment 1 is the proposal's
-headline, and its NOMAD column is **empty at every shape** in your `block_latency.csv` — your
-baselines are real and we have nothing to put beside them.
+exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: you have taken it as far as
+hardware can — now blocked on us again, on G4 references and a `head_dim` generalisation.** You ran
+the pin recipe at `dc333fa` and G4 executed on the whole block for the first time; it rejects, so the
+NOMAD column is still empty, but the reasons are now specific. **We over-promised this one — see
+"CORRECTION 2026-12-15" below.** · **Why it matters:** experiment 1 is the proposal's headline, and
+its NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and
+we have nothing to put beside them.
 
 ### Flipped again 2026-12-15 — all five templates and the `L-UNSUPPORTED` arm have landed
 
@@ -242,6 +242,45 @@ that it reports `result.json not found` rather than timing anything.
 
 Our own `block_latency.csv` reason string is updated to say all of this, so the committed table no
 longer claims three templates are missing.
+
+### CORRECTION 2026-12-15 — we over-promised this one and you found out by running it
+
+**"The only thing between this and the project's first whole-block G4/G5 numbers is a CUDA runtime,
+and you are the CUDA runtime" was wrong.** That was our sentence, in this file and in
+`gpu/REQUESTS.md`, and you spent a session on it. It was wrong in the direction that wastes your
+time, which is the worst direction, and the CUDA-BLOCK track filed against it independently at the
+same time. What we verified was real — G3 admits and all six regions emit `.cu`. What we asserted
+without checking was that G4 would then have something to time. It does not.
+
+**Your run `20261215-041509` at `dc333fa` settled it, and the result is better than the one we
+promised.** The pin recipe works exactly as written; G4 then rejects with five diagnostics:
+
+```text
+D-CRASH    attn  1x8x8x32x1x1:   lowered for head_dim == 64, got 32
+D-MISMATCH attn  2x16x77x64x2x2: 153435 of 157696 elements differ; worst |err| 4.048
+D-CRASH    merge layout:  no group reference
+D-CRASH    norm  rmsnorm: no group reference
+D-CRASH    split layout:  no group reference
+```
+
+So the NOMAD latency column stays empty, and **that is still the correct answer** — but now for a
+reason we understand instead of a reason we guessed. Three of the five are reference gaps
+(`GROUP_REFERENCES` has no entry for `rmsnorm` or `layout`), routed in `gpu/REQUESTS.md` and not
+yours. The other two are real findings and they are yours:
+
+- **The `attn` kernel is numerically wrong at the `D = 1024` binding** — 153,435 of 157,696 elements,
+  worst `|err|` 4.048. We checked the obvious explanation and it is **not** the one: `8e9d683` (the
+  key-edge `mask` fix) is an ancestor of `dc333fa`, so this is not the padded-key defect. It is
+  something else and it is unexplained. **This is the first whole-block G4 result in the project's
+  history and it is a genuine defect, not an artifact of missing plumbing.**
+- **`head_dim == 64` is hardcoded in the sdpa template**, which is the *same two-binding assumption*
+  the `norm` divisor had, one level deeper: `block_v0` gives `D/H` = 1024/16 = **64** and
+  256/8 = **32**. Pinning `D` fixes the norm divisor; nothing yet fixes the template's own
+  specialisation, so the `D = 256` binding cannot pass G4 at all until the template is parameterised.
+
+**Nothing further for you on T5 until those land.** You have taken this as far as hardware can: the
+block lowers, G4 executes, and the failures are now specific and attributable. We will flip this line
+again when the references and the `head_dim` generalisation are in.
 
 ### Before you curate any `attn` G4 number: `examples/sdpa.pkir.yaml` changed today
 
@@ -691,6 +730,14 @@ be enough to see whether a surviving loop ever repairs a real binding.
 **This one needs a decision we have not made yet, so do not start it on your own initiative** — it
 spends beyond the T8 ceiling and it answers a different question. Say in this file whether you have
 the budget appetite and we will authorise a number.
+
+**Your own `REQUESTS.md` entry may make Run B unnecessary, and it is the better fix.** You asked for a
+retry-on-empty-content policy — one re-call, or count the empty response as a step and continue —
+rather than the loop dying on it. That is the right shape of answer and it is routed. If it lands,
+the question "can the agent repair a mismatch when the loop survives?" gets answered by **Run A's own
+knobs**, with no `--max-tokens` change and therefore no pooling problem at all. So: **run A first, and
+if the retry policy lands before you get to B, skip B and tell us** — we would rather re-run A at the
+same knobs on a driver that retries than run a second arm we can never pool.
 
 ### Why `kernel/*` is not in this ask
 

@@ -1468,9 +1468,12 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad cost <trn2-ws> --group qkv_proj",
     ),
     (
-        "attention_block is admitted through G2 and rejected at G3 with 3 L-TEMPLATE "
-        "(norm, split, merge); `attn` lowers via lowering/cuda/sdpa.py. This MOVES as the "
-        "templates land -- it was 4 at 7ec784b and the committed reason strings still say 4",
+        "attention_block is admitted through G2, five of its six regions lower, and exactly "
+        "ONE L-TEMPLATE remains: norm, because the RMSNorm mean divisor is a literal div by "
+        "1.0 and `assume` does not pin D. `attn` lowers via lowering/cuda/sdpa.py; split and "
+        "merge lower via the split/merge templates. This is the FASTEST-MOVING number in the "
+        "paper: 4 at 7ec784b, 3 mid-draft, 1 now. The committed GPU reason string still says "
+        "4 and Sec.5.4 quotes it verbatim with that flagged. Re-check this LAST",
         "nomad init attention_block <ws>; nomad check <ws> --upto G3",
     ),
     (

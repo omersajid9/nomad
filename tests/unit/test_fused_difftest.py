@@ -230,12 +230,25 @@ def test_run_group_reports_a_crash_as_a_result(tmp_path) -> None:
 
 
 def test_a_group_without_a_reference_is_named_not_guessed(tmp_path) -> None:
-    """G4 refuses a pattern it has no reference for instead of comparing against something else."""
+    """G4 refuses a pattern it has no reference for instead of comparing against something else.
+
+    The pattern used to be `["norm"]` -- rmsnorm alone -- which stopped being uncovered when
+    `GROUP_REFERENCES[("rmsnorm",)]` landed for the standalone norm region. The property under
+    test was never about that particular gap, so it is restated over a pattern that is absent for
+    a *structural* reason: a group's kinds are ordered, so `linear -> rmsnorm` is a different
+    fusion pattern from the registered `rmsnorm -> linear` and must not be quietly matched to it.
+    A reference that gets guessed by order would compare a normalized GEMM against a GEMM of a
+    normalized input, which is a different function.
+    """
     run = fused_run(tmp_path)
     graph, plan, group, _ = pieces(run)
-    group.ops = ["norm"]  # rmsnorm alone: no entry in GROUP_REFERENCES
-    with pytest.raises(GroupCaseError, match="no group reference"):
+    group.ops = ["qkv", "norm"]  # kinds `("linear", "rmsnorm")`: the registered pattern, reversed
+    assert ("linear", "rmsnorm") not in GROUP_REFERENCES, "this test needs an uncovered pattern"
+    with pytest.raises(GroupCaseError, match="no group reference") as info:
         group_case(graph, plan, group, {"M": 8, "N": 24, "K": 16}, device="cpu")
+    # "named, not guessed": the diagnostic names the group's own pattern AND what G4 does cover
+    assert "linear -> rmsnorm" in str(info.value)
+    assert "rmsnorm -> linear" in str(info.value)
 
 
 # ------------------------------------------- the tolerance the realization needs (G4)
