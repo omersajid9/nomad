@@ -390,8 +390,8 @@ policy enabled, put three runs through all 8 steps with 8 real submissions, both
 ones reaching G2, and still wrote \code{plan.yaml} \textbf{0 of 6} times. \textbf{E4 is not decided}
 on either task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: at six
 runs the 95\% upper bound on a zero rate is roughly one in two. Nor is the output budget the
-explanation --- doubling \code{max\_tokens} to 65{,}536 changed nothing
-(Appendix~\ref{sec:e4detail}).
+explanation --- at \code{max\_tokens} 65{,}536 neither of the \textbf{two} seeds tried wrote it
+either (Appendix~\ref{sec:e4detail}).
 
 \textbf{The one clean effect is the device:} \code{sm86} admits 24/27 against \code{trn2}'s 17/29,
 $p = \mathbf{0.015}$, the mechanism being steps --- a longer loop is more chances to emit the reply
@@ -427,7 +427,8 @@ figure, though not \S\ref{sec:portability}'s G5 numbers, measured on the device.
 \textbf{Scope.} The fused block does not exist end to end: as scaffolded it is still rejected at
 \textbf{G2} by \code{V-EQUIV} and emits no code; at \code{D=1024} two timed regions are reproducibly
 slower than eager; the timed aggregate never covers all 12 region$\times$binding rows and its
-coverage \emph{changes between sessions} (8, then 10, \code{norm} never timed); and there is no
+coverage \emph{changes between sessions} (8 rows in three of the four, 10 in \code{075008},
+\code{norm} never timed); and there is no
 \emph{whole-block} time at all. Multi-region buffer sharing was deferred by design and the graph
 adapter recognizes two structures, not arbitrary models. Read neither ``the block lowers'' as ``the
 block works'' nor ``admitted at G5'' as ``faster''.
@@ -470,8 +471,8 @@ agent's signal without making admission device-independent.
 TensorIR~\cite{tensorir} and TIRx~\cite{tirx} all argue the tile is the right level for an automated
 producer. PKIR is deliberately weaker as a language and stronger as an \emph{object of verification}:
 explicit slot edges, affine slices with declared \code{pad}/\code{mask} predicates, and a closed
-capability vocabulary, so the questions G1 and G2 ask are decidable from the document plus a YAML
-file. GPUVerify~\cite{gpuverify}, ProofWright~\cite{proofwright} and PTX-in-Lean~\cite{ptx-lean} push
+capability vocabulary, so the questions G1 and G2 ask can be put to the document and a device
+description alone. GPUVerify~\cite{gpuverify}, ProofWright~\cite{proofwright} and PTX-in-Lean~\cite{ptx-lean} push
 toward formal CUDA guarantees, but all operate on the vendor artifact, after the portable decisions
 have been compiled away. NOMAD checks earlier and in portable terms, which buys backend independence,
 costs expressive power, and --- as \S\ref{sec:limits} records --- does not yet buy soundness for all

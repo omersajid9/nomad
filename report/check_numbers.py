@@ -795,16 +795,32 @@ def _ablation_block() -> tuple[int, int, set[str], set[str]]:
     )
 
 
-def _ablation_block_steps() -> tuple[int, int]:
+def _ablation_block_steps() -> dict[str, object]:
     """(runs that spent exactly one step, total runs) on the six-op task.
 
     The paper's "wrote nothing" claim must rest on this and NOT on ``files_written``, which is
     empty in all 12 only because the driver's file list is lost with the exception that ends the
     run. An empty file list is therefore not independent evidence of an empty document; a
     ``steps_used`` of 1 is evidence that the run died on its first model call.
+
+    The third key is what licenses reading that column as STEPS at all. Per
+    ``agent_ablation.py``'s own note, ``steps_used`` is ``result.steps if result else len(usages)``
+    -- so on an ``agent-error`` row, and all 12 of these are, it counts model CALLS. Calls and steps
+    coincide here for exactly one reason: the retry policy never ran on this matrix, so no step ever
+    cost two calls. ``ablation_gen2b.csv`` shows what happens when it does -- one row there reads
+    ``steps_used = 13`` against ``max_steps = 8``, which is 7 real steps (``steps_ledger``) plus 6
+    retries, and is not a loop that overran its budget. Regenerate this matrix with retries enabled
+    and the body's "mean of 1.83" silently becomes a mean over calls while every other check here
+    stays green, so the condition is pinned next to the count it licenses rather than left implicit.
     """
     rows = _rows("ablation/ablation_block.csv")
-    return sum(r["steps_used"] == "1" for r in rows), len(rows)
+    return {
+        "died on step 1": sum(r["steps_used"] == "1" for r in rows),
+        "total runs": len(rows),
+        # Empty, not "0": these rows predate the policy's instrumentation. Either way no retry
+        # happened, which is the thing that has to be true, so both spellings are accepted.
+        "no retry ever ran, so calls == steps": all(r["retries"] in ("", "0") for r in rows),
+    }
 
 
 def _reasoning_per_call_matrix() -> dict[str, int]:
@@ -1359,6 +1375,19 @@ def _max_tokens_probe() -> dict[str, object]:
         "a separate driver from the matrix": {r["driver_sha256"] for r in rows}.isdisjoint(
             {"a913070cbb60e2fa"}
         ),
+        # The body once said doubling the budget "changed nothing". That is false, and NOTHING above
+        # could see it: `plan.yaml` went unwritten either way, so every check stayed green while the
+        # sentence contradicted its own appendix. What actually happened is that both seeds started
+        # rejected at the SAME gate and then moved in OPPOSITE directions -- one deeper, one
+        # shallower than where it began. So no "changed nothing" claim can be true of both, and no
+        # single-direction claim can either. Pin the start gate and the two end gates together: the
+        # pair is the evidence, which is why this is one check over both rows and not two.
+        "both seeds START rejected at the same gate": {
+            r["start_first_rejecting_gate"] for r in rows
+        }
+        == {"G2"},
+        "and END on opposite sides of it": sorted(r["first_rejecting_gate"] for r in rows)
+        == ["G1", "G3"],
     }
 
 
@@ -2337,6 +2366,13 @@ _RETIRED_LITERALS: dict[str, int] = {
     "three of the five": 1,  # Sec.A.5 names the count it replaced; the span stays this binding's
     # `at parity` as a countable category -- it has no agreed boundary, so no count over it checks.
     "are at or below parity": 0,
+    # Sec.7 claimed G1 and G2 ask questions "decidable from the document plus a YAML file" while
+    # Sec.6, nine lines earlier, calls V-EQUIV "complete for nothing", V-OOB "a 32-witness bug
+    # finder" and S-UNSUPPORTED "a conservative refusal, not a proof of inexpressibility" -- and
+    # Sec.7 itself disclaimed it four lines later. A contradiction, not a stale figure, and it
+    # survived because Sec.7 is the one section with no checker coverage: nothing there is a number.
+    # It cannot be rescued by scoping to G1 alone; S-UNSUPPORTED is a G1 code and is incomplete too.
+    "decidable from the document": 0,
 }
 
 
@@ -2632,6 +2668,8 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "none wrote plan.yaml": True,
             "every run hit max-steps": True,
             "a separate driver from the matrix": True,
+            "both seeds START rejected at the same gate": True,
+            "and END on opposite sides of it": True,
         },
         "Sec.5.5",
     ),
@@ -3125,7 +3163,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "...and how many of those 12 died on step 1 (NOT read off the cleared files_written)",
         _ablation_block_steps,
-        (10, 12),
+        {"died on step 1": 10, "total runs": 12, "no retry ever ran, so calls == steps": True},
         "Sec.5.5",
     ),
     (

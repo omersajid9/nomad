@@ -1988,3 +1988,74 @@ nothing because it fixed itself, which is exactly why it went unnoticed: **a sta
 is a pointer, not a finding, and we had been reading the pointer.** The standing instruction to read
 their `summary.csv` per session is the right one; this adds that the stage name is not enough, and the
 cost of going one level deeper is one `grep` per session.
+
+## 16. I reported an absence and gave it the scope of my search, not the scope of the fact
+
+Asked whether any agent loop had ever run on `attention_block` rather than `qkv_proj`, I searched
+`gpu/out/` — this track's evidence directory — found nothing, and reported: *"the box never ran one …
+from this track's committed evidence, 'requires a multi-op task' cannot cite an attempt."* The first
+half is true. **The second half is false, and acting on it would have cut a fully sourced paragraph
+out of the paper.**
+
+The runs are committed, just not here: **`experiments/ablation/ablation_block.csv`** (12 rows),
+**`ablation_gen2b.csv`** (6) and **`ablation_mt65536.csv`** (2), all `git ls-files`-tracked, plus
+three matching `*_summary.csv`. Twenty run-level rows with `task = attention_block`. I re-derived
+every figure the paper draws from the first of them rather than take the correction on trust, and all
+of it reproduces: 12 of 12 `agent-error`; `steps_used` `[1,1,1,1,1,1,1,7,1,5,1,1]`, **ten at exactly
+one step**, mean **1.8333**; one `driver_sha256` `a913070cbb60e2fa` across all 12 with all four retry
+columns empty, so "the retry policy has not run on these" is exact; `files_written` empty in all 12,
+which is why the paper leans on the step count; `max_tokens` 32,768 throughout; 6 graph / 6 kernel.
+
+**The error is the one this file has catalogued three other times today, and this is the fourth.**
+The `plan.yaml` glob (§14) answered existence where authorship was asked. The `own_binding` presence
+test answered the form of a value where its content was asked. The `env.json` search (§1) answered
+one path where the question was about a fact, and missed `agent/env.json` one directory down. This
+one answered *one directory tree* where the question was about the project. **The common shape: I
+chose an instrument, the instrument returned nothing, and I reported the nothing without its scope.**
+
+The rule that would have caught all four, and the one I am adopting: **state the instrument in the
+same sentence as the absence.** "No `attention_block` run exists *under `gpu/out/`*" is true, useful,
+and could not have been misread. "The box never ran one" is a claim about the project that my search
+could not reach. The cost of the longer sentence is six words.
+
+**Direction matters and is part of the diagnosis.** Two of the four made our evidence look *worse*
+than it is — this one and the `053444` provenance gap. An error that understates your own results is
+not harmless just because it is not self-flattering: here it would have demoted a sourced result to
+future work, and in a paper arguing that admitted-is-not-correct, demoting a real negative result to
+"not measured" is the same category of mistake as inflating a positive one.
+
+**One live oddity found while checking, and it is not a paper defect.** In `ablation_gen2b.csv` the
+`kernel/tests-only` row records `steps_used = 13` against `max_steps = 8`, with
+`submissions_used = 6` and status `agent-error`. The paper's "three runs through all 8 steps with 8
+real submissions" is exactly right — those are the three `max-steps` rows at `steps_used = 8`,
+`submissions_used = 8`, two of them `full`-gate — so the 13 does not touch any quoted figure. But a
+run logging 13 steps against a budget of 8 looks like a counter that advances on something other than
+a step. `src/nomad/agent/driver.py` is not this track's file; **routed, not touched.**
+
+**Addendum, forty minutes later: I nearly made the same mistake twice, and the rule caught it.**
+Auditing §6 I read "the retry policy has run on 6 runs of one task (22 retries, every one
+`empty-content`)", opened `ablation_gen2b.csv`, and found **4** policy-enabled runs and **17**
+retries. That looked like a clean two-number defect. Before reporting it I totalled the retry columns
+across *every* tracked matrix instead of the one I had opened:
+
+| matrix | rows | policy-enabled | retries |
+|---|---|---|---|
+| `ablation.csv` | 96 | 0 | 0 |
+| `ablation_block.csv` | 12 | 0 | 0 |
+| `ablation_gen2b.csv` | 6 | **4** | **17** |
+| `ablation_mt65536.csv` | 2 | **2** | **5** |
+| **total** | 116 | **6** | **22** |
+
+**6 and 22, exactly as written**, both matrices being `attention_block`, so "of one task" is right
+too. The paper had it and my first look did not, for the same reason as this section's main entry: I
+scoped the instrument to one file and read its answer as the project's. The difference is that forty
+minutes earlier I had written the rule down, and the rule is cheap enough to apply — one extra loop
+over a glob. **A lesson that only works when you remember to invoke it is not yet a habit**, so the
+second instance is worth recording alongside the first, including that this one was caught rather
+than shipped.
+
+A third near-miss in the same hour, smaller: I grepped `main.tex` for `decidable`, piped it through
+`head -8`, saw no hit in the Related-work line range, and was one keystroke from reporting that the
+word was not there. It is on line 473; `head` had truncated the output before reaching it. **`head`
+on a grep is a third instrument whose silence means nothing** — the same family as `git log -S`
+finding strings rather than constructs, and a glob finding files rather than authorship.

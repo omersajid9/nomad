@@ -1,6 +1,6 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 15:16 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-15 16:28 · **Deadline:** 2026-12-18
 **Tests:** 561 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **`report/check_numbers.py` exiting 0 does NOT mean the paper is right** — it verifies the
@@ -530,7 +530,7 @@ The block below is refreshed automatically by the watchdog on every poll.
 |---|---|---|---|---|---|
 | 16 | Pad-neutrality taint check at G2 | V-EQUIV | **done, pushed** | — | Catches the **attention** padded-key defect in **0.14 s with no hardware**, against the real pre-fix document from git. 52 tests. Now on: making the unguarded CUDA read loud. |
 | 17 | `attn` score scale + examples + catalog withdrawal | CUDA-SDPA | **done, pushed** | — | Diagnosed 97.3%-wrong as a **missing `1/sqrt(Dh)` score scale**, verified at three layers, landed in `f622b90`. |
-| 18 | Cut the paper to 5 pages | REPORT | **the only blocking item** | — | Body 12,946 vs a measured 3,750 budget. E4 moved to the appendix; four correctness defects found by E4-BLOCK's review and all fixed. No limitation dropped — only moved. |
+| 18 | Cut the paper to 5 pages | REPORT | **PAUSED by user, 2026-12-15** | — | "Add everything for now, I'll trim it down later." Body renders at **6** pages (23 total: 6 body, 16 appendix, 1 refs); the overrun is ~230 source words, not a page. **Do not cut for length** until the user restarts this. Content fixes continue. |
 | 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Block G4 reproduces every sweep and the block is now **admitted at G5**. Open: T11, the `rows_counted = 12` sweep, T10 — the last unrun experiment. |
 | 20 | Per-binding documents (`norm` D=256, `tile.k: 32`) | CUDA-BLOCK | **done, pushed** | — | **All four binding-2 refusals closed**; 6 regions × 2 bindings pass G0–G3 + ptx. Also refused `pad: zero` on three counts — see below. |
 | 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | **done, pushed** | — | 6 rows on one start state, reconciled 6/6 under `api_calls == steps_ledger + retries` (the `steps_used` form was vacuous on error rows). `plan.yaml` in **0 of 6**; the 65,536 probe closes the budget confound. |
@@ -539,6 +539,23 @@ The block below is refreshed automatically by the watchdog on every poll.
 | 24 | Artifact README + scripts | ARTIFACT | **done, pushed** | — | `ARTIFACT.md` + `scripts/{hw_probe,repro_cpu,agent_dryrun}.sh`, claim → command → expected output, exact about which of three hardware situations reproduces what. |
 
 **Not started, deliberately:** Volta third device — a proposal *stretch*, explicitly unbudgeted.
+
+### CLOSED: the `steps_used = 13` against `max_steps = 8` row is **not** a counter bug
+
+GPU-LIAISON found a row in `ablation_gen2b.csv` logging 13 steps against a budget of 8 and routed it
+rather than touching `driver.py`. **Routing it was right; the answer is that nothing is wrong.**
+`agent_ablation.py:827` sets `steps_used = result.steps if result else len(usages)`, so on a row that
+**raised** it counts model *calls*. That row is 7 real steps (`steps_ledger`) + 6 retries = 13 calls,
+and `for step in range(1, max_steps + 1)` in `driver.py` cannot exceed 8. Verified per row.
+
+**What this did expose is real.** The paper reads `steps_used` on the 12 `ablation_block.csv` rows,
+*all* of which are `agent-error`, so all twelve are call counts — and "10 of the 12 spent exactly one
+step" is true there **only because the retry policy never ran on that matrix**, which makes calls and
+steps the same number. Nothing pinned that. Regenerate it with retries on and the body's "mean of
+1.83" silently becomes a mean over calls with every check still green. `check_numbers.py` now pins
+the no-retry condition next to the count it licenses. **Standing rule: a column whose meaning depends
+on a row's status is not one column, and the condition that collapses the two readings belongs in the
+guard, not in the reader's head.**
 
 ### ~~FROZEN: do not change what `nomad init attention_block` emits~~ — **LIFTED 2026-12-15**
 
