@@ -280,6 +280,15 @@ edited to match the outcome, so a mutant caught somewhere else is a recorded fin
 \textbf{(iii)} Nothing about the stack is hardcoded in the runners: gate order comes from
 \code{nomad.harness.check.GATES}.
 
+Each runner writes a timestamped raw tree under \code{results/}, which is then copied to the
+curated tables under \code{experiments/}. Every figure below is pinned to the run of
+2026-12-15T07:50--07:55Z (\code{results/\{bug\_injection,portability,ablation\}}), re-derived by
+\code{report/check\_numbers.py}; all 52 artifact-backed figures match. At the time of writing the
+\code{experiments/} copy had been overwritten with an \emph{earlier} 07:29Z run, predating two
+landed fixes, and the checker reports that divergence rather than quietly preferring whichever
+copy agrees with the paper. Where the two disagree we additionally re-ran the case directly and
+cite what the live code does.
+
 The evaluation host is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}.
 \code{nvcc} exists, so G3 emits both CUDA and PTX, but \code{torch.cuda.is\_available()} is false.
 Consequently \code{sm86} G4 and G5 cannot run, Compute Sanitizer cannot run, and block latency
@@ -355,11 +364,12 @@ mislabels a group's fusion pattern. Its generated CUDA is byte-identical to the 
 Sanitizer would all admit it even with a working GPU. It is a plan-level defect and only a
 plan-level gate can see it.
 
-\textbf{Three more are caught earlier.} \code{m02} moves G3$\rightarrow$G1, \code{m03}
-G3$\rightarrow$G1, \code{m10} G3$\rightarrow$G1. \code{m10} is the clearest: a copy reading
-$2\times$\code{tile.k} columns into a \code{tile.k}-wide stage is caught by the G1 slice-conformance
-check with a diagnostic naming the field and the disagreeing axis, instead of by a template
-string-match at G3.
+\textbf{Three more are caught earlier.} \code{m02}, \code{m03} and \code{m10} all move
+G3$\rightarrow$G1. \code{m10} is the clearest, and we re-ran it on its own to confirm: a copy
+reading $2\times$\code{tile.k} columns into a \code{tile.k}-wide stage is rejected at G1
+\code{S-SLICE} with ``\emph{copy moves a [64, 64] rectangle from \code{x[\ldots kt*tile.k :
+kt*tile.k + 2*tile.k]} into \code{A[kt]}, whose extents are [64, 32]; they disagree on axis 1}'' ---
+a diagnostic naming the field and the disagreeing axis, rather than a template string-match at G3.
 
 \textbf{Two mutants moved \emph{earlier than we predicted}, and that is the finding.} The manifest
 predicted \code{m12-missing-pad} and \code{m13-missing-mask} at G4 \code{D-MISMATCH}, following the

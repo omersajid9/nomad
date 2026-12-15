@@ -43,6 +43,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -107,11 +108,14 @@ FIELDS = [
     "prompt_tokens",
     "completion_tokens",
     "reasoning_tokens",
+    "cached_prompt_tokens",
     "total_tokens",
     "rate_in_usd_per_mtok",
     "rate_out_usd_per_mtok",
     "cost_usd",
+    "provider_cost_usd",
     "wall_clock_s",
+    "jobs",
     "final_verdict",
     "final_gate",
     "reason",
@@ -142,6 +146,7 @@ SUMMARY_FIELDS = [
     "cost_usd_min",
     "cost_usd_max",
     "cost_usd_total",
+    "provider_cost_usd_total",
     "wall_clock_s_mean",
     "wall_clock_s_min",
     "wall_clock_s_max",
@@ -222,18 +227,24 @@ def totals(usages: list[dict[str, Any]]) -> dict[str, Any]:
         values = [usage[key] for usage in usages if isinstance(usage.get(key), int)]
         return sum(values) if values else ""
 
-    reasoning = [
-        details["reasoning_tokens"]
-        for usage in usages
-        for details in [usage.get("completion_tokens_details") or {}]
-        if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), int)
-    ]
+    def nested(outer: str, inner: str) -> Any:
+        values = [
+            details[inner]
+            for usage in usages
+            for details in [usage.get(outer) or {}]
+            if isinstance(details, dict) and isinstance(details.get(inner), int)
+        ]
+        return sum(values) if values else ""
+
+    charged = [usage["cost"] for usage in usages if isinstance(usage.get("cost"), (int, float))]
     return {
         "api_calls": len(usages),
         "prompt_tokens": total("prompt_tokens"),
         "completion_tokens": total("completion_tokens"),
         "total_tokens": total("total_tokens"),
-        "reasoning_tokens": sum(reasoning) if reasoning else "",
+        "reasoning_tokens": nested("completion_tokens_details", "reasoning_tokens"),
+        "cached_prompt_tokens": nested("prompt_tokens_details", "cached_tokens"),
+        "provider_cost_usd": round(sum(charged), 6) if charged else "",
     }
 
 
@@ -385,10 +396,40 @@ def build_workspace(spec: dict[str, Any], root: Path) -> Path:
     return run_dir
 
 
+def resume(spec: dict[str, Any], root: Path) -> dict[str, Any] | None:
+    """Reuse a finished run's own `record.json` instead of paying for it twice.
+
+    Only when the knobs that define the cell are identical; anything else is a different run and
+    must be measured, not inherited. `--force` removes the workspace and re-measures.
+    """
+    record_path = root / spec["run_id"] / "record.json"
+    if not record_path.is_file():
+        return None
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    row = record.get("row") or {}
+    # Columns added after the row was written are recomputed from the usage this run recorded,
+    # never left blank and never guessed.
+    for key, value in totals(record.get("usage_per_call") or []).items():
+        row.setdefault(key, value)
+    pinned = ("cell", "mode", "gates", "task", "start", "device", "model", "target_gate")
+    mismatched = [key for key in pinned if str(row.get(key, "")) != str(spec[key])]
+    if mismatched:
+        raise ValueError(
+            f"{record_path} was measured with different knobs ({', '.join(mismatched)}); "
+            "pass --force to re-measure or --workdir to keep it"
+        )
+    return row
+
+
 def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
     """Build one cell's workspace, drive the real agent loop over it, then probe every gate."""
     from nomad.harness.workspace import read_state
 
+    if spec.get("force") and (root / spec["run_id"]).exists():
+        shutil.rmtree(root / spec["run_id"])
+    reused = resume(spec, root)
+    if reused is not None:
+        return reused
     run_dir = build_workspace(spec, root)
     row: dict[str, Any] = {
         **{key: spec[key] for key in ("run_id", "cell", "mode", "gates", "task", "device", "seed")},
@@ -396,6 +437,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
         "target_gate": spec["target_gate"],
         "max_steps": spec["max_steps"],
         "max_tokens": spec["max_tokens"],
+        "jobs": spec.get("jobs", 1),
         "start_sha256": submission_sha256(run_dir),
         "rate_in_usd_per_mtok": RATE_IN_USD_PER_MTOK,
         "rate_out_usd_per_mtok": RATE_OUT_USD_PER_MTOK,
@@ -493,6 +535,7 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return f"{statistics.fmean(values):.4g}" if values else ""
 
         costs = numbers("cost_usd")
+        charged = numbers("provider_cost_usd")
         steps = numbers("steps_used")
         wall = numbers("wall_clock_s")
         admitted = sum(1 for row in cell_rows if row.get("admitted") is True)
@@ -516,6 +559,7 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "cost_usd_min": f"{min(costs):.6f}" if costs else "",
                 "cost_usd_max": f"{max(costs):.6f}" if costs else "",
                 "cost_usd_total": f"{sum(costs):.6f}" if costs else "",
+                "provider_cost_usd_total": f"{sum(charged):.6f}" if charged else "",
                 "wall_clock_s_mean": mean("wall_clock_s"),
                 "wall_clock_s_min": min(wall) if wall else "",
                 "wall_clock_s_max": max(wall) if wall else "",
@@ -592,6 +636,8 @@ def specs(args: argparse.Namespace) -> list[dict[str, Any]]:
                             "max_steps": args.max_steps,
                             "max_tokens": args.max_tokens,
                             "timeout": args.request_timeout,
+                            "jobs": args.jobs,
+                            "force": args.force,
                         }
                     )
     return out
@@ -628,6 +674,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=None, help="directory for the two CSVs")
     parser.add_argument("--jobs", type=int, default=1, help="runs in flight at once")
     parser.add_argument("--credits", action="store_true", help="read account usage before/after")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-measure a run whose workspace already holds a record.json (it is kept otherwise)",
+    )
     parser.add_argument("--one", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     args.cells = [cell.strip() for cell in args.cells.split(",") if cell.strip()]

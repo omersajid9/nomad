@@ -67,9 +67,7 @@ class CudaTarget:
             shared = device.memory_tiers["shared"].max_per_block_bytes
             chunk = device.copy_engines.chunk_bytes
             ldm = device.capabilities.tensor_core_mma.ldm_multiple
-            tiers = tuple(
-                (name, tuple(tier.roles)) for name, tier in device.memory_tiers.items()
-            )
+            tiers = tuple((name, tuple(tier.roles)) for name, tier in device.memory_tiers.items())
         except (AttributeError, IndexError, KeyError, TypeError) as exc:
             raise LoweringError("L-TARGET", "", f"incomplete DeviceSpec: {exc}") from exc
         if len(mma) != 3:

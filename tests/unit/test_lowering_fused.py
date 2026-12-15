@@ -17,10 +17,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+from nomad.devicespec.spec import load_device
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.harness.lower import compile_ptx, find_nvcc
 from nomad.harness.templates import kernel_doc_for_group
+from nomad.lowering import target_for
 from nomad.lowering.common import LoweringError
 from nomad.lowering.cuda import lower as lower_cuda
 from nomad.lowering.cuda import template_for
@@ -39,6 +41,21 @@ needs_nvcc = pytest.mark.skipif(find_nvcc() is None, reason="nvcc is not availab
 @pytest.fixture
 def doc() -> dict:
     return yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def gemm_doc() -> dict:
+    return yaml.safe_load(GEMM_EXAMPLE.read_text(encoding="utf-8"))
+
+
+def merge_epilogue(doc: dict) -> dict:
+    """Rewrite the §7 region's two epilogue steps as the single `acc` -> tensor copy."""
+    doc = copy.deepcopy(doc)
+    store = doc["body"][-1]["copy"]
+    doc["buffers"].pop(store["src"])
+    doc["body"] = doc["body"][:2] + [{"copy": {**store, "role": "mma", "src": "acc"}}]
+    doc["body"][-1]["copy"].pop("wait", None)
+    return doc
 
 
 def stat_step(doc: dict, i: int) -> dict:
@@ -122,7 +139,7 @@ def test_the_region_names_three_inputs_and_one_output(doc: dict) -> None:
 
 def test_the_row_statistic_accumulates_in_fp32(doc: dict) -> None:
     source = lower(doc).source
-    assert "__shared__ float sq[BM];" in source  # the carried statistic is fp32, not f16
+    assert "float sq[BM];" in source  # the carried statistic is fp32, not f16
     assert "float rowsum = 0.0f;  // reduce.init" in source
     assert "const float v = __half2float(Xs[s][r][c]);" in source
     assert "rowsum += v * v;" in source
@@ -287,6 +304,83 @@ def test_a_portable_gemm_document_lowers_without_lowering_view() -> None:
     region = lower_tiled_gemm(portable).region
     assert region.tile == (64, 64, 32)
     assert region.warps == (1, 1)  # the portable document places one worker over the whole tile
+
+
+def test_a_merged_epilogue_is_the_same_region(gemm_doc: dict) -> None:
+    """`fill, for, copy` -- the epilogue written as one acc -> tensor copy -- is covered too.
+
+    An agent that does not stage the accumulator through a declared scratch tile has written the
+    same region with a shorter schedule; the template realizes it per warp, one MMA fragment at a
+    time, which is the sm86 realization of a register -> memory accumulator move (pkir-spec §4).
+    """
+    merged = merge_epilogue(gemm_doc)
+    r = lower_tiled_gemm(merged).region
+    assert r.merged_epilogue is True
+    assert r.smem_parts == (10_240, 10_240, 4_096)  # no tile-sized scratch, 1 KiB per warp
+    source = lower_tiled_gemm(merged).source
+    assert "wmma::store_matrix_sync(&Fs[warp][0][0], acc[i][j], LDC," in source
+    assert source.count("__syncwarp();") == 2
+    assert "__float2half(Fs[warp][idx / MMA_N][idx % MMA_N])" in source
+    assert "if (m0 + r < M && n0 + c < N)" in source  # `mask: true` is still a bounds check
+
+
+def test_a_merged_epilogue_still_realizes_the_loop_edges(gemm_doc: dict) -> None:
+    merged = merge_epilogue(gemm_doc)
+    source = lower_tiled_gemm(merged).source
+    # operand full + operand free; the merged epilogue needs no block-wide barrier of its own.
+    assert source.count("__syncthreads();") == 2
+    assert source.count("cp_async_wait<STAGES - 1>();") == 1
+
+
+def test_an_unknown_top_level_arity_says_which_shapes_are_covered(gemm_doc: dict) -> None:
+    gemm_doc["body"].append(gemm_doc["body"][-1])
+    with pytest.raises(LoweringError) as info:
+        lower_tiled_gemm(gemm_doc)
+    assert info.value.pointer == "/body"
+    assert "the epilogue merged into one acc -> tensor copy" in info.value.message
+    assert "this body has 5 top-level steps" in info.value.message
+
+
+def test_a_footprint_over_the_static_limit_takes_shared_memory_dynamically(gemm_doc: dict) -> None:
+    """G1 checks `memory_tiers.shared.max_per_block_bytes`, so G3 must admit the same ceiling.
+
+    Past 48 KiB a `__shared__` array does not compile, so the template slices one dynamic block
+    and the host raises `cudaFuncAttributeMaxDynamicSharedMemorySize` to match.
+    """
+    target = target_for(load_device("sm86"))
+    assert (target.static_shared_bytes, target.max_shared_bytes) == (49_152, 101_376)
+    for name in ("A", "B"):
+        gemm_doc["buffers"][name]["stages"] = 4  # 58,368 B: over 48 KiB, under the device ceiling
+    kernel = lower_tiled_gemm(gemm_doc, target)
+    assert kernel.region.shared_bytes == 58_368
+    source = kernel.source
+    assert "extern __shared__ __align__(16) char nomad_smem[];" in source
+    assert "half (*As)[BM][LDA] = reinterpret_cast<half (*)[BM][LDA]>(nomad_smem);" in source
+    assert "float (*Cs)[LDC] = reinterpret_cast<float (*)[LDC]>(nomad_smem + 40960);" in source
+    assert "cudaFuncAttributeMaxDynamicSharedMemorySize, 58368));" in source
+    assert "gemm_kernel<<<grid, THREADS, 58368, at::cuda::getCurrentCUDAStream()>>>(" in source
+
+
+def test_a_footprint_over_the_device_ceiling_is_still_a_resource_error(gemm_doc: dict) -> None:
+    target = target_for(load_device("sm86"))
+    for name in ("A", "B"):
+        gemm_doc["buffers"][name]["stages"] = 9  # 109,568 B > memory_tiers.shared's 101,376 B
+    with pytest.raises(LoweringError) as info:
+        lower_tiled_gemm(gemm_doc, target)
+    assert (info.value.code, info.value.pointer) == ("L-RESOURCE", "/buffers")
+    assert "101376 B per-block ceiling" in info.value.message
+
+
+def test_the_fused_region_takes_shared_memory_dynamically_too(doc: dict) -> None:
+    target = target_for(load_device("sm86"))
+    for name in ("Xs", "B"):
+        doc["buffers"][name]["stages"] = 3
+    kernel = lower(doc, target)
+    assert kernel.region.shared_bytes == 53_824
+    source = kernel.source
+    assert "extern __shared__ __align__(16) char nomad_smem[];" in source
+    assert "float* sq = reinterpret_cast<float*>(nomad_smem" in source
+    assert "cudaFuncAttributeMaxDynamicSharedMemorySize, 53824));" in source
 
 
 def test_the_gemm_scaffold_is_unchanged() -> None:
