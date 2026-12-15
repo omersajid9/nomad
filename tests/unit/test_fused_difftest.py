@@ -1,0 +1,353 @@
+"""G4 for the fused RMSNorm -> QKV region: a `norm_gemm` reference and a three-input call path.
+
+The fused region's host entry is `f(x, g, w)` -- the RMSNorm gain is a third input -- while G4 was
+written around the two-input `f(x, w)` of the plain GEMM. These tests pin the two halves of closing
+that gap:
+
+1. `nomad.reference.block.group_norm_gemm` is the group reference the gate compares against, and it
+   is the composition of the `rmsnorm` and `linear` op references (agent-contract §3).
+2. `nomad.difftest.groups` builds a case of *the group's* arity, asks the lowered artifact what its
+   host entry takes instead of assuming two, and refuses to call it when the two disagree.
+
+**Nothing here claims the fused CUDA kernel is numerically correct.** This host has no NVIDIA driver,
+so the kernel cannot execute; the faithful candidate below is a CPU stand-in that exercises the
+*wiring*, and the one test that would run the real kernel carries the `gpu` marker and is deselected
+here. The honest end state on this host is the `D-UNAVAILABLE` rejection pinned at the bottom.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import torch
+import yaml
+
+from nomad.difftest.groups import (
+    GroupCaseError,
+    entry_inputs,
+    group_case,
+    kernel_inputs,
+    run_group,
+    shape_bindings,
+)
+from nomad.graph.plan import load_plan
+from nomad.graph.schema import load_graph
+from nomad.harness.check import run_check
+from nomad.harness.workspace import init_run, read_task
+from nomad.reference.block import (
+    GROUP_BASELINES,
+    GROUP_REFERENCES,
+    eager_norm_gemm,
+    graph_norm_qkv,
+    group_norm_gemm,
+    rmsnorm,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+FUSED_PKIR = ROOT / "examples" / "norm_qkv.pkir.yaml"
+KINDS = ("rmsnorm", "linear")
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def fused_run(tmp_path: Path, device: str = "sm86") -> Path:
+    """A run workspace holding the worked fused region as its one group.
+
+    The graph is `graph_norm_qkv()` -- the attention block's first two ops on their own -- so the
+    plan is a single `norm_gemm` group and G1 is not stopped by the SDPA groups it still rejects.
+    """
+    graph_path = tmp_path / "graph.yaml"
+    graph_path.write_text(yaml.safe_dump(graph_norm_qkv(), sort_keys=False), encoding="utf-8")
+    run = init_run("norm_qkv", tmp_path / "run", graph_path=graph_path, device=device)
+    plan = yaml.safe_load((run / "plan.yaml").read_text())
+    plan["groups"] = [
+        {
+            "id": "norm_qkv",
+            "pattern": "norm_gemm",
+            "ops": ["norm", "qkv"],
+            "pkir": "kernels/norm_qkv.pkir.yaml",
+        }
+    ]
+    (run / "plan.yaml").write_text(yaml.safe_dump(plan, sort_keys=False), encoding="utf-8")
+    for scaffolded in ("norm", "qkv"):
+        (run / "kernels" / f"{scaffolded}.pkir.yaml").unlink(missing_ok=True)
+    shutil.copy2(FUSED_PKIR, run / "kernels" / "norm_qkv.pkir.yaml")
+    return run
+
+
+def pieces(run: Path) -> tuple[Any, Any, Any, dict[str, Any]]:
+    graph, _ = load_graph(run / "graph.yaml")
+    plan, _ = load_plan(run / "plan.yaml")
+    return graph, plan, plan.groups[0], read_task(run)
+
+
+def stand_in(fn) -> SimpleNamespace:
+    """A stand-in for a built extension module: one attribute, named like the PKIR kernel."""
+    return SimpleNamespace(norm_qkv=fn)
+
+
+# ------------------------------------------------------------- the group reference (§3)
+
+
+def test_norm_gemm_reference_is_the_composition_of_its_ops() -> None:
+    """`group_norm_gemm` == `linear(rmsnorm(x, g), w)`, computed in fp32 (agent-contract §3)."""
+    torch.manual_seed(0)
+    x = torch.randn(17, 64, dtype=torch.float16)
+    g = torch.randn(64, dtype=torch.float16)
+    w = torch.randn(96, 64, dtype=torch.float16)
+
+    composed = (rmsnorm(x.float(), g.float(), eps=1e-6) @ w.float().T).to(torch.float16)
+    assert torch.equal(group_norm_gemm(x, g, w, eps=1e-6), composed)
+
+
+def test_norm_gemm_reference_normalizes_rows_and_applies_the_gain() -> None:
+    """The row scale is `rsqrt(mean_k(x^2) + eps)` per row, and `g` scales columns of `h`."""
+    x = torch.tensor([[3.0, 4.0], [0.0, 0.0]], dtype=torch.float16)
+    g = torch.tensor([2.0, 5.0], dtype=torch.float16)
+    w = torch.eye(2, dtype=torch.float16)
+    eps = 1e-6
+
+    y = group_norm_gemm(x, g, w, eps=eps).float()
+    scale = (3.0**2 + 4.0**2) / 2  # mean of the squares of row 0
+    assert y[0, 0] == pytest.approx(3.0 / (scale + eps) ** 0.5 * 2.0, rel=1e-3)
+    assert y[0, 1] == pytest.approx(4.0 / (scale + eps) ** 0.5 * 5.0, rel=1e-3)
+    # An all-zero row is finite only because eps is inside the rsqrt: 0 * rsqrt(eps) == 0.
+    assert torch.all(y[1] == 0.0)
+
+
+def test_eps_is_inside_the_rsqrt() -> None:
+    """Adding eps to the reciprocal instead changes the answer; the reference adds it inside."""
+    x = torch.full((1, 4), 1e-3, dtype=torch.float32)
+    g = torch.ones(4)
+    w = torch.eye(4)
+    inside = group_norm_gemm(x, g, w, eps=1.0)[0, 0].item()
+    outside = (x * (1.0 / x.pow(2).mean(-1, keepdim=True).sqrt() + 1.0))[0, 0].item()
+    assert inside == pytest.approx(1e-3 / (1e-6 + 1.0) ** 0.5, rel=1e-6)
+    assert inside != pytest.approx(outside, rel=1e-3)
+
+
+def test_the_catalog_pattern_has_a_reference_and_a_baseline() -> None:
+    """A fused group is difftestable only if its op kinds key both tables."""
+    assert GROUP_REFERENCES[KINDS] is group_norm_gemm
+    assert GROUP_BASELINES[KINDS] is eager_norm_gemm
+
+
+def test_the_timing_baseline_is_eager_fp16_not_the_fp32_oracle() -> None:
+    """G5 times against eager (§6). The oracle would flatter any kernel measured against it."""
+    torch.manual_seed(0)
+    x = torch.randn(8, 32, dtype=torch.float16)
+    g = torch.randn(32, dtype=torch.float16)
+    w = torch.randn(16, 32, dtype=torch.float16)
+    assert eager_norm_gemm(x, g, w).dtype == torch.float16
+    # Same math, different precision: close, but not the same tensor.
+    assert torch.allclose(
+        eager_norm_gemm(x, g, w).float(), group_norm_gemm(x, g, w).float(), atol=2e-2
+    )
+
+
+# ------------------------------------------------------------------- the G4 call path
+
+
+def test_group_case_has_the_regions_three_inputs(tmp_path) -> None:
+    """The case's arity is the group's, and its order is the host entry's `(x, g, w)`."""
+    run = fused_run(tmp_path)
+    graph, plan, group, _ = pieces(run)
+    case = group_case(graph, plan, group, {"M": 64, "N": 192, "K": 128}, device="cpu")
+
+    assert case.names == ("x", "g", "w_qkv")
+    assert case.arity == 3
+    assert [tuple(t.shape) for t in case.inputs] == [(64, 128), (128,), (192, 128)]
+    assert tuple(case.reference.shape) == (64, 192)
+    assert case.reference.dtype == torch.float16
+
+
+def test_group_case_uses_the_graphs_declared_eps(tmp_path) -> None:
+    """`eps` comes from the graph's rmsnorm op, not from a constant in the harness."""
+    run = fused_run(tmp_path)
+    graph, plan, group, _ = pieces(run)
+    binding = {"M": 8, "N": 24, "K": 16}
+    case = group_case(graph, plan, group, binding, device="cpu")
+    declared = float((graph.op("norm").model_extra or {})["eps"])
+
+    assert declared == 1.0e-6
+    expected = group_norm_gemm(*case.inputs, eps=declared)
+    assert torch.equal(case.reference, expected)
+    # A different eps would give a different reference, so the gate really reads the graph.
+    assert not torch.equal(case.reference, group_norm_gemm(*case.inputs, eps=1.0))
+
+
+def test_run_group_calls_a_three_input_kernel_and_accepts_a_faithful_one(tmp_path) -> None:
+    """The whole call path, on the CPU: three tensors in, one compared result out per shape."""
+    run = fused_run(tmp_path)
+    graph, plan, group, task = pieces(run)
+    seen: list[int] = []
+
+    def candidate(x, g, w):
+        seen.append(len((x, g, w)))
+        return group_norm_gemm(x, g, w, eps=1.0e-6)
+
+    results = run_group(stand_in(candidate), "norm_qkv", graph, plan, group, task, device="cpu")
+
+    assert len(results) == len(shape_bindings(task)) == 3
+    assert seen == [3, 3, 3]
+    assert all(result.ok and result.error is None for result in results)
+    assert results[0].shape == "128x1024x1024x3072"
+
+
+def test_run_group_catches_a_candidate_that_ignores_the_gain(tmp_path) -> None:
+    """The comparison has teeth: dropping `g` is the bug a two-input call path cannot even see."""
+    run = fused_run(tmp_path)
+    graph, plan, group, task = pieces(run)
+
+    def gainless(x, g, w):
+        return group_norm_gemm(x, torch.ones_like(g), w, eps=1.0e-6)
+
+    results = run_group(stand_in(gainless), "norm_qkv", graph, plan, group, task, device="cpu")
+    assert [result.ok for result in results] == [False, False, False]
+    assert all(result.mismatched > 0 and result.max_abs_err > 0 for result in results)
+
+
+def test_run_group_reports_a_crash_as_a_result(tmp_path) -> None:
+    """A candidate called with three tensors that only takes two is a result, not an exception."""
+    run = fused_run(tmp_path)
+    graph, plan, group, task = pieces(run)
+    results = run_group(
+        stand_in(lambda x, w: x), "norm_qkv", graph, plan, group, task, device="cpu"
+    )
+    assert all(not result.ok and "TypeError" in (result.error or "") for result in results)
+
+
+def test_a_group_without_a_reference_is_named_not_guessed(tmp_path) -> None:
+    """G4 refuses a pattern it has no reference for instead of comparing against something else."""
+    run = fused_run(tmp_path)
+    graph, plan, group, _ = pieces(run)
+    group.ops = ["norm"]  # rmsnorm alone: no entry in GROUP_REFERENCES
+    with pytest.raises(GroupCaseError, match="no group reference"):
+        group_case(graph, plan, group, {"M": 8, "N": 24, "K": 16}, device="cpu")
+
+
+# ------------------------------------------------- the arity comes from the artifact
+
+
+def test_kernel_inputs_prefers_an_explicit_declaration() -> None:
+    """A lowering that declares `inputs` is authoritative; the harness asks before it assumes."""
+    declared = SimpleNamespace(inputs=("x", "g", "w"), function="norm_qkv", source="")
+    assert kernel_inputs(declared) == ("x", "g", "w")
+    assert kernel_inputs(SimpleNamespace()) is None
+
+
+def test_kernel_inputs_reads_the_generated_host_entry() -> None:
+    """Undeclared, the arity is still a fact of the emitted entry point, so it is read back."""
+    cuda = SimpleNamespace(
+        function="norm_qkv",
+        source="torch::Tensor norm_qkv(torch::Tensor x, torch::Tensor g, torch::Tensor w) {}",
+    )
+    nki = SimpleNamespace(function="norm_qkv", source="def norm_qkv(x, g, w):\n    pass\n")
+    gemm = SimpleNamespace(
+        function="qkv_proj", source="torch::Tensor qkv_proj(torch::Tensor x, torch::Tensor w) {}"
+    )
+    assert entry_inputs(cuda) == ("x", "g", "w")
+    assert entry_inputs(nki) == ("x", "g", "w")
+    assert entry_inputs(gemm) == ("x", "w")
+    # Nothing to read is `None` -- "not stated", never an arity of zero.
+    assert entry_inputs(SimpleNamespace(function="norm_qkv", source="// no entry here")) is None
+
+
+def test_the_fused_lowering_declares_three_inputs(tmp_path) -> None:
+    """The real artifact, not a stand-in: the fused template's host entry takes `(x, g, w)`."""
+    pytest.importorskip("yaml")
+    from nomad.devicespec.spec import load_device
+    from nomad.lowering import lower
+    from nomad.pkir.models import parse_pkir
+
+    doc, diags = parse_pkir(FUSED_PKIR)
+    assert diags == [] and doc is not None
+    kernel = lower(doc, load_device("sm86"))
+    assert kernel_inputs(kernel) == ("x", "g", "w")
+
+
+def test_an_artifact_declaring_the_wrong_arity_is_not_called(tmp_path) -> None:
+    """A two-input artifact under a three-input group is reported, never called with three."""
+    run = fused_run(tmp_path)
+    graph, plan, group, task = pieces(run)
+    called = False
+
+    def candidate(*args):
+        nonlocal called
+        called = True
+        return args[0]
+
+    two_input = SimpleNamespace(
+        function="norm_qkv", source="torch::Tensor norm_qkv(torch::Tensor x, torch::Tensor w) {}"
+    )
+    results = run_group(
+        stand_in(candidate),
+        "norm_qkv",
+        graph,
+        plan,
+        group,
+        task,
+        device="cpu",
+        lowered=two_input,
+    )
+    assert not called
+    assert all(not result.ok for result in results)
+    assert "refusing to call it with the wrong arity" in (results[0].error or "")
+
+
+# ---------------------------------------------------- what this host can and cannot do
+
+
+def test_the_fused_region_reaches_g4_and_stops_at_d_unavailable(tmp_path) -> None:
+    """The honest end state without a GPU: G0-G3 admit, G4 refuses rather than pretending.
+
+    This is the path the whole file exists to make reachable. It must stay a rejection, not a pass:
+    the fused kernel's numerics are unproven until someone runs this on the sm86 box.
+    """
+    if torch.cuda.is_available():  # pragma: no cover - the GPU box runs the real G4
+        pytest.skip("CUDA is available here, so G4 runs for real")
+    run = fused_run(tmp_path)
+    for gate in ("G1", "G2", "G3"):
+        code, report = run_check(run, upto=gate)
+        assert code == 0, report.summary()
+    assert (run / "lowered" / "norm_qkv.cu").is_file()
+
+    code, report = run_check(run, upto="G4")
+    assert code == 1
+    assert report.gate == "difftest"
+    assert [diag.code for diag in report.diagnostics] == ["D-UNAVAILABLE"]
+    assert report.metrics["lowered"]["norm_qkv"]["source"] == "lowered/norm_qkv.cu"
+
+
+@pytest.mark.gpu
+def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
+    """The real G4: build the lowered extension and difftest it. Deselected without a GPU.
+
+    Only the `K == 1024` binding is exercised: the region pins the normalized extent with an
+    `assume` (PKIR v0.2 cannot name `K` as an `elementwise` operand), so its host entry rejects any
+    other `K` by design. That restriction is the region's, not this test's.
+    """
+    from nomad.harness.lower import lower_workspace
+
+    run = fused_run(tmp_path)
+    artifacts, diags, _ = lower_workspace(run)
+    assert diags == [], [diag.to_dict() for diag in diags]
+    module = artifacts["norm_qkv"].kernel.build()
+
+    graph, plan, group, task = pieces(run)
+    task = {**task, "shape_sets": {"k1024": [{"M": 128, "N": 3072, "K": 1024}]}, "shapes": "k1024"}
+    results = run_group(
+        module,
+        "norm_qkv",
+        graph,
+        plan,
+        group,
+        task,
+        lowered=artifacts["norm_qkv"].kernel,
+    )
+    assert [result.ok for result in results] == [True], [r.__dict__ for r in results]

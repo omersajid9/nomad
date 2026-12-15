@@ -4,10 +4,12 @@
 quotes appears below next to the artifact or command that produced it. If a number is not in this
 file, it must not be in the paper.
 
-**Snapshot:** all CSV-derived figures are pinned to the runner invocation of
-**2026-12-15T07:50–07:55Z**, raw tree `results/{bug_injection,portability,ablation}`, re-derived by
-`report/check_numbers.py --source results` (52/52 match). Tool-derived figures were produced on
-`compute1-st-queue2-4` at git `fca7536` on 2026-12-15T08:00–08:10Z.
+**Snapshot:** E1/E2/E3 figures are pinned to the runner invocation of
+**2026-12-15T07:50–07:55Z** (`results/{bug_injection,portability}`); the **E4 agent matrix** is
+from **2026-12-15T08:16–08:25Z** (`results/ablation/`) and is **incomplete** — see §8b. All 60
+CSV-derived figures are re-derived by `report/check_numbers.py --source results` (60/60 match).
+Tool-derived figures were produced on `compute1-st-queue2-4` at git `fca7536`/`3b6dc54` on
+2026-12-15T08:00–08:25Z.
 
 > **Open issue — the curated tables are stale.** `experiments/README.md` §5 says
 > `experiments/<exp>/*.csv` is a copy of `results/<exp>/*.csv`. At 08:08Z the `experiments/` copy
@@ -425,6 +427,12 @@ ImportError: cannot import name 'GROUP_BASELINES' from 'nomad.reference.block'
 This is a harness breakage from a concurrent edit, **not an agent outcome**. It is the same
 ImportError that broke pytest collection at 08:25Z (§2).
 
+**One internal inconsistency in the artifact, not repaired.** `kernel-full-scratch-sm86-s1` has
+`admitted=True` and `agent_status=admitted` but `deepest_gate_admitted=none` and
+`first_rejecting_gate=G0` with an empty `first_rejecting_codes`. Those cannot all be true. The
+paper reports that cell as unresolved rather than as a 1/3 success. Worth a look in
+`run_ablation.py`'s verdict recording.
+
 **What this table does NOT support.** With $n=3$ per cell, two empty cells, and the one `full`
 loss being a YAML error, it supports *"the agent can author an admissible region"* and supports
 *no* claim about kernel-level versus graph-level agents — which is the proposal's experiment 4.
@@ -497,7 +505,8 @@ Ordered by how much the paper suffers without them.
 | **G4** | **`m11-skipped-k-tile` decided**: it is the one `full` mutant still `undecided` | re-run `run_study.py --only m11-skipped-k-tile` on the GPU box | needs G4 gate |
 | **G5** | **Compute Sanitizer arm of E2** — the proposal explicitly asks for "tests vs verifier vs Compute Sanitizer" | `compute-sanitizer` over the lowered `m13-missing-mask` extension | needs an NVIDIA driver; **this third column of experiment 2 does not exist in any CSV today** |
 | **G6** | **`trn2` rows in `cost_model.csv`** — the file has only `sm86`/`a40` rows, so "the trn2 half of experiment 1" is asserted in the README but not in the table | `experiments/latency/cost_model.py` against a trn2 workspace, **after** the `occupancy_hint` bug in §9a is fixed (otherwise the table publishes 774) | ordering |
-| **G7** | **Any agent result at all**: success rate, steps, tokens, and the kernel-only vs graph-level ablation the proposal's experiment 4 names | `run_ablation.py --agent` with a working `OPENROUTER_API_KEY`, and an agent driver that *logs the completion into `log.jsonl`* | the configured model returns reasoning-only responses; and even on success nothing is recorded, so a result would be unciteable |
+| **G7** | **The 8 missing agent runs** — `kernel/tests-only` has *no data at all* and `kernel/full+unfused` is 1 of 3, so the proposal's experiment 4 (kernel-only vs graph-level) is still unanswered. Also: more than 3 seeds per cell, and more than one model. | re-run `run_ablation.py --agent` once `nomad.reference.block` exports `GROUP_BASELINES` again | a concurrent edit broke the import mid-matrix; §8b has the detail. **Partly resolved as of 08:25Z** — 16 of 24 runs are real |
+| **G7b** | **Any agent run on `trn2`** — the matrix is `sm86`-only, so "one agent, two devices" is shown for the *gates and the IR* but not for the *agent* | `run_ablation.py --agent --device trn2` | ordering only; the NKI path admits through G5 already |
 | **G8** | **Fused-region cost estimate** — `nomad cost` returns `status: symbolic` for `norm_qkv` | bind the fused region's params in a shape set, or teach the cost model the fused footprint | small |
 | **G9** | A **portable** fused document — `examples/norm_qkv.pkir.yaml` keys `placement` by `sm86`, so the portability result covers only the unfused GEMM | re-key to `default` + role tiers and re-admit on both devices | small, and it would strengthen §5.3 a lot |
 | **G10** | `trn2` **peak FLOPs / HBM bandwidth**, to produce any roofline | a sourced clock figure, or an on-device benchmark | deliberately empty until then; do **not** guess |

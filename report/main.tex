@@ -544,7 +544,8 @@ stop at \code{D-UNAVAILABLE}.
 \code{deepseek/deepseek-v4.1-flash-1214}, target gate G3. \code{runner-err} rows are a
 \emph{harness} failure, not an agent outcome --- all eight are the same transient
 \code{ImportError} from a module being edited while the matrix ran --- so the two
-\code{kernel/tests-only} cells have no data at all and must be re-run. Source:
+\code{kernel/tests-only} cells have no data at all and must be re-run. \emph{Deepest} is the
+deepest gate admitted, over the admitted runs only. Source:
 \code{results/ablation/ablation\_summary.csv} (run 2026-12-15T08:16--08:25Z, incomplete).}
 \label{tab:agent}
 \small
@@ -568,7 +569,10 @@ Cell & Start & Adm. & Failures & Deepest & \$ \\
 Table~\ref{tab:agent} is the one agent run we have: 24 invocations, 23 API calls, 408{,}631 tokens
 (330{,}092 of them reasoning tokens --- 96\% of all completion tokens), \$0.070 total. Ten runs
 were admitted, six failed in the agent, and eight never reached the agent because a module was
-being edited underneath the runner. We report it as the incomplete table it is.
+being edited underneath the runner. We report it as the incomplete table it is. One further
+inconsistency we did not repair: the admitted \code{kernel/full}\,$+$\,\code{scratch} run records
+\code{deepest\_gate\_admitted: none}, which contradicts its own \code{admitted} flag, so that cell
+should be read as unresolved rather than as a 1/3 success.
 
 The result that matters is the top row. \textbf{Starting from an empty skeleton}
 (\code{tensors: \{\}}, \code{buffers: \{\}}, \code{body: []}) \textbf{under the full gate stack,
@@ -672,10 +676,11 @@ rejection rather than an untestable one (\code{m04}, Table~\ref{tab:e2delta}).
 \section{Conclusion}
 
 Separating device-independent decisions from device-specific realization is enough to make one
-agent-facing document admissible on two unrelated accelerators, and enough to catch five of
+agent-facing document admissible on two unrelated accelerators; enough to catch five of
 thirteen injected defects that an execution-based loop does not --- one of which no execution-based
-loop could catch on any host, because its generated code is byte-identical to a correct kernel's.
-That is the result. The matching negative is equally the result: we have no measured speedup, no
+loop could catch on any host, because its generated code is byte-identical to a correct kernel's;
+and enough that a small off-the-shelf model, given an empty skeleton and nothing but located
+diagnostics, authored a region the whole stack admitted. That is the result. The matching negative is equally the result: we have no measured speedup, no
 silicon Trainium run, and no sound equivalence checker, and a project arguing that empirical
 admission is too weak must be the last to paper over the gaps in its own table.
 
