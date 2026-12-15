@@ -180,13 +180,59 @@ def eager_norm_gemm(
     return F.linear(rmsnorm(x, g, eps=eps), w)
 
 
+def group_sdpa(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, *, causal: bool = False
+) -> torch.Tensor:
+    """`sdpa` group: `softmax(q @ k^T / sqrt(Dh)) @ v`, in fp32 and rounded to `q.dtype` once.
+
+    The same math as `block`'s explicit branch, lifted out so a standalone `attn` group can be
+    judged. Inputs are `[B, H, S, Dh]`, i.e. already head-split, which is the group's boundary.
+
+    Two obligations a lowering inherits, both of which an online-softmax realization satisfies
+    differently from this formulation and must still match:
+
+    * the scale is applied to the scores *before* the softmax, so a realization that folds
+      `1/sqrt(Dh)` into `q` (the catalog's `fold_attn_scale` rewrite) is equivalent only because
+      softmax is invariant under a shared row offset, not under a row *scale* -- folding it into
+      the exponent instead would be wrong;
+    * masked positions are `-inf` before the softmax, not zero after it. A fully masked row is
+      therefore `0/0`; `block` never produces one and a causal region must truncate its K-loop at
+      the diagonal rather than rely on this reference to define that case.
+    """
+    scale = q.shape[-1] ** -0.5
+    s = (q.float() @ k.float().transpose(-2, -1)) * scale
+    if causal:
+        seq = s.shape[-2]
+        future = torch.ones(seq, s.shape[-1], dtype=torch.bool, device=s.device).triu(1)
+        s = s.masked_fill(future, float("-inf"))
+    return (s.softmax(-1) @ v.float()).to(q.dtype)
+
+
+def eager_sdpa(
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, *, causal: bool = False
+) -> torch.Tensor:
+    """Latency baseline for an `sdpa` group: PyTorch's fused SDPA in the input dtype.
+
+    This is a *hard* baseline on purpose -- `F.scaled_dot_product_attention` dispatches to
+    FlashAttention on sm86 -- so a NOMAD attention region measured against it is being compared
+    with the best thing the platform already has, not with a naive four-kernel expansion.
+    """
+    return F.scaled_dot_product_attention(q, k, v, is_causal=causal)
+
+
 #: Fusion pattern -> group reference, keyed by the op *kinds* the group covers, so a difftest
 #: harness dispatches on the group's structure and never on its id. The key order is the group's
 #: op order; the reference's positional arguments are the group's inputs in graph order, which is
 #: also the order a lowered region's host entry takes them.
+#:
+#: `("layout",)` has deliberately no entry. A boundary layout is realized as an index map over the
+#: group's slices (agent-contract §4), not as a kernel, so there is nothing for G4 to execute; a
+#: `layout` group that reaches G4 is a planning bug and should surface as an unknown pattern rather
+#: than be silently judged against an identity.
 GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
     ("linear",): group_linear,
     ("rmsnorm", "linear"): group_norm_gemm,
+    ("sdpa",): group_sdpa,
 }
 
 #: Fusion pattern -> eager latency baseline, same keys and argument order as `GROUP_REFERENCES`.
@@ -195,6 +241,7 @@ GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
 GROUP_BASELINES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
     ("linear",): eager_linear,
     ("rmsnorm", "linear"): eager_norm_gemm,
+    ("sdpa",): eager_sdpa,
 }
 
 

@@ -21,6 +21,26 @@ Numerics (pkir-spec §5's equivalence obligation):
   accurate as realizing each separately);
 * the accumulator is fp32 and the store rounds to f16 once, as in the unfused template.
 
+Rounding `h` once is the floor, not a choice: `capabilities.tensor_core_mma` takes f16 operands, so
+a region declaring an f32 operand tile is a G1 `S-CAPABILITY` rejection. The oracle
+(`reference.block.group_norm_gemm`) keeps `h` in fp32 because a fused region never materializes it,
+so the two differ by exactly that one quantization -- an absolute error proportional to the
+*operands*, which survives undiminished when the dot product cancels. That is what
+`difftest.groups.GROUP_ATOL` bounds and `docs/tolerances.md` derives; it is also why this region's
+G4 needs an operand-derived absolute floor and the unfused GEMM's does not. **Do not add a second
+rounding on this path** (`__float2half(__float2half(x * g) * inv)` costs a factor of sqrt(2) that no
+tolerance admitting the single rounding can see): the obligation lives here, in the emitted source,
+not in the difftest.
+
+Slot discipline of the gain copy: `Gs` is unstaged, so its `free` slot carries one credit, and the
+per-K-tile copy into it acquires that credit on every trip of `kt`. The consumer -- the `broadcast`
+that reads `Gs` into the gain tile -- must therefore `signal: [Gs.free]`, or the region as declared
+has one credit against `ceil_div(K, tile.k)` acquisitions. G2 reports that as `V-DEADLOCK`, but only
+when its witness generator can instantiate a shape: with `assume: ["K == 1024"]` no witness exists
+(candidates are two tiles wide), so the pin *hides* the defect rather than repairing it. The
+template matches on the broadcast's `src`/`axis` and not on its `signal`, so adding the release edge
+leaves the emitted source byte-identical.
+
 Like `tiled_gemm`, the template realizes what the document declares and nothing more
 (docs/pkir-spec.md §8): a slot edge becomes a barrier only where a step waits on it, `pad: zero`
 becomes the zero-filling copy predicate, `mask: true` the bounds-checked store, and `assume`

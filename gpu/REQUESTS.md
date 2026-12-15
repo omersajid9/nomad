@@ -109,7 +109,50 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   accuracy (then the test needs a justified fp16 tolerance, e.g. `atol=0.15` for this shape) or
   whether the normalization must be made more accurate. Do not loosen the tolerance silently:
   the 3 mismatches are the entire difference between "admitted" and "rejected".
-- **status:** open
+- **status:** **RESOLVED IN SOURCE 2026-12-15, AWAITING ONE CONFIRMING RUN ON sm86.** Your reading
+  was right: fp16 operand rounding, not a wrong accumulator dtype. The kernel is unchanged; the
+  *form* of the tolerance was wrong, and `ATOL` is now derived rather than constant. Full
+  derivation and evidence: `docs/tolerances.md`.
+
+  **Which elements miss, and why.** The three are cancelled dot products. A CPU re-implementation of
+  the emitted algorithm (`tmp/fused-acc/model.py`; the CUDA RNG stream differs, so it reproduces the
+  rate, not your indices) gives 3 / 1 / 5 mismatches at seeds 0 / 1 / 2 out of 393,216, with
+  `abs(ref) <= 0.32` at every one of them while `rms abs(ref) = 32` and `max abs(ref) = 151`. Where
+  the result cancels, `atol + rtol*abs(ref)` collapses to `2e-2`, and `2e-2` cannot bound the f16
+  quantization of a length-1024 dot product's operands: that term is
+  `u16 * sum_k abs(h_k) abs(w_k)` ≈ 0.34, proportional to the *operands*, so cancellation in the
+  result does not shrink it. Separately: your `max_abs_err = 0.125` is **not** one of the
+  mismatches -- at `worst_index` `abs(ref)` is ~131, where the threshold is 2.6, and 0.125 is exactly
+  one f16 ulp in [128, 256), i.e. the output store's own rounding.
+
+  **The fix.** `difftest/groups.py` gains `GROUP_ATOL`, keyed by fusion pattern, holding the
+  absolute floor that pattern's realization provably needs:
+  `(u16 + gamma_K(u32)) * max_ij sum_k abs(h_ik) abs(w_jk)` (Higham, ASNA 2nd ed. Lemma 3.1, applied
+  to an operand rounded once before the dot product). The comparison uses
+  `max(atol, case.atol_floor)`, so a floor can only raise a caller's `atol`, never lower it. It is
+  0.3443 at your binding, 0.0204 at `M1 K64 N64` -- `2e-2` was, to two digits, the K = 64 value of a
+  K-dependent quantity. `RTOL` is untouched: its budget is the declared `rsqrt` error (1e-3) plus two
+  f16 output roundings (9.8e-4), i.e. 1.98e-3, which `2e-2` covers ten times over. The plain
+  `single` linear pattern gets no floor -- its operands arrive from memory already in f16 -- so no
+  currently-passing difftest changes its tolerance.
+
+  **What you must run** (one run confirms or refutes the whole analysis):
+  ```sh
+  .venv/bin/python -m pytest -s \
+    tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu -q
+  ```
+  `-s` matters: the test now prints an `evidence` dict with the derived floor, the verdict,
+  `max_abs_err`, `rms abs(ref)` and the `abs(ref)` of whatever still misses the old `2e-2`. Please
+  paste it here verbatim. Predictions from the CPU model, so you can see at a glance whether the
+  hardware agrees: `atol_floor` ≈ 0.344, `max_abs_err` ≈ 0.0625–0.125, margin ≈ 0.09 (the kernel
+  should sit at under a tenth of its bound), and `max_abs_ref_among_those` in the tenths while
+  `max_abs_ref` is ~150. If `max_abs_err` comes back near 0.34 instead, the model is wrong about the
+  kernel and this needs reopening rather than accepting.
+- **also for the GPU box, unchanged by this:** the other two `qkv_v0` bindings still cannot run --
+  the region's host entry `TORCH_CHECK`s `K == 1024` by design (PKIR v0.2 cannot name `K` as an
+  `elementwise` operand). The derivation holds at both if that is ever lifted, because the floor is
+  computed from each binding's own operands; at `M1000 K1000 N3000` the old constant would have
+  missed 10 elements for the same reason, and at `M1 K64 N64` it would have passed by luck.
 
 ### `attention_block` clears G0–G2 but G3 dispatch rejects all four non-linear groups
 - **date:** 2026-12-15

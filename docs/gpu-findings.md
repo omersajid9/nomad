@@ -26,8 +26,9 @@ The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.cs
 bindings x 3 sessions.
 
 **G4 difftest passes at every binding, every session.** `mismatched: 0` of 393,216 / 3,000,000 / 64
-elements; `max_abs_err` 0.0625 / 0.0625 / 0.0 against `ATOL = RTOL = 2e-2`. This is the first time
-the project's correctness gate has judged anything by execution rather than by argument.
+elements; `max_abs_err` 0.0625 / 0.0625 / 0.0 against the tolerance in effect at `7d5fb4a`,
+`ATOL = RTOL = 2e-2`. This is the first time the project's correctness gate has judged anything by
+execution rather than by argument.
 
 **G5 timing, against the group's eager fp16 baseline:**
 

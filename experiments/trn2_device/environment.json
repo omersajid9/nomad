@@ -1,5 +1,5 @@
 {
-  "captured": "2026-12-15T09:11:47.394546+00:00",
+  "captured": "2026-12-15T09:13:46.897822+00:00",
   "python": "3.11.18",
   "executable": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/python",
   "platform": "Linux-6.17.0-1019-aws-x86_64-with-glibc2.39",
@@ -110,7 +110,7 @@
         "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
         "NEURON_LOGICAL_NC_CONFIG": "1",
         "NKI_SIMULATOR": null,
-        "selfcheck_neff_bytes": 26375,
+        "selfcheck_neff_bytes": 26386,
         "selfcheck_max_abs_err": 2.0265579223632812e-06
       }
     }

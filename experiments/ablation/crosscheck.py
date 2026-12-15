@@ -61,15 +61,17 @@ def delta_of(row: dict[str, Any]) -> str:
     if row["document_changed"] == "no":
         return "no document to judge: the agent never produced one, so this re-gates the start"
     as_run = row["as_run_deepest_gate_admitted"]
-    cross = row["crosscheck_deepest_gate_admitted"]
-    if as_run == "G3" and cross != "G3":
-        return (
-            f"admitted at G3 by tests-only, rejected at "
-            f"{row['crosscheck_first_rejecting_gate']} by the full stack"
-        )
-    if as_run == cross:
-        return "same verdict under both settings"
-    return f"tests-only reached {as_run}, full stack reached {cross}"
+    rejected_at = row["crosscheck_first_rejecting_gate"]
+    # The cross-check probes G0-G2 only: G1 and G2 are exactly the gates `tests-only` skips, and
+    # G3 already ran in the original run. So "deepest = G2, nothing rejecting" is the full stack
+    # agreeing as far as it was asked, not a failure to reach G3.
+    if not rejected_at:
+        if as_run == "G3":
+            return "admitted at G3 by tests-only; the full stack also admits it through G2"
+        return f"tests-only reached {as_run}; the full stack admits it through G2"
+    if as_run == "G3":
+        return f"admitted at G3 by tests-only, rejected at {rejected_at} by the full stack"
+    return f"tests-only reached {as_run}, the full stack rejects at {rejected_at}"
 
 
 def crosscheck(record_path: Path, out_root: Path) -> dict[str, Any]:

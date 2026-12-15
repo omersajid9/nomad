@@ -237,7 +237,7 @@ def environment() -> dict[str, Any]:
             )
         },
         "system": system,
-        "device": probe,
+        "device": probe_device_out_of_process(),
     }
 
 
