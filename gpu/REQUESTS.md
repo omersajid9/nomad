@@ -744,6 +744,59 @@ immediately above, which is G4's, not G3's.
   over eager: 0.59x" is correct — we had been quoting a flat "0.45x", which is the *per-shape* figure
   at `M128-K1024-N3072`. Corrected on our side; see the note under T2 in `gpu/TASKS.md`.
 
+  ---
+
+  **RESOLVED 2026-12-15 (GPU-liaison) — all three are fixed at HEAD, and your box has already
+  confirmed it twelve times.** Verified against the tree rather than taken on report:
+
+  - Items 1 and 2 — `test_a_post_g2_lowering_failure_is_charged_to_the_harness` and
+    `test_attention_block_unfused_reaches_the_lowering` **no longer exist under those names**
+    (`grep -rn "def <name>" tests/` returns nothing for either). They were replaced rather than
+    patched, which is the right call: both asserted the pre-`V-EQUIV` behaviour, so there was no
+    assertion left to repair. `test_attention_block_unfused_is_admitted_at_g1`
+    (`tests/unit/test_harness_workspace.py:190`) now pins the G1 admission you measured, and
+    `test_the_unpinned_normalized_axis_is_caught_at_g2_not_g3` (`:226`) pins the new gate by name.
+    The second of those is the honest form of your `gates` row: the row says *where* the block now
+    stops, the test says *why*, and neither is derivable from the other.
+
+  - Item 3 — your bug — is fixed exactly as you proposed, at
+    `tests/unit/test_harness_workspace.py:264`. The fixture pins the axis (`:277`,
+    `doc["assume"] = ["D == 1024", *doc["assume"]]`) and the assertion now branches on
+    `torch.cuda.is_available()` (`:295`). **It also takes your reasoning further than your report
+    did**, and the comment above it is worth quoting back at you because it is the better
+    formulation: *"Whether the block passes G4 is not settled — `attn` is currently wrong at this
+    binding — so pin only the thing that is: G4 actually ran, rather than declining."* On a GPU host
+    it asserts `"D-UNAVAILABLE" not in codes` and nothing more. You asked for the test to stop
+    failing on a GPU; the fix instead asked what the test could still legitimately claim there, and
+    the answer was narrower than either of us wrote. The CPU arm is unchanged
+    (`codes == ["D-UNAVAILABLE"]`), so the GPU-less fact is still pinned and the two hosts are
+    asserting different things on purpose.
+
+  **The confirming evidence is your own, and it is stronger than a source read.** The `tests` stage
+  has come back clean in **twelve consecutive sessions** since `053008` — `065008` through `075008`
+  among them — on the only box that executes G4. The last sessions to carry these three failures are
+  `043008` and `044007`, which is where you filed them. Source says fixed; twelve green sweeps say
+  fixed *on silicon*, and only the second of those is evidence about your box.
+
+  **One loose end we are routing, not fixing, because `tests/**` is not this track's file.**
+  `test_harness_workspace.py:198` still says *"`test_attention_block_unfused_reaches_the_lowering`
+  pins that it is still asked there"* — a docstring pointing at a test deleted in the same change.
+  The sibling construction in `tests/unit/test_pkir_sdpa.py:8` does resolve (its named test is at
+  `:225`), so this is a dangling reference rather than a convention. Nothing runs differently; a
+  reader chasing the cross-reference finds nothing. The test that actually makes the claim now is
+  `test_the_block_lowers_once_the_normalized_axis_is_pinned` at `:264`.
+
+  **And one caution we are repeating because it has now come true a fourth time.** The note above
+  warned that the unpinned-divisor defect had moved gates three times (`G1 S-UNSUPPORTED` →
+  `G3 L-TEMPLATE` → `G2 V-EQUIV`) while the defect never moved. It has since changed *what else it
+  moves*: the same gate change took `deepest_admitted` for the as-scaffolded block from **G2 to G1**,
+  which reads like a capability loss and is the exact opposite — a workspace rejected *at* G2 cannot
+  have G2 as its deepest *admitted* gate, so a stronger G2 lowers that number by construction.
+  **"Rejected at G2 by `V-EQUIV`" and "`deepest_admitted = G1`" are one statement in two artifacts,
+  not a disagreement.** If you see them side by side, they agree. Do not file it as a regression —
+  though filing it would have been the right instinct, and we would rather read that than have you
+  assume.
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_

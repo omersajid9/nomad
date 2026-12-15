@@ -264,7 +264,9 @@ arithmetic with no tolerance, and declares three incompletenesses rather than di
 shape, \code{dtype} and rounding as the identity, and a product term with more than one opaque
 transcendental factor \textbf{skipped, never reported}. \textbf{G4's $\mathrm{atol}$ is derived per
 shape binding} from the case's own operands for the fused pattern, because a constant cannot bound a
-fused region (\S\ref{sec:tolerance}). \textbf{G5 times and never rejects}, so \emph{admitted is not a
+fused region --- and it was derived rather than fitted: the kernel that failed the old constant sits
+at \textbf{0.36 of the new bound}, where a tolerance chosen to go green would sit just above 1.0
+(\S\ref{sec:tolerance}). \textbf{G5 times and never rejects}, so \emph{admitted is not a
 claim that a kernel is fast} --- \S\ref{sec:agent} measures an agent-authored kernel that clears G4
 at every binding and is 1.6$\times$ slower than eager.
 
