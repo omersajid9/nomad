@@ -186,20 +186,20 @@ def main(argv: list[str] | None = None) -> int:
                 product = 1.0
                 for r in sub:
                     product *= float(r["speedup"])
-                print(f"  {session[9:15]} {label}: n={len(sub)} geomean {product ** (1 / len(sub)):.4f}")
+                geo = product ** (1 / len(sub))
+                print(f"  {session[9:15]} {label}: n={len(sub)} geomean {geo:.4f}")
     for r in rows:
         if r["contributes_to_geomean"] == "no":
-            print(f"  EXCLUDED {r['session'][9:15]} {r['region']} {r['binding']}: {r['excluded_because']}")
+            print(
+                f"  EXCLUDED {r['session'][9:15]} {r['region']} {r['binding']}: "
+                f"{r['excluded_because']}"
+            )
     if len(sessions) > 1:
         # The spread *is* the result. Printed, never written into the table, because the table
         # carries measurements only -- a derived range belongs in prose that can state its n.
         print(f"\n  per-region spread across {len(sessions)} sessions (min, max, max/min):")
         for key in sorted({(r["region"], r["binding"]) for r in counted}):
-            vals = [
-                float(r["speedup"])
-                for r in counted
-                if (r["region"], r["binding"]) == key
-            ]
+            vals = [float(r["speedup"]) for r in counted if (r["region"], r["binding"]) == key]
             if len(vals) > 1:
                 flag = "  <-- BELOW 1.0 IN EVERY SESSION" if max(vals) < 1.0 else ""
                 print(

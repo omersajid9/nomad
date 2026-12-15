@@ -230,16 +230,31 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        document answers for one" -- was the right diagnosis, and supplying a document per binding
        was the fix.
 
-       **The measured result, with the caveats that must travel with it**
-       (`experiments/latency/on-gpu/block_g5.csv`): `geomean_speedup = 1.2746`, over **8 of 12
-       rows** -- both `norm` rows have no torch baseline (`GROUP_BASELINES` has no
-       `("rmsnorm",)` entry) and both `split` rows raise `TypeError` in the timing path
-       (`groups.py::time_group` discards the arguments `_call_args` builds, see below).
-       Per binding the number splits hard: **D=1024 geomean 1.0057**
-       (with `attn` at **0.6316**, about 1.6x slower than eager) against **D=256 geomean 1.6155**.
-       And every speedup is a region against its own torch equivalent -- there is **no
-       whole-block aggregate in the report at all**, so none of this is comparable to the
-       ~0.24 ms fused `sdpa` / `compile` rows in this very file.
+       **The admission reproduced; the timing did not.** `20261215-073006` admitted the same way
+       and gave different numbers (`experiments/latency/on-gpu/block_g5.csv` carries both):
+
+       | | `072005` | `073006` |
+       |---|---|---|
+       | `geomean_speedup`, over 8 of 12 rows | 1.2746 | 1.1742 |
+       | D=1024 geomean | 1.0057 | **0.8682** |
+       | D=256 geomean | 1.6155 | 1.5880 |
+
+       **Never quote the geomean without its denominator.** It covers 8 of 12 rows in both
+       sessions: both `norm` rows have no torch baseline (`GROUP_BASELINES` has no `("rmsnorm",)`
+       entry) and both `split` rows raised `TypeError` in the timing path. The `split` half is
+       fixed at `c657920` and a post-fix session should report 10 of 12; the `norm` half is open.
+       The dropped rows are not a random sample -- `split` and `merge` are the two layout regions
+       doing a global round trip, and `split` is dropped while `merge` is kept.
+
+       **What survives both sessions is per region, and it is not the geomean.** At D=1024 `qkv` is
+       0.8432/0.8465 (agreeing to 0.4%, the tightest figure in the table and a negative one) and
+       `attn` is 0.5574/0.6316 -- **both reproducibly slower than eager**; `out` is 1.0640/1.0652;
+       `merge` swings 1.13-1.80. At D=256 every timed region is faster in both sessions. So at the
+       binding this block's shape table is written over, two of four timed regions are reproducibly
+       slower, one is at parity, and the aggregate straddles 1.0. Every speedup is also a region
+       against its own torch equivalent -- there is **no whole-block aggregate in the report at
+       all**, so none of it is comparable to the ~0.24 ms fused `sdpa` / `compile` rows in this
+       very file.
 
        **This still does not fill the `nomad` column of `block_latency.csv`, and the reason is now a
        different one.** The numbers exist, they are measured, and they are per region; this table's
@@ -290,9 +305,13 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "blocker is no longer the divisor, nor attn's numerics, nor head_dim == 32: it is that "
             "admission is quantified over bindings and a per-binding document answers for one. "
             "RESOLVED in run 20261215-072005 (--all-bindings, a document per region per binding): "
-            "that workspace IS admitted at G5 with measured cuda-event timing, geomean 1.2746 over "
-            "8 of 12 rows (norm has no torch baseline, split raises TypeError in the timing path), "
-            "D=1024 geomean 1.0057 against D=256 1.6155. This column is STILL unavailable, for a "
+            "that workspace IS admitted at G5 with measured cuda-event timing. Geomean 1.2746 "
+            "over 8 of 12 rows -- norm has no torch baseline, split raised TypeError in the timing "
+            "path (fixed at c657920) -- and the ADMISSION REPRODUCED in 20261215-073006 while the "
+            "TIMING DID NOT: 1.1742 over the same 8 rows, D=1024 geomean 0.8682 against 1.0057. "
+            "Per region across both sessions, qkv at D=1024 is 0.843/0.847 and attn is 0.557/0.632 "
+            "-- reproducibly SLOWER than eager at the large binding. This column is STILL "
+            "unavailable, for a "
             "new reason: those are per-region speedups against each region's own torch "
             "equivalent, the report carries no whole-block aggregate, and summing regions "
             "that were never timed "

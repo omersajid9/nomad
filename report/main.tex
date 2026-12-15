@@ -778,9 +778,10 @@ halves --- the rejection is at G2, and the edit led to a G4 rejection rather tha
 Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host
 A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
 over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by
-geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and \textbf{the NOMAD column is
-still empty}. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are carried
-verbatim: there is no admitted \code{attention\_block} workspace to time. Since the GPU session was
+geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and
+\textbf{the NOMAD column of this table is still empty}, because both curated copies predate the G5
+run described below. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are
+carried verbatim. Since the GPU session was
 curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
 \code{fused\_norm\_gemm}, \code{sdpa}, \code{rmsnorm} and \code{layout} --- and with two
 \emph{document} edits \textbf{all six regions emit \code{.cu} and \code{.ptx} on \code{sm86}} and
@@ -790,6 +791,27 @@ divisor set to match, because PKIR v0.2 cannot name a tensor extent as an \code{
 operand. They are one-line PKIR edits inside the agent's action space, and the scaffold cannot make
 them for the agent because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is
 right for the task.
+
+\paragraph{The block is now admitted at G5, and its regions are timed on silicon.} A workspace
+carrying a document per region \emph{per binding} --- which the plan schema always allowed, and
+which is exactly what the G4 rejection above was pointing at --- comes back \code{admitted} at
+\code{timing} on \code{sm86}, with \code{oracle: \{backend: cuda, runner: lowered CUDA extension,
+execution: device, simulated: false\}} and \code{timing\_source: \{measured: true, source:
+cuda-events\}}. This is the project's first block G5, and it closes the gap the rejection named.
+\textbf{We do not quote a block-wide speedup from it.} Of the 12 region$\times$binding rows only
+\textbf{8} carry both a kernel and a baseline time: two \code{split} rows died with a
+\code{TypeError} inside the timing harness and two \code{norm} rows have no PyTorch baseline at all.
+The artifact reports a \code{geomean\_speedup} of \textbf{1.2746} with \emph{no coverage field
+beside it}, and a ratio taken over whichever rows happened to work is the claim shape
+\S\ref{sec:limits} forbids --- so we report the rows and not the ratio. What they show is a
+direction, and it is the cost model's: in \textbf{three} of the four regions timed at both bindings
+the small shape beats the large one --- \code{qkv} \textbf{1.807} against \textbf{0.846}, \code{attn}
+\textbf{1.276} against \textbf{0.632}, \code{out} 1.814 against 1.064 --- while \code{merge} runs the
+other way (1.629 small against 1.798 large), so the pattern is a tendency and not a law. Two things
+this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble a
+whole-block callable from per-group regions and so these are six timed regions rather than one fused
+kernel; and a settled number, because the \code{split} fault is a harness bug now fixed, and the
+re-run will time 10 or 12 rows instead of 8.
 
 \textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
 re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single
@@ -848,8 +870,10 @@ the emitted CUDA. \code{atol} and \code{rtol} are unchanged at $2\!\times\!10^{-
 rather than relaxed. The diagnosis that produced the repair is in \S\ref{sec:limits}, because what it
 says about the gate stack matters more than the repair does.
 
-\textbf{The block is nevertheless \code{rejected} at \code{difftest} with \code{timing: null}, and
-that is the cleanest statement of this paper's thesis we have.} G4 quantifies over \emph{every}
+\textbf{The \emph{per-binding} workspace is nevertheless \code{rejected} at \code{difftest} with
+\code{timing: null}, and that is the cleanest statement of this paper's thesis we have.} (The
+all-bindings workspace above is admitted; this paragraph is about the per-binding one, and the
+contrast between them is the point.) G4 quantifies over \emph{every}
 declared binding, and a workspace carries one document per region while the task declares two. So in
 each run the four shape-pinned regions refuse the other binding by name --- \code{assume violated: D
 == 1024}, \code{lowered for head\_dim == 64, got 32} --- with \code{numel: 0}, while \code{qkv} and
@@ -1021,14 +1045,14 @@ halves fail at opposite ends of the stack. As scaffolded it is now rejected at \
 \code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
 \textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
 region$\times$binding rows, 0 mismatched, reproduced in \emph{every} committed session since the
-\code{attn} repair landed. The block is
-nevertheless \code{rejected} at G4 with \code{timing: null}, because each workspace carries one
-document per region while the task declares two bindings, so every cross-binding row refuses by name
-(\S\ref{sec:e1}). So the
-NOMAD column of Table~\ref{tab:e1} is empty on both hosts, there is no block G5 row anywhere, and
-E4's kernel-versus-graph question still has no task to be asked on --- but the limit is now a
-measured failure rather than an unrun gate, and anyone repeating this should not read ``the block
-lowers'' as ``the block works''. Multi-region buffer sharing was deferred by design. The graph
+\code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
+\code{timing: null}, because it carries one document per region while the task declares two bindings,
+so every cross-binding row refuses by name; an \emph{all-bindings} workspace is admitted at G5 and
+its regions are timed on device (\S\ref{sec:e1}). So the NOMAD column of Table~\ref{tab:e1} is still
+empty on both hosts only because both curated copies predate that run, and what is missing is now a
+\emph{whole-block} time rather than any time at all --- the runner still cannot assemble one callable
+from per-group regions. E4's kernel-versus-graph question also still has no task to be asked on.
+Anyone repeating this should not read ``the block lowers'' as ``the block works''. Multi-region buffer sharing was deferred by design. The graph
 adapter recognizes one bias-free linear and the reference block structurally, not arbitrary models.
 
 \paragraph{Soundness.} \code{V-EQUIV} is implemented and its reports are sound, but it is

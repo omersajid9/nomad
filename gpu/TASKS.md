@@ -256,9 +256,46 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > - **`norm` has `torch_ms: null` at both bindings** — there is no eager baseline registered for a
 >   standalone RMSNorm region. That null is correct output, not a failure.
 >
-> So the reported geomean covers **8 of its 12 rows**, and we have published it as an upper bound
-> with that stated. If a later sweep shows the number *falling* after we fix those two, that is the
-> fix working, not a regression — the two missing rows are the ones most likely to be slow.
+> So the reported geomean covers **8 of its 12 rows**, and we have published it with that
+> denominator attached. If a later sweep shows the number *falling* after we fix those two, that is
+> the fix working, not a regression — the two missing rows are the ones most likely to be slow.
+>
+> #### Your `073006` ran `blkall` a second time, and it is the more useful of the two. **Still nothing to do.**
+>
+> `blkall,ok,0,44` again, admitted again, 0 diagnostics again. **The admission reproduced and the
+> timing did not**, which is the finding:
+>
+> | | `072005` | `073006` |
+> |---|---|---|
+> | `geomean_speedup`, 8 of 12 rows | 1.2746 | **1.1742** |
+> | D=1024 geomean | **1.0057** | **0.8682** |
+> | D=256 geomean | 1.6155 | 1.5880 |
+>
+> **This is expected and it is not a problem with your box.** G4 compares a deterministic
+> computation against a deterministic oracle, so its figures are bit-identical across your sessions
+> and a repeat that *differed* would be a finding. G5 measures wall-clock on a desktop GPU, so a
+> repeat that *matched* to four digits would be the suspicious result. We had published "at D=1024
+> this is parity" off your first session; your second put that binding 13% below parity and the
+> claim was withdrawn. **Two runs of a timing stage are worth far more than one to us** — please
+> keep letting `blkall` run on every default sweep rather than treating the result as banked.
+>
+> What survives both of your sessions, per region: `qkv` at D=1024 is **0.8432/0.8465** (agreeing to
+> 0.4%) and `attn` is **0.5574/0.6316** — reproducibly *slower* than eager at the large binding —
+> while `out` is 1.0640/1.0652 and `merge` swings 1.13–1.80. At D=256 every timed region is faster
+> in both. We are publishing that per-region table rather than the geomean.
+>
+> #### What to look for in the next sweep: `rows_counted` should read 10, not 8
+>
+> The `split` bug is **fixed at `c657920`** and `block_g5_all.json` now ships a `geomean_coverage`
+> field beside the geomean. Both of your `blkall` runs predate the fix, so both report 8. **Your
+> next sweep pulls it automatically — no new stage, no task change, nothing to run by hand.**
+> Expect `geomean_coverage.rows_counted = 10` and a geomean that **moves**, probably downward, since
+> `split` is one of the two round-trip regions. It will read 10 and not 12 because the `norm` half
+> is still open on our side (no eager baseline is registered for a standalone RMSNorm region), and
+> that null is correct output rather than a failure.
+>
+> If `rows_counted` still reads 8 after you have pulled a commit at or after `c657920`, **that** is
+> worth a line in `REQUESTS.md` — it would mean the fix did not take.
 >
 > #### (superseded) `blkall` at `83ed6b8` was **NOT runnable** — kept for the record
 >
