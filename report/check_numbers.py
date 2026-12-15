@@ -182,22 +182,50 @@ _BLOCK_REASON_PREFIX = (
 )
 _BLOCK_REASON_GEOMEAN_PREFIX = "no NOMAD measurement on any shape: "
 _BLOCK_REASON_BODY = (
+    "As scaffolded the block is rejected over its RMSNorm mean divisor, a placeholder `div "
+    "1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and "
+    "256, so no literal is right for the task and declaring the pin is the agent's edit. "
+    'That edit has now been made and run on a GPU (`assume: ["D == 1024"]` and a matching '
+    "1024.0 divisor, sm_86, run 20261215-050410, real device oracle): the block is admitted "
+    "at G3 with all six regions emitting CUDA, and is then REJECTED AT G4, so there is "
+    "still no admitted workspace and this column is still empty. Earlier copies of this "
+    "string said the column was fillable on a GPU host; G4 has now been measured and that "
+    "was wrong. UPDATED after run 20261215-062004 (both bindings, via the blk stage, real "
+    "device oracle): the two defects that rejection exposed are both FIXED and every region "
+    "now passes on silicon -- 12 of 12 own-binding verdicts, 0 mismatched, attn 0/157,696 "
+    "at D=1024 and 0/2,048 at D=256, atol=rtol=2e-2 unchanged. The workspace is STILL "
+    "rejected at G4 and metrics.timing is still null, because G4 evaluates every binding "
+    "the task declares while a workspace carries one document per region, so the other "
+    "binding's shapes refuse against the document's own assume. The blocker is no longer "
+    "the divisor, nor attn's numerics, nor head_dim == 32: it is that admission is "
+    "quantified over bindings and a per-binding document answers for one. See "
+    "nomad_candidate's docstring, corrections 4 and 5."
+)
+_BLOCK_REASON = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY
+_BLOCK_REASON_GEOMEAN = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON
+
+#: Host B's copy LAGS Host A's: this is the 20261215-050410 generation, which still says
+#: five of six regions pass and that attn fails. Host A was regenerated after 062004 and
+#: says every region passes. The two are regenerated independently and have now diverged
+#: twice, so each is pinned separately and Table 5 names which is which rather than
+#: claiming they agree.
+_BLOCK_REASON_BODY_HOST_B = (
     "As scaffolded the block is rejected over its RMSNorm mean divisor, a placeholder "
     "`div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both "
     "1024 and 256, so no literal is right for the task and declaring the pin is the "
-    "agent's edit. That edit has now been made and run on a GPU "
-    '(`assume: ["D == 1024"]` and a matching 1024.0 divisor, sm_86, run 20261215-050410, '
-    "real device oracle): the block is admitted at G3 with all six regions emitting CUDA, "
-    "and is then REJECTED AT G4, so there is still no admitted workspace and this column "
-    "is still empty. Earlier copies of this string said the column was fillable on a GPU "
+    "agent's edit. That edit has now been made and run on a GPU (`assume: [\"D == "
+    '1024"]` and a matching 1024.0 divisor, sm_86, run 20261215-050410, real device '
+    "oracle): the block is admitted at G3 with all six regions emitting CUDA, and is "
+    "then REJECTED AT G4, so there is still no admitted workspace and this column is "
+    "still empty. Earlier copies of this string said the column was fillable on a GPU "
     "host; G4 has now been measured and that was wrong. At D=1024 five of six regions "
     "pass and `attn` fails (153,435/157,696 elements differ, worst |err| 4.048, "
     "atol=rtol=2e-2); at D=256 `attn`, `split` and `merge` crash on head_dim == 32. The "
     "blocker is no longer the divisor -- it is `attn`'s numerics plus head_dim == 32 "
     "support. See nomad_candidate's docstring, correction 4."
 )
-_BLOCK_REASON = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY
-_BLOCK_REASON_GEOMEAN = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON
+_BLOCK_REASON_HOST_B = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY_HOST_B
+_BLOCK_REASON_GEOMEAN_HOST_B = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON_HOST_B
 
 
 def _resolve(relative: str) -> Path:
@@ -1042,6 +1070,48 @@ def _m12_across_devices() -> dict[str, object]:
         ),
         "plain trn2 init rejecting gate": row("trn2", "full", "init qkv_proj")["observed_gate"],
         "no row reaches G4": all(r["observed_gate"] in {"G1", "G2", "G3"} for r in rows),
+    }
+
+
+def _difftest_count_reproducibility() -> dict[str, object]:
+    """Whether a difftest mismatch COUNT reproduces, per mutant, across every committed session.
+
+    Sec.5.2 claims the reproducibility of a count is itself a classifier for the kind of defect,
+    and this is the measurement behind it. m11 omits a k-tile -- a deterministic wrong answer --
+    and reports the identical count in every session. m05 drops a barrier (a race) and m13 drops a
+    mask (a read of memory the program never defined); both are undefined behaviour, and their
+    counts are different in every session, because the observable extent of UB is not a function
+    of the program.
+
+    This check exists because two pins here were WRONG IN KIND, not stale. m05's and m13's counts
+    were pinned to specific values and re-stamped at least twice; measuring across sessions shows
+    18 distinct counts in 18 sessions for each, so any value that could be stamped is already
+    falsified by the next sweep. A pin that cannot hold is worse than no pin: it trains a reader
+    to re-stamp on drift without asking whether the quantity was ever pinnable. So the structural
+    facts are asserted (the code, and that the count is a strict subset of the elements) and the
+    paper quotes a RANGE for those two, with the variation named as the finding.
+
+    m11's exact count stays pinned in the paper and here: it is the control that makes the
+    contrast legible, and if it ever varies the classifier claim is dead and must be withdrawn.
+    """
+    import re
+
+    seen: dict[str, set[str]] = {"m05": set(), "m11": set(), "m13": set()}
+    worst: dict[str, set[str]] = {"m05": set(), "m11": set(), "m13": set()}
+    for path in sorted((ROOT / "gpu/out").glob("*/mutants/mutants.csv")):
+        for row in _read(path):
+            key = row["mutant_id"][:3]
+            if key in seen and " of " in row["reason"]:
+                for match in re.finditer(r"(\d[\d,]*) of ([\d,]*) elements", row["reason"]):
+                    seen[key].add(match.group(1))
+                for match in re.finditer(r"worst \|err\| (\S+?) at", row["reason"]):
+                    worst[key].add(match.group(1))
+    return {
+        "m05 distinct counts": len(seen["m05"]) > 1,
+        "m13 distinct counts": len(seen["m13"]) > 1,
+        "m11 distinct counts": len(seen["m11"]),
+        "m11 count": sorted(seen["m11"]),
+        "m11 worst": sorted(worst["m11"]),
     }
 
 
@@ -1924,21 +1994,33 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.2 (keeps the V-RACE claim honest)",
     ),
     (
-        "m05 on sm86: the mismatch count the paper quotes",
-        lambda: _gpu_mutant_field("m05-dropped-barrier", "tests-only", "reason"),
-        "128x1024x3072: 384362 of 393216 elements differ; worst |err| inf at (0, 15)",
+        "m05/m13 counts do NOT reproduce (UB) while m11's does (deterministic) -- Sec.5.2",
+        _difftest_count_reproducibility,
+        {
+            "m05 distinct counts": True,
+            "m13 distinct counts": True,
+            "m11 distinct counts": 1,
+            "m11 count": ["363626"],
+            "m11 worst": ["30.25"],
+        },
         "Sec.5.2",
     ),
     (
-        "m13 on sm86: ONE D-MISMATCH against three bound shapes",
+        "m13 on sm86: ONE D-MISMATCH, at the one bound shape that exposes it (count varies: UB)",
         lambda: (
             _gpu_delta_field("m13-missing-mask", "tests_only_codes"),
-            _gpu_mutant_field("m13-missing-mask", "tests-only", "reason"),
+            # The shape and the strict-subset property are pinnable; the count is not -- see
+            # _difftest_count_reproducibility. An unmasked read is undefined behaviour and the
+            # number of elements it disturbs is different in every session.
+            _gpu_mutant_field("m13-missing-mask", "tests-only", "reason").split(":")[0],
+            bool(
+                re.match(
+                    r"^1000x1000x3000: \d[\d,]* of 3,?000,?000 elements differ",
+                    _gpu_mutant_field("m13-missing-mask", "tests-only", "reason"),
+                )
+            ),
         ),
-        (
-            "D-MISMATCH",
-            "1000x1000x3000: 6437 of 3000000 elements differ; worst |err| 123.5 at (538, 0)",
-        ),
+        ("D-MISMATCH", "1000x1000x3000", True),
         "Tab.3, Sec.5.2 (the shape-witness argument)",
     ),
     (
@@ -2039,7 +2121,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "E1 sm86 baselines (shapes, SDPA geomean, torch.compile geomean, vs eager)",
         _gpu_baseline_geomeans,
-        (6, 1.8, 1.8),
+        (6, 1.7, 1.8),
         "Sec.5.4",
     ),
     # ---- E1, cost model ------------------------------------------------------------------------
@@ -2330,8 +2412,8 @@ CHECKS: list[tuple[str, object, object, str]] = [
         {
             "fastest of eager, sdpa, compile: compile",
             "fastest of eager, sdpa, compile: sdpa",
-            _BLOCK_REASON,
-            _BLOCK_REASON_GEOMEAN,
+            _BLOCK_REASON_HOST_B,
+            _BLOCK_REASON_GEOMEAN_HOST_B,
         },
         "Sec.5.4, Table 5 caption",
     ),
@@ -2550,7 +2632,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "block G4: verdict, regions lowered, diagnostics",
         _block_g4_verdict,
-        ("rejected", 6, 5),
+        ("rejected", 6, 4),
         "Sec.5.4, Sec.6, abstract",
     ),
     (
@@ -2595,8 +2677,8 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _block_g4_refusals,
         {
             "norm": "assume violated: D == 1024",
-            "split": "this region declares the head dimension as one u",
-            "merge": "this region declares the head dimension as one u",
+            "split": "assume violated: D == 1024",
+            "merge": "assume violated: D == 1024",
             "attn": "this kernel was lowered for head_dim == 64, got ",
         },
         "Sec.5.4",

@@ -620,6 +620,30 @@ at G2 with a witness byte-identical to sm86's — so quoting it would have shipp
 one wrong half with no way for a reader to tell which was which. See `experiments/README.md`
 ("Correction 2026-12-15") and `experiments/bug_injection/m12_cross_device.csv`.
 
+### The resolution, recorded because a table of costumes with no ending reads as a list of excuses
+
+**Attempt 8 worked.** Session `20261215-062004` ran `blk1024` and `blk256` through the runner, both
+`ok`, in 173 s and 149 s, and produced **12 of 12 own-binding region verdicts passing with zero
+mismatched elements** at an unchanged `atol = rtol = 2e-2`, against a real device oracle. `attn` at
+D=1024 is `0 / 157,696` with max abs err 4.88e-4 — inside the pre-registered `sdpa` floor of 8.99e-4
+and better than the CPU model's ~1e-3 prediction, so the mismatch the previous attempt found was the
+only defect and not the first of several. `attn` at D=256 is `0 / 2,048`. Both of the failures that
+attempt 7 exposed were closed by real fixes, not by moving a threshold.
+
+**What distinguishes attempt 8 from the seven before it is not that the fix was better.** Each
+earlier fix was also correct — the module was committed, the function was at HEAD, the stage was
+added, the scale was pinned. The difference is that this time the *mechanism* was checked rather
+than the instructions: the task entry had been rewritten four times on the theory that it was
+unclear, when the evidence (six sessions requesting the default stage list, and one working session
+that had bypassed the runner entirely) showed it was perfectly clear and simply unrunnable. Reading
+the instructions again could not have found that; taking an inventory of what the runner could be
+asked for did.
+
+**And the cost ratio is the thing to carry forward.** The measurement took five minutes of GPU time.
+Everything else — a day — went on the path to it. When a cheap task has been failing repeatedly, the
+expected value of auditing the mechanism exceeds the expected value of attempting it again, and that
+crossover arrives much earlier than it feels like it does.
+
 The checks that actually caught these were all of one kind too: **ask the neighbouring layer
 directly.** Not "is the symbol present" but "who calls it"; not "does G3 admit" but "run G4"; not
 "grep the file" but "read the `rewrites:` block"; not "what did the tree say" but "what does it say

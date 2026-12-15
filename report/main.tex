@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{138 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{139 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -513,9 +513,9 @@ happened to land in an order that produced numerically correct output. A differe
 one interleaving per execution and reports what that interleaving computed; there is no threshold at
 which ``the answer was right this time'' becomes ``the synchronization is wrong''.
 And the companion observation keeps the claim honest: \textbf{\code{m05} is also a race, and
-difftest does catch it} --- \code{worst |err| inf}, 384{,}362 of 393{,}216 elements differing, and
-the count moves session to session (it was 384{,}508 in the previous one) as a racing kernel's
-output should. So ``difftest cannot see races'' is
+difftest does catch it} --- \code{worst |err|} alternating between \code{inf} and 143.5, and
+\textbf{377{,}353 to 385{,}767} of 393{,}216 elements differing, a different count in every one of
+the 18 sessions that measured it. So ``difftest cannot see races'' is
 false as a blanket statement. The defensible claim is narrower and stronger: \emph{some} races are
 execution-visible and some are not, a difftest cannot tell you which kind you have, and the only
 thing that decides \code{m06} is a static concurrency argument. One of two races slipping through is
@@ -530,10 +530,27 @@ a timing loop and Compute Sanitizer must all admit it even with a working GPU. T
 argued that from a hash; the GPU proved it by admitting the kernel. It is a plan-level defect and
 only a plan-level gate can see it.
 
+\paragraph{Whether a difftest count reproduces is itself a classifier, and it is an argument for
+the static gates.} Across every committed session, \code{m11} --- which omits a k-tile, a
+deterministic wrong answer --- reports the \emph{identical} figure every time: 363{,}626 of
+393{,}216, worst $|err|$ 30.25, in all 34 rows. \code{m05} and \code{m13} never repeat: 18 distinct
+counts in 18 sessions each. The split is exact and it tracks the defect's \emph{kind}. A dropped
+barrier is a race and a dropped mask is a read of memory the program never defined; both are
+undefined behaviour, and the observable extent of undefined behaviour is not a function of the
+program, so there is no count to reproduce. A count that repeats indicates a deterministic
+miscomputation; a count that does not indicates UB. We report this because it cuts against the
+evidence we are ourselves relying on: \textbf{for two of these three defects the static gate names
+the fault identically in all 34 sessions, while the execution-based evidence for the same fault is
+a different number every time it is asked}. We therefore quote ranges rather than counts for
+\code{m05} and \code{m13}, and our own checker asserts only that the count is a strict subset of
+the elements --- an earlier draft pinned specific counts for both and was falsified by the next
+sweep, twice.
+
 \paragraph{\code{m13}: an argument about shape witnesses, not about tolerances.} \code{m13} drops
 the output mask and \emph{is} caught at G4 under tests-only --- but at only \textbf{one of the
 three} bound shapes: one \code{D-MISMATCH} against three bindings, naming
-$1000\times1000\times3000$ (6{,}437 of 3{,}000{,}000 elements, worst $|err|$ 123.5), while
+$1000\times1000\times3000$ (\textbf{4{,}925 to 7{,}037} of 3{,}000{,}000 elements across 18
+sessions, worst $|err|$ among 118.6, 123.5 and 135.2), while
 $128\times1024\times3072$ passes. The mask only matters where the tile does not divide the extent,
 so a shape set that happens to tile evenly is blind to it. \textbf{A tests-only loop carrying a
 single shape admits \code{m13}} --- and a single shape is what a KernelBench-style loop typically
@@ -747,7 +764,7 @@ halves --- the rejection is at G2, and the edit led to a G4 rejection rather tha
 Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host
 A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
 over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by
-geomean of the per-shape medians, within a percent of each other --- and \textbf{the NOMAD column is
+geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and \textbf{the NOMAD column is
 still empty}. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are carried
 verbatim: there is no admitted \code{attention\_block} workspace to time. Since the GPU session was
 curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
@@ -812,9 +829,18 @@ missing score scale rather than a layout bug --- a CPU model of the document as 
 153{,}543 mismatches against the measured 153{,}435, 0.07\% apart, and unscaled scores make the
 softmax nearly one-hot (mean maximum row weight 0.788 against 0.096 scaled), so the kernel returned
 about one row of $V$ where the oracle averages 77. Declaring the scale fixed it, which is the
-diagnosis being confirmed by repair rather than by argument. \code{attn} at $D\!=\!256$ previously
-crashed on \code{head\_dim == 32} and is now 0 of 2{,}048. The tolerance is unchanged at
-$2\!\times\!10^{-2}$ throughout; these are repairs, not reclassifications.
+diagnosis being confirmed by repair rather than by argument. \textbf{The residual also met a
+threshold registered before the run}: \code{gpu/TASKS.md} predicted it would land under a derived
+per-pattern floor of \code{sdpa\_atol = 0.000899}, with a CPU model expecting $\approx$0.001, and the
+measurement is \textbf{0.000488}. That criterion was committed 70 minutes before the results and is
+an ancestor of them in the history, so it is a prediction met rather than a figure reported after the
+fact. \code{attn} at $D\!=\!256$ previously crashed on \code{head\_dim == 32} and is now 0 of
+2{,}048, \emph{and each binding is served by a document carrying its own score scale} ---
+\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both
+present in the emitted CUDA --- which is what pinning per binding rather than freezing binding one
+looks like. The tolerance is unchanged at $2\!\times\!10^{-2}$ throughout and \textbf{no guard was
+weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied rather than relaxed.
+These are repairs, not reclassifications.
 
 \textbf{The block is nevertheless \code{rejected} at \code{difftest}, with \code{timing: null}, and
 Table~\ref{tab:e1}'s NOMAD column is still empty --- and the reason is now the cleanest statement of
@@ -1219,7 +1245,18 @@ rational arithmetic'' --- which is strictly more than the slot-discipline claim 
 this paper could make, and strictly less than equivalence. \code{V-OOB} is exact for buffer indexing
 and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
 three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make.
-\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility. The derived G4
+\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
+
+\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built.} The
+missing $1/\sqrt{D_h}$ score scale of \S\ref{sec:e1} passed every static gate: a wrong constant
+inside attention is out of reach of equivalence checking at the shape \code{V-EQUIV} decides, and it
+is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It
+was localized by a CPU model only \emph{after} a device difftest said the region was wrong. We state
+this plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
+against the ordering the rest of the paper argues for: the gate stack caught the block's
+\emph{layout} faults statically and cheaply, and needed silicon for its \emph{arithmetic} one.
+
+The derived G4
 floor of \S\ref{sec:tolerance} is sound in the sense that it bounds the realization's own error
 terms, but \S\ref{sec:tolerance}'s own analysis names three precision defects it stops seeing; all
 three happen to be rejected before G4 by G1 or G3, and one --- rounding the normalized activation

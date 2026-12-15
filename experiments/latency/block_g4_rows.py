@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import re
 import sys
@@ -44,6 +45,8 @@ FIELDS = [
     "region",
     "shape",
     "own_binding",
+    "document",
+    "document_sha256",
     "outcome",
     "mismatched",
     "numel",
@@ -87,6 +90,32 @@ def rows_for(ws: Path, session: str) -> list[dict]:
     if (ws / "run.json").is_file():
         run = json.loads((ws / "run.json").read_text(encoding="utf-8"))
 
+    # Which document answered for this region, and what was actually in it. `metrics.selection`
+    # names the path; the digest is taken from the pushed workspace.
+    #
+    # **The path alone does not identify the document, and that is the whole point of the column.**
+    # Both pinned workspaces call the file `kernels/attn.pkir.yaml`, so a table carrying only the
+    # path makes `blk1024`'s `attn` row and `blk256`'s `attn` row look like two attempts at one
+    # thing. They are two different documents for two different bindings -- at `20261215-062004`,
+    # `1ba3da6e...` against `2a04073d...` -- and the digest is what lets a reader check that rather
+    # than take it on trust. Blank when the workspace was not pushed, never a path with no content
+    # behind it.
+    selection = metrics.get("selection") or {}
+    docs: dict[str, str] = {}
+    digests: dict[str, str] = {}
+    for region_name, info in selection.items():
+        names = (info or {}).get("documents") or []
+        docs[region_name] = "|".join(str(n) for n in names)
+        parts = []
+        for name in names:
+            path = ws / str(name)
+            if path.is_file():
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+                parts.append(digest)
+            else:
+                parts.append("")
+        digests[region_name] = "|".join(parts)
+
     # Which `D` each difftest row belongs to, read from the task's own binding list rather than
     # guessed from the shape string. Guessing does not work: `qkv`'s D=1024 shape is `154x1024x3072`
     # and contains the literal, but `attn`'s is `2x16x77x64x2x2` and `merge`'s is `2x16x77x64` --
@@ -122,6 +151,8 @@ def rows_for(ws: Path, session: str) -> list[dict]:
                     "region": region,
                     "shape": shape,
                     "own_binding": own,
+                    "document": docs.get(region, ""),
+                    "document_sha256": digests.get(region, ""),
                     "outcome": classify(row),
                     "mismatched": row.get("mismatched", ""),
                     "numel": row.get("numel", ""),

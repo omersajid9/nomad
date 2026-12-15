@@ -251,6 +251,39 @@ classification changes with it. If anything pins that digest it needs a delibera
 than being allowed to surface as drift. `m04`'s separate "byte-identical to the control" result is
 unaffected.
 
+### Which mismatch counts are reproducible, and why that is a result rather than a nuisance
+
+**Do not pin `m05`'s or `m13`'s element counts. They have never repeated once.** Measured across
+every `mutants.csv` the GPU box has pushed:
+
+| mutant | distinct counts | range | worst \|err\| |
+|---|---|---|---|
+| `m05-dropped-barrier` | **18** | 377,353 – 385,767 of 393,216 | `inf` or 143.5 |
+| `m13-missing-mask` | **18** | 4,925 – 7,037 of 3,000,000 | 118.6 / 123.5 / 135.2 |
+| `m11-skipped-k-tile` | **1** | 363,626 of 393,216, every time | 30.25, every time |
+
+The *distinct-count* column is the claim; a raw row count is not quoted here because it depends on
+which copies you sweep (the per-session pushes, the two curated copies, and the two gate arms give
+different totals for the same underlying fact, which is how an earlier draft of this table got
+`385,738` and `4,949` slightly wrong).
+
+The worst index moves with them too.
+
+**The split is exact and it tracks the kind of defect, which makes it worth stating.** `m11` omits a
+k-tile: a deterministic miscomputation, and it reproduces to the element across 26 sessions on two
+hosts. `m05` drops a barrier (a real race) and `m13` drops a mask (an unmasked read of memory the
+program never defines). Both are undefined behaviour, and their counts vary **because the defect's
+observable extent is not a function of the program.** So the reproducibility of a difftest count
+classifies the defect: a count that repeats indicates a wrong answer, a count that does not
+indicates UB.
+
+It is also evidence for this experiment's own argument. The static gates name `m05` and `m13`
+identically in every session — same code, same gate, same witness — while the execution-based
+evidence for those same two defects is a different number every time it is asked. Where a count must
+be quoted, quote `m11`'s, and give the other two as a relation (`D-MISMATCH`, `0 < mismatched <
+numel`) with the variability stated. **If `m11`'s count ever varies, the classifier claim above is
+dead and must be withdrawn, not adjusted** — it is the control the whole split rests on.
+
 ### `summary.csv`
 
 `gates`, `class`, `mutants`, `caught`, `undecided`, `admitted`, `error`, `caught_pct` — counts per
@@ -413,6 +446,54 @@ about the kernel. Counting the rest as failures roughly doubles the apparent fai
 `pass`, `mismatch` (ran, elements outside tolerance), and `refused` (`numel == 0` with an `error` —
 the host entry declined a shape it was not lowered for, which is correct behaviour). Recording a
 refusal as a mismatch would manufacture a defect that does not exist.
+
+#### The result, as of session `20261215-062004`: 12 of 12, zero mismatched elements
+
+| binding | own-binding regions | verdicts |
+|---|---|---|
+| D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
+| D=256 | the same six | **6/6 pass, 0 mismatched** |
+
+24 rows: **12 `own_binding = yes`, all `pass`; 8 `refused`; 4 off-binding passes.** Not one
+`mismatch` anywhere. `atol = rtol = 2e-2` on every passing row — no guard was weakened and no
+tolerance was moved to get here. `oracle_execution = device`, `oracle_simulated = False` in both
+workspaces.
+
+The two headline rows, which were a mismatch and a crash in the previous session:
+
+```text
+attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
+attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
+```
+
+**The D=1024 figure beat a pre-registered criterion.** The derived per-pattern floor for `sdpa` is
+`atol_floor = 8.99e-4` and the CPU model predicted ~1e-3; silicon measured **4.88e-4**, inside the
+criterion and better than predicted. So there is no second defect underneath the first — which is
+what the previous session could not rule out.
+
+**Why the 8 refusals are carried and must not be dropped.** They are the other binding's shapes
+being declined *by name* — `assume violated: D == 1024`, or
+`this kernel was lowered for head_dim == 64, got 32`. A table showing only the passes loses the
+argument: refusing a shape the document does not claim is the per-binding design working, and it is
+the same mechanism that makes the passes meaningful.
+
+**`document` and `document_sha256` are what make the two `attn` rows legible as two documents.**
+Both workspaces call the file `kernels/attn.pkir.yaml`, so the path alone makes `blk1024`'s `attn`
+and `blk256`'s `attn` look like two attempts at one thing. The digests say otherwise —
+`1ba3da6ec83dbc69` against `2a04073df0190b98` — and they also confirm the scaffolder's
+deduplication rule from the other direction: `out` (`2f5026fdb7bb2926`) and `qkv`
+(`a52731d62d37e72d`) are **byte-identical at both bindings**, because plain GEMMs bake in nothing.
+That is exactly why those two regions pass at both bindings and never refuse: there is only one
+document, so there is nothing to decline. `attn`, `merge`, `norm` and `split` all differ.
+
+**Provenance, and it is the point of the exercise.** This is the first block result produced
+**through `gpu/run_gpu.sh`**, as the `blk1024` / `blk256` stages. The previous one (`050410`) was
+hand-assembled, which is why it has no `summary.csv` and no `env.json`; this session has both, and a
+`FAILED` row would now be recorded rather than vanishing. The stage existed to move this result from
+"happens when somebody remembers" to "happens every sweep" — six consecutive sessions requested the
+default stage list and no block ran, because there was no block stage to request. **Together the two
+stages cost 173 s and 149 s.** The result that blocked the project for a day is five minutes of GPU
+time once it is reachable at all; every other hour went on the mechanism, not the measurement.
 
 What the committed copy says, at each region's own binding — **8 pass, 1 mismatch, 3 refused**:
 

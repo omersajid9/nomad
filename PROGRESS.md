@@ -1,33 +1,49 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 11:55 · **Deadline:** 2026-12-18
-**Tests:** 554 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
+**Updated:** 2026-12-15 12:45 · **Deadline:** 2026-12-18
+**Tests:** 556 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **If you pull and it is red, read the clock before you read the failure** — two tracks are
 usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
 rather than held, so nobody blocks on someone else's half-landed file; the owning track fixes
 forward and the commit message says whose it is.
 
-## The whole block ran G4 on silicon: 5 of 6 regions are numerically correct
+## ✅ The whole attention block is numerically correct on real silicon — 12 of 12
 
-Measured, `gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk1024`, head `1fa3a29`, `atol = rtol = 2e-2`.
-This supersedes every earlier "no block kernel has executed" and "the block lowers but is unproven"
-line in this file.
+**Measured 2026-12-15, `gpu/out/20261215-062004-DESKTOP-B4P9GC3`, `atol = rtol = 2e-2`, oracle
+`{"backend": "cuda", "execution": "device", "simulated": false}`.** Six regions × two shape bindings,
+each binding served by its own pinned document. **Every row passes with zero mismatched elements.**
+This supersedes every earlier "5 of 6", "the `attn` region is wrong", and "the block lowers but is
+unproven" line in this file.
 
 | region | binding 1 (`D=1024, H=16, S=77`) | binding 2 (`D=256, H=8, S=8`) |
 |---|---|---|
-| `norm` | ✅ 0 of 157,696 · max 0.0039 | correct refusal — `assume violated: D == 1024` |
+| `norm` | ✅ 0 of 157,696 · max 0.0039 | ✅ 0 of 2,048 · **max 0.0, exact** |
 | `qkv` | ✅ 0 of 473,088 · max 0.0625 | ✅ 0 of 6,144 · max 0.0078 |
-| `split` | ✅ 0 of 473,088 · **max 0.0, exact** | correct refusal — head dim is one unlooped `tile.k` |
-| `attn` | ❌ 153,435 of 157,696 · max 4.048 | correct refusal — lowered for `head_dim == 64`, got 32 |
-| `merge` | ✅ 0 of 157,696 · **max 0.0, exact** | correct refusal — same as `split` |
+| `split` | ✅ 0 of 473,088 · **max 0.0, exact** | ✅ 0 of 6,144 · **max 0.0, exact** |
+| `attn` | ✅ 0 of 157,696 · max **0.000488** | ✅ 0 of 2,048 · max 0.000977 |
+| `merge` | ✅ 0 of 157,696 · **max 0.0, exact** | ✅ 0 of 2,048 · **max 0.0, exact** |
 | `out` | ✅ 0 of 157,696 · max 0.0625 | ✅ 0 of 2,048 · max 0.000244 |
 
-Two things worth reading carefully. **The two layout regions are bit-exact** (`max_abs_err` 0.0),
-which is what a correct data movement should be and is why they carry no tolerance floor. And every
-binding-2 failure is a **loud host refusal, not a wrong answer** — all four trace to B13, one PKIR
-document being pinned to one shape binding. A crash there is a per-binding row, not a group
-write-off: `_run_case`'s own docstring says "a crash is a result, not an error".
+**The `attn` row is the one that was 97.3% wrong this morning.** The pre-registered pass criterion was
+a residual under the derived floor `sdpa_atol = 0.000899`, with a CPU model predicting ~0.001.
+Measured: **0.00048828125** — inside the criterion, and better than the model predicted. The defect
+was a missing `1/sqrt(Dh)` score scale; the repair is three lines in `_sdpa_doc`, and the scale now
+tracks the head dimension (`0.125 = 64^-0.5` at binding 1, `0.1767766952966369 = 32^-0.5` at
+binding 2) rather than being frozen at one binding.
+
+Three things worth reading carefully:
+
+- **The four layout rows are bit-exact** (`max_abs_err` 0.0), which is what a correct data movement
+  should be and why they carry no tolerance floor.
+- **Each workspace still refuses the *other* binding, loudly and by name** — `assume violated:
+  D == 1024`, `this kernel was lowered for head_dim == 64, got 32`. Those refusals are the mechanism
+  working, not residual failures: one document is correct for one binding, says so in its `assume`,
+  and the emitted `TORCH_CHECK` enforces it on the host. **No guard was weakened to reach 12 of 12** —
+  the checks are byte-for-byte the same checks, now satisfied rather than relaxed.
+- **It took seven attempts and the last blocker was a shell bug**, not a compiler one: the runner had
+  no `blk` stage, and when one was added it died on `local d="$1" ws="$OUT/blk$d"` under `set -u`.
+  See the risks table.
 
 ## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
 
@@ -188,23 +204,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:40:34
+**Last watchdog poll:** 2026-12-15 12:46:31
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5312 |
+| REPORT | 5 | 5431 |
 | AGENT-EVAL | 11 | 2284 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 4955 |
+| GPU-LIAISON | 39 | 5010 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 168.14s (0:02:48)`
+**CPU suite:** `556 passed, 92 deselected in 168.97s (0:02:48)`
 <!-- AUTO:END -->
 
 ---
