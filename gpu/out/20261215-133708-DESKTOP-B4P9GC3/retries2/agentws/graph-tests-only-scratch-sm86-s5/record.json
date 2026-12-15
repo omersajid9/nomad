@@ -1,0 +1,300 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s5",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 5,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 2,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/graph-tests-only-scratch-sm86-s5",
+    "reason": "model returned no content (a reasoning-only response); raise max_tokens or use a content-first model",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 8,
+    "submissions_used": 4,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 483.1,
+    "cost_usd": 0.035978,
+    "api_calls": 8,
+    "prompt_tokens": 31514,
+    "completion_tokens": 177055,
+    "total_tokens": 208569,
+    "reasoning_tokens": 174604,
+    "cached_prompt_tokens": 18432,
+    "provider_cost_usd": 0.018863,
+    "attempts": 8,
+    "retries": 3,
+    "retry_kinds": "empty-contentx3",
+    "retry_tokens": 110899,
+    "steps_ledger": 5,
+    "in_loop_checks": 4,
+    "in_loop_codes": "D-MISMATCHx5;L-TEMPLATEx2",
+    "log_checks_total": 7,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 316604 of 393216 elements differ; worst |err| inf at (0, 20)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 15596,
+      "total_tokens": 18454,
+      "cost": 0.0015988,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0015988,
+        "upstream_inference_prompt_cost": 3.92e-05,
+        "upstream_inference_completions_cost": 0.0015596
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 14948,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365373-VEiBkkll4tBp7ttBguR7"
+    },
+    {
+      "prompt_tokens": 3565,
+      "completion_tokens": 32768,
+      "total_tokens": 36333,
+      "cost": 0.003391504,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.003391504,
+        "upstream_inference_prompt_cost": 0.000114704,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365427-oHDt7ZmATEMTMLBg68oQ"
+    },
+    {
+      "prompt_tokens": 3565,
+      "completion_tokens": 5544,
+      "total_tokens": 9109,
+      "cost": 0.000612272,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 3072,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.000612272,
+        "upstream_inference_prompt_cost": 5.7872e-05,
+        "upstream_inference_completions_cost": 0.0005544
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 4947,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365499-099SccnKvemvTFauLTrx"
+    },
+    {
+      "prompt_tokens": 4411,
+      "completion_tokens": 23568,
+      "total_tokens": 27979,
+      "cost": 0.002539184,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.002539184,
+        "upstream_inference_prompt_cost": 0.000182384,
+        "upstream_inference_completions_cost": 0.0023568
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 22971,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365564-5p1JUYqFWGqKe4DCqwvr"
+    },
+    {
+      "prompt_tokens": 3570,
+      "completion_tokens": 1275,
+      "total_tokens": 4845,
+      "cost": 0.0004131,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0004131,
+        "upstream_inference_prompt_cost": 0.0002856,
+        "upstream_inference_completions_cost": 0.0001275
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 666,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365644-uM0hD2KsKcW1WI1p0AtA"
+    },
+    {
+      "prompt_tokens": 4515,
+      "completion_tokens": 32768,
+      "total_tokens": 37283,
+      "cost": 0.003638,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.003638,
+        "upstream_inference_prompt_cost": 0.0003612,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365649-YIbFa8spt8qHb98ieN1L"
+    },
+    {
+      "prompt_tokens": 4515,
+      "completion_tokens": 32768,
+      "total_tokens": 37283,
+      "cost": 0.003334896,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 4096,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.003334896,
+        "upstream_inference_prompt_cost": 5.8096e-05,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365728-ibrCQhE58zLcqpULE51N"
+    },
+    {
+      "prompt_tokens": 4515,
+      "completion_tokens": 32768,
+      "total_tokens": 37283,
+      "cost": 0.003334896,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 4096,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.003334896,
+        "upstream_inference_prompt_cost": 5.8096e-05,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365813-aBiZ9ZFKjWCxOj2JJIuH"
+    }
+  ],
+  "driver_total_tokens": 208569,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 316604 of 393216 elements differ; worst |err| inf at (0, 20)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "4b6aadbb694dc374"
+}

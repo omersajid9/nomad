@@ -1,5 +1,5 @@
 {
-  "started": "2026-12-15T19:37:13.504235+00:00",
+  "started": "2026-12-15T20:02:21.168388+00:00",
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "rates_usd_per_mtok": {
     "input": 0.018,
@@ -8,20 +8,23 @@
   "runs": [
     "graph-tests-only-scratch-sm86-s1",
     "graph-tests-only-scratch-sm86-s2",
-    "graph-tests-only-scratch-sm86-s3"
+    "graph-tests-only-scratch-sm86-s3",
+    "graph-tests-only-scratch-sm86-s4",
+    "graph-tests-only-scratch-sm86-s5",
+    "graph-tests-only-scratch-sm86-s6"
   ],
   "credits_before": {
     "status": "ok",
     "total_credits": 240,
-    "total_usage": 205.092755622
+    "total_usage": 205.378806871
   },
   "credits_after": {
     "status": "ok",
     "total_credits": 240,
-    "total_usage": 205.239203316
+    "total_usage": 205.53591075
   },
-  "finished": "2026-12-15T19:51:30.058836+00:00",
-  "cost_usd_total": 0.050011,
-  "prompt_tokens_total": 67848,
-  "completion_tokens_total": 243947
+  "finished": "2026-12-15T20:23:08.257045+00:00",
+  "cost_usd_total": 0.124493,
+  "prompt_tokens_total": 152152,
+  "completion_tokens_total": 608770
 }

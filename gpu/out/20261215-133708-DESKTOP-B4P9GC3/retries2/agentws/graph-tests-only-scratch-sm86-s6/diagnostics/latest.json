@@ -1,0 +1,21 @@
+{
+  "contract": 0,
+  "submission": 9,
+  "verdict": "rejected",
+  "gate": "lower",
+  "diagnostics": [
+    {
+      "code": "L-TEMPLATE",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 99,
+      "pointer": "/body/1/for/body/2/matmul/a",
+      "message": "expected a staged buffer indexed by kt",
+      "group": "qkv_proj"
+    }
+  ],
+  "metrics": null,
+  "budget": {
+    "checks_left": 31,
+    "tokens_used": null
+  }
+}

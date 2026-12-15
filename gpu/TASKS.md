@@ -2017,6 +2017,60 @@ expensive per usable step, because deaths waste the steps that preceded them. Pe
 **$0.096577223**; combined **$0.243024917**, which is 2.8× the list column and again includes other
 spenders on the same key (see the T9 note above).
 
+### Extended matrix (2026-12-15, GPU box) — seeds 4–6 added to both arms, 12 runs, 0 repairs
+
+Authorised extension: seeds 4–6 for **both** arms, same knobs, reusing seeds 1–3 from the existing
+workdirs so only 6 runs were paid; **$0.50 list cap on the extension**. Run dir unchanged
+(`retries2/`, `retries0/`); each arm's `ablation.csv` now holds 6 rows. No pooling with T8/T9 or the
+probe. Driver `c9e85fe119f17ca7`, HEAD `9ac78b0` at start.
+
+| arm | seed | status | steps | subs | retries | `retry_kinds` | D-MISMATCH shown | repaired | cost (list) |
+|---|---|---:|---:|---:|---:|---|---|---|---:|
+| `--max-retries 2` | 1 | `agent-error` | 5 | 2 | 2 | `empty-content×2` | yes | **no** | 0.023050 |
+| `--max-retries 2` | 2 | `max-steps` | 6 | 6 | 1 | `empty-content×1` | yes | **no** | 0.019038 |
+| `--max-retries 2` | 3 | `max-steps` | 6 | 6 | 0 | — | yes | **no** | 0.007923 |
+| `--max-retries 2` | 4 | `max-steps` | 6 | 6 | 1 | `empty-content×1` | yes | **no** | 0.023394 |
+| `--max-retries 2` | 5 | `agent-error` | 8 | 4 | 3 | `empty-content×3` | yes | **no** | 0.035978 |
+| `--max-retries 2` | 6 | `max-steps` | 6 | 6 | 1 | `empty-content×1` | yes | **no** | 0.015110 |
+| `--max-retries 0` | 1 | `agent-error` | 3 | 2 | 0 | — | yes | **no** | 0.012096 |
+| `--max-retries 0` | 2 | `agent-error` | 4 | 3 | 0 | — | yes | **no** | 0.014636 |
+| `--max-retries 0` | 3 | `agent-error` | 3 | 2 | 0 | — | yes | **no** | 0.010419 |
+| `--max-retries 0` | 4 | `max-steps` | 6 | 6 | 0 | — | yes | **no** | 0.010307 |
+| `--max-retries 0` | 5 | `agent-error` | 4 | 3 | 0 | — | yes | **no** | 0.014256 |
+| `--max-retries 0` | 6 | `agent-error` | 2 | 1 | 0 | — | yes | **no** | 0.011356 |
+
+Note `steps` counts every attempt including retries (arm A s5 burns 8 attempts inside a 6-step budget);
+`subs` is the number of submissions that actually reached a gate.
+
+**Repairs: 0 of 12.** No run in either arm ever had an admitted G4 check after a mismatch — every
+in-loop code list is `D-MISMATCH`/`L-TEMPLATE` only, and every final G4 is `rejected`. Arm A s6 is
+worth reading separately: its *last* failure is `L-TEMPLATE`, not `D-MISMATCH`, so even the run that
+kept submitting stopped being a numerical question at the end and became a document that does not
+lower.
+
+**Retries buy loop survival, and that is all they buy.** Arm A completed the loop (`max-steps`) in
+**4/6** runs with the retry path firing in **4/6** (8 retries, all `empty-content`); arm B completed
+**1/6** — *not* 0/6: `retries=0 seed=4` returned usable content on all six calls and reached
+`max-steps` with no retries at all. Read the contrast as 4/6 vs 1/6 (Fisher **p = 0.2424**), which is
+directional and consistent with the mechanism but **not significant at six per arm**; anyone quoting
+"0/6 without retries" would be contradicting the rows in `retries0/agent/ablation.csv`. What *is*
+solid is the zero: **12 further mismatch-showing runs, still 0 repairs**, on top of the probe's 0/6.
+
+**Cost.** Extension incremental list = **$0.110401** (arm A 0.074482 + arm B 0.035919), **22% of the
+$0.50 extension cap**; full 12-row matrix list = **$0.197563**; T10 all-in including the probe =
+**$0.216405 list**, still inside the $0.30 slice cap and far inside the $4.00 ceiling. Per successful
+submission: arm A 0.124493 / 30 = **$0.004150**, arm B 0.073070 / 17 = **$0.004298**. Per attempt:
+A 0.124493 / 37 = 0.003365, B 0.073070 / 22 = 0.003321. Extension account windows (shared key, so
+upper bounds): arm A 205.378806871 → 205.53591075 = 0.157103879; arm B 205.541643588 →
+205.676678636 = 0.135035048; extension combined **$0.292138927**, 1.9× the extension's list column.
+
+**For the write-up, the variance point, stated plainly:** the probe and **arm A seed 1** are the same
+driver, same knobs, same seed, same cell — the probe reached `max-steps` with 0 retries, while arm A
+seed 1 hit the seam twice at one step and ended `agent-error` after 5 attempts. Across the 12 matrix
+runs the same knobs produce 2-attempt deaths and 8-attempt deaths. **The abort is model run-to-run
+variance, so any n=1 statement about abort rate — in either direction — is unsafe**, including our own
+probe's "retry path never fired" (it never fired *that time*; it fires in 4 of 6 here).
+
 ---
 
 ## Done

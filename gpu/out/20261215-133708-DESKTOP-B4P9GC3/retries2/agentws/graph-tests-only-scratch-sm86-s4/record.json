@@ -1,0 +1,310 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s4",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 4,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 2,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/graph-tests-only-scratch-sm86-s4",
+    "reason": "",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "max-steps",
+    "steps_used": 6,
+    "submissions_used": 6,
+    "loop_admissions": 0,
+    "files_written": "kernels/qkv_proj.pkir.yaml",
+    "final_verdict": "rejected",
+    "final_gate": "",
+    "wall_clock_s": 386.6,
+    "cost_usd": 0.023394,
+    "api_calls": 7,
+    "prompt_tokens": 26129,
+    "completion_tokens": 114618,
+    "total_tokens": 140747,
+    "reasoning_tokens": 111054,
+    "cached_prompt_tokens": 12646,
+    "provider_cost_usd": 0.032101,
+    "attempts": 7,
+    "retries": 1,
+    "retry_kinds": "empty-contentx1",
+    "retry_tokens": 35626,
+    "steps_ledger": 6,
+    "in_loop_checks": 6,
+    "in_loop_codes": "D-MISMATCHx10;L-TEMPLATEx2",
+    "log_checks_total": 9,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 174075 of 393216 elements differ; worst |err| 159.6 at (106, 998)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 32768,
+      "total_tokens": 35626,
+      "cost": 0.014557962,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.014557962,
+        "upstream_inference_prompt_cost": 0.000140042,
+        "upstream_inference_completions_cost": 0.01441792
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Inferact vLLM",
+      "id": "gen-1797364948-AHDUG9IQlKk3lQhcN1FJ"
+    },
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 23722,
+      "total_tokens": 26580,
+      "cost": 0.010462266,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2816,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.010462266,
+        "upstream_inference_prompt_cost": 2.4586e-05,
+        "upstream_inference_completions_cost": 0.01043768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 23081,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Inferact vLLM",
+      "id": "gen-1797365039-20ndr3TNLPQVUjLrRU1p"
+    },
+    {
+      "prompt_tokens": 4364,
+      "completion_tokens": 18837,
+      "total_tokens": 23201,
+      "cost": 0.002062324,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.002062324,
+        "upstream_inference_prompt_cost": 0.000178624,
+        "upstream_inference_completions_cost": 0.0018837
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 18226,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365116-4fe29wKjNAyYhYh5yxhR"
+    },
+    {
+      "prompt_tokens": 3555,
+      "completion_tokens": 956,
+      "total_tokens": 4511,
+      "cost": 0.00019056,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00019056,
+        "upstream_inference_prompt_cost": 9.496e-05,
+        "upstream_inference_completions_cost": 9.56e-05
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 406,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365179-qDCXxvAQt3wY8Dh0Tqep"
+    },
+    {
+      "prompt_tokens": 4489,
+      "completion_tokens": 21168,
+      "total_tokens": 25657,
+      "cost": 0.00228648,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00228648,
+        "upstream_inference_prompt_cost": 0.00016968,
+        "upstream_inference_completions_cost": 0.0021168
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 20634,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365183-dAzpnVwL3BxnxVT4FqdF"
+    },
+    {
+      "prompt_tokens": 4486,
+      "completion_tokens": 16018,
+      "total_tokens": 20504,
+      "cost": 0.001790184,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.001790184,
+        "upstream_inference_prompt_cost": 0.000188384,
+        "upstream_inference_completions_cost": 0.0016018
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 15431,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797365257-G8PsULYP2Aw4CYSrcmSu"
+    },
+    {
+      "prompt_tokens": 3519,
+      "completion_tokens": 1149,
+      "total_tokens": 4668,
+      "cost": 0.00075141,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 102,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00075141,
+        "upstream_inference_prompt_cost": 0.000320535,
+        "upstream_inference_completions_cost": 0.000430875
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 508,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Fireworks",
+      "id": "gen-1797365314-pm3FrbWeYrYCtux0yX9N"
+    }
+  ],
+  "driver_total_tokens": 140747,
+  "agent_report": {
+    "verdict": "rejected",
+    "diagnostics": [
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "128x1024x3072: 192439 of 393216 elements differ; worst |err| 153.8 at (73, 2649)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "128x1024x3072",
+          "index": [
+            73,
+            2649
+          ]
+        }
+      },
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "1000x1000x3000: 2258659 of 3000000 elements differ; worst |err| 195.3 at (126, 2861)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "1000x1000x3000",
+          "index": [
+            126,
+            2861
+          ]
+        }
+      }
+    ],
+    "checks_used": 6
+  },
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 174075 of 393216 elements differ; worst |err| 159.6 at (106, 998)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "572137d42324c5a7"
+}
