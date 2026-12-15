@@ -191,17 +191,28 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > Your `052008` session ran at `a17205e`, which is **before** `f622b90`, so its `deepest_admitted=G1`
 > is expected and not a regression — it predates the fix.
 >
-> **The whole run, as two commands. No hand-editing of YAML — that is what broke it twice.**
+> **It is now a STAGE. One command, or no command at all.**
 >
 > ```sh
-> git pull --rebase --autostash origin main
-> RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname -s)
-> for D in 1024 256; do
->   .venv/bin/python -m nomad.harness.cli init attention_block "$RUN/blk$D" --device sm86
->   .venv/bin/python experiments/latency/block_g4.py \
->     --run-dir "$RUN/blk$D" --d "$D" --upto G4 --out "$RUN/blk$D.json"
-> done
+> git pull --rebase --autostash origin main   # REQUIRED: before 18e6bd7 the stage does not exist
+> bash gpu/run_gpu.sh --only blk
 > ```
+>
+> Or just run your normal sweep — `blk` is in `ALL_STAGES` as of `18e6bd7`, between `latency` and
+> `mutants`, so the next default `bash gpu/run_gpu.sh` picks it up with no flags at all.
+>
+> **This is the fix for why this never ran, and the fault was ours, not yours.** For six consecutive
+> sessions you requested the nine default stages and no `blk*` directory appeared — because **there
+> was no block stage to request.** The one session that produced a block result (`050410`) is the one
+> where you assembled the commands by hand, which is also why it has no `summary.csv` or `env.json`.
+> You were not skipping the task; the runner could not be asked for it. This entry was rewritten four
+> times trying to make the instructions clearer, which could not possibly have helped, and nobody
+> checked whether the stage existed until the sixth session made the pattern impossible to miss.
+>
+> The stage records **`blk1024` and `blk256` separately**, so one binding's refusal cannot hide the
+> other's numbers, and writes `block_g4_d<n>.json` per binding. On a host without CUDA both record as
+> `skipped` **with the reason**, never as passes. Verified here at HEAD at both bindings: `init` then
+> `block_g4.py` exits 0, all six regions reach G3 and emit `.cu`.
 >
 > **Updated: this can now be 12 of 12, not 8-pass/1-mismatch/3-refused.** `block_g4.py` no longer
 > just pins `norm`'s divisor — it regenerates **every** region's document for the binding you ask

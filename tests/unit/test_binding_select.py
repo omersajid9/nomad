@@ -310,6 +310,55 @@ def test_g3_lowers_one_artifact_per_document_and_records_the_selection(tmp_path:
     assert "unused" not in chosen and "problems" not in chosen
 
 
+def test_init_scaffolds_one_document_per_binding_and_dedupes_the_general_regions(
+    tmp_path: Path,
+) -> None:
+    """The scaffold side, through the real `init_run` -- not by asserting the call site exists.
+
+    What it has to produce, region by region, is the table `docs/blockers.md` B13 says no single
+    document can: the head templates' `tile.k` is the head dimension, so `split`/`attn`/`merge` need
+    one document per binding; the RMSNorm mean divisor must be a literal, so `norm` does; and a
+    plain GEMM bakes in nothing, so `qkv` and `out` must come back as **one** document covering both
+    bindings. The last part is not an optimization: two byte-identical documents would be covered by
+    two documents at every binding, which selection then has to refuse as ambiguous.
+
+    The emitted constants are read out of the generated CUDA rather than off the document, because
+    the document is only a claim until a template reads it: `BK` *is* the head dimension in these
+    templates, and the score scale is `BK ** -0.5`.
+    """
+    run = init_run("attention_block", tmp_path / "run", device="sm86", per_binding=True)
+    plan = yaml.safe_load((run / "plan.yaml").read_text(encoding="utf-8"))
+    named = {group["id"]: group["pkir"] for group in plan["groups"]}
+    assert named["norm"] == ["kernels/norm_d1024.pkir.yaml", "kernels/norm_d256.pkir.yaml"]
+    assert named["attn"] == ["kernels/attn_d1024_h16.pkir.yaml", "kernels/attn_d256_h8.pkir.yaml"]
+    # Shape-general: one document, and the bare-string spelling every plan has always written.
+    assert named["qkv"] == "kernels/qkv.pkir.yaml"
+    assert named["out"] == "kernels/out.pkir.yaml"
+
+    code, report = run_check(run, upto="G3")
+    assert code == 0, report.summary()
+    emitted = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in (run / "lowered").glob("*.cu")
+        if not path.name.endswith(".ptx.cu")
+    }
+    assert len(emitted) == 10  # 6 regions, 4 of which carry a document per binding
+    # The head dimension tracks the binding instead of being frozen at the first one.
+    assert "BK = 64" in emitted["attn.attn_d1024_h16.cu"]
+    assert "BK = 32" in emitted["attn.attn_d256_h8.cu"]
+    assert "SCORE_SCALE = 0.125" in emitted["attn.attn_d1024_h16.cu"]  # 64 ** -0.5
+    assert "SCORE_SCALE = 0.1767766952966369" in emitted["attn.attn_d256_h8.cu"]  # 32 ** -0.5
+    # And the RMSNorm divides by the axis it actually normalized.
+    assert "/ 1024.0f" in emitted["norm.norm_d1024.cu"]
+    assert "/ 256.0f" in emitted["norm.norm_d256.cu"]
+
+    chosen = (report.metrics or {})["selection"]
+    assert [entry["document_index"] for entry in chosen["attn"]["bindings"]] == [0, 1]
+    # Both bindings answered by the one shape-general document: correct, not a selection failure.
+    assert [entry["document_index"] for entry in chosen["qkv"]["bindings"]] == [0, 0]
+    assert all("problems" not in group for group in chosen.values())
+
+
 def test_g1_refuses_a_plan_whose_documents_leave_a_binding_uncovered(tmp_path: Path) -> None:
     """The cheap, early half: decidable from plan + task + `assume`, before anything is lowered.
 

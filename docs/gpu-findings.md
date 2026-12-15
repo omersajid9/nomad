@@ -425,9 +425,30 @@ fi
 ```
 
 plus `blk` in `ALL_STAGES`. `block_g4.py` already does the per-binding document regeneration, so the
-stage body is one command per binding and no YAML is hand-edited. Routed; not landed at the time of
-writing. **Recorded here rather than only in a message because it was routed once verbally and did
-not stick, and a blocker that lives only in a conversation is a blocker nobody owns.**
+stage body is one command per binding and no YAML is hand-edited. **Recorded here rather than only in
+a message because it was routed once verbally and did not stick, and a blocker that lives only in a
+conversation is a blocker nobody owns.**
+
+**RESOLVED, same day, at `18e6bd7`.** `ALL_STAGES` is now
+`env tests gates qkvcompile latency blk mutants portability cost sanitizer`, with a `blk` stage that
+records `blk1024` and `blk256` separately so one binding's refusal cannot hide the other's numbers.
+`T5` is now `bash gpu/run_gpu.sh --only blk`, or nothing at all, since the next default sweep picks
+it up. Verified at HEAD at both bindings: `init` then `block_g4.py` exits 0, six regions reach G3 and
+emit `.cu`.
+
+Worth keeping the sequence, because the lesson is about where the fault was looked for. T5 was
+rewritten **four times** — naming the commit, stating the discriminator numerically, pre-framing the
+expected refusals, reducing it to two copy-paste commands — on the implicit theory that it was not
+being run because it was not clear enough. It was perfectly clear and strictly unrunnable. Nobody
+checked the runner's stage list until six sessions of the same null result made the pattern
+impossible to read any other way. **When a well-specified task is not getting done, check whether the
+executor can reach it before improving the instructions** — and note that the one session that *did*
+produce the result was the one that bypassed the intended mechanism entirely, which was the clue
+sitting in plain sight the whole time.
+
+Also recorded: ownership was the reason it sat. The box is instructed not to edit project code, this
+track owns the task files but not the runner, and so a fifteen-line patch had no owner. A gap between
+two clearly-drawn ownership boundaries is still a gap.
 
 - **`sanitizer` is `skipped`, and the proposal names Compute Sanitizer explicitly.** The reason
   string is real and specific (`sanitizer-probe.log`):
@@ -532,6 +553,41 @@ One caution carried with that routing: the GPU box asked for "a plain rejection 
 correct for a post-G2 lowering refusal and is the precedent the `m09` resolution rests on
 (agent-contract §6 — a lowering failure is charged to the compiler, not to the agent). The fix is to
 the diagnostic code and message, not to the exit code; changing the exit code would reopen `m09`.
+
+## 7b. One error, five costumes: facts about the wrong layer or the wrong moment
+
+Every wrong claim this track has made or caught today has the same shape — **a verified fact about
+one layer, one moment or one method, restated as a fact about a neighbouring one.** Collecting them
+because the individual corrections are scattered across the sections above and the pattern is more
+useful than any of them, and because it is the paper's own thesis turned on its authors: a
+declaration nobody re-checked at the level it was being used.
+
+| the claim | what was actually true | what it was read as | cost |
+|---|---|---|---|
+| `split_merge.py` is committed | the module exists | the template is wired | a session |
+| "only a CUDA runtime stands between this and G4/G5" | G3 admits | G4 can run | a session |
+| `kernel_doc_for_binding` is at HEAD | the function exists | something calls it | caught pre-dispatch |
+| `init` emitted ten per-binding kernel files | a mid-landing worktree did, once | the scaffold had changed | caught by re-reading |
+| "Measured: 153,543 elements at max\|err\| 3.45" | a CPU model predicted it | silicon measured it | routed, not shipped |
+| `cached_prompt_tokens` is 0 on all 96 runs | it was, when first read | it is a constant | a false explanation built on top |
+| the rewrite list is `single norm_gemm attention attn_out …` | those are `patterns:` ids | they are `rewrites:` ids | a wrong list in a dispatched file |
+
+The checks that actually caught these were all of one kind too: **ask the neighbouring layer
+directly.** Not "is the symbol present" but "who calls it"; not "does G3 admit" but "run G4"; not
+"grep the file" but "read the `rewrites:` block"; not "what did the tree say" but "what does it say
+now that nothing is writing to it".
+
+Two rules worth keeping past this session:
+
+- **A single filesystem read of a tree several tracks are writing to is not a fact about the tree.**
+  This produced one false alarm (the ten-file scaffold) and one true-but-transient one (a `NameError`
+  in a file mid-edit) within an hour, and both cost a round trip. Where a reading drives a dispatch,
+  take it twice, or take it from `git show HEAD:<path>` — the box pulls commits, not worktrees, so
+  HEAD is the tree that matters anyway.
+- **Verify from the pushed tree before dispatching anything.** Adopted after the score-scale fix was
+  found uncommitted an instant before a "pull to current HEAD" instruction went out, which would have
+  spent a third session reproducing a known defect. It has since caught the `kernel_doc_for_binding`
+  wiring gap too.
 
 ## 8. What this track could not verify
 

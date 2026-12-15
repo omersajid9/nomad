@@ -188,7 +188,7 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:02:37
+**Last watchdog poll:** 2026-12-15 12:08:31
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
@@ -201,10 +201,10 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GRAPH-OPEN | 5 | 1753 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 38 | 4802 |
+| GPU-LIAISON | 38 | 4858 |
 | CUDA-SDPA | 2 | 2157 |
 
-**CPU suite:** `533 passed, 92 deselected in 120.54s (0:02:00)`
+**CPU suite:** `534 passed, 92 deselected in 167.95s (0:02:47)`
 <!-- AUTO:END -->
 
 ---
@@ -230,8 +230,12 @@ The block below is refreshed automatically by the watchdog on every poll.
 **`pad: zero` on the three softmax documents — refused, on three measured grounds.** The reported
 `V-OOB` is on the *strided* axis, where padded lanes are whole fictitious rows already dropped by the
 store's `mask: true` (replayed: valid rows return at max|err| **1.9e-09**). But `pad` is one flag per
-`copy` with no per-axis form, so the same flag licenses the **reduced** axis, where it measures
-**8192 of 8192** valid elements out of tolerance. And decisively: **the Trainium lowering refuses
+`copy` with no per-axis form, so the same flag licenses the **reduced** axis, where the replay gives
+**max relative error 0.74 at 64 valid columns of 128** — every element of every valid row wrong, and
+the rows no longer summing to 1 (`test_lowering_block_regions.py`). *(An earlier version of this line
+said "8192 of 8192 elements out of tolerance". That figure was two numbers conflated, is corroborated
+nowhere in the repo, and was retracted by the track that produced it.)* And decisively: **the
+Trainium lowering refuses
 `pad: zero` outright**, clipping instead — so adding it would trade a G2 diagnostic for a G3 refusal
 on the device those documents exist to demonstrate. The rule now carried as a test: *`pad: zero` is
 safe exactly when the padded lane is never read by a reduction a valid element depends on.*

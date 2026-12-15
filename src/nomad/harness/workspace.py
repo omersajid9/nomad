@@ -265,7 +265,7 @@ def init_run(
     mode: str = "graph",
     start: str = "unfused",
     device: str = "sm86",
-    per_binding: bool = True,
+    per_binding: bool = False,
 ) -> Path:
     """Create a run workspace. ``init`` is harness-only; the agent never calls it.
 
