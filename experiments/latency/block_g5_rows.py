@@ -71,19 +71,16 @@ FIELDS = [
 ]
 
 
-def binding_label(shape: str, bindings: list[dict[str, Any]]) -> str:
-    """Which declared binding a timing row belongs to, by position within its region's list.
-
-    `metrics.timing` lists a region's rows in the task's declared binding order, exactly as
-    `metrics.difftest` does, so position is the mapping. The shape *string* is not usable: `attn`'s
-    D=1024 shape is `2x16x77x64x2x2` and contains the head dimension rather than `D`, so a substring
-    test silently mislabels it -- the same trap that once deleted this project's only block defect
-    from its own summary.
-    """
-    return ""  # replaced per-index by `rows_for`; kept for documentation of the rule
-
-
 def rows_for(ws: Path, session: str) -> list[dict[str, Any]]:
+    """One row per (region, binding) for a `blkall` workspace that reached G5.
+
+    **How a row is attributed to a binding.** `metrics.timing` lists a region's rows in the task's
+    declared binding order, exactly as `metrics.difftest` does, so *position* is the mapping. The
+    shape *string* is not usable: `attn`'s D=1024 shape is `2x16x77x64x2x2`, which carries the head
+    dimension (64) and not `D` at all, so a substring test on "1024" silently mislabels it. When the
+    row count and the declared binding count disagree, `binding` is left **blank** and the mismatch
+    goes to stderr -- an unlabelled row a reader must resolve is safer than a confidently wrong one.
+    """
     report = ws / "diagnostics" / "latest.json"
     if not report.is_file():
         return []

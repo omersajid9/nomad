@@ -440,9 +440,11 @@ def _call_args(
     return (*case.inputs, *(int(case.binding[name]) for name in extras)), None
 
 
-def _arity_error(case: GroupCase, declared: tuple[str, ...] | None, group: Group) -> str | None:
-    """An explanation when the artifact's declared inputs cannot be supplied, else `None`."""
-    return _call_args(case, declared, group)[1]
+# `_arity_error` -- a wrapper returning only `_call_args`'s error half -- used to live here and is
+# deliberately gone. Its only caller was `time_group`, which asked it whether the call was legal and
+# then made a different call than the one it had just validated. A helper that answers half a
+# question invites exactly that, so there is no longer a way to ask for the complaint without the
+# resolution.
 
 
 def _run_case(
@@ -637,11 +639,22 @@ def time_group(
     rows: list[dict[str, Any]] = []
     for case in _cases(graph, plan, group, task, device="cuda"):
         row: dict[str, Any] = {"shape": case.shape_id}
-        problem = _arity_error(case, declared, group)
+        # `_call_args`, not `_arity_error`: the two difftest paths above both call the *resolving*
+        # half, and this one used to call only the *complaining* half and then invoke `fn` with
+        # `case.inputs`. For a group whose lowered artifact declares trailing shape params -- which
+        # `split` and `merge` do -- that drops them, and the extension raises `TypeError:
+        # split(): incompatible function arguments`. The guard stayed silent because it had nothing
+        # to complain about: the arity resolves fine, the resolution was simply thrown away. So
+        # `split` passed G4 byte-exact on silicon and then failed G5, in the same run.
+        #
+        # The baseline keeps `case.inputs` deliberately. `GROUP_BASELINES` entries are built as
+        # `partial(eager, **options)` with the shape options already bound, so they take tensors
+        # only; handing them the trailing extents would break the one call that currently works.
+        args, problem = _call_args(case, declared, group)
         if problem is not None:
             rows.append({**row, "error": problem})
             continue
-        ours = time_ms(partial(fn, *case.inputs))
+        ours = time_ms(partial(fn, *args))
         theirs = time_ms(partial(case.baseline, *case.inputs)) if case.baseline else None
         rows.append(
             {

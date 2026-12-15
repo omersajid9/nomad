@@ -93,14 +93,25 @@ def rows_for(ws: Path, session: str) -> list[dict]:
     # corrupting the own-binding tally this file exists to protect. Found before it fired: `071008`
     # failed `blkall` at `init` so no directory existed, and the next successful sweep would have
     # been the first to produce one. The `blk*` glob in `main` matches both names.
+    #
+    # **A third name exists and is historical.** Session `041509` carries a workspace named plain
+    # `blk`, from before per-binding pinning: one document per region with no `_d<n>` suffix, and a
+    # `difftest` with three rows against six regions. It pins no `D` and it is not all-bindings, so
+    # the own-binding question has no answer for it -- but it is a *known* shape rather than an
+    # unrecognised one, and the distinction is worth a column value: a reader who sees `unknown`
+    # should go looking for a bug in this script, and a reader who sees `single-document` should
+    # not. The pattern across the corpus is therefore `blk\d*`, not `blk\d+` (found by REPORT while
+    # hardening their own `blk*` glob, and verified here against `gpu/out/`).
     if ws.name == "blkall":
         kind, d_pinned = "all-bindings", ""
     elif match := re.search(r"(\d+)$", ws.name):
         kind, d_pinned = "per-binding", match.group(1)
+    elif ws.name == "blk":
+        kind, d_pinned = "single-document", ""
     else:
-        # Neither shape. Refuse rather than invent an own-binding verdict for rows we cannot place.
+        # Not a name we know. Refuse rather than invent an own-binding verdict for unplaceable rows.
         sys.stderr.write(
-            f"{ws.name}: not `blk<D>` and not `blkall`, so which binding each row belongs to is "
+            f"{ws.name}: not `blk<D>`, `blkall` or `blk`, so which binding each row belongs to is "
             "unknown; emitting rows with `own_binding` blank rather than guessing\n"
         )
         kind, d_pinned = "unknown", ""

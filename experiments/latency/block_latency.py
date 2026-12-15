@@ -220,15 +220,50 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        `experiments/latency/block_g4.py` does not use it yet. That is this file's own dependency,
        not a gap in the compiler.
 
-    Three corrections to one sentence became five, and they did not converge on a smaller claim --
+    6. **Correction 6, and this one resolves the series: the block is admitted and timed.** Session
+       `20261215-072005` ran `block_g4.py --all-bindings` into a `blkall` workspace, giving each
+       region a document *per binding*, so selection resolves every binding to a covering document
+       and there is no uncovered shape left to refuse. That workspace is **`verdict: admitted`,
+       `gate: timing`, 0 diagnostics**, with a real device oracle and
+       `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`.
+       Correction 5's blocker -- "admission is quantified over bindings while a per-binding
+       document answers for one" -- was the right diagnosis, and supplying a document per binding
+       was the fix.
+
+       **The measured result, with the caveats that must travel with it**
+       (`experiments/latency/on-gpu/block_g5.csv`): `geomean_speedup = 1.2746`, over **8 of 12
+       rows** -- both `norm` rows have no torch baseline (`GROUP_BASELINES` has no
+       `("rmsnorm",)` entry) and both `split` rows raise `TypeError` in the timing path
+       (`groups.py::time_group` discards the arguments `_call_args` builds, see below).
+       Per binding the number splits hard: **D=1024 geomean 1.0057**
+       (with `attn` at **0.6316**, about 1.6x slower than eager) against **D=256 geomean 1.6155**.
+       And every speedup is a region against its own torch equivalent -- there is **no
+       whole-block aggregate in the report at all**, so none of this is comparable to the
+       ~0.24 ms fused `sdpa` / `compile` rows in this very file.
+
+       **This still does not fill the `nomad` column of `block_latency.csv`, and the reason is now a
+       different one.** The numbers exist, they are measured, and they are per region; this table's
+       `nomad` column is a whole-block latency. Filling it from a sum over regions would be
+       assembling an end-to-end figure out of parts that were never timed end to end, with `split`
+       missing from the sum. The honest position is that the block's timing lives in
+       `on-gpu/block_g5.csv`, keyed by region, and this column stays `unavailable` until a
+       whole-block callable can actually be timed -- which is the limitation recorded at the bottom
+       of this function, not a missing gate.
+
+    Three corrections to one sentence became six, and they did not converge on a smaller claim --
     each one replaced a blocker with a different, truer blocker. The gate kept moving while the
     defect stood still, until the gate was finally *run*; then a second, larger defect appeared
     behind the first; then both were fixed and a third appeared behind *them*, in the harness rather
-    than the kernels. **A blocker you have only ever reasoned about is a hypothesis.** Note what
-    correction 5 costs the project nothing to admit and would have cost it a lot to fudge: every
-    number needed for a latency row now exists and is correct, and the row is still not claimable,
+    than the kernels; and when that one was fixed the workspace admitted, whereupon the obstacle
+    stopped being a gate at all and became the difference between a per-region table and an
+    end-to-end measurement. **A blocker you have only ever reasoned about is a hypothesis.** Note
+    what correction 5 cost the project nothing to admit and would have cost it a lot to fudge: every
+    number needed for a latency row existed and was correct, and the row was still not claimable,
     because "every region is right at its own binding" is not the same proposition as "the workspace
-    is admitted".
+    is admitted". Correction 6 is the other half of the same lesson -- the workspace is now
+    admitted, and the row is *still* not claimable, because "admitted and timed per region" is
+    not the same proposition as "this is how fast the block runs" either. Each correction has been
+    a claim narrowing to the thing actually measured.
 
     Curated GPU tables from before each correction keep whatever their session wrote
     (`experiments/README.md` §5.1, rule 3), so the copies of this string may differ by wording
@@ -253,8 +288,17 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "evaluates every binding the task declares while a workspace carries one document per "
             "region, so the other binding's shapes refuse against the document's own assume. The "
             "blocker is no longer the divisor, nor attn's numerics, nor head_dim == 32: it is that "
-            "admission is quantified over bindings and a per-binding document answers for one. See "
-            "nomad_candidate's docstring, corrections 4 and 5."
+            "admission is quantified over bindings and a per-binding document answers for one. "
+            "RESOLVED in run 20261215-072005 (--all-bindings, a document per region per binding): "
+            "that workspace IS admitted at G5 with measured cuda-event timing, geomean 1.2746 over "
+            "8 of 12 rows (norm has no torch baseline, split raises TypeError in the timing path), "
+            "D=1024 geomean 1.0057 against D=256 1.6155. This column is STILL unavailable, for a "
+            "new reason: those are per-region speedups against each region's own torch "
+            "equivalent, the report carries no whole-block aggregate, and summing regions "
+            "that were never timed "
+            "end to end -- with split missing from the sum -- would manufacture the number rather "
+            "than measure it. The block's timing is in experiments/latency/on-gpu/block_g5.csv, "
+            "keyed by region. See nomad_candidate's docstring, corrections 4 through 6."
         )
     root = Path(run_dir)
     result = root / "result.json"

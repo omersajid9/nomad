@@ -1142,6 +1142,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     # G5: measured timing for each group; never rejects.
     timing: dict[str, Any] = {}
     speedups: list[float] = []
+    excluded: dict[str, list[str]] = {"error": [], "no-baseline": [], "other": []}
     for group in plan.groups:
         chosen = selection[group.id]
         # One row per binding again, each timed by the document that binding selected, and a
@@ -1183,14 +1184,35 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             continue
         rows = [row for row in measured_rows if row is not None]
         timing[group.id] = rows
-        speedups.extend(
-            float(row["speedup"])
-            for row in rows
-            if row.get("speedup") is not None and float(row["speedup"]) > 0
-        )
+        for row in rows:
+            value = row.get("speedup")
+            if value is not None and float(value) > 0:
+                speedups.append(float(value))
+            elif "error" in row:
+                # Timed nothing: the row carries its own reason string already.
+                excluded["error"].append(f"{group.id}/{row.get('shape')}")
+            elif row.get("torch_ms") is None:
+                # Timed fine, but the group has no entry in `GROUP_BASELINES`, so there is no
+                # denominator -- `norm` is the standing case. Not a failure, and not a speedup.
+                excluded["no-baseline"].append(f"{group.id}/{row.get('shape')}")
+            else:
+                excluded["other"].append(f"{group.id}/{row.get('shape')}")
     geomean = (
         math.exp(sum(math.log(value) for value in speedups) / len(speedups)) if speedups else None
     )
+    # A bare `geomean_speedup` says nothing about how many rows it covers, and the first whole-block
+    # G5 (20261215-072005) covered 8 of 12: two `split` rows erroring and two `norm` rows with no
+    # baseline. Quoted alone that is a block-wide speedup over a subset chosen by which rows
+    # happened to work -- the exact shape of claim §7 forbids. So the denominator ships beside the
+    # number, and it ships *even when coverage is total*, so that "every row counted" is
+    # distinguishable from "nobody looked".
+    counted = len(speedups)
+    missing = sum(len(names) for names in excluded.values())
+    coverage = {
+        "rows_counted": counted,
+        "rows_total": counted + missing,
+        "excluded": {reason: names for reason, names in excluded.items() if names},
+    }
     return _admit(
         run_dir,
         state,
@@ -1202,5 +1224,6 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             "timing": timing,
             "timing_source": {"estimated": False, "measured": True, "source": "cuda-events"},
             "geomean_speedup": geomean,
+            "geomean_coverage": coverage,
         },
     )

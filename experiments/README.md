@@ -503,18 +503,21 @@ about the kernel. Counting the rest as failures roughly doubles the apparent fai
 the host entry declined a shape it was not lowered for, which is correct behaviour). Recording a
 refusal as a mismatch would manufacture a defect that does not exist.
 
-#### The result, as of session `20261215-062004`: 12 of 12, zero mismatched elements
+#### The result: 12 of 12 per session, zero mismatched elements
 
 | binding | own-binding regions | verdicts |
 |---|---|---|
 | D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
 | D=256 | the same six | **6/6 pass, 0 mismatched** |
 
-24 rows: **12 `own_binding = yes`, all `pass`; 8 `refused`; 4 off-binding passes.** Not one
-`mismatch` anywhere.
+The committed file carries **two sessions, 60 rows**: `062004` (the first, two `per-binding`
+workspaces, 24 rows) and `072005` (the first session that also produced an `all-bindings`
+workspace, 36 rows). Across both: **36 `own_binding = yes`, all `pass`; 16 `refused`; 8
+off-binding passes.** Not one `mismatch` anywhere, in either session, at either binding.
 
-**If you tally this file a different way you get 16 ok / 8 refused, and the paper says 12 of 12.
-Both are right; here is the bridge, stated so nobody has to reconstruct it.**
+**If you tally this file a different way you get a different number, and the paper says 12 of 12.
+Both are right; here is the bridge, stated so nobody has to reconstruct it.** Per `per-binding`
+session:
 
 ```text
 raw difftest cases         24 = 12 regions x 2 declared bindings, across the two workspaces
@@ -522,6 +525,13 @@ raw difftest cases         24 = 12 regions x 2 declared bindings, across the two
   refused                   8 = the other binding's shapes, declined by name
 own-binding slice          12 = the verdicts that are about a document built for the shape it got
 ```
+
+`072005` adds a third workspace to the same arithmetic. Its `blkall` contributes **12 rows, all
+own-binding, all `pass`, 0 refused** — the per-binding pair reaches 12 own-binding verdicts by
+pinning twice and declining 8 shapes, and `blkall` reaches the same 12 in one run by resolving
+every binding to a covering document. **Same verdicts, no refusals needed**, which is the
+`--all-bindings` design claim and is now measured rather than argued. Whole file: 60 = 36 own-pass
++ 8 off-pass + 16 refused.
 
 The 4 off-binding passes are `qkv` and `out` in each workspace: they bake in nothing, so their one
 document covers both bindings and there is no "other" binding for them to refuse. **A raw-case tally
@@ -621,9 +631,20 @@ its own binding by construction.** The flattener's `blk*` glob matches both name
 `blk<digits>` rule gave `blkall` an empty `d_pinned`, which compares unequal to every declared `D`
 and would have silently marked all twelve of its rows off-binding — zeroing the one tally this file
 exists to protect. Caught before it fired: `071008` failed `blkall` at `init` so no directory
-existed, and the next successful sweep would have been the first to produce one. An unrecognised
-`blk*` name now writes a loud stderr line and leaves `own_binding` blank rather than inventing a
-verdict.
+existed, and **`072005` is the next successful sweep and did produce one** — the column was in place
+first, and the twelve rows it would have mislabelled are in this file labelled correctly. An
+unrecognised `blk*` name now writes a loud stderr line and leaves `own_binding` blank rather than
+inventing a verdict.
+
+**There is a third name, and it is historical rather than current.** Session `041509` carries a
+workspace called plain **`blk`**, from before per-binding pinning: one document per region with no
+`_d<n>` suffix, and a `difftest` with three rows against six regions. So the corpus-wide pattern is
+`blk\d*`, not `blk\d+`, and the flattener classifies it `single-document` with `own_binding` blank —
+not `unknown`. The distinction earns its place: a reader who sees `unknown` should suspect a bug in
+the flattener, and a reader who sees `single-document` should not. Found by REPORT while hardening
+their own `blk*` glob and verified here against `gpu/out/`; their check now also returns the list of
+*unrecognised* `blk*` names and requires it to be empty, so a future `blkfoo` fails the check
+instead of being quietly mis-sliced into a per-binding tally.
 
 **`document` and `document_sha256` are what make the two `attn` rows legible as two documents.**
 Both workspaces call the file `kernels/attn.pkir.yaml`, so the path alone makes `blk1024`'s `attn`
@@ -682,6 +703,79 @@ from the artifacts is in the table: `start`, `created`, and the oracle fields. T
 recoverable from the session — it is attested by the GPU box in `gpu/TASKS.md` and commit `313b5e8`
 as `1fa3a29`, which is a weaker kind of evidence than a self-recorded `env.json` and is labelled
 that way here rather than promoted to one. Rule 3 below: do not invent provenance.
+
+### `on-gpu/block_g5.csv` — the whole block **admitted**, timed on silicon
+
+Session `20261215-072005` produced the project's **first admitted whole-block workspace**:
+`verdict: admitted`, `gate: timing`, **0 diagnostics**, oracle
+`{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated": false}`,
+and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`. The harness
+reports `geomean_speedup = 1.274626869131269`, recomputed here independently and matched to the last
+digit. Flattened by `block_g5_rows.py`, which performs no arithmetic beyond copying fields:
+
+```sh
+python experiments/latency/block_g5_rows.py gpu/out/<session> --out experiments/latency/on-gpu/block_g5.csv
+```
+
+**Read the three caveats before the headline. All three are columns in the file, and each one makes
+the 1.27 weaker than it looks.**
+
+**1. The geomean covers 8 of 12 rows** (`contributes_to_geomean`). Both `norm` rows carry
+`torch_ms: null` and both `split` rows carry a `TypeError`. **The exclusions are not a random
+sample and they are biased toward us**: `split` and `merge` are the two layout regions that do a
+full round trip through global memory, so they are among the rows most likely to be slow — and
+`split` is excluded while `merge`, at 1.80 and 1.63, is counted. A geomean that drops one of the two
+expensive regions and keeps the other is not a whole-block number.
+
+**2. The headline is carried almost entirely by the small binding** (`binding`):
+
+| binding | n | geomean | rows |
+|---|---|---|---|
+| **D=1024** (`B2 S77 H16`) | 4 | **1.0057** | `qkv` 0.8465 · **`attn` 0.6316** · `merge` 1.7981 · `out` 1.0640 |
+| **D=256** (`B1 S8 H8`) | 4 | **1.6155** | `qkv` 1.8075 · `attn` 1.2755 · `merge` 1.6292 · `out` 1.8135 |
+
+At the binding the block's shape table is actually written over, **this is parity, not a win**, and
+`attn` is about **1.6× slower** than eager. The gain lives at D=256, where the tensors are small
+enough that torch's own launch overhead dominates — the same launch-overhead effect that the block
+baselines use *against* us, pointed the other way. Quoting one number across both bindings hides a
+factor of 1.6 in each direction.
+
+**3. These are per-region speedups and are not comparable to the whole-block baselines**
+(`speedup_is_vs`). Every `speedup` is a region against **its own** torch equivalent. The report
+contains **no whole-block aggregate at all** — `metrics.timing` is keyed by region only — so there
+is nothing here to put beside the ~0.24 ms `sdpa` / `compile` figures in `block_latency.csv`. A
+fused flash-attention kernel beats `split` + `attn` + `merge` *as a sequence*; beating each of them
+separately is a different and much weaker claim. Summing the D=1024 regions that timed gives
+0.2668 ms, and that figure is **not published as an end-to-end number** here: it is missing `split`
+entirely and models no launch gaps and no fusion.
+
+**A pre-committed expectation was wrong, in the unusual direction.** The standing prediction was
+that a six-region block — six launches plus two global round trips — would come out *substantially
+slower* than the ~0.24 ms fused baselines, and that the number would be published as measured with
+the launch-count explanation beside it. What the artifact shows is per-region parity at D=1024 and a
+real gain at D=256. The prediction is not refuted either, because **it was about a quantity this run
+does not measure**: there is no end-to-end block timing in the report. Both the expectation and the
+result stand as stated, about different quantities, and neither is quietly dropped.
+
+**Two harness gaps this table exposes**, both routed and neither patched here (`src/` is not ours):
+
+* **`split` is not timed at either binding.** `difftest/groups.py::time_group` calls
+  `_arity_error(case, declared, group)`, which is `_call_args(...)[1]` — it keeps the *error* and
+  discards the *arguments* — then invokes the kernel with `partial(fn, *case.inputs)`. `split`
+  declares `("qkv", "B", "H")` against a group arity of 1, so the built arguments are needed and
+  thrown away, and the extension gets one tensor where it wants `(tensor, int, int)`. Hence
+  `TypeError: split(): incompatible function arguments`. **G4 passes `split` 12/12 because the two
+  difftest call sites use `_call_args` correctly**; only the timing path does not. The `torch_ms`
+  baseline must keep `case.inputs` — it takes the group's tensors, not the lowered entry's shape
+  params — so the fix is to the kernel call only.
+* **`norm` has no eager baseline.** `GROUP_BASELINES` keys on op-kind tuples and holds
+  `("rmsnorm", "linear")` but not `("rmsnorm",)`, and the block's `norm` region is a standalone
+  `("rmsnorm",)`. So `torch_ms: null` is **structural and honest, not a measurement failure** — and
+  it is a one-line gap, since `rmsnorm` is already imported into `groups.py`.
+
+Fixing either one changes the geomean, and `split` in particular is the row most likely to lower it.
+**The published 1.27 is therefore an upper bound on what a complete table would say**, and should be
+read as one.
 
 ### `cost_model.csv`
 
