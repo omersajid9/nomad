@@ -9,6 +9,7 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
+<<<<<<< Updated upstream
 **Last watchdog poll:** 2026-12-15 07:53:31
 
 | Track | Files touched | Lines changed |
@@ -19,10 +20,23 @@ The block below is refreshed automatically by the watchdog on every poll.
 | VERIFIER | 2 | 856 |
 | MUTANTS | 17 | 2996 |
 | CUDA-FUSED | 3 | 904 |
+=======
+**Last watchdog poll:** 2026-12-15 08:08:56
+
+| Track | Files touched | Lines changed |
+|---|---:|---:|
+| CUDA-FUSED | 7 | 1934 |
+| NKI-NORM | 2 | 799 |
+| SDPA | 2 | 918 |
+| REPORT | 0 | 0 |
+| AGENT-EVAL | 2 | 431 |
+| FUSED-G4 | 3 | 398 |
+>>>>>>> Stashed changes
 <!-- AUTO:END -->
 
 ---
 
+<<<<<<< Updated upstream
 ## Running now (Wave 1 — 5 parallel tracks)
 
 | # | Item | Track | Progress | ETA | One-liner |
@@ -34,6 +48,18 @@ The block below is refreshed automatically by the watchdog on every poll.
 | 8 | 4 experiment runners (bug-injection, latency, portability, ablation) | MUTANTS | 40% | ~40 min | bug-injection runs; 3 runners to go. |
 | 9 | Copy `src`/`dst` extent conformance as `S-SLICE` | NEUTRAL | 0% | ~20 min | Routed mid-flight; NEUTRAL resumed with it. Moves `m10` from G3 string-match to G1. |
 | 10 | Fused RMSNorm→QKV CUDA template | CUDA-FUSED | 5% | ~60 min | Wave 2, just launched. Where the graph-level win comes from. |
+=======
+## Running now (Wave 2/3 — 6 parallel tracks)
+
+| # | Item | Track | Progress | ETA | One-liner |
+|---|---|---|---|---|---|
+| 10b | `L-TEMPLATE` hint + shared-memory limit | CUDA-FUSED | 90% | ~20 min | Resumed: make the rejection say what shape it wants, so the agent can repair it. |
+| 15 | Fused region G4 path + cost rules for v0.2 constructs | FUSED-G4 | 5% | ~60 min | Today the fused estimate omits the whole prologue and reports the GEMM's cost. |
+| 11 | NKI RMSNorm + softmax + `layout` lowering | NKI-NORM | 40% | ~35 min | Trainium side of the fused story; `transpose` also unblocks column reductions. |
+| 12 | Online-softmax running state + causal masks | SDPA | 45% | ~30 min | Design-first: the YAML shape goes into contract §10 before any code. |
+| 13 | ASPLOS 5-page report + results tables | REPORT | 10% | ~75 min | Wired only to artifacts that exist; gaps listed, never filled in. |
+| 14 | Experiment 4 — agent ablation, measured | AGENT-EVAL | 15% | ~50 min | First real token spend. One cell costed before the full matrix. |
+>>>>>>> Stashed changes
 
 ## Done
 

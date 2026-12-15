@@ -39,7 +39,14 @@ class CudaTarget:
     arch: str = "86"
     threads_per_warp: int = 32
     max_threads_per_block: int = 1024
+    #: Shared memory a `__shared__` declaration gets without opting in. A fixed architectural
+    #: limit on every sm_* part, not a DeviceSpec number: past it the kernel must take its shared
+    #: memory *dynamically* and the host must raise `cudaFuncAttributeMaxDynamicSharedMemorySize`.
     static_shared_bytes: int = 48 * 1024
+    #: `memory_tiers.shared.max_per_block_bytes`: the ceiling G1's `S-CAPACITY` checks, and so the
+    #: ceiling this template must also admit, which is why it emits dynamic shared memory above
+    #: `static_shared_bytes` instead of rejecting a footprint G1 already passed.
+    max_shared_bytes: int = 48 * 1024
     chunk_bytes: int = 16  # copy_engines.chunk_bytes; cp.async.cg moves exactly 16 bytes
     mma: tuple[int, int, int] = (16, 16, 16)  # capabilities.tensor_core_mma
     ldm_multiple_f16: int = 8
@@ -73,6 +80,7 @@ class CudaTarget:
             threads_per_warp=device.runtime.threads_per_warp,
             max_threads_per_block=device.runtime.threads_per_block_max,
             static_shared_bytes=min(48 * 1024, shared or 48 * 1024),
+            max_shared_bytes=shared or 48 * 1024,
             chunk_bytes=chunk,
             mma=(int(mma[0]), int(mma[1]), int(mma[2])),
             ldm_multiple_f16=ldm,
@@ -123,6 +131,9 @@ class GemmRegion:
     trips: str  # C++
     grid: tuple[str, str]  # C++ (along M, along N)
     assume: tuple[tuple[str, str], ...]  # (C++ predicate, PKIR text)
+    #: `True` when the document merges the epilogue into one `acc` -> tensor copy, so the
+    #: realization stages one MMA fragment per warp instead of a declared tile-sized buffer.
+    merged_epilogue: bool = False
 
     @property
     def threads(self) -> int:
@@ -131,7 +142,15 @@ class GemmRegion:
     @property
     def shared_bytes(self) -> int:
         bm, bn, _ = self.tile
-        return 2 * self.stages * (bm * self.lda + bn * self.ldb) + 4 * bm * self.ldc
+        return 2 * self.stages * (bm * self.lda + bn * self.ldb) + self.epilogue_bytes
+
+    @property
+    def epilogue_bytes(self) -> int:
+        """Shared bytes the epilogue needs: the declared tile, or the per-warp fragment staging."""
+        bm, _, _ = self.tile
+        if self.merged_epilogue:
+            return 4 * self.warps[0] * self.warps[1] * SM86.mma[0] * self.ldc
+        return 4 * bm * self.ldc
 
 
 def _expect(ok: Any, pointer: str, message: str, code: str = "L-TEMPLATE") -> None:
@@ -185,11 +204,23 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     bm, bn, bk = tile["m"], tile["n"], tile["k"]
 
     body = doc["body"]
-    _expect(len(body) == 4, "/body", "expected fill, for, copy, copy")
+    # Two epilogue shapes are covered: the staged one of pkir-spec §7 (`acc` -> a scratch tile ->
+    # the masked f16 store) and the *merged* one (`acc` -> the tensor in a single copy), which is
+    # the same region with the epilogue written as one step. The merged form needs no scratch tile
+    # in the document: the template realizes it per warp, one MMA fragment at a time.
+    _expect(
+        len(body) in (3, 4),
+        "/body",
+        "expected `fill, for, copy, copy` (acc -> a scratch tile -> the masked store) or "
+        "`fill, for, copy` (the epilogue merged into one acc -> tensor copy); "
+        f"this body has {len(body)} top-level steps",
+    )
+    merged = len(body) == 3
     fill = _step(body, 0, "fill", "/body")
     loop = _step(body, 1, "for", "/body")
-    to_shared = _step(body, 2, "copy", "/body")
-    store = _step(body, 3, "copy", "/body")
+    to_shared = None if merged else _step(body, 2, "copy", "/body")
+    store = _step(body, len(body) - 1, "copy", "/body")
+    sp = f"/body/{len(body) - 1}/copy"
     inner = loop["body"]
     _expect(len(inner) == 3, _LOOP, "expected copy, copy, matmul")
     loads = [_step(inner, i, "copy", _LOOP) for i in (0, 1)]
@@ -231,7 +262,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     for (i, key), want in canon.items():
         _expect(_flat(loads[i][key]) == want, f"{_LOOP}/{i}/copy/{key}", f"expected {want}")
     want = f"{y_name}[bm*tile.m:bm*tile.m+tile.m,bn*tile.n:bn*tile.n+tile.n]"
-    _expect(_flat(store["dst"]) == want, "/body/3/copy/dst", f"expected {want}")
+    _expect(_flat(store["dst"]) == want, f"{sp}/dst", f"expected {want}")
 
     # Buffers.
     buffers = doc["buffers"]
@@ -261,11 +292,17 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     b_stages = const_int(b.get("stages", 1), tile, f"/buffers/{b_buf}/stages")
     _expect(b_stages == stages >= 1, f"/buffers/{b_buf}/stages", f"must equal {a_buf}.stages")
     buffer(acc, "register", "f32", (bm, bn))
-    c_buf = str(to_shared["dst"])
-    c = buffer(c_buf, "shared", "f32", (bm, bn))
-    _expect(to_shared.get("src") == acc, "/body/2/copy/src", f"expected {acc}")
-    _expect(_flat(store["src"]) == c_buf, "/body/3/copy/src", f"expected {c_buf}")
-    _expect(store.get("cast") == "f16", "/body/3/copy/cast", "expected f16")
+    if merged:
+        # The one epilogue copy moves the accumulator straight to the tensor.
+        c_buf = acc
+        ldc = target.mma[1]  # the per-warp fragment staging the realization uses instead
+        _expect(_flat(store["src"]) == acc, f"{sp}/src", f"expected {acc}")
+    else:
+        c_buf = str(to_shared["dst"])
+        c = buffer(c_buf, "shared", "f32", (bm, bn))
+        _expect(to_shared.get("src") == acc, "/body/2/copy/src", f"expected {acc}")
+        _expect(_flat(store["src"]) == c_buf, f"{sp}/src", f"expected {c_buf}")
+    _expect(store.get("cast") == "f16", f"{sp}/cast", "expected f16")
     _expect(fill.get("dst") == acc, "/body/0/fill/dst", f"expected {acc}")
 
     # Placement: warp grid from warp_tile.mma; MMA shape, chunk width and ldm rules from target.
@@ -295,7 +332,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         stages=stages,
         lda=row_stride(a_buf, a, bk, max(target.ldm_multiple_f16, chunk)),
         ldb=row_stride(b_buf, b, bk, max(target.ldm_multiple_f16, chunk)),
-        ldc=row_stride(c_buf, c, bn, target.ldm_multiple_f32),
+        ldc=ldc if merged else row_stride(c_buf, c, bn, target.ldm_multiple_f32),
         warps=warps,
         fill=float(fill.get("value", 0.0)),
         async_copy=(load_a.get("async") is True, load_b.get("async") is True),
@@ -310,6 +347,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         assume=tuple(
             (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
         ),
+        merged_epilogue=merged,
     )
     _expect(set(doc["grid"]) == {"bm", "bn"}, "/grid", "expected bm and bn")
     _expect(
@@ -319,9 +357,10 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         "L-RESOURCE",
     )
     _expect(
-        region.shared_bytes <= target.static_shared_bytes,
+        region.shared_bytes <= target.max_shared_bytes,
         "/buffers",
-        f"{region.shared_bytes} B of shared memory exceeds {target.static_shared_bytes} B",
+        f"{region.shared_bytes} B of shared memory exceeds "
+        f"memory_tiers.shared.max_per_block_bytes {target.max_shared_bytes} B",
         "L-RESOURCE",
     )
     return region
