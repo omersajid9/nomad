@@ -706,56 +706,101 @@ that way here rather than promoted to one. Rule 3 below: do not invent provenanc
 
 ### `on-gpu/block_g5.csv` — the whole block **admitted**, timed on silicon
 
-Session `20261215-072005` produced the project's **first admitted whole-block workspace**:
-`verdict: admitted`, `gate: timing`, **0 diagnostics**, oracle
-`{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated": false}`,
-and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`. The harness
-reports `geomean_speedup = 1.274626869131269`, recomputed here independently and matched to the last
-digit. Flattened by `block_g5_rows.py`, which performs no arithmetic beyond copying fields:
+Session `20261215-072005` produced the project's **first admitted whole-block workspace**, and
+`20261215-073006` reproduced it: both are `verdict: admitted`, `gate: timing`, **0 diagnostics**,
+oracle `{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated":
+false}`, and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`.
+Flattened by `block_g5_rows.py`, which performs no arithmetic beyond copying fields:
 
 ```sh
-python experiments/latency/block_g5_rows.py gpu/out/<session> --out experiments/latency/on-gpu/block_g5.csv
+python experiments/latency/block_g5_rows.py gpu/out/<session> [gpu/out/<session> ...] \
+  --out experiments/latency/on-gpu/block_g5.csv
 ```
 
-**Read the three caveats before the headline. All three are columns in the file, and each one makes
-the 1.27 weaker than it looks.**
+**Pass every session you have.** The admission reproduces; **the timing does not**, and one session
+of it cannot be told apart from a property of that session.
 
-**1. The geomean covers 8 of 12 rows** (`contributes_to_geomean`). Both `norm` rows carry
-`torch_ms: null` and both `split` rows carry a `TypeError`. **The exclusions are not a random
-sample and they are biased toward us**: `split` and `merge` are the two layout regions that do a
-full round trip through global memory, so they are among the rows most likely to be slow — and
-`split` is excluded while `merge`, at 1.80 and 1.63, is counted. A geomean that drops one of the two
-expensive regions and keeps the other is not a whole-block number.
+#### What reproduced: admission. What did not: the speedup.
 
-**2. The headline is carried almost entirely by the small binding** (`binding`):
+| | `072005` | `073006` |
+|---|---|---|
+| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 |
+| `geomean_speedup` (8 of 12 rows) | 1.2746 | **1.1742** |
+| D=1024 geomean | **1.0057** | **0.8682** |
+| D=256 geomean | 1.6155 | 1.5880 |
 
-| binding | n | geomean | rows |
-|---|---|---|---|
-| **D=1024** (`B2 S77 H16`) | 4 | **1.0057** | `qkv` 0.8465 · **`attn` 0.6316** · `merge` 1.7981 · `out` 1.0640 |
-| **D=256** (`B1 S8 H8`) | 4 | **1.6155** | `qkv` 1.8075 · `attn` 1.2755 · `merge` 1.6292 · `out` 1.8135 |
+The harness figure was recomputed here from the per-region rows in both sessions and matched to the
+last digit, so the difference is measurement, not arithmetic. **An earlier version of this section
+quoted `072005` alone and called D=1024 "parity, not a win". Two sessions straddle 1.0, and the
+second is 13% below it** — so the claim had to be withdrawn one session after it was written. It is
+left here rather than deleted because it is the same mistake this file has now made three times: a
+timing number quoted from one run is a property of that run (see the compile-ratio excursion above,
+where a published floor broke on the twenty-first session).
 
-At the binding the block's shape table is actually written over, **this is parity, not a win**, and
-`attn` is about **1.6× slower** than eager. The gain lives at D=256, where the tensors are small
-enough that torch's own launch overhead dominates — the same launch-overhead effect that the block
-baselines use *against* us, pointed the other way. Quoting one number across both bindings hides a
-factor of 1.6 in each direction.
+**The G4 numbers in the sibling table are bit-identical across sessions and these are not, and that
+is expected rather than contradictory.** G4 compares a deterministic computation against a
+deterministic oracle, so a repeat that *differed* would be the finding. G5 measures wall-clock on a
+shared desktop GPU, so a repeat that matched to four digits would be the suspicious result. The two
+tables are different kinds of claim and must not be cited as if they had the same strength.
 
-**3. These are per-region speedups and are not comparable to the whole-block baselines**
+#### What survives both sessions, per region
+
+```text
+region binding   min     max    max/min
+attn   D=1024  0.5574  0.6316   1.13x   <-- below 1.0 in every session
+attn   D=256   1.2755  1.8204   1.43x
+merge  D=1024  1.1347  1.7981   1.58x
+merge  D=256   1.0268  1.6292   1.59x
+out    D=1024  1.0640  1.0652   1.00x
+out    D=256   1.8135  1.9268   1.06x
+qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
+qkv    D=256   1.7659  1.8075   1.02x
+```
+
+These are **lower bounds on the spread, not converged ranges** — two sessions, stated as two.
+What they support:
+
+* **At D=1024 the two compute-heavy regions are reproducibly slower than eager.** `qkv` is
+  0.8432/0.8465 — agreeing to 0.4% across sessions, which is the tightest number in the table and it
+  is a *negative* one — and `attn` is 0.5574/0.6316, below 1.0 both times and worse the second time.
+* **`out` sits just above parity and is reproducible**: 1.0640/1.0652, agreeing to 0.1%.
+* **`merge` is the volatile region**, 1.58–1.59× spread at both bindings in the same direction,
+  always above 1.0. It is also the single largest contributor to the geomean difference between the
+  two sessions.
+* **At D=256 every timed region is faster in both sessions** (1.03–1.93). Nothing here is close.
+
+**The strongest honest summary is therefore not the geomean at all**: at the binding the block's
+shape table is written over, two of four timed regions are reproducibly *slower* than eager, one is
+at parity, and the aggregate straddles 1.0. The gain is real at D=256, where the tensors are small
+enough that torch's own launch overhead dominates — the same launch-overhead effect the fused
+baselines use against us, pointed the other way.
+
+#### The two remaining caveats
+
+**The geomean covers 8 of 12 rows** (`contributes_to_geomean`), in both sessions. Both `norm` rows
+carry `torch_ms: null` and both `split` rows carry a `TypeError`. **The exclusions are not a random
+sample and they are biased toward us**: `split` and `merge` are the two layout regions that do a full
+round trip through global memory, so they are among the rows most likely to be slow — and `split` is
+excluded while `merge`, the volatile region that carries the headline, is counted. A geomean that
+drops one of the two expensive regions and keeps the other is not a whole-block number.
+
+**These are per-region speedups and are not comparable to the whole-block baselines**
 (`speedup_is_vs`). Every `speedup` is a region against **its own** torch equivalent. The report
 contains **no whole-block aggregate at all** — `metrics.timing` is keyed by region only — so there
 is nothing here to put beside the ~0.24 ms `sdpa` / `compile` figures in `block_latency.csv`. A
 fused flash-attention kernel beats `split` + `attn` + `merge` *as a sequence*; beating each of them
 separately is a different and much weaker claim. Summing the D=1024 regions that timed gives
-0.2668 ms, and that figure is **not published as an end-to-end number** here: it is missing `split`
-entirely and models no launch gaps and no fusion.
+0.2668 ms in `072005`, and that figure is **not published as an end-to-end number** here: it is
+missing `split` entirely and models no launch gaps and no fusion.
 
-**A pre-committed expectation was wrong, in the unusual direction.** The standing prediction was
-that a six-region block — six launches plus two global round trips — would come out *substantially
-slower* than the ~0.24 ms fused baselines, and that the number would be published as measured with
-the launch-count explanation beside it. What the artifact shows is per-region parity at D=1024 and a
-real gain at D=256. The prediction is not refuted either, because **it was about a quantity this run
-does not measure**: there is no end-to-end block timing in the report. Both the expectation and the
-result stand as stated, about different quantities, and neither is quietly dropped.
+**What this does to a pre-committed expectation.** The standing prediction on this track was that a
+six-region block — six launches plus two global round trips — would come out *substantially slower*
+than the fused ~0.24 ms baselines. On one session that looked wrong; on two it looks **partly borne
+out at the binding that matters**, because `qkv` and `attn` at D=1024 are reproducibly below 1.0.
+It still cannot be scored as stated, because it was a prediction about an **end-to-end** quantity and
+there is no end-to-end timing in the report. The first version of this paragraph said the prediction
+was "wrong, in the unusual direction" on the strength of a single session; that was premature in
+exactly the way the prediction itself was, and is corrected here rather than quietly dropped.
 
 **Two harness gaps this table exposes**, both routed and neither patched here (`src/` is not ours):
 

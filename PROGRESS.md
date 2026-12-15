@@ -45,6 +45,56 @@ Three things worth reading carefully:
   no `blk` stage, and when one was added it died on `local d="$1" ws="$OUT/blk$d"` under `set -u`.
   See the risks table.
 
+## ✅ And the whole block is now ADMITTED at G5, timed on the device
+
+**`20261215-072005`, `blkall` stage, exit 0 in 44 s.** `verdict: admitted`, `gate: timing`,
+`timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`, oracle
+`execution: device, simulated: false`. **Experiment 1's NOMAD column — `unavailable` for the entire
+project, with a reason string longer than most of our paragraphs — is fillable.** The all-bindings
+workspace is what did it: G4 is quantified over every binding a task declares, so a workspace
+carrying one document per region always answered for one binding and was rejected for the other.
+
+```text
+region  shape                 kernel_ms   torch_ms   speedup
+norm    154x1024x1024           0.13998       null      null
+norm    8x256x256               0.03062       null      null
+qkv     154x1024x3072           0.05429    0.04596   0.84647
+qkv     8x256x768               0.01256    0.02271   1.80749
+split   B=2,S=77,D=1024,H=16          -          -   ERROR TypeError
+split   B=1,S=8,D=256,H=8             -          -   ERROR TypeError
+attn    2x16x77x64x2x2          0.03681    0.02325   0.63161
+attn    1x8x8x32x1x1            0.01660    0.02118   1.27551
+merge   2x16x77x64              0.01084    0.01949   1.79815
+merge   1x8x8x32                0.01129    0.01840   1.62919
+out     154x1024x1024           0.02484    0.02643   1.06395
+out     8x256x256               0.01181    0.02141   1.81353
+```
+
+**`geomean_speedup` reads 1.2746 and it covers 8 of those 12 rows** — two `split` rows errored, two
+`norm` rows have no PyTorch baseline. Re-derived by hand from the eight printed speedups: 1.27459,
+which confirms both the arithmetic and the exclusion set. A block-wide ratio computed over a subset
+chosen by *which rows happened to work* is exactly the claim shape §7 forbids, and the JSON gave a
+reader no way to see it. **`check.py` now ships `geomean_coverage` beside the number, always —
+including when coverage is total**, on the same principle as writing `unguarded_reads` when empty:
+"every row counted" has to be distinguishable from "nobody looked". **Nothing may quote 1.2746
+without its 8-of-12 denominator, and it will be superseded by the re-run.**
+
+**The two `split` errors were our bug, fixed at `c657920`.** `time_group` asked `_arity_error`
+whether the call was legal and then invoked `fn` with `case.inputs`, discarding the trailing shape
+params `_call_args` resolves by exact name. `split`'s host entry is `(qkv, B, H)` — `[B*S, parts*D]`
+determines neither — so two arguments vanished. **`split` passed G4 byte-exact on silicon and failed
+G5 in the same run**, and the guard stayed silent because the arity resolves fine; the resolution was
+simply thrown away. `_arity_error` is deleted: a helper that answers half a question is what invited
+validating one call and making another. Three tests, each verified to fail with the fix reverted.
+
+**One pattern is now measured rather than argued:** across four regions the small shape beats torch
+and the large shape loses — `qkv` 0.846 at `154x1024x3072` vs 1.807 at `8x256x768`, `attn` 0.632 vs
+1.276. That is the launch-overhead contrast the cost model predicts, observed on the block.
+
+**Still true and still to be stated:** these are per-region rows, not a whole-block time.
+`block_latency.py` cannot assemble a whole-block callable from per-group lowered regions, and that
+limitation stands.
+
 ## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
 
 Every mechanism the proposal promised now exists and runs, and **both numeric defects behind the last
@@ -61,7 +111,8 @@ gate are closed and reproduced on silicon**. One thing stands between us and sub
 | `V-EQUIV` symbolic equivalence | **done** | catches `m11` at G2 in 0.03 s with **no hardware** — it needed a G4 difftest before |
 | E2 gate study | **measured, reproduced** | 13/13 full vs 10/13 tests-only, on every sweep since `030008` |
 | E3 portability | **measured** | retarget matrix complete |
-| E4 agent ablation | **in flight, 5 of 6 rows down** | retry policy works on evidence: 4 of 4 retry cells reach 8–9 steps vs `ctrl0`'s 3 |
+| E4 agent ablation | **measured, null reported as a null** | 6 rows, one start state, reconciled 6/6; `plan.yaml` in 0 of 6, Fisher p = 1.000 |
+| E1 block latency | **measured on device** | block admitted at G5, cuda-events, geomean 1.27x over 8 of 12 rows |
 | Agent loop + verifier feedback | **measured, significant** | 5/5 vs 0/5, Fisher p = 0.0079 |
 
 ### The three things that actually finish this
