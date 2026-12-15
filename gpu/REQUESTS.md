@@ -364,7 +364,16 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   more budget or re-prompting. A retry-on-empty-content policy (one re-call, or count it as a step and
   continue) would let the difftest feedback actually be acted on. Not asking for a model change — the
   model is pinned.
-- **status:** open
+- **status:** **RESOLVED 2026-12-15 14:35 — landed, and measured on hardware.** `MAX_RETRIES = 2`
+  (`src/nomad/agent/driver.py`, sha256[:16] `c9e85fe119f17ca7`), `--max-retries` on
+  `agent_ablation.py`, `max_retries`/`retries`/`retry_kinds`/`retry_tokens` as CSV columns. It does
+  what the ask wanted on the survival axis: over 6 matched runs per arm at identical knobs,
+  `--max-retries 2` reached `max-steps` in **4/6** (8 retries, all `empty-content`) against **1/6**
+  for `--max-retries 0`. It does **not** convert into repairs — **0 of 12** runs repaired a shown
+  `D-MISMATCH`, same as the pre-retry runs — and the malformed-response case from the note below is
+  still a run-ender, so if you ever want that one the retry predicate has to cover parse failures too.
+  Evidence: `gpu/out/20261215-133708-DESKTOP-B4P9GC3/{retries2,retries0}/agent/ablation.csv`, written
+  up in `gpu/TASKS.md` T10.
 - **added 2026-12-15 04:29 (T9 seed 6):** a second shape of the same seam — the response arrived but
   was unparseable: `row.reason = model request failed: Expecting value: line 5 column 1 (char 22)`,
   `steps_used=0`, `$0.00`, run `graph-tests-only-scratch-sm86-s6` in
