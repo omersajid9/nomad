@@ -9,7 +9,7 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 07:47:28
+**Last watchdog poll:** 2026-12-15 07:50:30
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
@@ -81,6 +81,27 @@ The block below is refreshed automatically by the watchdog on every poll.
 | Online softmax running state / full SDPA | Hardest region; needs register-resident carry + rescale. |
 | Causal masks, multi-region buffer sharing | Deliberately out of v0.2. |
 | On-device Trainium execution | `nki.runtime` won't bind system `libnrt`. User handling separately. |
+
+## E3 portability — the honest number (corrected)
+
+Measured by `experiments/portability/retarget.py`, not asserted. Earlier I stated
+"1 file changed, 0 PKIR edits" as if achieved end to end. **That is true at the lowering
+boundary, not yet through the full gate stack.** Actual measured state:
+
+| What | Files changed | PKIR edits | Deepest gate | Blocking |
+|---|---:|---:|---|---|
+| Same region lowers on both backends | 1 | 0 | G3 lower | nothing — verified, byte-identical NKI from either spelling |
+| sm86 scaffold, swap devicespec only | 1 | 0 | G0 | G1: `S-CAPACITY` + `S-CAPABILITY`×3 + `S-PLACEMENT` |
+| + rekey placement to `default` | 2 | 1 | G0 | G1: `S-CAPACITY` (register 16384 B vs trn2 256 B) |
+| + role-named tiers | 2 | 1 | G0 | G1: `S-CAPABILITY`×2 — the `pad: zero` bug, fix in flight |
+
+Two real findings, both worth reporting rather than hiding:
+1. **The sm86 scaffold is not portable** because it puts the accumulator in `tier: register`.
+   trn2's register file is 256 B; the accumulator must live in PSUM (`accumulator` role). A
+   genuinely portable document must say `tier: accumulator`, which the hand-written
+   `examples/qkv_proj_trn2.pkir.yaml` does and the scaffold does not.
+2. `pad: zero` is wrongly gated at G1 (asks if the copy engine zero-fills natively, should ask
+   if the backend can realize it). Fix routed.
 
 ## Blocked / risks
 

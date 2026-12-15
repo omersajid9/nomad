@@ -88,23 +88,84 @@ def _read(path: Path, *, limit: int = 120_000) -> str:
     return text if len(text) <= limit else text[:limit] + "\n... [truncated]\n"
 
 
-def render_prompt(run_dir: str | Path, *, gate: str = "G1") -> str:
-    """Build the next prompt from the workspace's read-only inputs and current submission."""
+PKIR_CHEATSHEET = """\
+A PKIR document is tile-level dataflow. Required top-level keys:
+  pkir: 0 · kernel · params · assume · tensors · tile{m,n,k} · grid{bm,bn} · roles · buffers
+  · placement · body
+
+tensors:  NAME: {shape: [exprs], dtype: f16|f32, out: bool}
+roles:    NAME: {kind: move|matrix|vector}
+buffers:  NAME: {tier: <role or device tier name>, shape: [exprs], dtype: f16|f32,
+                 stages: int (optional), stride: [exprs] (optional)}
+placement: {<device name> or `default`: {workers: int, specialize: bool,
+                                         worker_tile: {unit: [m, n]}}}
+
+Buffer `tier` should use a PORTABLE ROLE so one document targets every device:
+  global | scratch | accumulator | register
+(`accumulator` is where a matmul accumulator must live; see
+capabilities.matmul.accumulate_in in the devicespec below. Legacy device-specific tier
+names like `shared` also parse, but they do not retarget.)
+
+body is an ordered list of steps. Allowed step kinds: __STEPS__
+  fill:        {role, dst, value}
+  copy:        {role, src, dst, pad: zero?, async: bool?, cast: f16?, mask: bool?,
+                wait: [slots]?, signal: [slots]?}
+  for:         {var, trips, body: [steps]}
+  matmul:      {role, acc, a, b, transpose_b: bool?, wait: [...]?, signal: [...]?}
+  reduce:      {role, src, dst, op: add|max, axis: row|col, init: float?}
+  broadcast:   {role, src, dst, axis: row|col}
+  elementwise: {role, src, dst, op: exp|rsqrt|mul|add|sub|div|scale|max, operand: ref|float?}
+  layout:      {role, src, dst, kind: split|merge|transpose, parts|axis|perm}
+
+Slices are affine: `X[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]`.
+A staged buffer is indexed `A[kt]`. Rules the gates enforce:
+  - a copy's src and dst must move the SAME rectangle (extents from `shape`, not `stride`);
+    `pad: zero` / `mask: true` change which values move, never the size.
+  - every read waits `full`, every write waits `free`; an async copy must `signal` the slot
+    it fills, and a matmul must release `free`. A wait nothing signals is a deadlock.
+  - buffer footprints must fit the tier capacity in the devicespec below.
+  - `exp`/`rsqrt` and `reduce` require the device to declare that capability.
+"""
+
+
+def render_prompt(run_dir: str | Path, *, gate: str = "G1", steps_left: int | None = None) -> str:
+    """Build the next prompt from the workspace's read-only inputs and current submission.
+
+    Static, identical-every-step context (instructions, schema, task, graph, catalog,
+    devicespec) is emitted FIRST so a provider can prefix-cache it; the volatile parts
+    (plan, kernels, diagnostics) come last. Input is ~11x cheaper than output on the
+    default model, so the device facts and the schema are included in full: the agent
+    cannot satisfy capacity, capability or placement checks without them.
+    """
     run_dir = Path(run_dir)
     task = _read(run_dir / "task.yaml")
     graph = _read(run_dir / "graph.yaml")
     catalog = _read(run_dir / "catalog.yaml")
+    device = _read(run_dir / "devicespec.yaml")
     plan = _read(run_dir / "plan.yaml")
     kernels = []
     for path in sorted((run_dir / "kernels").glob("*.pkir.yaml")):
         kernels.append(f"### FILE: {path.relative_to(run_dir)}\n```yaml\n{_read(path)}```\n")
     latest = run_dir / "diagnostics" / "latest.json"
     diagnostics = _read(latest) if latest.is_file() else "none yet"
-    return f"""You are the NOMAD kernel agent. Edit only `plan.yaml` and `kernels/*.pkir.yaml`.
-Do not edit `task.yaml`, `graph.yaml`, `devicespec.yaml`, or `catalog.yaml`.
-Return complete files, each introduced by `### FILE: <relative path>` and a yaml fence.
-Target gate: {gate}. The harness will reject illegal plans with located diagnostics; fix them.
+    budget = f"\nYou have {steps_left} step(s) left." if steps_left is not None else ""
+    cheatsheet = PKIR_CHEATSHEET.replace("__STEPS__", ", ".join(sorted(STEP_KINDS)))
+    return f"""You are the NOMAD kernel agent. Your job is to make the submission pass gate {gate}.
 
+Edit ONLY `plan.yaml` and `kernels/*.pkir.yaml`. Never edit `task.yaml`, `graph.yaml`,
+`devicespec.yaml` or `catalog.yaml` - they are hashed and the harness will refuse the run.
+You never write CUDA, NKI or Python; the harness owns all code generation.
+
+Reply with ONLY the files you actually changed, each as:
+### FILE: <relative path>
+```yaml
+<the complete file>
+```
+Do not re-emit a file you did not change. Do not add prose outside the fences.
+Gates stop at the FIRST failure, so if diagnostics are present, fix the first one.{budget}
+
+## PKIR reference
+{cheatsheet}
 ## task.yaml
 ```yaml
 {task}```
@@ -116,6 +177,10 @@ Target gate: {gate}. The harness will reject illegal plans with located diagnost
 ## catalog.yaml
 ```yaml
 {catalog}```
+
+## devicespec.yaml (read-only device facts: tiers, capacities, capabilities)
+```yaml
+{device}```
 
 ## plan.yaml
 ```yaml
