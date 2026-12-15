@@ -783,8 +783,8 @@ out    D=1024  1.0484  1.0652   1.02x
 out    D=256   1.6185  1.9268   1.19x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
 qkv    D=256   1.7659  2.0298   1.15x
-split  D=1024  4.7668  4.7668   1.00x   <-- one session only: fixed at c657920
-split  D=256   4.4667  4.4667   1.00x   <-- one session only: fixed at c657920
+split  D=1024  4.7668  4.7668   1.00x   <-- one session only: fixed at b720aeb
+split  D=256   4.4667  4.4667   1.00x   <-- one session only: fixed at b720aeb
 ```
 
 These are **lower bounds on the spread, not converged ranges** — four sessions, stated as four
@@ -861,7 +861,7 @@ exactly the way the prediction itself was, and is corrected here rather than qui
   suggested `group_rmsnorm` on the grounds that the sibling entries are all `group_*`/`eager_*`
   forms; that was the wrong reason to pick it, and the fix is better than the suggestion.)
 
-**Both are now fixed** (`c657920`, `786f8e3`) and `20261215-075008` is the first session to carry
+**Both are now fixed** (`b720aeb`, `786f8e3`) and `20261215-075008` is the first session to carry
 the `split` fix: it reports `geomean_coverage: {"rows_counted": 10, "rows_total": 12, "excluded":
 {"no-baseline": ["norm/154x1024x1024", "norm/8x256x256"]}}` — 10 and not 12 because that sweep
 predates the `norm` half.

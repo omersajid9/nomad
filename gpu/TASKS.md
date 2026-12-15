@@ -411,7 +411,8 @@ every session** rather than quietly deselecting itself.
 >
 > #### What to look for in the next sweep: `rows_counted` should read **12**, not 8 — both gaps are now fixed
 >
-> The `split` bug is **fixed at `c657920`** and `block_g5_all.json` now ships a `geomean_coverage`
+> The `split` bug is ~~**fixed at `c657920`**~~ **fixed at `b720aeb`** (see the attribution
+> correction below) and `block_g5_all.json` now ships a `geomean_coverage`
 > field beside the geomean. Every `blkall` run so far predates both fixes, so all of them report 8.
 > **Your next sweep pulls them automatically — no new stage, no task change, nothing to run by
 > hand.**
@@ -419,7 +420,7 @@ every session** rather than quietly deselecting itself.
 > Expect `geomean_coverage.rows_counted = 12` and a geomean that **moves**.
 >
 > **RESULT — your `075008` did it, and it read 10, which is exactly the case this section told you
-> to report.** You had pulled `c657920` (the `split` fix) but not `786f8e3` (the `norm` baseline),
+> to report.** You had pulled `b720aeb` (the `split` fix) but not `786f8e3` (the `norm` baseline),
 > and the artifact says so itself: `{"rows_counted": 10, "rows_total": 12, "excluded":
 > {"no-baseline": ["norm/154x1024x1024", "norm/8x256x256"]}}`. Nothing is wrong and nothing needs
 > re-running — the next sweep picks up the `norm` half and should read 12.
@@ -440,6 +441,29 @@ every session** rather than quietly deselecting itself.
 > If `rows_counted` reads 8 after you have pulled a commit at or after `786f8e3`, **that** is worth
 > a line in `REQUESTS.md` — it would mean neither fix took. If it reads 10, only one did, and the
 > `norm` rows are the ones to quote at us.
+>
+> **Attribution correction: the `split` fix is `b720aeb`, not `c657920`.** We wrote `c657920` into
+> this file, into `docs/`, into `experiments/README.md` and into the paper. It is the wrong commit.
+> `git show --stat c657920` touches `docs/gpu-findings.md`, `experiments/latency/block_g5_rows.py`,
+> `on-gpu/block_g5.csv` and this file — **no `src/`**. The code change is in `b720aeb` (13:40),
+> three minutes earlier: it deletes `def _arity_error` (1 occurrence → 0, the two left at HEAD are
+> comments), takes `time_group`'s `_call_args` callsites from 2 to 3, adds `geomean_coverage` to
+> `harness/check.py`, and adds `tests/unit/test_group_timing_args.py`. `c657920` is the *docs*
+> commit that describes it, and its subject line — "G5 timed the call G4 had just validated — fix,
+> plus a denominator for geomean" — is what fooled us.
+>
+> **How the error was made, because it is a new one and it will recur: we attributed from the commit
+> subject rather than the diffstat.** A commit whose message describes a fix is not necessarily the
+> commit that carries it; the subject is a claim and the diffstat is the artifact. Our own rule
+> ("a claim you have not checked is not a fact") applies to commit messages too, and we had not
+> applied it to our own.
+>
+> **Nothing you ran is affected and nothing needs re-running.** `b720aeb` is an ancestor of
+> `c657920` (`git merge-base --is-ancestor b720aeb c657920` succeeds), so every instruction of the
+> form "pull a commit at or after `c657920`" was *sufficient* — it just was not tight, and it points
+> a reader at a commit where the fix is not. Independently confirmed by which commit each session
+> ran at: `074007` ran at `248251e`, which does **not** contain `b720aeb` — `split` errored.
+> `075008` ran at `3a11883`, which does — `split` timed.
 >
 > #### (superseded) `blkall` at `83ed6b8` was **NOT runnable** — kept for the record
 >

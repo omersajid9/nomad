@@ -1217,7 +1217,7 @@ own-binding verdicts by pinning twice and declining 8 shapes; `blkall` reaches t
 | D=256, common four regions | 1.6155 | 1.5880 | 1.7181 | 1.8087 |
 
 The reported geomean is **not comparable across the last column and the rest**: its denominator went
-from 8 rows to 10 when `split` began timing at `c657920`. The "common four" rows (`qkv`, `attn`,
+from 8 rows to 10 when `split` began timing at `b720aeb`. The "common four" rows (`qkv`, `attn`,
 `merge`, `out` — timed in every session) are.
 
 Both harness figures were recomputed here from the per-region rows and matched to the last digit, so
@@ -1248,8 +1248,8 @@ out    D=1024  1.0484  1.0652   1.02x
 out    D=256   1.6185  1.9268   1.19x
 qkv    D=1024  0.8432  0.8465   1.00x   <-- below 1.0 in every session
 qkv    D=256   1.7659  2.0298   1.15x
-split  D=1024  4.7668  4.7668   1.00x   <-- one session only (first timed at c657920)
-split  D=256   4.4667  4.4667   1.00x   <-- one session only (first timed at c657920)
+split  D=1024  4.7668  4.7668   1.00x   <-- one session only (first timed at b720aeb)
+split  D=256   4.4667  4.4667   1.00x   <-- one session only (first timed at b720aeb)
 ```
 
 Lower bounds on the spread, stated as four sessions (`split` has one, and says so). What they
@@ -1447,7 +1447,7 @@ entries; the right reason is the one the fix records, that timing against the co
 hands the baseline twice the arithmetic and flatters the kernel by that margin. Worth keeping as a
 small case of a correct-looking suggestion made for a reason that would not have survived scrutiny.
 
-**Both fixes are now in** (`c657920`, `786f8e3`), and `075008` is the first sweep carrying the
+**Both fixes are now in** (`b720aeb`, `786f8e3`), and `075008` is the first sweep carrying the
 `split` half — `rows_counted: 10, rows_total: 12`, the two `norm` rows still excluded as
 `no-baseline` because that sweep predates `786f8e3`.
 
@@ -1480,3 +1480,33 @@ three sessions that preceded it. (Framing due to the coordinator, who put it bet
 quotable and its magnitude is not. A reader who sees it rise after the fixes has learned something; a reader
 who sees it fall has learned that the two dropped rows were carrying the number, which is the more
 likely outcome and the reason the caveat is attached to the figure rather than kept in a footnote.
+
+#### And I attributed that fix to the wrong commit, in five files, because I read a subject line instead of a diffstat
+
+Every reference above said the `split` fix landed at **`c657920`**. It did not. `git show --stat
+c657920` touches `docs/gpu-findings.md`, `experiments/latency/block_g5_rows.py`,
+`on-gpu/block_g5.csv` and `gpu/TASKS.md` — **not one `src/` file**. The code is in **`b720aeb`**,
+three minutes earlier at 13:40, which deletes `def _arity_error` outright (1 occurrence → 0; the two
+that survive at HEAD are both comments), raises `time_group`'s `_call_args` callsites from 2 to 3,
+adds `geomean_coverage` to `harness/check.py`, and adds `tests/unit/test_group_timing_args.py`.
+
+**What made it plausible is the thing to record.** `c657920`'s subject line reads *"G5 timed the call
+G4 had just validated — fix, plus a denominator for geomean"*. It describes the fix precisely, in
+the first person, in the tense of someone who has just made it. It is the docs commit for a change
+that had already landed, and nothing in the subject distinguishes those two cases. **A commit message
+is a claim; a diffstat is the artifact.** The standing rule on this track — *a claim you have not
+checked is not a fact* — applies to commit messages, and I had been applying it to everything except
+the one artifact type that is written by us and reads like a record.
+
+The error is also **invisible to every check we have**. `b720aeb` is an ancestor of `c657920`, so
+every instruction of the form "pull a commit at or after `c657920`" was *sufficient*, every session
+that has the fix also has `c657920`, and no number anywhere moves. It is wrong only as an
+attribution: a reader who runs `git show c657920 -- src/nomad/difftest/groups.py` gets empty output
+and concludes the fix does not exist. That is the specific damage, and it is the kind a numeric guard
+cannot see — `report/check_numbers.py` pins the whole reason string containing `c657920` **byte for
+byte** and passes, because what it verifies is that the string has not drifted, not that it is true.
+
+The independent confirmation of the tight boundary comes from the sessions themselves: `074007` ran
+at `248251e`, which contains neither commit — `split` errored. `075008` ran at `3a11883`, which
+contains both — `split` timed. That dates the behaviour change to the interval, and the diffstat
+picks `b720aeb` out of it.
