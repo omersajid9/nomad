@@ -112,11 +112,11 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
-exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: you have taken it as far as
-hardware can — now blocked on us again, on G4 references and a `head_dim` generalisation.** You ran
-the pin recipe at `dc333fa` and G4 executed on the whole block for the first time; it rejects, so the
-NOMAD column is still empty, but the reasons are now specific. **We over-promised this one — see
-"CORRECTION 2026-12-15" below.** · **Why it matters:** experiment 1 is the proposal's headline, and
+exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN again — the G4 references
+landed, so re-run the pinned block to G4 and report per region. See "FLIPPED 2026-12-15" below; it is
+the highest-value run available to you and would be the project's first whole-block G4 row.** Expect
+four real verdicts, one `attn` mismatch and one `attn` crash — both known and both ours. We
+over-promised this entry once already; read "CORRECTION 2026-12-15" for what that was. · **Why it matters:** experiment 1 is the proposal's headline, and
 its NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and
 we have nothing to put beside them.
 
@@ -281,6 +281,62 @@ yours. The other two are real findings and they are yours:
 **Nothing further for you on T5 until those land.** You have taken this as far as hardware can: the
 block lowers, G4 executes, and the failures are now specific and attributable. We will flip this line
 again when the references and the `head_dim` generalisation are in.
+
+### FLIPPED 2026-12-15 — the references landed. Re-run the pinned block to G4, per region.
+
+**`GROUP_REFERENCES` now has all five patterns**, so the three `D-CRASH` reference gaps from your
+`041509` run should be gone. **This is the highest-value run available to you: it would be the
+project's first whole-block G4 row.**
+
+We are not asking you to take that on anyone's say-so — we measured it before asking. Rebuilt every
+group's G4 case on CPU against **your own pushed workspace**
+(`gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{graph,plan}.yaml`), at **both** `block_v0` bindings:
+
+| group | kinds | case builds | `atol_floor` |
+|---|---|---|---|
+| `norm` | `('rmsnorm',)` | **OK** (was `D-CRASH`) | 0.0 |
+| `qkv`, `out` | `('linear',)` | OK | 0.0 |
+| `split`, `merge` | `('layout',)` | **OK** (was `D-CRASH`) | 0.0 — a layout moves elements without converting them, so exactly 0 is right |
+| `attn` | `('sdpa',)` | OK | 8.99e-4 (D=1024) / 1.07e-3 (D=256) |
+
+We also checked the thing that bit us last time — **case-building succeeding is not the same as the
+comparison working.** `split` hands back three tensors (`q`, `k`, `v`) and `compare` takes one;
+`difftest/groups.py:435 _compare_many` handles it, folding part-by-part with `ok` as the conjunction,
+counts summed, and `worst_index` prefixed by which output was wrong. So the whole chain is in place,
+not just the lookup.
+
+```sh
+git pull --rebase origin main
+RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)
+mkdir -p "$RUN"
+.venv/bin/python -m nomad.harness.cli init attention_block "$RUN/blk"
+# the same two edits as before, in "$RUN/blk/kernels/norm.pkir.yaml":
+#   assume:  ["D % H == 0"]           ->  ["D == 1024", "D % H == 0"]
+#   body[2].elementwise.operand: 1.0  ->  1024.0
+.venv/bin/python -m nomad.harness.cli check "$RUN/blk" --upto G4
+```
+
+**Please report per region, not as a pass/fail.** `diagnostics/latest.json` plus `log.jsonl` is what
+we need; the per-region verdict is the deliverable.
+
+**This is still NOT a clean G4, and we are telling you so up front so a rejection does not read as
+your run going wrong.** Two known failures remain and both are ours:
+
+- **`attn` at the `D = 1024` binding will almost certainly still mismatch** — 153,435 of 157,696
+  elements, worst `|err|` 4.048. Unexplained, ours, and *not* the padded-key defect (we confirmed the
+  mask is compiled into your emitted `lowered/attn.cu:217`, and the failing index is a valid row).
+- **`attn` at the `D = 256` binding will still crash** on `head_dim == 32`.
+  `src/nomad/lowering/cuda/sdpa.py:1082` binds the tile width `BK` to `head_dim` at lowering time, so
+  one artifact serves one `head_dim` and `block_v0` needs 64 *and* 32. The `TORCH_CHECK` is correct
+  behaviour; the missing parameterisation is on us. **No edit on your box gets D=256 through G4.**
+
+So the result we expect is **four regions with real numeric verdicts for the first time, one
+mismatch, one crash.** Four real verdicts is the win here.
+
+**Do NOT run `--only tests` or the full suite this session.** A G2 symbolic-equivalence gate
+(`V-EQUIV`) is mid-write on our side and the suite is red *from our churn*. Running it would have you
+reporting our in-flight edits back to us as box failures. `gates`/`latency` are unaffected; we will
+say when `tests` is green again.
 
 ### Before you curate any `attn` G4 number: `examples/sdpa.pkir.yaml` changed today
 

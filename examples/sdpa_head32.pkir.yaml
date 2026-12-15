@@ -1,0 +1,225 @@
+# PKIR v0.3 program — scaled dot-product attention as ONE region, with the online softmax carried
+# in register-resident running state (docs/portability-contract.md §10, pkir-spec §9).
+#
+#   o[i, :] = sum_j softmax_j(q[i, :] . k[j, :]) * v[j, :]
+#
+# computed in a single pass over the keys. That single pass is the whole point: a two-pass softmax
+# has to keep every score of the row, so the scores spill to memory and the fusion is lost. The
+# running row max `m`, the running row sum `l` and the running output `acc` are declared
+# `carry: true`, and each K-trip rescales them by `alpha = exp(m_prev - m_new)` before folding in
+# the new tile. Without `carry` + `rescale` this region is not expressible in PKIR at all.
+#
+# This is the NON-CAUSAL variant, matching the reference block's `attn` op (`causal: false`).
+# `examples/sdpa_causal.pkir.yaml` is the same region with a causal predicate in place of the
+# ragged-key-edge one, so a lowering author can read the causal form as a diff.
+#
+# ---------------------------------------------------------------------------------------------
+# THE HEAD-DIMENSION-32 DOCUMENT. This is `examples/sdpa.pkir.yaml` at `tile.k = 32`, and it
+# exists because `tile.k` IS the head dimension: every slice reads `0 : tile.k` and declares no
+# loop over the head axis, so one tile of width `tile.k` covers it and a binding whose `D / H` is
+# not `tile.k` is a different document, not a different launch. `TASK_SHAPES["block_v0"]` binds two
+# shapes -- `{D: 1024, H: 16}` -> 64 and `{D: 256, H: 8}` -> 32 -- so the task needs both.
+#
+# Exactly TWO lines differ from `sdpa.pkir.yaml`, and the second is the non-obvious one:
+#
+#   1. `tile.k: 64` -> `32`, which is the head dimension itself.
+#   2. `worker_tile.unit: [tile.m / 2, tile.n]` -> `[tile.m / 2, tile.k / 2]`.
+#
+# The unit must change because `placement` describes how the workers tile the CARRIED ACCUMULATOR
+# `acc [tile.m, tile.k]`, not the score tile. At `tile.k = 64` the unit `[32, 32]` tiles `[64, 64]`
+# as a 2x2 grid and `workers: 4` is consistent. At `tile.k = 32` that same unit tiles `[64, 32]` as
+# a 2x1 grid, which is 2 workers -- so leaving line 2 alone and editing only `tile.k` declares a
+# worker count the placement contradicts. The sm86 lowering refuses that, located, at
+# `/placement/sm86/warps`: "expected 2: worker_tile.unit tiles the carried accumulator [64, 32] as
+# a 2x1 worker grid". `[tile.m / 2, tile.k / 2]` = `[32, 16]` restores the 2x2 grid and the same
+# 128-thread block. Both spellings are legal PKIR; only one of them means four workers here.
+#
+# Everything else -- every buffer, every slice, every slot edge, the key-edge mask, the trip
+# count -- is written in terms of `tile.*` and is byte-identical to the 64-wide document.
+# ---------------------------------------------------------------------------------------------
+#
+# Tile meaning (the names are the region's, not the device's):
+#   tile.m = query rows per block        tile.n = keys per trip        tile.k = head dimension
+# so `S = Q.K^T` is `[tile.m, tile.n]` contracted over `tile.k`, and `O += P.V` is
+# `[tile.m, tile.k]` contracted over `tile.n` — which is why `V` is transposed into `Vt` by a
+# `layout` step before it becomes a matmul operand.
+#
+# The body, in order:
+#    0  copy      the query tile, once: it is loop-invariant
+#    1  fill      m = -inf     (carried running row max)
+#    2  fill      l = 0        (carried running row sum)
+#    3  fill      acc = 0      (carried running output)
+#    4  for kt    one trip per key tile:
+#         0-1     stage this trip's keys and values
+#         2-3     S = Q.K^T into the accumulator tier
+#         4-7     m_new = max(m, rowmax(S)); alpha = exp(m - m_new)
+#         8-10    P = exp(S - m_new)
+#         11      rowsum(P)
+#         12-13   l = l*alpha + rowsum(P)      <- rescale, then accumulate
+#         14      acc = acc*alpha              <- rescale of the carried output
+#         15-17   acc += P.V                   <- accumulate, operands rounded to f16 once
+#         18      m = m_new                    <- the carry of the running max
+#    5  rescale   acc = acc / l   (normalize once, at the end: the online-softmax epilogue)
+#    6  copy      accumulator -> the epilogue tile
+#    7  copy      the masked, rounded f16 store
+#
+# Numerics, which the differential test judges (pkir-spec §5): scores, statistics and the output
+# accumulate in f32; `exp` is capability-gated with the accuracy bound in
+# `capabilities.transcendental.max_rel_error`; `P` is rounded to f16 exactly once, on its way into
+# the mma operand tile, and the store rounds once more.
+#
+# Padding, corrected: an earlier version of this comment claimed "a padded key contributes
+# `exp(0 - m)` to a row that the store then masks out". That is wrong, and it is wrong about the
+# AXIS. Keys past S read as zero under `pad: zero` and therefore score 0.0, and `exp(0 - m)` lands
+# in the softmax denominator of *every* query row, valid ones included. The store's `mask: true`
+# is on the query axis -- it zeroes padded output rows -- so it cannot undo contamination arriving
+# along the reduction axis. The region therefore carries an explicit `mask` on the ragged key edge;
+# see the step in the K-loop. Verified numerically: at S=77 the unmasked form puts 202 of 616
+# valid-row elements outside tolerance.
+#
+# Portability: tiers are named by their portable ROLES and `placement` uses only the reserved
+# `default` key, so retargeting edits no PKIR. A carried buffer's tier is deliberately NOT
+# constrained by G1 (contract §10.1): "register-resident" is the CUDA realization of the construct,
+# not its contract, and a device whose `register` role holds only scalars carries the same state in
+# `scratch`.
+#
+# One honest limitation of the q/k/v/o slices below: they decode (batch, head) from the block index
+# as `bn / H` and `bn % H`, so their per-axis width is not a constant the static checker can
+# evaluate (it probes free indices, and H = 0 divides by zero). Per contract §7 the src/dst extent
+# conformance check for those four copies is therefore SKIPPED, not guessed. The buffer-to-buffer
+# steps are all checked.
+pkir: 0
+kernel: attn
+params: [B, S, D, H]
+assume: ["D % H == 0"]
+tensors:
+  q: {shape: [B, H, S, D / H], dtype: f16}
+  k: {shape: [B, H, S, D / H], dtype: f16}
+  v: {shape: [B, H, S, D / H], dtype: f16}
+  o: {shape: [B, H, S, D / H], dtype: f16, out: true}
+tile: {m: 64, n: 32, k: 32}
+grid: {bm: "ceil_div(S, tile.m)", bn: "B * H"}          # one block per query tile per (batch, head)
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+  mma: {kind: matrix}
+buffers:
+  Qs: {tier: scratch, shape: [tile.m, tile.k], dtype: f16, stride: [tile.k + 8, 1]}
+  Ks: {tier: scratch, shape: [tile.n, tile.k], dtype: f16, stages: 2, stride: [tile.k + 8, 1]}
+  Vs: {tier: scratch, shape: [tile.n, tile.k], dtype: f16, stages: 2, stride: [tile.k + 8, 1]}
+  Vt: {tier: scratch, shape: [tile.k, tile.n], dtype: f16, stride: [tile.n + 8, 1]}
+  Sc: {tier: accumulator, shape: [tile.m, tile.n], dtype: f32}
+  Pf: {tier: scratch, shape: [tile.m, tile.n], dtype: f32, stride: [tile.n + 4, 1]}
+  Ph: {tier: scratch, shape: [tile.m, tile.n], dtype: f16, stride: [tile.n + 8, 1]}
+  mt: {tier: scratch, shape: [tile.m, tile.n], dtype: f32, stride: [tile.n + 4, 1]}
+  rmax: {tier: scratch, shape: [tile.m], dtype: f32}
+  mnew: {tier: scratch, shape: [tile.m], dtype: f32}
+  dmax: {tier: scratch, shape: [tile.m], dtype: f32}
+  alpha: {tier: scratch, shape: [tile.m], dtype: f32}
+  rsum: {tier: scratch, shape: [tile.m], dtype: f32}
+  m: {tier: scratch, shape: [tile.m], dtype: f32, carry: true}
+  l: {tier: scratch, shape: [tile.m], dtype: f32, carry: true}
+  acc: {tier: accumulator, shape: [tile.m, tile.k], dtype: f32, carry: true}
+  C: {tier: scratch, shape: [tile.m, tile.k], dtype: f32, stride: [tile.k + 4, 1]}
+placement:
+  default: {workers: 4, specialize: false, worker_tile: {unit: [tile.m / 2, tile.k / 2]}}
+body:
+  - copy:
+      role: load
+      src: "q[bn / H : bn / H + 1, bn % H : bn % H + 1, bm*tile.m : bm*tile.m + tile.m, 0 : tile.k]"
+      dst: Qs
+      pad: zero
+      async: true
+      wait: [Qs.free]
+      signal: [Qs.full]
+  - fill: {role: vec, dst: m, value: -.inf}
+  - fill: {role: vec, dst: l, value: 0.0}
+  - fill: {role: mma, dst: acc, value: 0.0}
+  - for:
+      var: kt
+      trips: "ceil_div(S, tile.n)"
+      body:
+        - copy:
+            role: load
+            src: "k[bn / H : bn / H + 1, bn % H : bn % H + 1, kt*tile.n : kt*tile.n + tile.n, 0 : tile.k]"
+            dst: "Ks[kt]"
+            pad: zero
+            async: true
+            wait: [Ks.free]
+            signal: [Ks.full]
+        - copy:
+            role: load
+            src: "v[bn / H : bn / H + 1, bn % H : bn % H + 1, kt*tile.n : kt*tile.n + tile.n, 0 : tile.k]"
+            dst: "Vs[kt]"
+            pad: zero
+            async: true
+            wait: [Vs.free]
+            signal: [Vs.full]
+        - fill: {role: mma, dst: Sc, value: 0.0}
+        - matmul:
+            role: mma
+            acc: Sc
+            a: Qs
+            b: "Ks[kt]"
+            transpose_b: true
+            wait: [Qs.full, Ks.full]
+            signal: [Qs.free, Ks.free]
+        # Mask the ragged KEY edge, before the row max and the exponential.
+        #
+        # `pad: zero` makes a key past `S` read as zeros, so it scores exactly 0.0 -- and
+        # `exp(0 - m)` is a LARGE contribution to the softmax denominator of EVERY query row,
+        # including the valid ones. The store's `mask: true` is on the query axis and cannot undo
+        # it: it zeroes padded output ROWS, while the contamination is on the reduction axis.
+        # Measured at S=77, tile.n=32 (19 padded columns of 96): 202 of 616 valid-row elements
+        # outside tolerance, denominator inflated 1.23x on row 0.
+        #
+        # The causal variant needs no such step: its predicate already excludes every key index
+        # above the query index, and a key past S is above every valid query.
+        - mask:
+            role: vec
+            dst: Sc
+            index: [q_idx, k_idx]
+            where: "kt*tile.n + k_idx < S"
+            value: -.inf
+        - reduce: {role: vec, src: Sc, dst: rmax, op: max, axis: row}
+        - elementwise: {role: vec, src: rmax, dst: mnew, op: max, operand: m}
+        - elementwise: {role: vec, src: m, dst: dmax, op: sub, operand: mnew}
+        - elementwise: {role: vec, src: dmax, dst: alpha, op: exp}
+        - broadcast: {role: vec, src: mnew, dst: mt, axis: row}
+        - elementwise: {role: vec, src: Sc, dst: Pf, op: sub, operand: mt}
+        - elementwise: {role: vec, src: Pf, dst: Pf, op: exp}
+        - reduce: {role: vec, src: Pf, dst: rsum, op: add, axis: row}
+        - rescale: {role: vec, dst: l, factor: alpha, axis: row}
+        - elementwise: {role: vec, src: rsum, dst: l, op: add, operand: l}
+        - rescale: {role: mma, dst: acc, factor: alpha, axis: row}
+        - copy: {role: vec, src: Pf, dst: Ph, cast: f16, wait: [Ph.free], signal: [Ph.full]}
+        - layout:
+            role: vec
+            src: "Vs[kt]"
+            dst: Vt
+            kind: transpose
+            perm: [1, 0]
+            wait: [Vs.full, Vt.free]
+            signal: [Vt.full, Vs.free]
+        - matmul:
+            role: mma
+            acc: acc
+            a: Ph
+            b: Vt
+            transpose_b: true
+            wait: [Ph.full, Vt.full]
+            signal: [Ph.free, Vt.free]
+        - copy: {role: vec, src: mnew, dst: m}
+  - rescale: {role: mma, dst: acc, factor: l, axis: row, op: div}
+  - copy:
+      role: mma
+      src: acc
+      dst: C
+      signal: [C.full]
+  - copy:
+      role: load
+      src: C
+      dst: "o[bn / H : bn / H + 1, bn % H : bn % H + 1, bm*tile.m : bm*tile.m + tile.m, 0 : tile.k]"
+      cast: f16
+      mask: true
+      wait: [C.full]

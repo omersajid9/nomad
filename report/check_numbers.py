@@ -1940,6 +1940,16 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad init attention_block <ws> --device sm86 && nomad check <ws> --upto G3",
     ),
     (
+        "Sec.5.5's baseline for the T8 session: across the 96 runs' workspaces there are 536 "
+        "`nomad check` records and 0 of them returned D-MISMATCH (71 returned D-UNAVAILABLE, "
+        "which DOES match ablation.csv's g4_codes column and is checked above). Verified here "
+        "over all 96 log.jsonl files, but NOT machine-checked, because `results/` is gitignored: "
+        "only the final-probe view survives into the committed table. If this claim needs "
+        "pinning, the ablation runner should emit an in-loop code tally as a column",
+        "python3 -c \"import json,glob; print(sum(1 for p in glob.glob('results/ablation/*/"
+        "log.jsonl') for l in open(p) if 'check' in json.loads(l).get('cmd','')))\"",
+    ),
+    (
         "Sec.5.5's T8 is n = 6 and an expansion is in flight (filed as T9 on the GPU box). For "
         "whoever updates it: at 5 seeds per arm a 5/5-vs-0/5 split gives Fisher p = 0.0079 and at "
         "8 it gives 0.000155, so the expanded sample can settle this -- and if it does, Sec.5.5's "

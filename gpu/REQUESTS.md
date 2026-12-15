@@ -461,8 +461,18 @@ Measured now, at **both** bindings:
 | `attn` | `('sdpa',)` | OK, `atol_floor` 8.99e-4 (D=1024) / 1.07e-3 (D=256) |
 | `split`, `merge` | `('layout',)` | **`GroupCaseError` — still uncovered** |
 
-`('layout',)` is in flight with the CUDA-SDPA track; **in flight, not done.** Do not re-run the block
-expecting `split`/`merge` to pass.
+~~`('layout',)` is in flight with the CUDA-SDPA track; **in flight, not done.** Do not re-run the block
+expecting `split`/`merge` to pass.~~
+
+**UPDATE, same day — `('layout',)` has landed and all five patterns are now covered.** Re-measured on
+CPU against your workspace at both bindings: **all six groups build a G4 case**, `norm` and
+`split`/`merge` included. `('layout',)` carries `atol_floor` **0.0**, which is the right answer — a
+layout region moves elements without converting them, so any nonzero tolerance would be hiding a bug.
+We also checked that `split`'s three outputs are actually comparable and not just buildable:
+`difftest/groups.py:435 _compare_many` folds them part-by-part, `ok` as the conjunction, counts
+summed, `worst_index` prefixed with which output failed. **So re-running the block to G4 is now worth
+your time — see `gpu/TASKS.md` T5, "FLIPPED 2026-12-15".** The two `attn` failures below are still
+expected and still ours.
 
 **2. The `attn` mismatch, answered per binding.** `2x16x77x64x2x2` is `B=2, H=16, S=77, head_dim=64`
 → the **`D=1024, H=16`** binding (1024/16 = 64), and 2·16·77·64 = 157,696 confirms it covers the

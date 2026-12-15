@@ -194,7 +194,7 @@ The Fisher exact *p*-values in Table 6 are **recomputed** by the checker (`_fish
 enumeration, stdlib `math.comb`) rather than restated, so they cannot drift from the counts beside
 them.
 
-**Twenty-one** further numbers come from running a tool, or from raw runner output that
+**Twenty-two** further numbers come from running a tool, or from raw runner output that
 `.gitignore` excludes; `check_numbers.py` prints each with the command that reproduces it. Re-run
 them and re-stamp if the tree has moved.
 

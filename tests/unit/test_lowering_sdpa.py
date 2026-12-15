@@ -38,6 +38,7 @@ from nomad.pkir.models import PkirDoc, lowering_view
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "sdpa.pkir.yaml"
 CAUSAL = ROOT / "examples" / "sdpa_causal.pkir.yaml"
+HEAD32 = ROOT / "examples" / "sdpa_head32.pkir.yaml"
 GEMM_EXAMPLE = ROOT / "examples" / "qkv_proj.pkir.yaml"
 
 #: The sha256 of the tiled-GEMM lowering of `examples/qkv_proj.pkir.yaml`, which adding a third
@@ -206,6 +207,56 @@ def test_the_causal_variant_differs_by_the_predicate_and_the_trip_count(doc, cau
     assert plain.mask[1] == causal.mask[1] == "-INFINITY"  # -inf before the softmax, not 0 after
     assert plain.trips == "((S + BN - 1) / BN)"
     assert causal.trips == "(((bm * BM) + BM) / BN)"  # truncated at the diagonal (contract §10.3)
+
+
+def test_the_head_dimension_is_the_tile_so_the_second_binding_is_its_own_document(target):
+    """`TASK_SHAPES["block_v0"]` binds `D/H` to 64 and to 32, and those are two documents.
+
+    `tile.k` *is* the head dimension -- every slice reads `0 : tile.k` and the body declares no loop
+    over the head axis -- so a binding whose `D / H` differs is a different document, not a
+    different launch. `examples/sdpa_head32.pkir.yaml` is the 32-wide one, and this pins that it
+    differs from the 64-wide document in exactly the two lines its header claims.
+    """
+    region = match(view(read(HEAD32)), target)
+    assert region.tile == (64, 32, 32)
+    assert region.warps == (2, 2) and region.threads == 128  # the same block, a narrower tile
+    assert region.mask == ("(((kt * BN) + c) < S)", "-INFINITY")  # the key-edge repair came along
+    base, narrow = (read(path) for path in (EXAMPLE, HEAD32))
+    assert narrow["tile"] == {**base["tile"], "k": 32}
+    assert narrow["placement"]["default"]["worker_tile"]["unit"] == ["tile.m / 2", "tile.k / 2"]
+    for key in ("body", "buffers", "tensors", "grid", "assume", "params"):
+        assert narrow[key] == base[key], f"{key} must be identical: it is written in tile.* terms"
+
+
+def test_narrowing_the_tile_without_the_placement_is_refused_and_located(target):
+    """The trap the 32-wide document exists to avoid: `tile.k` alone leaves `workers` contradicted.
+
+    `placement` describes how the workers tile the carried accumulator `acc [tile.m, tile.k]`, so
+    halving `tile.k` turns the `[tile.m / 2, tile.n]` unit from a 2x2 tiling of `[64, 64]` into a
+    2x1 tiling of `[64, 32]` -- two workers, not the four declared. Both spellings are legal PKIR;
+    only one of them means four workers at this tile, so the lowering must say which and where.
+    """
+    mutant = read(EXAMPLE)
+    mutant["tile"]["k"] = 32  # ... and nothing else
+    with pytest.raises(LoweringError) as exc:
+        lower(view(mutant), target)
+    code, pointer = located(exc)
+    assert (code, pointer) == ("L-TEMPLATE", "/placement/sm86/warps")
+    assert "expected 2" in exc.value.message
+    assert "carried accumulator [64, 32] as a 2x1 worker grid" in exc.value.message
+
+
+def test_a_narrower_tile_drops_out_of_the_dynamic_shared_memory_path(target):
+    """The footprint is the document's, so the 32-wide region fits the 48 KiB static limit.
+
+    Not cosmetic: the dynamic path costs a `cudaFuncSetAttribute` call per launch and an
+    `extern __shared__` base pointer, and emitting it for a region that does not need it would be
+    realizing something the document does not ask for.
+    """
+    wide, narrow = (lower(view(read(path)), target).source for path in (EXAMPLE, HEAD32))
+    assert "cudaFuncAttributeMaxDynamicSharedMemorySize" in wide
+    assert "cudaFuncAttributeMaxDynamicSharedMemorySize" not in narrow
+    assert "__shared__ __align__(128) half Qs[BM][LDQ];" in narrow
 
 
 def test_the_attention_scaffold_matches_once_its_sequence_length_is_pinned(target):

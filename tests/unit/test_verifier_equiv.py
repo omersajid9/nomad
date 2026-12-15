@@ -15,6 +15,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from nomad.graph.plan import Group, PlanDoc
@@ -329,6 +330,114 @@ def test_an_unwritten_output_element_is_caught() -> None:
     assert "never writes" in result.diagnostics[0].message
     assert result.diagnostics[0].where is not None
     assert result.diagnostics[0].where["index"][0] >= 64
+
+
+# ------------------------------------------------------------------------- the repair it names
+
+
+def _mean_divisor_is_not_the_extent(data: dict) -> None:
+    divisor = data["body"][2]["elementwise"]
+    assert divisor["op"] == "div" and divisor["operand"] == 1024.0, divisor
+    data["assume"] = ["K % 8 == 0"]  # the fused scaffold's own spelling: axis left unpinned
+    divisor["operand"] = 1.0
+
+
+def _drops_the_last_k_tile(data: dict) -> None:
+    loop(data)["trips"] = "ceil_div(K, tile.k) - 1"
+
+
+def _halves_the_operand_tile(data: dict) -> None:
+    loop(data)["body"].insert(
+        2,
+        {
+            "elementwise": {
+                "role": "mma",
+                "src": "A[kt]",
+                "dst": "A[kt]",
+                "op": "scale",
+                "operand": 0.5,
+            }
+        },
+    )
+
+
+def _reads_the_weight_the_other_way_round(data: dict) -> None:
+    loop(data)["body"][2]["matmul"]["transpose_b"] = False
+
+
+def _leaves_an_output_element_unwritten(data: dict) -> None:
+    data["assume"] = ["K % 8 == 0", "M == 200"]
+    data["grid"]["bm"] = "1"
+
+
+REPAIRS = (
+    ("norm_qkv", _mean_divisor_is_not_the_extent, 'declaring `assume: ["K == <length>"]`'),
+    ("qkv_proj", _drops_the_last_k_tile, "a trip or a tile of the contracted axis"),
+    ("qkv_proj", _halves_the_operand_tile, "a factor of 2 is missing"),
+    ("qkv_proj", _reads_the_weight_the_other_way_round, "declare transpose_b: true here"),
+    ("qkv_proj", _leaves_an_output_element_unwritten, "widen `grid`"),
+)
+
+
+@pytest.mark.parametrize(("kernel", "mutate", "clause"), REPAIRS)
+def test_every_difference_names_the_edit_that_closes_it(kernel, mutate, clause) -> None:
+    """A residual is evidence; the repair clause is the next step. §7 wants both, in one message.
+
+    The G3 `L-TEMPLATE` this check now pre-empts for the unpinned RMSNorm divisor ended by naming
+    its own repair, and a stricter diagnostic that is harder to act on would be a bad trade. So the
+    clause has to survive `Diagnostic`'s 300-character cut *in the message*, not only in the hint:
+    `_fit` shortens the symbolic residual until both fit, and `Algebra.render`'s `(n terms)` marker
+    keeps the shortened residual honest about how much it elided.
+    """
+
+    result = report(kernel, mutate)
+    assert result.status == "differs", result.reason
+    diag = result.diagnostics[0]
+    packed = diag.to_dict()
+    assert clause in packed["message"], packed["message"]
+    # Not merely present: present *after* truncation, which is what the agent actually reads.
+    assert packed["message"].endswith(diag.where["repair"]), packed["message"]
+    # And the hint leads with it, so it survives even when the message had to cut the residual.
+    assert packed["hint"].startswith(diag.where["repair"]), packed["hint"]
+
+
+def test_a_truncated_residual_still_says_how_much_it_elided() -> None:
+    """Shortening the evidence to fit the repair must not quietly shorten the *claim*.
+
+    `m11` drops 32 of 64 products. However few of them the message has room to print, it still has
+    to say that 32 terms exist, or a reader would take the printed prefix for the whole residual.
+    """
+
+    result = report("qkv_proj", _drops_the_last_k_tile)
+    message = result.diagnostics[0].to_dict()["message"]
+    assert "(32 terms)" in message, message
+    assert message.count("W[0,3") >= 1, message  # some of the omitted products, located
+
+
+def test_the_repair_clause_is_only_claimed_when_the_residual_proves_it() -> None:
+    """`Algebra.repair` is three equality tests over canonical expressions, not a guess.
+
+    An arbitrary residual -- here one element perturbed by a single unrelated product -- fits none
+    of the shapes, so no clause is appended rather than a plausible-sounding one.
+    """
+
+    alg = Algebra()
+    want = alg.total(
+        [alg.mul(alg.element("x", (0, k)), alg.element("w", (0, k))) for k in range(4)]
+    )
+    unrelated = alg.add(want, alg.mul(alg.element("x", (9, 9)), alg.element("w", (9, 9))))
+    assert alg.repair(unrelated, want, {"K": 4}) is None
+    # ... while a clean rational multiple of it is named.
+    assert "1/2x" in (alg.repair(alg.mul(want, alg.const(Fraction(1, 2))), want, {"K": 4}) or "")
+
+
+def test_the_named_extent_is_omitted_when_two_parameters_share_the_value() -> None:
+    """Naming the wrong axis to divide by is worse than naming none (`Algebra._named_extent`)."""
+
+    alg = Algebra()
+    assert alg._named_extent(Fraction(64), {"D": 64, "S": 8}) == "D"
+    assert alg._named_extent(Fraction(64), {"D": 64, "S": 64}) is None
+    assert alg._named_extent(Fraction(1, 2), {"D": 64}) is None
 
 
 # ------------------------------------------------------------------ skips, which are never passes

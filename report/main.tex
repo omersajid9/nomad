@@ -4,7 +4,7 @@
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
 % report/check_numbers.py re-derives every CSV-derived figure below (119 of them) and fails on
-% drift; the 21 that come from running a tool, or from raw runner output that .gitignore excludes,
+% drift; the 22 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
@@ -359,7 +359,7 @@ table and the log disagree about what the loop saw and only the log answers the 
 asks. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
 agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
-further 21 figures come from running a tool, or from raw runner output
+further 22 figures come from running a tool, or from raw runner output
 that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
 the command that reproduces each, and are a review step rather than an automated one.
 
@@ -1028,8 +1028,8 @@ this session there are 8 \code{D-MISMATCH} checks, of which \textbf{3 are the ha
 ladder probe} that fires after the loop has ended; \textbf{5 were visible to the agent}. It repaired
 \textbf{0 of 5}. Per shape binding, 5 of the 6 real-binding trajectories end worse than they began,
 and the sixth improves from 326{,}104 to 302{,}506 of 393{,}216 --- still 77\% of elements wrong. One
-run degraded for three consecutive submissions to 393{,}017 of 393{,}216 before returning to roughly
-its opening state. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these
+run degraded across three consecutive difftest observations, 305{,}838 to 391{,}625 to
+\textbf{393{,}017 of 393{,}216}, before its final document returned to roughly its opening state. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these
 are kernels emitting overflow garbage rather than near-misses being refined; the only binding ever
 brought to \code{ok} is the 64-element toy this paper already declines to quote. So the claim
 available is not that the agent could not repair a mismatch given more steps, and certainly not that
@@ -1176,7 +1176,11 @@ $p$ is $0.100$, its two arms differ in a way that also changes how much the mode
 gate set and a token-budget death are confounded at that sample size --- and all three
 \code{tests-only} runs ended on the abort rather than on a mismatch they declined to fix. It changes
 the \emph{kind} of claim available, from ``the loop has never seen a mismatch'' to ``the loop has
-seen five and repaired none''; it does not establish a rate, and we have not treated it as one.
+seen five and repaired none''; it does not establish a rate, and we have not treated it as one. One
+provenance caveat on the baseline itself: the ``536 in-loop checks, 0 mismatches'' figure is read
+from the 96 run trees, which \code{.gitignore} excludes, so unlike almost everything else in this
+paper it is not pinned by a committed file --- only the post-run probe view is. We verified it over
+all 96 logs and list the command rather than asking to be believed.
 
 \paragraph{Study size.} Thirteen mutants over one region is small, hand-written, and authored by
 the same people who wrote the gates. The \code{expected\_*} columns are held fixed to limit

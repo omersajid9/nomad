@@ -41,6 +41,20 @@ a product term carrying **more than one** opaque factor is reported as outside t
 `linear` region -- a difference is exact polynomial disequality over the rationals and carries no
 caveat at all.
 
+**The report names the repair, not only the symptom.** Deciding earlier is only an improvement if
+the diagnostic is still actionable: this check pre-empts a G3 `L-TEMPLATE` that ended by naming its
+own edit, and trading that for a stricter but blinder message would be a bad trade. So `Algebra.
+repair` reads four residual *shapes* back into the edit that produces them -- a transcendental
+argument off by a rational factor (a sum never divided by its extent, and when a probed parameter
+*is* that factor the extent has a name), two arguments apart by a constant alone (`eps` outside the
+`rsqrt`), an element that is a rational multiple of the reference (a factor dropped outright), and
+a residual that is exactly some of the reference's own products with their signs flipped (a trip or
+tile of the contracted axis never accumulated). Each is an equality over canonical expressions, so
+a clause is appended only when it is *provably* the residual's shape; any other residual gets no
+clause rather than a plausible-sounding one. The symbolic residual stays in the message as the
+evidence, shortened by `_fit` until the repair fits beside it, and `Algebra.render`'s `(n terms)`
+marker keeps a shortened residual honest about how much it elided.
+
 Covered today:
 
 * **patterns** `("linear",)`, `("rmsnorm",)` and `("rmsnorm", "linear")`, i.e. the tiled GEMM, the

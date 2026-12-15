@@ -330,9 +330,7 @@ def eager_layout(
 #: One entry's return type is wider than the rest: `("layout",)`'s split direction produces the
 #: three head tensors its op declares, so the value type admits a tuple. A reference returning a
 #: tuple is a statement that the region has several outputs, not a convenience.
-GROUP_REFERENCES: dict[
-    tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]
-] = {
+GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]] = {
     ("linear",): group_linear,
     ("rmsnorm",): group_rmsnorm,
     ("rmsnorm", "linear"): group_norm_gemm,
@@ -343,9 +341,7 @@ GROUP_REFERENCES: dict[
 #: Fusion pattern -> eager latency baseline, same keys and argument order as `GROUP_REFERENCES`.
 #: `GROUP_REFERENCES` judges correctness, these are what a lowered region is timed against; using
 #: the fp32 oracle as a timing baseline would flatter every kernel measured against it.
-GROUP_BASELINES: dict[
-    tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]
-] = {
+GROUP_BASELINES: dict[tuple[str, ...], Callable[..., torch.Tensor | tuple[torch.Tensor, ...]]] = {
     ("linear",): eager_linear,
     ("rmsnorm", "linear"): eager_norm_gemm,
     ("sdpa",): eager_sdpa,

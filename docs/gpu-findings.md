@@ -537,9 +537,29 @@ s1 went "three failing bindings to two" and therefore fixed one. Per-binding, fr
 | s3 | 4 | **300,936 (worse)** | **2,839,660 (worse)** | OK |
 
 The only binding ever repaired is **`1x64x64`** — the 64-element toy this very document already says
-is "recorded, never quoted". Both *real* bindings ended **worse than they started in all three
-runs**. s2 is the clearest: it degraded for three consecutive submissions, reaching 393,017 of
-393,216 elements wrong, then returned to roughly its opening state. `max_abs_err` is `inf` or
+is "recorded, never quoted".
+
+**Corrected 2026-12-15, by the REPORT track, against this section's own table.** I first wrote that
+both real bindings "ended worse than they started in all three runs". That is not what the table
+above shows and it would not have survived a reviewer reading the two together. Of the **6**
+real-binding trajectories with at least two difftest observations, **5 end worse and 1 improves** —
+s1 at `128x1024x3072` goes 326,104 → 302,506. Re-derived from the logs to be sure:
+
+| run | binding | first → last | |
+|---|---|---|---|
+| s1 | `128x1024x3072` | 326,104 → 302,506 | **better** |
+| s1 | `1000x1000x3000` | 2,467,931 → 2,514,776 | worse |
+| s2 | `128x1024x3072` | 305,838 → 311,791 | worse |
+| s2 | `1000x1000x3000` | 2,830,852 → 2,847,277 | worse |
+| s3 | `128x1024x3072` | 300,514 → 300,936 | worse |
+| s3 | `1000x1000x3000` | 2,838,371 → 2,839,660 | worse |
+
+The conclusion is untouched: **302,506 of 393,216 is not a repair**, so 0 of 5 still holds. But
+"5 of 6, and the one that improved is still 77% of elements wrong" is the claim the artifact
+supports, and overstating it was exactly the kind of error this track exists to catch in others.
+
+s2 remains the clearest trajectory: it degraded for three consecutive submissions, reaching 393,017
+of 393,216 elements wrong, then returned to roughly its opening state. `max_abs_err` is `inf` or
 `3.4028234663852886e+38` (exactly `FLT_MAX`) throughout — these kernels emit overflow garbage, not
 a near-miss being refined. So "the agent iterated on real numeric feedback and corrected it" is not
 supported. What is supported: **the agent received the feedback and failed to act on it usefully.**
@@ -579,7 +599,37 @@ docstring: *"`None` when nothing was compared, so a missing threshold can never 
 `ATOL`/`RTOL` default."* It also independently confirms the `attn` mismatch above was judged at the
 global `ATOL` 2e-2 rather than at its derived floor.
 
-**The real gap is provenance, not tolerance.** The field landed in `0799d64`, which *is* an ancestor
+### A G4 *rejection* records no oracle at all — found by REPORT, mechanism traced here
+
+REPORT noticed that the whole-block G4 record carries `oracle: null` while the T8 agent records carry
+the full `{runner, execution: device, simulated: false}` dict, and asked whether it shared a path with
+the tolerance question. It does not — that one was a non-bug; **this one is real**, and it is worse
+than it looks.
+
+`src/nomad/harness/check.py` builds G4's metrics twice. The admit path (line ~660) assembles
+`g4_metrics = {**lower_metrics, "difftest": …, "oracle": oracle_meta}`. The reject path (line ~636)
+assembles `metrics={**lower_metrics, "difftest": difftest_metrics}` — **no `oracle` key.**
+
+Tested against every G4 record in the T8 session, and the correlation is exact at **14 of 14**:
+
+| record | oracle |
+|---|---|
+| all 6 `exit=0` (admitted, `difftest` and `timing`) | **present** |
+| all 8 `exit=1` (rejected, `D-MISMATCH`) | **absent** |
+
+**So a G4 rejection cannot be attributed to a device from its own artifact**, which is exactly
+backwards: a rejection is when you most need to know whether the verdict came from a real GPU, the
+NKI CPU simulator, or a stand-in. This bears directly on this track's standing rule that a GPU row and
+a GPU-less row must never be indistinguishable — and **every `D-MISMATCH` in the project, including
+all 7 agent-visible ones behind the T8/T9 headline, is such a row.** The hardware claim currently
+rests on the *admitted* records' oracle dict and the session's `env.json`, not on the rejecting
+records themselves. Nothing here is wrong, but it is corroborated one step further away than it should
+be. Routed: `src/nomad/harness/check.py` is not this track's file; the fix is to pass `oracle_meta`
+in the reject path too.
+
+### The tolerance gap is provenance, not tolerance
+
+The field landed in `0799d64`, which *is* an ancestor
 of `e636438`, the commit the T8 artifacts were pushed under — so reading the commit suggests the
 field should have been recorded, and it was not. The resolution is that `e636438` is the commit that
 *contains* the artifacts, created after the run; the code that actually executed predates the pull.

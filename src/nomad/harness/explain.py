@@ -75,9 +75,12 @@ EXPLAIN: dict[str, str] = {
         "recommuting an accumulation is never a difference, and dtype rounding is not modelled at "
         "all (that is G4's). `exp` and `rsqrt` are compared as opaque injective functions, so "
         "`rsqrt(mean + eps)` and `rsqrt(mean) + eps` differ while nothing is claimed about their "
-        "numerics. Agreement is decided for the probed shape only and is NOT a proof for every "
-        "shape; a region outside the covered class (attention and softmax, `layout` split/merge, "
-        "a non-finite fill, an uninterpretable instance) is skipped, and a skip is not a pass."
+        "numerics. The message carries the symbolic residual as evidence and, when the residual's "
+        "shape provably names one, the edit that closes it -- which extent a reduced sum was never "
+        "divided by, which factor is missing, or how many of the reference's products the region "
+        "never accumulates. Agreement is decided for the probed shape only and is NOT a proof for "
+        "every shape; a region outside the covered class (attention and softmax, `layout` "
+        "split/merge, a non-finite fill, an uninterpretable instance) is skipped, not passed."
     ),
     "L-TARGET": (
         "Lowering: no backend or template exists for the target DeviceSpec. The backend comes from "
