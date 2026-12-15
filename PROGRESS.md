@@ -70,6 +70,62 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## The artifact reproduces: 8 passed, 0 failed, 0 skipped — and all three scripts work
+
+Ran the artifact deliverable rather than inspecting it. `scripts/repro_cpu.sh` → **8/8 PASS, exit 0**
+(lint, tests, numbers, e2, e3, cost, block, qkv). `hw_probe.sh` → rc=0 and independently confirms
+the paper's host characterization (nvcc 13.2.86 with `torch cuda available=False`, 16 Neuron nodes
+on `trn2.48xlarge`, device reachable only via `env.sh`, CUDA G4/G5 and the sanitizer arm both
+correctly unavailable *with reasons*). `agent_dryrun.sh` → rc=0, renders the prompt without sending
+it, and the real `nomad agent` exits 2 on the missing key — the no-spend guard holds.
+
+**`repro_cpu.sh` is the one tool in this repo that already had the discipline the audits kept
+looking for**: deliberately not `set -e` so one failing claim cannot hide the others, SKIP always
+carries a reason and is never a pass, and it creates `tmp/` itself rather than assuming it.
+
+Its qualifications are in the output, not hidden: the `tests-only` undecided rows need a GPU, G4
+did not run here, "lowering is not correctness", and the `cost` claim differs from the committed
+copy — which ARTIFACT.md §9 item 2 documents exactly (`symbolic` where the CSV says `unsupported`,
+same `note` text). Verified the diff: one column value, identical reason string. Nothing to fix.
+
+**Scope of the claim:** this is the CPU subset (24 mapped claims across E1–E4; 15 marked
+reproducible on any host). The GPU-only rows need Hemank's box and the Trainium ones were verified
+previously on silicon. "The artifact reproduces" means that, not a blanket claim.
+
+## docs/refs survey: nothing clears the bar for code, three framing items landed
+
+Surveyed all 43 indexed papers against what we already implement. **Category (a) code/design:
+nothing clears the bar** — and the decisive argument is one I had already verified independently.
+Putting repair text or cost-model hints into the prompt would change `driver.py`, whose SHA-256 is
+stamped into every ablation row as `driver_sha256` precisely so runs cannot be pooled across prompt
+versions; an edit forks the arm and makes admission counts, both token columns and both cost columns
+un-poolable, with no budget to re-run. The paper also *already publishes* the omission as a finding.
+Two other candidates (a `D-MISMATCH` pointer; a capability→instruction gate) were declined for
+reasons already recorded — the second is already implemented as PTX tests asserting
+`mma.sync.aligned` and `wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32` are really in the output.
+
+**Category (b) framing — three landed, all zero artifact risk:**
+
+1. **The missing counterposition, and it was a real gap.** "abstraction" occurs **twice** in the
+   whole paper, both incidental, **zero times in §7** — so a paper whose thesis is a portable IR
+   never answered *why have an IR at all when a model can emit the vendor artifact directly*. Added
+   as a §7 paragraph plus the argument in §A `sec:sepfull`. The position states its own precondition
+   — a layer may be retired once there is "an oracle that outlives it" — which is our thesis in the
+   opposition's words, so we answer with measurements: `m12` is invisible to every execution-based
+   gate on both hosts, `m13` is caught at one of three bound shapes, and **what the layer buys is
+   that a rejection can say *where*** (`L-TEMPLATE` at `/body/1/for/body/2/matmul/a` against
+   `D-MISMATCH` at `/body` in all 23 archived instances).
+2. **A disagreement with a published benchmark on the same intervention.** JAXBench reports curated
+   documentation lifting Pallas correctness 5.8% → 37.3%; ours removed the parse-error class
+   outright (6/22 → 0/26, p=0.006) and **did not move admission** (12/22 → 17/26, p=0.557). We
+   bought syntax, not semantics — which supports §2's position that device knowledge belongs in the
+   DeviceSpec where a gate can enforce it, not the prompt where it can only be read.
+3. Two free citations for arguments already made in full (`agentkernelarena` on witness adequacy,
+   `gimlet-formal-verification` on soundness).
+
+`refs.bib` went 22 → 26 entries against 43 indexed papers. Build: 0 undefined refs, 0 unresolved
+cites, body still **6 pages**, total 28.
+
 ## Ran the README quickstart instead of just reading it — two of its lines were the same command
 
 The proposal's deliverable is "Final report (ASPLOS acmart, 5 pp.) + **artifact README/scripts**". I

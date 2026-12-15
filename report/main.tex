@@ -429,7 +429,12 @@ that ends a run. \textbf{The one clean failure class is the prompt:} stating the
 rule eliminated that parse-error class outright (6/22 $\rightarrow$ 0/26, $p = 0.006$) while
 \emph{admission did not move} (12/22 $\rightarrow$ 17/26, $p = 0.557$), because reasoning-only aborts
 rose from 4 to 9. Not one of the 32 failures rejects a proposed schedule: the bottleneck is getting
-any well-formed output out of the model at all.
+any well-formed output out of the model at all. \textbf{This disagrees with the published result on
+the same intervention}: JAXBench reports curated target documentation lifting Pallas per-sample
+correctness from 5.8\% to 37.3\%~\cite{jaxbench}, where ours bought \emph{syntax and not semantics}
+--- the parse-error class went to zero and admission did not move. We read that as support for
+\S\ref{sec:separation}'s position that device knowledge belongs in the DeviceSpec, where a gate can
+enforce it, rather than in the prompt, where it can only be read.
 
 \textbf{Re-gating the agent's own output reproduces experiment 2 without a GPU.} Of the \textbf{33}
 documents a \code{tests-only} loop admitted at G3, \textbf{15 (45\%) are rejected by the full static
@@ -463,7 +468,7 @@ giving \code{norm} a baseline; and there is no
 adapter recognizes two structures, not arbitrary models. Read neither ``the block lowers'' as ``the
 block works'' nor ``admitted at G5'' as ``faster''.
 
-\textbf{Soundness.} \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing} --- one
+\textbf{Soundness}~\cite{gimlet-formal-verification}. \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing} --- one
 shape, no \code{dtype} or rounding, a silent skip of any product term with two or more uninterpreted
 transcendental factors; \code{V-OOB} is a 32-witness bug finder for tensor indexing;
 \code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility; the derived G4 floor
@@ -507,6 +512,13 @@ toward formal CUDA guarantees, but all operate on the vendor artifact, after the
 have been compiled away. NOMAD checks earlier and in portable terms, which buys backend independence,
 costs expressive power, and --- as \S\ref{sec:limits} records --- does not yet buy soundness for all
 shapes.
+
+\paragraph{The case against having an IR at all.} The sharpest objection to this paper is not another
+system but a position: that once a model can emit the vendor artifact directly, the intermediate
+layer is scaffolding to be retired~\cite{hazy-retire-the-abstractions}. We take it seriously because
+it states its own precondition --- a layer may be retired once there is \emph{an oracle that outlives
+it} --- and that precondition is this paper's thesis in the opposition's words.
+\S\ref{sec:sepfull} answers it with our own measurement rather than by assertion.
 
 \section{Conclusion}
 
@@ -1020,6 +1032,26 @@ question --- so the check moved gates rather than disappearing.
 
 PKIR\'s step set and DeviceSpec\'s three schema changes, in full.
 
+\paragraph{Answering the case for retiring the layer.} The position is that an intermediate
+representation is an \emph{offloader} --- it exists to do work the producer could not --- and that
+once the producer can emit the vendor artifact directly, the layer should go; what licenses retiring
+it is ``an oracle that outlives it'', and where nobody knows what the oracle is, the scaffolding
+stays~\cite{hazy-retire-the-abstractions}. We accept that framing entirely, and claim PKIR sits at
+the floor it describes: \emph{purely the contract rather than an offloader}. Two of our own results
+are the argument. First, \textbf{the oracle does not outlive the layer here} ---
+\S\ref{sec:gatestudy}'s \code{m12} is invisible to every execution-based gate on both hosts and is
+caught only by a static check reading the document, and \code{m13} is caught at one of three bound
+shapes, so ``run it and compare'' is not an oracle that survives being asked a new question. Second,
+and more directly, \textbf{what the layer buys is that a rejection can say \emph{where}}:
+\S\ref{sec:agent}'s \code{L-TEMPLATE} names \code{/body/1/for/body/2/matmul/a}, a node in the
+document, while the hardware's \code{D-MISMATCH} --- the diagnostic you get when the artifact is all
+there is --- names \code{/body}, the whole body, with an index into the output tensor, in all
+\textbf{23} archived instances. A layer is what gives a counterexample an address. We would also
+note the asymmetry the position itself predicts: ``ten teams generating bespoke megakernels have ten
+disjoint sets of problems, and they don't stratify'' --- which is the same observation as
+\S\ref{sec:portability}'s, that one DeviceSpec change retargets the region and the alternative is a
+fork.
+
 \subsection{PKIR: tile-level dataflow}
 
 PKIR is a YAML program over tiles, not threads. A document declares \code{tensors} (symbolic
@@ -1305,7 +1337,8 @@ a different number every time it is asked}. We therefore quote ranges rather tha
 the elements --- an earlier draft pinned specific counts for both and was falsified by the next
 sweep, twice.
 
-\paragraph{\code{m13}: an argument about shape witnesses, not about tolerances.} \code{m13} drops
+\paragraph{\code{m13}: an argument about shape witnesses, not about
+tolerances~\cite{agentkernelarena}.} \code{m13} drops
 the output mask and \emph{is} caught at G4 under tests-only --- but at only \textbf{one of the
 three} bound shapes: one \code{D-MISMATCH} against three bindings, naming
 $1000\times1000\times3000$ (\textbf{4{,}925 to 7{,}037} of 3{,}000{,}000 elements across 18
