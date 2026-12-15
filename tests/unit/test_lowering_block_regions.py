@@ -48,7 +48,7 @@ from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.harness.check import _lower_exit_code
 from nomad.harness.lower import compile_ptx, find_nvcc, lower_run
-from nomad.harness.templates import kernel_doc_for_group
+from nomad.harness.templates import kernel_doc_for_binding, kernel_doc_for_group
 from nomad.lowering import lower as lower_for
 from nomad.lowering import target_for
 from nomad.lowering.common import LoweringError
@@ -57,7 +57,7 @@ from nomad.lowering.cuda import template_for
 from nomad.lowering.cuda.rmsnorm import lower as lower_rmsnorm
 from nomad.lowering.cuda.split_merge import lower as lower_layout
 from nomad.pkir.models import parse_pkir
-from nomad.reference.block import BlockShape, graph_attention_block, make_inputs
+from nomad.reference.block import TASK_SHAPES, BlockShape, graph_attention_block, make_inputs
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples"
@@ -84,10 +84,9 @@ SOFTMAX_AXES = {
 }
 
 
-def scaffold(group_id: str) -> dict:
-    """The unfused scaffold of one `attention_block` group, as `nomad scaffold` writes it."""
-    graph = GraphDoc.model_validate(graph_attention_block())
-    plan = PlanDoc.model_validate(
+def unfused_plan(graph: GraphDoc) -> PlanDoc:
+    """The one-group-per-op plan `nomad init --start unfused` writes."""
+    return PlanDoc.model_validate(
         {
             "plan": 0,
             "graph": graph.graph,
@@ -102,6 +101,12 @@ def scaffold(group_id: str) -> dict:
             ],
         }
     )
+
+
+def scaffold(group_id: str) -> dict:
+    """The unfused scaffold of one `attention_block` group, as `nomad scaffold` writes it."""
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = unfused_plan(graph)
     doc = kernel_doc_for_group(graph, plan, plan.group(group_id), "sm86")
     assert doc is not None, group_id
     return doc
@@ -297,6 +302,82 @@ def test_zero_fill_is_neutral_on_the_strided_axis_and_ruinous_on_the_reduced_one
     honest = (row - row.max()).exp().sum()
     contaminated = (torch.cat([row, torch.zeros(tile - cols)]) - torch.zeros(1)).exp().sum()
     assert contaminated > 2 * honest
+
+
+@pytest.mark.parametrize("binding", TASK_SHAPES["block_v0"], ids=["binding1", "binding2"])
+def test_every_region_has_a_document_for_every_binding(binding: dict) -> None:
+    """The B13 repair: one document per (group, binding), each right about its own extent.
+
+    Five of six regions were numerically correct on silicon at binding 1 and **four refused at
+    binding 2**, every refusal a B13 cause -- `norm` on `assume violated: D == 1024`, `split` and
+    `merge` on `Dh == tile.k`, `attn` on `lowered for head_dim == 64, got 32`. This asserts each
+    region now lowers for each binding with the extent that binding actually has, which is what
+    makes those four refusals go away without weakening a single guard.
+    """
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = unfused_plan(graph)
+    head_dim = binding["D"] // binding["H"]
+    device = load_device("sm86")
+
+    for group_id in ("norm", "qkv", "split", "attn", "merge", "out"):
+        doc = kernel_doc_for_binding(graph, plan, plan.group(group_id), "sm86", binding)
+        kernel = lower_for(doc, device)  # G3 for this binding, not for the first one
+        if group_id in ("split", "merge", "attn"):
+            assert doc["tile"]["k"] == head_dim, group_id
+            assert f"BK = {head_dim}" in kernel.source, group_id
+        if group_id == "norm":
+            assert doc["body"][2]["elementwise"]["operand"] == float(binding["D"])
+            assert f'"assume violated: D == {binding["D"]}"' in kernel.source
+
+
+def test_a_shape_general_region_is_not_given_a_needless_second_document() -> None:
+    """`qkv` and `out` were correct at *both* bindings on silicon, so they stay one document.
+
+    Pinning them would refuse a binding they are in fact correct for -- the opposite failure to the
+    one B13 describes, and just as wrong.
+    """
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = unfused_plan(graph)
+    for group_id in ("qkv", "out"):
+        docs = [
+            kernel_doc_for_binding(graph, plan, plan.group(group_id), "sm86", binding)
+            for binding in TASK_SHAPES["block_v0"]
+        ]
+        assert docs[0] == docs[1], group_id
+        assert not any("D ==" in pin for pin in docs[0].get("assume", [])), group_id
+
+
+def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:
+    """The trap: `tile.k` alone is not the whole per-binding edit for an attention region.
+
+    `worker_tile.unit` must tile the **carried accumulator** `acc[tile.m, tile.k]` into exactly
+    `workers` units. The scaffold writes `[tile.m / 2, tile.n]`, which is right at binding 1 only
+    because `tile.n` *happens* to equal `tile.k / 2` there; halve `tile.k` and that becomes a 2x1
+    grid for 4 workers, which the CUDA template refuses by name. `tile.k / 2` is correct at both.
+    """
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = unfused_plan(graph)
+    device = load_device("sm86")
+    attn = plan.group("attn")
+    wide, narrow = TASK_SHAPES["block_v0"]
+
+    assert kernel_doc_for_binding(graph, plan, attn, "sm86", wide)["placement"]["default"][
+        "worker_tile"
+    ]["unit"] == ["tile.m / 2", "tile.n"]  # binding 1 is left exactly as scaffolded
+    assert kernel_doc_for_binding(graph, plan, attn, "sm86", narrow)["placement"]["default"][
+        "worker_tile"
+    ]["unit"] == ["tile.m / 2", "tile.k / 2"]
+
+    # And the repair is load-bearing: the tile.k edit alone is refused, naming the worker grid.
+    unrepaired = kernel_doc_for_group(graph, plan, attn, "sm86", binding=narrow)
+    unrepaired["placement"]["default"]["worker_tile"]["unit"] = ["tile.m / 2", "tile.n"]
+    with pytest.raises(LoweringError) as info:
+        lower_for(unrepaired, device)
+    assert info.value.pointer == "/placement/default/workers"
+    assert "carried accumulator" in info.value.message
 
 
 def test_the_split_region_matches_and_states_its_geometry() -> None:

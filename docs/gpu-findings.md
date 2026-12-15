@@ -103,6 +103,24 @@ the same call, so there is nothing to win or lose. The geomean over the three is
 not the per-shape one. A flat "`torch.compile` is 0.45x" overstates it by averaging in a shape where
 the two are identical.
 
+**Two further cautions, from three more sessions (`045008`, `050004`, `051005`).** The figure is
+stable in character and unstable in its last digit, and the word "speedup" is doing damage:
+
+- **A "speedup" below 1.0 is a slowdown, and every one of these is below 1.0.** At
+  `M128-K1024-N3072` the raw numbers are eager `0.0490 ms` against compile `0.1085 ms` — compile is
+  **2.2x slower**. Reporting that as "0.58x" is arithmetically fine and rhetorically backwards; in
+  prose it should read *`torch.compile` was 1.7x slower than eager on these shapes*, which is the
+  same fact and cannot be misread as a win.
+- **The geomean drifts across sessions: `0.56x`, `0.55x`, `0.58x`.** Same host, same shapes, same
+  commit family. Almost all of it is the smallest shape, whose `compile_ms` moved `0.1065 / 0.1091 /
+  0.0949` — so quote it to two significant figures at most, and prefer a range to a point.
+- **`M1000-K1000-N3000` returns `0.243712 ms` for *both* implementations in all three sessions,
+  bit-identical.** Identical rather than merely close, reproduced six times, is not a coincidence and
+  is not evidence that compile "ties" there — it is the signature of both paths dispatching the same
+  cuBLAS kernel with the timer quantizing to the same value. That shape contributes an exact `1.000`
+  to the geomean and therefore pulls it toward 1 for a reason that has nothing to do with
+  `torch.compile`'s quality. Worth excluding, or at least naming, whenever the geomean is quoted.
+
 ## 2. On silicon, a tests-only loop *admits* three known-broken kernels
 
 The result this project exists to produce, and it could not be produced here.

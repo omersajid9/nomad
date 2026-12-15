@@ -76,22 +76,32 @@ repository; run them in this order.
 ```console
 $ uv sync --locked
 Resolved 45 packages in 2ms
-Checked 42 packages in 49ms
+Checked 42 packages in 49ms          # 0.16 s on an already-synced tree; a cold run pulls torch
 
 $ uv run ruff check . && uv run ruff format --check .
 All checks passed!
 156 files already formatted
 
 $ uv run pytest -m "not gpu and not nki" -q
-464 passed, 92 deselected in 86.87s
+486 passed, 92 deselected            # see the note below: the count moves, and ours was not clean
 ```
 
-Observed on Host A, 2026-12-15. **Test counts in this repository move hour to hour** — several
-tracks were landing tests while this artifact was written, and the collected total went 556 → 580
-within twenty minutes. Treat the numbers above as "the suite is green", not as a constant; the
-authoritative figure is whatever `tmp/ci_gate.sh` prints for you. Of the 580 tests collected at
-the time of writing, **22 are `gpu`-marked and have never run on this node** (they need Host B),
-and the `nki`-marked tests need the Neuron environment:
+All three observed on Host A on 2026-12-15. Two honest caveats about that third line.
+
+**The count moves hour to hour.** Several tracks were landing tests while this artifact was
+written: the collected total went 556 → 580 → 581 within half an hour, and the selected count went
+464 → 486. Treat it as "the suite is green", never as a constant. The authoritative check is
+`bash tmp/ci_gate.sh` (ruff check + ruff format + pytest, exactly what `.github/workflows/ci.yml`
+runs) exiting 0.
+
+**It was not green in every run we took.** Over the window this file was written the same command
+returned `32 failed`, then `10 failed`, then `3 failed`, then clean — every failure in
+`tests/unit/test_lowering_sdpa.py` or `tests/unit/test_graph_open.py`, from another track's
+in-flight edit to the SDPA region (`assert 0.125 is None` on `SdpaRegion.scale`). If you clone a
+commit mid-landing you may see the same; `git log --oneline -5` and a re-run tell you which.
+
+Of the ~580 tests collected, **22 are `gpu`-marked and have never run on this node** (they need
+Host B), and the `nki`-marked tests need the Neuron environment:
 
 ```console
 $ uv run pytest -m gpu --collect-only -q
@@ -161,9 +171,9 @@ Columns mean: **HW** = the minimum hardware; **exists?** = whether the result is
 | id | claim | command | expected | HW | exists? |
 |---|---|---|---|---|---|
 | E1-a | the three PyTorch baselines, 6 shapes, fp16, CUDA-event median of 100 iters | `uv run python experiments/latency/block_latency.py --device cuda --iters 100 --warmup 20 --out <csv>` | 30 `ok` rows; `b1s128d1024h16` eager 0.4113 / sdpa 0.23962 / compile 0.2268 ms | **NVIDIA** | **yes** — `experiments/latency/on-gpu/block_latency.csv` |
-| E1-b | on a box with no CUDA runtime the same table is 31/31 `unavailable`, never zeros | `uv run python experiments/latency/block_latency.py --out <csv>` | every `ms_*`/`speedup`/`correct` cell empty, each row carrying *"no CUDA runtime on this host (`torch.cuda.is_available()` is False; this box is a trn2.48xlarge with no NVIDIA driver)"* | any | **yes** — `experiments/latency/block_latency.csv` |
+| E1-b | on a box with no CUDA runtime the same table is 31/31 `unavailable`, never zeros | `uv run python experiments/latency/block_latency.py --out <csv>` | 31 rows, 31 `unavailable`, every `ms_*`/`speedup`/`correct` cell empty, each row carrying *"no CUDA runtime on this host (`torch.cuda.is_available()` is False; this box is a trn2.48xlarge with no NVIDIA driver)"*. **Exit 1 by design** — the runner refuses to call a table with no usable row a success | any | **yes**, and it re-ran **byte-identical** to `experiments/latency/block_latency.csv` here |
 | E1-c | **the NOMAD column is empty on both hosts, for two different reasons** | — | GPU-less: no CUDA runtime. On the GPU: *"no `--run-dir` given: there is no admitted `attention_block` workspace to time"* | — | **yes**, and both strings are carried verbatim |
-| E1-d | the block's **one real G4 rejected** | read `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/diagnostics/latest.json` | `rejected` at `difftest`: `D-MISMATCH` *"2x16x77x64x2x2: 153435 of 157696 elements differ; worst \|err\| 4.048 at (0, 15, 46, 15)"*, plus `D-CRASH` *"this kernel was lowered for head_dim == 64, got 32"* and three `GroupCaseError` crashes for `norm`/`split`/`merge` | **NVIDIA** | **yes** |
+| E1-d | the block's G4 **ran on real hardware and rejected** | read `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/diagnostics/latest.json`, and `gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk{1024,256}/` | `rejected` at `difftest`: `D-MISMATCH` *"2x16x77x64x2x2: 153435 of 157696 elements differ; worst \|err\| 4.048 at (0, 15, 46, 15)"*, plus `D-CRASH` *"this kernel was lowered for head_dim == 64, got 32"*. The `050410` pair repeats it with the §4.1 pinning edits applied at **both** `block_v0` bindings: identical mismatch, and `D-CRASH assume violated: D == 1024` / `D == 256` — one document cannot serve both | **NVIDIA** | **yes** |
 | E1-e | the block does lower end to end — which is **not** the same as being correct | `scripts/repro_cpu.sh --only block` | as scaffolded: rejected at G2, one `V-EQUIV` on `kernels/norm.pkir.yaml`, **0** regions lowered. After two pinning edits (`assume: D == 1024` + divisor `1024.0`): `admitted at lower`, **6/6** regions emit `.cu`/`.ptx` | any | **yes** |
 | E1-f | the trn2 half is an analytic cost model, not a measurement | `uv run python experiments/latency/cost_model.py --out <csv>` | 7 rows, 3 with an estimate, every row `estimated=True`; the four block regions carry *"no estimate: PKIR v0.1 cannot express this group"* | any | yes, **but see §9** |
 | E1-g | `qkv_proj` (not the block) does have real G4+G5 on sm86 | read `experiments/latency/on-gpu/qkv_g4_g5.csv` | 33 rows = 11 sessions × 3 shapes, all `g4_ok=True`, `mismatched=0`; speedup 0.909–1.034 at `128x1024x3072` (straddles 1.0) and 1.101–1.109 at `1000x1000x3000` | **NVIDIA** | **yes** |
@@ -433,9 +443,11 @@ of it is this artifact's to fix.
    four block regions (same `note` text). `check_numbers.py` expects exactly 4 `unsupported` rows,
    so the same caution applies.
 3. **`experiments/` and `results/` disagree** for `latency/block_latency.csv` and
-   `portability/retarget_summary.csv`; `check_numbers.py` prints the warning and still exits 0. For
-   portability the *curated* copy is the newer one — it reproduced byte-identically here, while
-   `results/` has 9 rows to the curated 12.
+   `portability/retarget_summary.csv`; `check_numbers.py` prints the warning and still exits 0.
+   **In both cases the curated `experiments/` copy is the newer one**: each re-ran
+   byte-identically here, while `results/portability/retarget_summary.csv` has 9 rows to the
+   curated 12. Since `results/` is gitignored you will not see the stale copy at all — but do not
+   "fix" the warning by re-copying in the other direction.
 4. **`experiments/README.md` §6 states that `cached_prompt_tokens` "was 0 on every call across all
    96 `qkv_proj` runs"; the committed `ablation.csv` beside it has 80 of 96 rows non-zero**
    (166,272 cached prompt tokens in total), while matching that prose's own token totals

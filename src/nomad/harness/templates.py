@@ -70,6 +70,7 @@ name, which is what ``nomad scaffold`` emits for a v0.1 document and what the ex
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,8 @@ import yaml
 from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import group_inputs, group_outputs
+from nomad.pkir.expr import names as expr_names
+from nomad.pkir.expr import try_eval
 from nomad.pkir.models import PkirDoc
 
 #: dtypes a PKIR tensor can declare. A graph tensor outside this set has no PKIR spelling, so the
@@ -225,11 +228,12 @@ def _norm_eps(graph: GraphDoc, group: Group) -> float:
     return 1.0e-6
 
 
-def _norm_extent(graph: GraphDoc, activation: str) -> int | None:
-    """The activation's normalized axis, when the graph declares it as an integer."""
+def _norm_extent(
+    graph: GraphDoc, activation: str, binding: Mapping[str, int] | None = None
+) -> int | None:
+    """The activation's normalized axis as an integer: as declared, or under a shape binding."""
     shape = graph.tensors[activation].shape if activation in graph.tensors else []
-    last = shape[-1] if shape else None
-    return int(last) if isinstance(last, int) else None
+    return _extent(shape[-1], binding) if shape else None
 
 
 def _norm_gemm_doc(
@@ -556,30 +560,61 @@ def _int_or_none(value: Any) -> int | None:
     return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _tile_k(head_dim: Any) -> int | None:
-    """``tile.k`` for a head-dimension axis: the axis itself when the graph states it as an int.
+def _extent(axis: Any, binding: Mapping[str, int] | None = None) -> int | None:
+    """One tensor axis as an integer: as declared, or resolved under a shape binding."""
 
-    ``None`` means "this template declines the group": a concrete head dimension that is not a
-    multiple of 8 would give the staged f16 tiles a row stride off ``copy_engines.chunk_bytes``,
-    and emitting a document G1 rejects for its padding is worse than emitting the skeleton.
+    extent = _int_or_none(axis)
+    if extent is None and binding:
+        resolved = try_eval(str(axis), dict(binding))
+        if resolved is not None and float(resolved).is_integer() and resolved > 0:
+            extent = int(resolved)
+    return extent
 
-    **A symbolic head dimension gets 64, and that is a decision, not a default.** In the head
-    templates ``tile.k`` *is* the head dimension, so this value is load-bearing rather than a free
-    tile choice -- but a symbolic axis (``D / H``) cannot be resolved without a shape binding, and
-    the scaffold path deliberately does not receive one. Deriving it would not help even if it did:
-    ``block_v0`` binds two shapes with two *different* head dimensions (``D=1024, H=16`` -> 64 and
-    ``D=256, H=8`` -> 32), so there is no single value to derive and whichever was picked would be
-    wrong at the other binding. 64 is the normative example's own width and is right at the first
-    binding; at the second the agent must narrow it, and the emitted host entry says so --
-    ``TORCH_CHECK(DH == BK, ...)`` names ``Dh == tile.k`` and the module to read. G4 turns that into
-    a failing row for that binding alone (``difftest/groups.py::_run_case``: "a crash is a result,
-    not an error"), so the first binding still reports, and nothing is silently wrong.
 
-    See ``docs/blockers.md`` B13: this is the same frozen-schema limitation as the RMSNorm mean
-    divisor -- one PKIR document is pinned to one shape binding -- reached by a different route.
+def _pins_for(axes: list[Any], binding: Mapping[str, int]) -> list[str]:
+    """``assume`` equalities for exactly the params the given axes are written over.
+
+    Only those: a document specialized for a head dimension depends on ``D`` and ``H`` and on
+    nothing else, so pinning ``B`` and ``S`` as well would refuse a binding it is in fact correct
+    for. The pins are what make the document *selectable* -- `verifier/shapes.pins_from_assume`
+    reads them back -- and what make the literals inside it sound, which is the whole of B13.
+    """
+
+    used: set[str] = set()
+    for axis in axes:
+        if _int_or_none(axis) is None:
+            used |= {name for name in expr_names(str(axis)) if name in binding}
+    return [f"{name} == {binding[name]}" for name in sorted(used)]
+
+
+def _tile_k(head_dim: Any, binding: Mapping[str, int] | None = None) -> int | None:
+    """``tile.k`` for a head-dimension axis: the axis itself, once it is known.
+
+    ``None`` means "this template declines the group": a head dimension that is not a positive
+    multiple of 8 would give the staged f16 tiles a row stride off ``copy_engines.chunk_bytes``, and
+    emitting a document G1 rejects for its padding is worse than emitting the skeleton.
+
+    The extent is known in two ways, and this is the order it tries them:
+
+    1. the graph states it as an **integer** -- a graph ingested at fixed shapes;
+    2. the graph states it **symbolically** (``D / H``) and a ``binding`` resolves it. This is the
+       per-binding path: `block_v0` binds two shapes with two different head dimensions (``D=1024,
+       H=16`` -> 64 and ``D=256, H=8`` -> 32), and in these templates ``tile.k`` *is* the head
+       dimension, so each binding needs its own document. See `kernel_doc_for_binding`.
+
+    With neither, the extent is genuinely unknown and the scaffold writes **64**, which is a
+    decision rather than a default: it is the normative example's own width, right at the block's
+    first binding, and wrong at its second. Nothing is silently wrong when it is wrong -- the
+    emitted host entry carries ``TORCH_CHECK(DH == BK, ...)``, naming ``Dh == tile.k`` and the
+    module to read, and `difftest/groups.py::_run_case` turns that into a failing row for the
+    offending binding alone ("a crash is a result, not an error"). See ``docs/blockers.md`` B13.
     """
 
     extent = _int_or_none(head_dim)
+    if extent is None and binding:
+        resolved = try_eval(str(head_dim), dict(binding))
+        if resolved is not None and float(resolved).is_integer():
+            extent = int(resolved)
     if extent is None:
         return 64
     return extent if extent > 0 and extent % 8 == 0 else None
@@ -601,12 +636,17 @@ class _HeadSpace:
     tile_k: int
 
 
-def _head_space(shape: list[Any]) -> _HeadSpace | None:
-    """Read a ``[batch, heads, seq, head_dim]`` tensor shape, or ``None`` if it is not one."""
+def _head_space(shape: list[Any], binding: Mapping[str, int] | None = None) -> _HeadSpace | None:
+    """Read a ``[batch, heads, seq, head_dim]`` tensor shape, or ``None`` if it is not one.
+
+    ``binding`` resolves a symbolic head dimension to the width this document's ``tile.k`` must
+    be; the other three axes stay in the graph's own spelling, because the index maps are built
+    from them and a binding does not make ``bn / H`` any less correct than ``bn / 8``.
+    """
 
     if len(shape) != 4:
         return None
-    tile_k = _tile_k(shape[3])
+    tile_k = _tile_k(shape[3], binding)
     if tile_k is None:
         return None
     batch, heads, seq, head_dim = (str(part) for part in shape)
@@ -1306,7 +1346,11 @@ def _sdpa_doc(
 
 
 def _rmsnorm_scaffold(
-    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    tensors: dict[str, Any],
+    binding: Mapping[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """A ``single`` ``rmsnorm`` group: ``(activation, gain) -> normalized``, both rank 2."""
 
@@ -1332,12 +1376,16 @@ def _rmsnorm_scaffold(
         rows=str(shape[0]),
         cols=str(shape[1]),
         eps=_norm_eps(graph, group),
-        extent=_int_or_none(shape[1]),
+        extent=_extent(shape[1], binding),
     )
 
 
 def _layout_scaffold(
-    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    tensors: dict[str, Any],
+    binding: Mapping[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """A ``single`` ``layout`` group, when it is a head split or merge between ``(b s) (t h d)``
     and ``b h s d``. Any other layout op declines: see the module docstring."""
@@ -1353,7 +1401,7 @@ def _layout_scaffold(
         flat, heads, to_heads = outputs[0], inputs, False
     else:
         return None
-    spaces = [_head_space(list(graph.tensors[name].shape)) for name in heads]
+    spaces = [_head_space(list(graph.tensors[name].shape), binding) for name in heads]
     if not spaces or any(space is None for space in spaces) or len(set(spaces)) != 1:
         return None
     space = spaces[0]
@@ -1373,7 +1421,11 @@ def _layout_scaffold(
 
 
 def _sdpa_scaffold(
-    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    tensors: dict[str, Any],
+    binding: Mapping[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """A ``single`` ``sdpa`` group: ``(q, k, v) -> o``, all four ``b h s d``."""
 
@@ -1383,7 +1435,7 @@ def _sdpa_scaffold(
     names = [*inputs, outputs[0]]
     if any(tensors[name]["dtype"] != "f16" for name in names):
         return None
-    spaces = [_head_space(list(graph.tensors[name].shape)) for name in names]
+    spaces = [_head_space(list(graph.tensors[name].shape), binding) for name in names]
     if any(space is None for space in spaces) or len(set(spaces)) != 1:
         return None
     space = spaces[0]
@@ -1404,7 +1456,11 @@ def _sdpa_scaffold(
 
 
 def _attention_scaffold(
-    graph: GraphDoc, plan: PlanDoc, group: Group, tensors: dict[str, Any]
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    tensors: dict[str, Any],
+    binding: Mapping[str, int] | None = None,
 ) -> dict[str, Any] | None:
     """An ``attention`` group (``layout`` -> ``sdpa`` -> ``layout``): one flattened in, one out.
 
@@ -1424,7 +1480,7 @@ def _attention_scaffold(
     attn = next((graph.op(op_id) for op_id in group.ops if graph.op(op_id).kind == "sdpa"), None)
     if attn is None or len(attn.in_) != 3:
         return None
-    spaces = [_head_space(list(graph.tensors[name].shape)) for name in attn.in_]
+    spaces = [_head_space(list(graph.tensors[name].shape), binding) for name in attn.in_]
     if any(space is None for space in spaces) or len(set(spaces)) != 1:
         return None
     space = spaces[0]
@@ -1483,8 +1539,23 @@ _TEMPLATES = {
 
 
 def kernel_doc_for_group(
-    graph: GraphDoc, plan: PlanDoc, group: Group, device: str, *, template: bool = True
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    device: str,
+    *,
+    template: bool = True,
+    binding: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
+    """The group's PKIR document. With a ``binding``, the one specialized for that shape.
+
+    ``binding`` is threaded, not substituted: it resolves the extents a template must know as
+    *numbers* -- a head dimension, which these templates make ``tile.k``, and an RMSNorm's
+    normalized axis, whose mean divisor must be a literal -- while every index map keeps the
+    graph's own symbolic spelling. Prefer `kernel_doc_for_binding`, which also pins the binding in
+    ``assume`` so the document states what it is correct for.
+    """
+
     kinds = [graph.op(op_id).kind for op_id in group.ops]
     if template and group.pattern == "single" and kinds == ["linear"]:
         activation, weight, out = _names(graph, plan, group)
@@ -1498,15 +1569,115 @@ def kernel_doc_for_group(
             out,
             group.id,
             eps=_norm_eps(graph, group),
-            extent=_norm_extent(graph, activation),
+            extent=_norm_extent(graph, activation, binding),
         )
     builder = _TEMPLATES.get((group.pattern, tuple(kinds))) if template else None
     if builder is not None:
         tensors = _boundary_tensors(graph, plan, group)
-        doc = builder(graph, plan, group, tensors) if tensors is not None else None
+        doc = builder(graph, plan, group, tensors, binding) if tensors is not None else None
         if doc is not None:
             return doc
     return _skeleton_doc(group.id, device)
+
+
+def _axes_the_document_pins(graph: GraphDoc, plan: PlanDoc, group: Group) -> list[Any]:
+    """The tensor axes whose *value* this group's document bakes in, so `_pins_for` can pin them.
+
+    A head dimension becomes ``tile.k``; an RMSNorm's normalized axis becomes the mean divisor.
+    Every other axis is carried symbolically into a slice or a ``ceil_div`` and needs no pin -- a
+    ragged `S` is what `pad`/`mask` are for, and pinning it would refuse a binding the document
+    handles correctly.
+    """
+
+    axes: list[Any] = []
+    for name in group_inputs(graph, plan, group) + group_outputs(graph, plan, group):
+        shape = list(graph.tensors[name].shape)
+        if len(shape) == 4:  # b h s d: the head dimension is tile.k
+            axes.append(shape[3])
+        elif len(shape) == 2 and any(graph.op(op).kind == "rmsnorm" for op in group.ops):
+            axes.append(shape[1])  # the normalized axis is the mean divisor
+    for op_id in group.ops:  # an `attention` group's head geometry is off the sdpa op's tensors
+        op = graph.op(op_id)
+        if op.kind == "sdpa":
+            for name in list(op.in_) + list(getattr(op, "out", []) or []):
+                shape = list(graph.tensors[name].shape) if name in graph.tensors else []
+                if len(shape) == 4:
+                    axes.append(shape[3])
+    return axes
+
+
+def worker_unit_repaired(doc: dict[str, Any]) -> dict[str, Any]:
+    """Re-derive ``worker_tile.unit`` when the document's own tile no longer fits the declared one.
+
+    The CUDA SDPA template requires ``unit`` to tile the **carried accumulator** -- ``acc``, shaped
+    ``[tile.m, tile.k]`` -- into exactly ``workers`` units, and reports `L-TEMPLATE` at
+    ``/placement/default/workers`` naming the grid it got when it does not. The scaffold writes
+    ``[tile.m / 2, tile.n]``, which is right only because ``tile.n`` *happens* to equal
+    ``tile.k / 2`` at the block's first binding; halve ``tile.k`` for a 32-wide head and the unit
+    silently becomes a 2x1 grid for 4 workers. `tile.k / 2` is the expression that is right at both
+    (identical in value at 64, correct at 32), so that is what this writes -- but only when the
+    declared one does not already partition correctly, so an unspecialized document is untouched.
+
+    This is the trap CUDA-SDPA hit on the sdpa side and it is why a per-binding document is not the
+    one-line ``tile.k`` edit it looks like.
+    """
+
+    tile = doc.get("tile")
+    placement = doc.get("placement", {})
+    if not isinstance(tile, dict):
+        return doc
+    for key, slot in placement.items():
+        unit = (slot.get("worker_tile") or {}).get("unit") if isinstance(slot, dict) else None
+        if not unit or len(unit) != 2 or "workers" not in slot:
+            continue
+        # `tile.k` is not an identifier the expression parser accepts, so both the environment and
+        # the expression are spelled with an underscore for the evaluation.
+        env: dict[str, int | float] = {f"tile_{axis}": value for axis, value in tile.items()}
+        rows, cols = (try_eval(str(part).replace("tile.", "tile_"), env) for part in unit)
+        acc_rows, acc_cols = tile.get("m"), tile.get("k")
+        if not rows or not cols or acc_rows is None or acc_cols is None:
+            continue
+        grid = (-(-acc_rows // int(rows))) * (-(-acc_cols // int(cols)))
+        if grid != slot["workers"]:
+            doc["placement"][key]["worker_tile"]["unit"] = ["tile.m / 2", "tile.k / 2"]
+    return doc
+
+
+def kernel_doc_for_binding(
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    device: str,
+    binding: Mapping[str, int],
+    *,
+    template: bool = True,
+) -> dict[str, Any]:
+    """This group's PKIR document for one shape binding, pinned to say so.
+
+    **This is the single function the binding-selection wiring should call.** It returns a document
+    whose tile, literals and ``assume`` are all consistent with ``binding``: the head templates get
+    ``tile.k`` equal to that binding's head dimension, the RMSNorm gets its real mean divisor, and
+    the ``assume`` carries an equality for each param whose *value* the document bakes in -- which
+    is what `verifier/shapes.pins_from_assume` reads back to decide whether a document covers a
+    binding (`docs/blockers.md` B13).
+
+    Two things it deliberately does not do. It does **not** substitute the binding into the index
+    maps: ``bn / H`` stays symbolic, because the pin already makes it determinate and a document
+    full of literals is unreadable. And it does **not** weaken a guard to make one document cover
+    both bindings -- the whole point is a document that is right about its own extent and says so,
+    with the host entry's ``TORCH_CHECK`` as the floor under it.
+
+    A group whose document does not depend on any bound extent (a plain GEMM: `qkv` and `out` are
+    shape-general, and measured correct at *both* bindings on silicon) comes back unchanged, with
+    no pins. One document still covers it, and claiming otherwise would force a needless second.
+    """
+
+    doc = kernel_doc_for_group(graph, plan, group, device, template=template, binding=binding)
+    pins = _pins_for(_axes_the_document_pins(graph, plan, group), binding)
+    if pins:
+        existing = list(doc.get("assume") or [])
+        doc["assume"] = [pin for pin in pins if pin not in existing] + existing
+    return worker_unit_repaired(doc)
 
 
 def scaffold_group(

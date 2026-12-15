@@ -95,7 +95,12 @@ def step_at(body: list, kind: str, **fields) -> int:
 
 
 def with_scale(doc: dict, operand: float = 0.125) -> dict:
-    """The region plus the `elementwise` score scale the reference applies before the softmax."""
+    """The region plus *another* `elementwise` score scale -- only useful as a double-scale mutant.
+
+    Every normative document and the scaffold now declare the scale themselves, so this no longer
+    repairs anything; what it builds is a document that scales twice. It is kept for exactly that
+    test (`test_a_second_score_scale_is_refused_rather_than_applied_twice`).
+    """
     doc = copy.deepcopy(doc)
     body = loop_body(doc)
     body.insert(
@@ -110,6 +115,18 @@ def with_scale(doc: dict, operand: float = 0.125) -> dict:
             }
         },
     )
+    return doc
+
+
+def without_scale(doc: dict) -> dict:
+    """The region with its score scale dropped -- what the documents said before the scale landed.
+
+    The step is *optional* in the template, which is a real capability rather than a leftover: a
+    plan that folds the scale upstream would emit a region without it. This builds that document.
+    """
+    doc = copy.deepcopy(doc)
+    body = loop_body(doc)
+    body.pop(step_at(body, "elementwise", op="scale"))
     return doc
 
 
@@ -181,7 +198,7 @@ def test_the_normative_region_matches(doc, target):
     assert region.params == ("B", "S", "D", "H")
     # the ragged-key-edge mask, in GLOBAL key coordinates against the `S` param
     assert region.mask == ("(((kt * BN) + c) < S)", "-INFINITY")
-    assert region.scale is None
+    assert region.scale == 0.125  # 1/sqrt(tile.k): the attention scale, before the softmax
     assert region.pad == (True, True, True)
     assert region.async_copy == (True, True, True)
     assert region.store_mask is True
@@ -224,8 +241,12 @@ def test_the_head_dimension_is_the_tile_so_the_second_binding_is_its_own_documen
     base, narrow = (read(path) for path in (EXAMPLE, HEAD32))
     assert narrow["tile"] == {**base["tile"], "k": 32}
     assert narrow["placement"]["default"]["worker_tile"]["unit"] == ["tile.m / 2", "tile.k / 2"]
-    for key in ("body", "buffers", "tensors", "grid", "assume", "params"):
+    # the attention scale tracks tile.k, because tile.k IS the head dimension
+    assert region.scale == 32**-0.5 == 0.1767766952966369
+    for key in ("buffers", "tensors", "grid", "assume", "params"):
         assert narrow[key] == base[key], f"{key} must be identical: it is written in tile.* terms"
+    # the bodies differ in exactly one place: that operand. Everything else is in tile.* terms.
+    assert without_scale(narrow)["body"] == without_scale(base)["body"]
 
 
 def test_narrowing_the_tile_without_the_placement_is_refused_and_located(target):
@@ -267,13 +288,15 @@ def test_the_attention_scaffold_matches_once_its_sequence_length_is_pinned(targe
     assert region.pinned == ("S", 77)
 
 
-def test_the_optional_score_scale_is_realized_only_when_declared(doc, target):
-    assert match(view(doc), target).scale is None
-    assert match(view(with_scale(doc)), target).scale == 0.125
-    plain = lower(view(doc), target).source
-    scaled = lower(view(with_scale(doc)), target).source
-    assert "SCORE_SCALE" not in plain
+def test_the_score_scale_is_realized_only_when_declared(doc, target):
+    """The step is optional, and the realization follows the document in both directions."""
+    assert match(view(doc), target).scale == 0.125
+    assert match(view(without_scale(doc)), target).scale is None
+    scaled = lower(view(doc), target).source
+    plain = lower(view(without_scale(doc)), target).source
     assert "constexpr float SCORE_SCALE = 0.125f" in scaled
+    assert "SCORE_SCALE" not in plain
+    assert "the document declares no score scale" in plain  # said, not silently dropped
     # the scale reaches the exponential's argument: it is applied before the row max, which is
     # where a row *scale* has to go (softmax is invariant under a row offset, not a row scale)
     assert scaled.index("SCORE_SCALE;") < scaled.index("rmax[r] = mx;")
@@ -283,7 +306,7 @@ def test_the_optional_score_scale_is_realized_only_when_declared(doc, target):
 
 
 def test_the_emitted_source_accumulates_in_fp32_and_rounds_f16_once_per_path(doc, target):
-    source = lower(view(with_scale(doc)), target).source
+    source = lower(view(doc), target).source
     # both matmuls accumulate in fp32
     assert source.count("wmma::fragment<wmma::accumulator, MMA_M, MMA_N, MMA_K, float>") == 2
     assert "half, wmma::row_major>" in source and "half, wmma::col_major>" in source
@@ -351,7 +374,7 @@ def test_the_two_index_map_forms_emit_their_own_host_entry(doc, target):
     ids=["key-edge", "causal", "head32", "unmasked"],
 )
 def test_the_emitted_device_source_compiles_for_sm86(path, masked, target, tmp_path):
-    doc = with_scale(read(path))
+    doc = read(path)
     kernel = lower(view(doc if masked else without_mask(doc)), target)
     ptx = compile_ptx(kernel, tmp_path / f"{path.stem}-{masked}.ptx")
     text = ptx.read_text(encoding="utf-8")
@@ -605,9 +628,10 @@ def test_difftest_against_the_group_reference(capsys):
     Two things are stated here rather than hidden, because they are properties of the *document*,
     not of the kernel, and a failure should be read as such:
 
-    * without the `elementwise` score scale the region computes an unscaled softmax and misses the
-      reference by O(1) -- which is why `with_scale` is applied. The other sound spelling is the
-      catalog's `fold_attn_scale` rewrite, which scales the q rows of `w_qkv` upstream instead;
+    * the `elementwise` score scale is the document's own now, and it is asserted here rather than
+      supplied, because omitting it was the defect behind the block's first G4 result: 153,435 of
+      157,696 elements wrong. `1/sqrt(tile.k)` is checked against `1/sqrt(head_dim)` so that a
+      document narrowed to another head dimension cannot drift from the reference's scale;
     * `S = 77` with `tile.n = 32` is the RAGGED KEY EDGE, and it is a deliberate positive case: it
       is the only binding here that exercises the document's score `mask`. The last key tile holds
       19 padded columns, each reading as zero under `pad: zero` and therefore scoring exactly 0.0;
@@ -627,11 +651,13 @@ def test_difftest_against_the_group_reference(capsys):
 
     if not torch.cuda.is_available():
         pytest.skip("requires an NVIDIA GPU")
-    doc = with_scale(read(EXAMPLE))
+    doc = read(EXAMPLE)
     head_dim = doc["tile"]["k"]
     body = loop_body(doc)
-    body[step_at(body, "elementwise", op="scale")]["elementwise"]["operand"] = 1.0 / math.sqrt(
-        head_dim
+    declared = body[step_at(body, "elementwise", op="scale")]["elementwise"]["operand"]
+    assert declared == pytest.approx(1.0 / math.sqrt(head_dim)), (
+        "the document's score scale must be 1/sqrt(tile.k): the reference scales by "
+        "1/sqrt(head_dim) and tile.k is the head dimension"
     )
     module = lower(view(doc), target_for(load_device("sm86"))).build()
     failures, rows = [], []

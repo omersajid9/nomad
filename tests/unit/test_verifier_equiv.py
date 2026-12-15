@@ -23,6 +23,7 @@ from nomad.graph.schema import GraphDoc
 from nomad.pkir.models import PkirDoc, parse_pkir
 from nomad.verifier import equivalence_report, shape_coverage, verify_equivalence
 from nomad.verifier.equiv import DEFAULT_EPS, Algebra
+from nomad.verifier.shapes import assume_literals, interior_candidates
 from nomad.yaml_lines import LineMap, load_yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -547,12 +548,18 @@ def test_zero_padding_the_rmsnorm_sum_of_squares_is_neutral() -> None:
 
 
 def _no_key_edge_mask(data: dict) -> None:
-    """The pre-fix spelling of `examples/sdpa.pkir.yaml`: drop the mask on the ragged key edge."""
+    """The pre-fix spelling of `examples/sdpa.pkir.yaml`: drop the mask on the ragged key edge.
+
+    Located by step *kind*, not by index: the document gained an `elementwise` score scale ahead of
+    the mask when the attention scale landed, which shifted every index below it by one. A literal
+    `loop[4]` silently became the scale step.
+    """
 
     loop = data["body"][4]["for"]["body"]
-    assert next(iter(loop[4])) == "mask", loop[4]
-    assert loop[4]["mask"]["dst"] == "Sc", loop[4]
-    del loop[4]
+    masks = [i for i, step in enumerate(loop) if next(iter(step)) == "mask"]
+    assert len(masks) == 1, masks
+    assert loop[masks[0]]["mask"]["dst"] == "Sc", loop[masks[0]]
+    del loop[masks[0]]
 
 
 def test_a_padded_key_reaching_the_softmax_denominator_is_caught() -> None:
@@ -882,6 +889,36 @@ def test_a_region_bounded_below_its_tile_still_instantiates() -> None:
     coverage = shape_coverage(region("softmax"))
     assert coverage.instantiated and coverage.widened
     assert all(witness["N"] <= 128 for witness in coverage.witnesses)
+
+
+def test_a_bounded_axis_is_probed_strictly_inside_its_bound_and_not_only_at_it() -> None:
+    """A generator that probes only the boundary is a false-clean machine.
+
+    `assume: ["M <= 128"]` on a 128-wide tile has one boundary value, `M = 128` -- and that is
+    exactly the value at which the axis fills the tile, so no lane of it is padded and no ragged
+    edge exists. Probing only the literal therefore reports clean on precisely the defect the
+    widening exists to find; `softmax_col.pkir.yaml` needed `M == 64` pinned by hand before its
+    reduced-axis overhang was visible at all. Same failure mode as the pin that used to hide the
+    `Gs.free` deadlock, reached from the other side.
+    """
+
+    coverage = shape_coverage(region("softmax_col"))
+    assert coverage.instantiated and coverage.widened
+    values = {witness["M"] for witness in coverage.witnesses}
+    assert values & {64, 127}, values  # strictly inside the bound, where the overhang shows
+    assert all(value <= 128 for value in values), values
+    # And the interior witness is what makes the *reduced* axis's overhang reportable: without it
+    # the only witnesses sit at M = 128, where axis 0 of the load slice does not overhang at all.
+    assert any(value < 128 for value in values), values
+
+
+def test_interior_candidates_keeps_the_boundary_as_well() -> None:
+    """Inside values are added, not substituted: a region may only be legal at its own bound."""
+
+    data = yaml.safe_load((EXAMPLES / "softmax.pkir.yaml").read_text())
+    doc = PkirDoc.model_validate(data)
+    assert assume_literals(doc) == (128,)
+    assert interior_candidates(doc) == (64, 127, 128)
 
 
 def test_an_uninstantiable_region_says_so_instead_of_looking_clean() -> None:

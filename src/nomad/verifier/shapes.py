@@ -102,6 +102,31 @@ def assume_literals(doc: PkirDoc) -> tuple[int, ...]:
     return tuple(sorted(found))
 
 
+def interior_candidates(doc: PkirDoc) -> tuple[int, ...]:
+    """`assume`'s literals *and* values strictly inside them, smallest first.
+
+    The literal alone is a **boundary** witness, and for a bound written against the tile width --
+    ``assume: ["N <= 128"]`` on a 128-wide tile -- the boundary is the one value at which the axis
+    exactly fills the tile. At exactly that value no slice overhangs on that axis and no padded lane
+    exists, so a generator that probes only the literal probes the single shape where a ragged-edge
+    defect *cannot* appear. That is the same false-clean shape as the pin that used to hide the
+    `Gs.free` deadlock, arrived at from the other direction, and it would silently weaken the
+    pad-neutrality check: the interesting witness for a reduced axis is strictly below the tile.
+
+    So each literal contributes itself, one short of itself, and half of itself. The boundary is
+    kept because a region may only be legal there; the interior values are what make the overhang
+    visible. Any of them that `assume` in fact forbids is dropped by `satisfies`.
+    """
+
+    found: set[int] = set()
+    for literal in assume_literals(doc):
+        found.add(literal)
+        for inside in (literal - 1, literal // 2):
+            if inside > 0:
+                found.add(inside)
+    return tuple(sorted(found))
+
+
 def satisfies(doc: PkirDoc, env: dict[str, int | float]) -> bool:
     for predicate in doc.assume:
         try:
@@ -179,10 +204,14 @@ def shape_coverage(doc: PkirDoc) -> ShapeCoverage:
        rest take a ladder two tiles wide (never sub-tile, so a region is not blamed for shapes
        smaller than its own tile) covering the three divisibility cases the ragged-tile obligation
        turns on: exactly tile aligned, element aligned but tile ragged, and fully ragged.
-    2. when step 1 yields no admissible shape at all, the free params additionally take the
-       positive integer literals the region's own `assume` names. A region bounded *below* its tile
-       (`assume: ["N <= 128"]` on a 128-wide tile) has no two-tile shape at all, and the ladder
-       alone would leave every shape-dependent check uninstantiated and silent.
+    2. when step 1 yields no admissible shape at all, the free params additionally take the bounds
+       the region's own `assume` names **and values strictly inside them**
+       (`interior_candidates`). A region bounded *below* its tile (`assume: ["N <= 128"]` on a
+       128-wide tile) has no two-tile shape at all, and the ladder alone would leave every
+       shape-dependent check uninstantiated and silent. Probing only the literal is barely better:
+       at `N = 128` the axis exactly fills the tile, which is the one shape where no lane of it is
+       ever padded, so a bound-only generator reports clean on precisely the defect it was widened
+       to find.
 
     An empty result is reported, not swallowed: see `ShapeCoverage`.
     """
@@ -200,14 +229,14 @@ def shape_coverage(doc: PkirDoc) -> ShapeCoverage:
     widened = False
     if not found:
         widened = True
-        extra = tuple(value for value in assume_literals(doc) if value not in ladder)
+        extra = tuple(value for value in interior_candidates(doc) if value not in ladder)
         grids = [(pinned[name],) if name in pinned else ladder + extra for name in params]
         found = _search(doc, params, grids, tile)
     reason = None
     if not found:
         reason = (
             f"no shape satisfying assume {list(doc.assume)} was constructed from the tile ladder "
-            f"{list(ladder)} or the literals {list(assume_literals(doc))}, so the tensor-extent "
+            f"{list(ladder)} or the bounds {list(interior_candidates(doc))}, so the tensor-extent "
             f"half of V-OOB and the slot-credit half of V-DEADLOCK did not run for this region"
         )
     return ShapeCoverage(

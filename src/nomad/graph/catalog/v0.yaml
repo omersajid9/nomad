@@ -33,8 +33,17 @@ rewrites:
     description: linear(rmsnorm(x; g), W) -> linear(rmsnorm(x; 1), W * diag(g))
   - id: norm_as_row_scale
     description: linear(rmsnorm(x; 1), W) -> rowscale(linear(x, W), rsqrt(mean(x^2) + eps))
-  - id: fold_attn_scale
-    description: scale q by 1/sqrt(D/H) -> scale the q rows of w_qkv once
+  # WITHDRAWN 2026-12-15: `fold_attn_scale` (scale q by 1/sqrt(D/H) -> scale the q rows of w_qkv
+  # once). The rule was in the agent's action space and performed NO transform: `graph/rewrites.py`
+  # set `Facts.attn_scale_folded` and nothing ever read it. A plan that applied it still scored
+  # Q.K^T unscaled, which cost 153,435 of 157,696 elements at the attention block's first G4. A
+  # rule that claims a numerical transform and performs none is the "admitted but not correct"
+  # failure this project exists to criticise, so it is withdrawn rather than left looking effective.
+  #
+  # Do not re-add it without a consumer, and if one is written it must simultaneously remove the
+  # score-scale step from `harness/templates.py::_sdpa_doc` -- the scaffold applies 1/sqrt(tile.k)
+  # to the scores explicitly now, and a second fold into w_qkv would scale twice. See
+  # docs/blockers.md and the comment on `Facts.attn_scale_folded`.
 layouts:
   qkv:
     - "(b s) (t h d)"

@@ -17,6 +17,20 @@ device instructions, so the same diagnostics serve every backend.
   never flags a clean region, but over parametric shapes it is a bug finder at those witnesses, not
   a proof for every shape. An overrun is excused exactly where the IR excuses it (`pad: zero` on a
   source, `mask: true` on a destination), which is the same rule G1 applies.
+
+  **What an unexcused overhang means is currently backend-dependent, and that is why this check
+  keeps reporting one.** `docs/pkir-spec.md` §5 slice safety says both "every `copy` slice is the
+  intersection of its affine range with the tensor or buffer extent" *and* "`pad: zero` on reads and
+  `mask: true` on the store are what make ragged `M`/`N` safe", and the two backends have each
+  implemented one of those: `lowering/nki/vector_region.py` clips (`mh = min(BM, M - m0)`, and every
+  downstream tile slice uses the clipped extent, so an out-of-extent lane is never materialized at
+  all) while `lowering/cuda/tiled_gemm.py` emits `// no pad declared: unguarded` -- a real
+  out-of-bounds global read. So an overhang is an intersection on one device and a memory fault on
+  the other, from one document, which contract §3 says must not happen. The repair is a schema
+  spelling for clipping (or a per-axis `pad`), **not** `pad: zero`: `pad` is one flag per `copy`, so
+  on a *reduced* axis it licenses exactly the contamination `V-EQUIV`'s pad-neutrality check
+  reports. Until the IR can say which realization a document intends, silence here would be a
+  guess, so the overhang is reported and the hint names the intersection rather than the pad.
 * **Instantiation, and saying when there is none** (`ShapeCoverage`). Both of the above need a
   concrete `params` binding, so a region for which no admissible shape can be constructed gets no
   diagnostics *because nothing ran*, which is indistinguishable from a pass unless it is reported.

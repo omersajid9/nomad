@@ -301,7 +301,19 @@ def test_retries_are_bounded_and_the_last_failure_still_ends_the_run(tmp_path):
 
 
 def test_max_retries_zero_reproduces_the_pre_retry_loop(tmp_path):
-    """The knob's floor is the old behaviour exactly: one call, one abort, nothing hidden."""
+    """`max_retries=0` is the pre-retry loop call-for-call. This is an experiment's control cell.
+
+    E4-BLOCK uses this knob to separate "the retry policy caused this" from "something else moved
+    between `a913070cbb60e2fa` and the current digest", so both terminal paths out of an unusable
+    reply are pinned here, not just the one the headline tests exercise:
+
+      * an unusable reply that is an error (`empty-content` here) raises on the FIRST call, and
+      * `no-updates` returns the loop's own `no-updates` status on the FIRST call,
+
+    each for exactly one model call, with no second turn and no step consumed. The only thing
+    `max_retries=0` does that the pre-retry loop did not is *write the ledger record*; it changes
+    no call, no status and no control flow.
+    """
     run = init_run("qkv_proj", tmp_path / "run", start="unfused")
     calls = []
 
@@ -313,6 +325,22 @@ def test_max_retries_zero_reproduces_the_pre_retry_loop(tmp_path):
         run_agent(run, complete, upto="G1", max_steps=3, max_retries=0)
     assert len(calls) == 1
     assert [record["retrying"] for record in attempt_log(run)] == [False]
+
+    # The other terminal path, at the same floor: one call, the loop's own status, no retry.
+    quiet = init_run("qkv_proj", tmp_path / "quiet", start="unfused")
+    said = []
+
+    def prose(_: str) -> str:
+        said.append(1)
+        return "nothing to change."
+
+    result = run_agent(quiet, prose, upto="G1", max_steps=3, max_retries=0)
+    assert (result.status, result.steps, result.retries) == ("no-updates", 1, 0)
+    assert len(said) == 1
+    assert [(record["kind"], record["retrying"]) for record in attempt_log(quiet)] == [
+        ("no-updates", False)
+    ]
+
     with pytest.raises(ValueError, match="max_retries must be >= 0"):
         run_agent(run, complete, upto="G1", max_retries=-1)
 

@@ -1049,6 +1049,15 @@ empty/malformed-completion seam (`gpu/REQUESTS.md` entry 5): the model returned 
 measurement of our driver, not of the agent's ability to repair a mismatch.** A dedicated track is
 landing a bounded retry; after it lands, the question becomes askable for the first time.
 
+**Third independent sighting of the same seam, found 2026-12-15.** `experiments/ablation/
+ablation_block.csv` — the E4 matrix re-run on the six-op block, 12 runs — ends **0 admitted**, with
+all 12 at `agent-error`, `files_written` **empty**, and a mean of **1.83 steps**. The model produced
+no document at all. So the same abort now accounts for (a) 0-of-7 mismatch repairs, (b) 12-of-12
+reasoning-only aborts in the first E4 run, and (c) 12-of-12 here. **Three results that have been read
+as findings about the agent are, on the evidence, one finding about our driver.** That is the single
+strongest argument for landing the retry before spending any more of the new budget — and the
+strongest reason not to quote any of the three as an agent capability result until it lands.
+
 **Why it has to be you.** G4 can only speak inside the agent loop on a host with a GPU. On this box
 I re-checked all 536 in-loop checks across 96 GPU-less workspaces: **0 `D-MISMATCH`, 71
 `D-UNAVAILABLE`.** The agent here is never shown a numeric failure at all, so the experiment is not
