@@ -1,0 +1,730 @@
+"""Experiment 4, agent half: kernel-only vs graph-level agent, driven against a real model.
+
+`run_ablation.py` measures what each `mode` x `gates` cell *permits* with no model in the loop.
+This runner measures what the loop in `src/nomad/agent/driver.py` actually *does* in each cell:
+how deep the submission gets, how many submissions it spends, how many tokens it burns, and what
+that costs in dollars at the pinned model's list price.
+
+One row per run, `--seeds` repeats per cell, one workspace per run under
+`results/ablation/<mode>-<gates>-<start>-<device>-s<seed>/` so every number is re-checkable:
+the workspace holds `log.jsonl`, every admitted `snapshots/<n>/`, the final
+`diagnostics/latest.json` and this runner's own `record.json` (the row, plus the per-call API
+usage it was computed from).
+
+Measurement notes, because they are the point:
+
+  * **Tokens are the provider's own numbers.** Each row's `prompt_tokens` / `completion_tokens`
+    come from the `usage` object of each `/chat/completions` response, summed over the run. The
+    driver's own counter only keeps `total_tokens`, and input is ~11x cheaper than output on this
+    model, so the split is recovered by teeing the driver's HTTP response (`_record_usage`). The
+    request and the response are the driver's own; nothing here changes the loop it measures.
+    A field the provider omits is written as the empty string, never as an estimate.
+  * **Cost is computed from the two list rates below**, which are recorded in every row so the
+    arithmetic is re-checkable without this file. `--credits` additionally reads OpenRouter's own
+    account usage before and after the matrix as a cross-check (see `credits.json`); that number
+    is account-wide, so it bounds this matrix's spend rather than attributing it.
+  * **G4 and G5 cannot run on a host with no NVIDIA driver.** An `sm86` run that is admitted at G3
+    is then *rejected* at G4 with `D-UNAVAILABLE`, which is undecided, not failed. The `g4_*`
+    columns carry the harness's own reason string for exactly that row.
+  * **Seeds are repeats, not seeded sampling.** The driver calls the model at `temperature: 0.0`
+    and `task.yaml`'s `seed` is fixed at 0 by `init_run`, which takes no seed argument; the
+    spread across seeds is provider nondeterminism at fixed inputs.
+
+    export TMPDIR=/fsx/mosajid/projects/nomad/tmp
+    uv run python experiments/ablation/agent_ablation.py --seeds 1 --cells graph/full  # pilot
+    uv run python experiments/ablation/agent_ablation.py --seeds 3 --out results/ablation
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from nomad.agent.driver import OPENROUTER_MODEL, AgentError, OpenRouterCompleter, run_agent
+from nomad.harness.check import GATES, BudgetExhausted, HarnessError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: OpenRouter list price for `deepseek/deepseek-v4.1-flash-1214`, USD per 1e6 tokens, as pinned by
+#: the experiment brief. Output is ~11x input, so the completion column is the one that costs.
+RATE_IN_USD_PER_MTOK = 0.018
+RATE_OUT_USD_PER_MTOK = 0.20
+
+#: `gates: tests-only` is "G0, G3, G4, G5" (agent-contract §9). `run_check` enforces it by raising
+#: a harness error for `--upto G1` / `--upto G2`, so the skip set is derived from that, and the
+#: order from `nomad.harness.check.GATES`, rather than restated here.
+TESTS_ONLY_SKIPS = ("G1", "G2")
+
+CELLS = ("graph/full", "graph/tests-only", "kernel/full", "kernel/tests-only")
+
+FIELDS = [
+    "run_id",
+    "cell",
+    "mode",
+    "gates",
+    "task",
+    "start",
+    "device",
+    "seed",
+    "model",
+    "target_gate",
+    "max_steps",
+    "max_tokens",
+    "start_sha256",
+    "start_first_rejecting_gate",
+    "start_codes",
+    "admitted",
+    "agent_status",
+    "steps_used",
+    "submissions_used",
+    "files_written",
+    "deepest_gate_admitted",
+    "first_rejecting_gate",
+    "first_rejecting_gate_name",
+    "first_rejecting_codes",
+    "gate_ladder",
+    "g4_status",
+    "g4_codes",
+    "g4_reason",
+    "api_calls",
+    "prompt_tokens",
+    "completion_tokens",
+    "reasoning_tokens",
+    "total_tokens",
+    "rate_in_usd_per_mtok",
+    "rate_out_usd_per_mtok",
+    "cost_usd",
+    "wall_clock_s",
+    "final_verdict",
+    "final_gate",
+    "reason",
+    "workspace",
+]
+
+SUMMARY_FIELDS = [
+    "cell",
+    "mode",
+    "gates",
+    "task",
+    "start",
+    "device",
+    "runs",
+    "admitted",
+    "admitted_pct",
+    "agent_statuses",
+    "deepest_gate_admitted",
+    "first_rejecting_gates",
+    "steps_mean",
+    "steps_min",
+    "steps_max",
+    "submissions_mean",
+    "prompt_tokens_mean",
+    "completion_tokens_mean",
+    "total_tokens_mean",
+    "cost_usd_mean",
+    "cost_usd_min",
+    "cost_usd_max",
+    "cost_usd_total",
+    "wall_clock_s_mean",
+    "wall_clock_s_min",
+    "wall_clock_s_max",
+]
+
+
+def enabled_gates(gates: str) -> tuple[str, ...]:
+    if gates == "full":
+        return tuple(GATES)
+    return tuple(gate for gate in GATES if gate not in TESTS_ONLY_SKIPS)
+
+
+def _env() -> dict[str, str]:
+    env = dict(os.environ)
+    env.setdefault("TMPDIR", str(REPO_ROOT / "tmp"))
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _relative(path: Path) -> str:
+    return str(path.relative_to(REPO_ROOT)) if path.is_relative_to(REPO_ROOT) else str(path)
+
+
+def _usd(prompt_tokens: int, completion_tokens: int) -> float:
+    return (
+        prompt_tokens * RATE_IN_USD_PER_MTOK + completion_tokens * RATE_OUT_USD_PER_MTOK
+    ) / 1_000_000
+
+
+@contextmanager
+def _record_usage() -> Iterator[list[dict[str, Any]]]:
+    """Tee the `usage` object out of every `/chat/completions` response the driver receives.
+
+    Observation only: the driver builds the request, makes the call and parses the body exactly as
+    it does in production; this wrapper reads the same bytes on their way past. It exists because
+    `OpenAICompleter` keeps only `total_tokens`, and input and output are priced 11x apart.
+    """
+    usages: list[dict[str, Any]] = []
+    real_urlopen = urllib.request.urlopen
+
+    class _Tee:
+        def __init__(self, response: Any) -> None:
+            self._response = response
+
+        def read(self, *args: Any) -> bytes:
+            data = self._response.read(*args)
+            try:
+                payload = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return data
+            if isinstance(payload, dict) and isinstance(payload.get("usage"), dict):
+                usages.append(payload["usage"])
+            return data
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._response, name)
+
+        def __enter__(self) -> _Tee:
+            return self
+
+        def __exit__(self, *exc: Any) -> Any:
+            return self._response.__exit__(*exc)
+
+    def patched(*args: Any, **kwargs: Any) -> Any:
+        return _Tee(real_urlopen(*args, **kwargs))
+
+    urllib.request.urlopen = patched  # type: ignore[assignment]
+    try:
+        yield usages
+    finally:
+        urllib.request.urlopen = real_urlopen  # type: ignore[assignment]
+
+
+def totals(usages: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum the provider's usage objects. A field no response carried stays empty, never zero."""
+
+    def total(key: str) -> Any:
+        values = [usage[key] for usage in usages if isinstance(usage.get(key), int)]
+        return sum(values) if values else ""
+
+    reasoning = [
+        details["reasoning_tokens"]
+        for usage in usages
+        for details in [usage.get("completion_tokens_details") or {}]
+        if isinstance(details, dict) and isinstance(details.get("reasoning_tokens"), int)
+    ]
+    return {
+        "api_calls": len(usages),
+        "prompt_tokens": total("prompt_tokens"),
+        "completion_tokens": total("completion_tokens"),
+        "total_tokens": total("total_tokens"),
+        "reasoning_tokens": sum(reasoning) if reasoning else "",
+    }
+
+
+def run_gate(run_dir: Path, gate: str, *, timeout: int = 1800) -> dict[str, Any]:
+    """One `nomad check --upto GATE` in a fresh process, read back from its own report."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "nomad.harness.cli", "check", str(run_dir), "--upto", gate],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        cwd=str(REPO_ROOT),
+        env=_env(),
+        check=False,
+    )
+    report_path = run_dir / "diagnostics" / "latest.json"
+    stderr = (proc.stderr or "").strip().splitlines()
+    tail = (stderr[-1] if stderr else f"exit {proc.returncode}")[:300]
+    if not report_path.is_file():
+        return {"gate": gate, "exit": proc.returncode, "status": "harness_error", "reason": tail}
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    diags = report.get("diagnostics") or []
+    codes = [str(diag.get("code", "")) for diag in diags]
+    row = {
+        "gate": gate,
+        "exit": proc.returncode,
+        "verdict": str(report.get("verdict") or ""),
+        "report_gate": str(report.get("gate") or ""),
+        "codes": codes,
+        "reason": (str(diags[0].get("message", "")) if diags else "")[:300],
+    }
+    if proc.returncode == 0 and row["verdict"] == "admitted":
+        row["status"] = "admitted"
+    elif not codes:
+        # exit != 0 with an empty diagnostic list: the harness refused before any gate ran.
+        row["status"] = "harness_error"
+        row["reason"] = tail
+    elif all(code.endswith("-UNAVAILABLE") or code == "L-TOOLCHAIN" for code in codes):
+        row["status"] = "undecided"
+    else:
+        row["status"] = "rejected"
+    return row
+
+
+def gate_ladder(run_dir: Path, gates: str, *, upto: str = "G4") -> list[dict[str, Any]]:
+    """Probe each enabled gate up to `upto`, each in its own process, lowest first.
+
+    Gates stop at the first failure, so a probe above the first rejecting gate reports that same
+    rejection; `deepest_gate_admitted` is therefore read off the admitted probes, not inferred.
+    """
+    ladder: list[dict[str, Any]] = []
+    for gate in enabled_gates(gates):
+        if GATES.index(gate) > GATES.index(upto):
+            break
+        ladder.append(run_gate(run_dir, gate))
+    return ladder
+
+
+def ladder_summary(ladder: list[dict[str, Any]], gates: str) -> dict[str, Any]:
+    admitted = [row["gate"] for row in ladder if row["status"] == "admitted"]
+    rejecting = next((row for row in ladder if row["status"] != "admitted"), None)
+    pretty = []
+    for row in ladder:
+        codes = "|".join(row.get("codes") or [])
+        pretty.append(f"{row['gate']}={row['status']}" + (f"({codes})" if codes else ""))
+    skipped = [gate for gate in GATES if gate not in enabled_gates(gates)]
+    g4 = next((row for row in ladder if row["gate"] == "G4"), None)
+    return {
+        "deepest_gate_admitted": admitted[-1] if admitted else "none",
+        "first_rejecting_gate": rejecting["gate"] if rejecting else "",
+        "first_rejecting_gate_name": (rejecting or {}).get("report_gate", ""),
+        "first_rejecting_codes": "|".join((rejecting or {}).get("codes") or []),
+        "gate_ladder": ";".join(pretty + [f"{gate}=disabled" for gate in skipped]),
+        "g4_status": (g4 or {}).get("status", "not-probed"),
+        "g4_codes": "|".join((g4 or {}).get("codes") or []),
+        "g4_reason": (g4 or {}).get("reason", ""),
+    }
+
+
+def set_gates(run_dir: Path, gates: str) -> None:
+    """Harness-side edit of `task.yaml`, with the read-only hash set re-pinned via the library."""
+    from nomad.harness.workspace import hash_readonly, read_state, write_state
+
+    path = run_dir / "task.yaml"
+    task = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if task.get("gates") == gates:
+        return
+    task["gates"] = gates
+    path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    state = read_state(run_dir)
+    state["hashes"] = hash_readonly(run_dir, state.get("mode", "graph"))
+    write_state(run_dir, state)
+
+
+def submission_sha256(run_dir: Path) -> str:
+    """Digest of the agent-editable documents: `plan.yaml` plus every PKIR region, in path order."""
+    digest = hashlib.sha256()
+    for path in [run_dir / "plan.yaml", *sorted((run_dir / "kernels").glob("*.pkir.yaml"))]:
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def pristine_start(task: str, start: str, device: str, root: Path) -> Path:
+    """A never-touched graph-mode workspace used as `start:` for the kernel-mode cells.
+
+    `run_ablation.py` starts its kernel cell from the graph cell's workspace, which is fine with no
+    agent in the loop. With an agent it would make the two arms start from different documents, so
+    experiment 4 needs this: both arms are initialised from the same pristine tree, and
+    `start_sha256` in each row proves they were byte-identical.
+    """
+    from nomad.harness.workspace import init_run
+
+    path = root / "_start" / f"{task}-{start}-{device}"
+    if not path.exists():
+        init_run(task, path, mode="graph", start=start, device=device)
+    return path
+
+
+def baseline(task: str, start: str, device: str, gates: str, root: Path) -> dict[str, Any]:
+    """Where the start state itself lands, measured in a throwaway workspace (no tokens)."""
+    from nomad.harness.workspace import init_run
+
+    path = root / "_baseline" / f"{task}-{start}-{device}-{gates}"
+    if not path.exists():
+        init_run(task, path, mode="graph", start=start, device=device)
+        set_gates(path, gates)
+    if not (path / "ladder.json").is_file():
+        ladder = gate_ladder(path, gates)
+        (path / "ladder.json").write_text(json.dumps(ladder, indent=2) + "\n", encoding="utf-8")
+    ladder = json.loads((path / "ladder.json").read_text(encoding="utf-8"))
+    summary = ladder_summary(ladder, gates)
+    return {
+        "start_first_rejecting_gate": summary["first_rejecting_gate"] or "none (admitted)",
+        "start_codes": summary["first_rejecting_codes"],
+    }
+
+
+def build_workspace(spec: dict[str, Any], root: Path) -> Path:
+    from nomad.harness.workspace import init_run
+
+    run_dir = root / spec["run_id"]
+    if run_dir.exists():
+        raise FileExistsError(f"{run_dir} exists; remove it or pass a different --out")
+    start: str = spec["start"]
+    if spec["mode"] == "kernel":
+        start = str(pristine_start(spec["task"], spec["start"], spec["device"], root))
+    init_run(spec["task"], run_dir, mode=spec["mode"], start=start, device=spec["device"])
+    set_gates(run_dir, spec["gates"])
+    return run_dir
+
+
+def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
+    """Build one cell's workspace, drive the real agent loop over it, then probe every gate."""
+    from nomad.harness.workspace import read_state
+
+    run_dir = build_workspace(spec, root)
+    row: dict[str, Any] = {
+        **{key: spec[key] for key in ("run_id", "cell", "mode", "gates", "task", "device", "seed")},
+        "start": spec["start"],
+        "target_gate": spec["target_gate"],
+        "max_steps": spec["max_steps"],
+        "max_tokens": spec["max_tokens"],
+        "start_sha256": submission_sha256(run_dir),
+        "rate_in_usd_per_mtok": RATE_IN_USD_PER_MTOK,
+        "rate_out_usd_per_mtok": RATE_OUT_USD_PER_MTOK,
+        "workspace": _relative(run_dir),
+        "reason": "",
+        **baseline(spec["task"], spec["start"], spec["device"], spec["gates"], root),
+    }
+    try:
+        completer = OpenRouterCompleter(
+            model=spec["model"], max_tokens=spec["max_tokens"], timeout=spec["timeout"]
+        )
+    except AgentError as exc:
+        row.update(
+            {"agent_status": "unavailable", "model": spec["model"], "reason": str(exc)[:300]}
+        )
+        (run_dir / "record.json").write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+        return row
+    row["model"] = completer.model
+
+    started = time.monotonic()
+    result = None
+    status = ""
+    reason = ""
+    with _record_usage() as usages:
+        try:
+            result = run_agent(
+                run_dir,
+                completer,
+                upto=spec["target_gate"],
+                max_steps=spec["max_steps"],
+                token_counter=completer.tokens,
+            )
+            status = result.status
+        except AgentError as exc:
+            status, reason = "agent-error", str(exc)[:300]
+        except HarnessError as exc:
+            status, reason = "harness-error", str(exc)[:300]
+        except BudgetExhausted as exc:
+            status, reason = "budget-exhausted", str(exc)[:300]
+        except Exception as exc:  # a crash is a row with a status, never a dropped row
+            status, reason = "error", f"{type(exc).__name__}: {exc}"[:300]
+    wall = time.monotonic() - started
+
+    usage = totals(usages)
+    state = read_state(run_dir)
+    report = (result.report if result else None) or {}
+    ladder = gate_ladder(run_dir, spec["gates"])
+    prompt_tokens = usage["prompt_tokens"] or 0
+    completion_tokens = usage["completion_tokens"] or 0
+    row.update(
+        {
+            "admitted": status == "admitted",
+            "agent_status": status,
+            "steps_used": result.steps if result else len(usages),
+            "submissions_used": state.get("checks_used", ""),
+            "files_written": ";".join(dict.fromkeys(result.files)) if result else "",
+            "final_verdict": str(report.get("verdict") or ""),
+            "final_gate": str(report.get("gate") or ""),
+            "wall_clock_s": round(wall, 1),
+            "cost_usd": round(_usd(prompt_tokens, completion_tokens), 6),
+            "reason": reason,
+            **usage,
+            **ladder_summary(ladder, spec["gates"]),
+        }
+    )
+    record = {
+        "row": row,
+        "usage_per_call": usages,
+        "driver_total_tokens": completer.tokens(),
+        "agent_report": report,
+        "gate_ladder": ladder,
+        "submission_sha256_after": submission_sha256(run_dir),
+    }
+    (run_dir / "record.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return row
+
+
+def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    keys = ("cell", "mode", "gates", "task", "start", "device")
+    out: list[dict[str, Any]] = []
+    for group in dict.fromkeys(tuple(row[key] for key in keys) for row in rows):
+        cell_rows = [row for row in rows if tuple(row[key] for key in keys) == group]
+
+        def numbers(field: str, rows_: list[dict[str, Any]] = cell_rows) -> list[float]:
+            return [float(row[field]) for row in rows_ if str(row.get(field, "")) != ""]
+
+        def tally(field: str, rows_: list[dict[str, Any]] = cell_rows) -> str:
+            counts: dict[str, int] = {}
+            for row in rows_:
+                counts[str(row.get(field) or "-")] = counts.get(str(row.get(field) or "-"), 0) + 1
+            return ";".join(f"{name}x{count}" for name, count in sorted(counts.items()))
+
+        def mean(field: str) -> str:
+            values = numbers(field)
+            return f"{statistics.fmean(values):.4g}" if values else ""
+
+        costs = numbers("cost_usd")
+        steps = numbers("steps_used")
+        wall = numbers("wall_clock_s")
+        admitted = sum(1 for row in cell_rows if row.get("admitted") is True)
+        out.append(
+            {
+                **dict(zip(keys, group, strict=True)),
+                "runs": len(cell_rows),
+                "admitted": admitted,
+                "admitted_pct": round(100.0 * admitted / len(cell_rows), 1),
+                "agent_statuses": tally("agent_status"),
+                "deepest_gate_admitted": tally("deepest_gate_admitted"),
+                "first_rejecting_gates": tally("first_rejecting_codes"),
+                "steps_mean": mean("steps_used"),
+                "steps_min": min(steps) if steps else "",
+                "steps_max": max(steps) if steps else "",
+                "submissions_mean": mean("submissions_used"),
+                "prompt_tokens_mean": mean("prompt_tokens"),
+                "completion_tokens_mean": mean("completion_tokens"),
+                "total_tokens_mean": mean("total_tokens"),
+                "cost_usd_mean": f"{statistics.fmean(costs):.6f}" if costs else "",
+                "cost_usd_min": f"{min(costs):.6f}" if costs else "",
+                "cost_usd_max": f"{max(costs):.6f}" if costs else "",
+                "cost_usd_total": f"{sum(costs):.6f}" if costs else "",
+                "wall_clock_s_mean": mean("wall_clock_s"),
+                "wall_clock_s_min": min(wall) if wall else "",
+                "wall_clock_s_max": max(wall) if wall else "",
+            }
+        )
+    return out
+
+
+def write_csv(path: Path, fields: list[str], rows: list[dict[str, Any]]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    text = buffer.getvalue()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return text
+
+
+def fetch_credits() -> dict[str, Any]:
+    """OpenRouter's own account usage, as a cross-check on the computed cost.
+
+    Account-wide, so the before/after delta bounds this matrix's spend rather than attributing it.
+    The key is read from the environment by the driver's own loader and never written anywhere.
+    """
+    from nomad.agent.driver import _load_local_env
+
+    _load_local_env()
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
+        return {"status": "unavailable", "reason": "OPENROUTER_API_KEY is not set"}
+    request = urllib.request.Request(
+        "https://openrouter.ai/api/v1/credits", headers={"Authorization": f"Bearer {key}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = json.loads(response.read().decode("utf-8")).get("data") or {}
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        return {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    return {"status": "ok", **{key_: data[key_] for key_ in sorted(data)}}
+
+
+def prepare_shared(plan: list[dict[str, Any]], root: Path) -> None:
+    """Create the shared start trees and start-state baselines once, in the parent.
+
+    Both are per-(task, start, device[, gates]) and free; doing them here keeps concurrent child
+    runs from racing to create the same tree, and keeps the measured baseline identical across the
+    cells that share a start state.
+    """
+    for spec in plan:
+        pristine_start(spec["task"], spec["start"], spec["device"], root)
+        baseline(spec["task"], spec["start"], spec["device"], spec["gates"], root)
+
+
+def specs(args: argparse.Namespace) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for cell in args.cells:
+        mode, gates = cell.split("/")
+        for start in args.starts:
+            for device in args.devices:
+                for seed in range(1, args.seeds + 1):
+                    out.append(
+                        {
+                            "run_id": f"{mode}-{gates}-{start}-{device}-s{seed}",
+                            "cell": cell,
+                            "mode": mode,
+                            "gates": gates,
+                            "task": args.task,
+                            "start": start,
+                            "device": device,
+                            "seed": seed,
+                            "model": args.model,
+                            "target_gate": args.target_gate,
+                            "max_steps": args.max_steps,
+                            "max_tokens": args.max_tokens,
+                            "timeout": args.request_timeout,
+                        }
+                    )
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--task", default="qkv_proj", choices=["qkv_proj", "attention_block"])
+    parser.add_argument(
+        "--cells",
+        default=",".join(CELLS),
+        help=f"comma-separated mode/gates cells (default: {', '.join(CELLS)})",
+    )
+    parser.add_argument("--starts", default="scratch", help="comma-separated: scratch, unfused")
+    parser.add_argument("--devices", default="sm86", help="comma-separated DeviceSpec names")
+    parser.add_argument("--seeds", type=int, default=3, help="repeats per cell")
+    parser.add_argument(
+        "--target-gate",
+        default="G3",
+        help="gate the agent is told to reach; G3 is the deepest gate this host can admit",
+    )
+    parser.add_argument("--max-steps", type=int, default=8)
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=32768,
+        help="per-step completion budget; 4096 makes this model return reasoning and no content",
+    )
+    parser.add_argument("--model", default=OPENROUTER_MODEL)
+    parser.add_argument("--request-timeout", type=float, default=600.0)
+    parser.add_argument("--workdir", default=None, help="default: results/ablation")
+    parser.add_argument("--out", default=None, help="directory for the two CSVs")
+    parser.add_argument("--jobs", type=int, default=1, help="runs in flight at once")
+    parser.add_argument("--credits", action="store_true", help="read account usage before/after")
+    parser.add_argument("--one", default=None, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    args.cells = [cell.strip() for cell in args.cells.split(",") if cell.strip()]
+    args.starts = [start.strip() for start in args.starts.split(",") if start.strip()]
+    args.devices = [device.strip() for device in args.devices.split(",") if device.strip()]
+    root = Path(args.workdir) if args.workdir else REPO_ROOT / "results" / "ablation"
+    root.mkdir(parents=True, exist_ok=True)
+
+    if args.one:
+        spec = json.loads(Path(args.one).read_text(encoding="utf-8"))
+        row = one_run(spec, root)
+        print(json.dumps(row))
+        return 0
+
+    plan = specs(args)
+    prepare_shared(plan, root)
+    meta: dict[str, Any] = {
+        "started": datetime.now(UTC).isoformat(),
+        "model": args.model,
+        "rates_usd_per_mtok": {"input": RATE_IN_USD_PER_MTOK, "output": RATE_OUT_USD_PER_MTOK},
+        "runs": [spec["run_id"] for spec in plan],
+    }
+    if args.credits:
+        meta["credits_before"] = fetch_credits()
+
+    rows: list[dict[str, Any]] = []
+    queue = list(plan)
+    while queue:
+        batch, queue = queue[: max(1, args.jobs)], queue[max(1, args.jobs) :]
+        procs = []
+        for spec in batch:
+            spec_path = root / "_specs" / f"{spec['run_id']}.json"
+            spec_path.parent.mkdir(parents=True, exist_ok=True)
+            spec_path.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+            print(f"# starting {spec['run_id']}", file=sys.stderr, flush=True)
+            procs.append(
+                (
+                    spec,
+                    subprocess.Popen(
+                        [sys.executable, __file__, "--workdir", str(root), "--one", str(spec_path)],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        cwd=str(REPO_ROOT),
+                        env=_env(),
+                    ),
+                )
+            )
+        for spec, proc in procs:
+            out, err = proc.communicate()
+            try:
+                row = json.loads(out.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                tail = (err or "").strip().splitlines()
+                row = {
+                    **{
+                        key: spec[key]
+                        for key in ("run_id", "cell", "mode", "gates", "task", "device", "seed")
+                    },
+                    "start": spec["start"],
+                    "model": spec["model"],
+                    "agent_status": "runner-error",
+                    "reason": (tail[-1] if tail else f"exit {proc.returncode}")[:300],
+                    "workspace": _relative(root / spec["run_id"]),
+                }
+            rows.append(row)
+            print(
+                f"[{row['run_id']:44s}] {str(row.get('agent_status')):14s} "
+                f"steps={row.get('steps_used', '')} "
+                f"deepest={row.get('deepest_gate_admitted', '')} "
+                f"codes={row.get('first_rejecting_codes', '')} "
+                f"${row.get('cost_usd', '')} {row.get('wall_clock_s', '')}s",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if args.credits:
+        meta["credits_after"] = fetch_credits()
+    costs = [float(row["cost_usd"]) for row in rows if str(row.get("cost_usd", "")) != ""]
+    meta["finished"] = datetime.now(UTC).isoformat()
+    meta["cost_usd_total"] = round(sum(costs), 6)
+    meta["prompt_tokens_total"] = sum(
+        int(row["prompt_tokens"]) for row in rows if str(row.get("prompt_tokens", "")) != ""
+    )
+    meta["completion_tokens_total"] = sum(
+        int(row["completion_tokens"]) for row in rows if str(row.get("completion_tokens", "")) != ""
+    )
+    (root / "credits.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+    out_dir = Path(args.out) if args.out else root
+    text = write_csv(out_dir / "ablation.csv", FIELDS, rows)
+    write_csv(out_dir / "ablation_summary.csv", SUMMARY_FIELDS, summarize(rows))
+    print(text, end="")
+    print(f"# wrote {out_dir / 'ablation.csv'} and {out_dir / 'ablation_summary.csv'}")
+    print(f"# total cost: ${meta['cost_usd_total']:.6f} over {len(rows)} run(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

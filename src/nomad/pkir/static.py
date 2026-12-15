@@ -6,6 +6,10 @@ Every failure carries a file, line, JSON Pointer and group.
 Device knowledge enters only through ``DeviceSpec``: tiers are resolved by name *or* portable
 role, placement is worker-generic, and a check whose DeviceSpec input is absent is **skipped**
 rather than run against a guessed CUDA default (``docs/portability-contract.md`` §5, §7).
+
+v0.3 adds the fused-attention constructs (contract §10): the obligations on a ``carry: true``
+buffer, the ``rescale`` and ``mask`` steps, and the two document-level facts the mutation study
+found were being caught only by a lowering template (staged operand depth, stride alignment).
 """
 
 from __future__ import annotations
@@ -139,7 +143,7 @@ def _buffer_name(ref: Any) -> str | None:
 def _before(path: tuple[Any, ...], other: tuple[Any, ...]) -> bool:
     """True when ``path`` precedes ``other`` in document order, at their first divergence."""
 
-    for left, right in zip(path, other):
+    for left, right in zip(path, other, strict=False):
         if left == right:
             continue
         return isinstance(left, int) and isinstance(right, int) and left < right
@@ -602,7 +606,39 @@ def _check_matmul(chk: _Check, mm: Any, path: tuple[Any, ...]) -> None:
                 f"matmul input {name!r} must be {required} (capabilities.matmul.{field}.dtype)",
                 path + ("matmul", field),
             )
+    _check_stages(chk, mm, path)
     _check_slots(chk, mm, path, "matmul")
+
+
+def _check_stages(chk: _Check, mm: Any, path: tuple[Any, ...]) -> None:
+    """Staged operands of one matmul must declare the same pipeline depth (contract §10.5).
+
+    `m07-stages-mismatch` was predicted at G1 and observed at G3: one consumer cannot drain two
+    slot arrays of different lengths per trip. An operand that declares *no* stages is exempt --
+    mixing a staged operand with an unstaged one is legal, and the fused RMSNorm -> GEMM region
+    does exactly that.
+    """
+
+    depths: list[tuple[str, int]] = []
+    for ref in (mm.a, mm.b):
+        name = _buffer_name(ref)
+        buffer = chk.doc.buffers.get(name) if name is not None else None
+        if buffer is not None and buffer.stages is not None:
+            depths.append((name, buffer.stages))
+    if not depths:
+        return
+    first_name, first = depths[0]
+    for name, stages in depths[1:]:
+        if stages == first:
+            continue
+        chk.add(
+            "S-CAPABILITY",
+            f"matmul at {loc_pointer(path)} consumes staged buffers {first_name!r} and {name!r} "
+            f"in the same trip, but they declare {first} and {stages} stages",
+            ("buffers", name, "stages"),
+            hint=f"give every staged operand of one matmul the same stages ({first})",
+            where={"buffers": [first_name, name], "stages": [first, stages]},
+        )
 
 
 def _check_reduce(chk: _Check, red: Any, path: tuple[Any, ...]) -> None:
@@ -734,6 +770,243 @@ def _check_layout(chk: _Check, lay: Any, path: tuple[Any, ...]) -> None:
     _check_slots(chk, lay, path, "layout")
 
 
+def _check_rescale(chk: _Check, step: Any, path: tuple[Any, ...]) -> None:
+    """``rescale``: the per-trip scaling of loop-carried state (contract §10.2)."""
+
+    _check_role(chk, step.role, path + ("rescale", "role"))
+    _check_slice_ref(chk, step.dst, path + ("rescale", "dst"), allow_overrun=False)
+    name = _buffer_name(step.dst)
+    buffer = chk.doc.buffers.get(name) if name is not None else None
+    if buffer is None:
+        chk.add(
+            "S-CAPABILITY",
+            f"rescale destination {step.dst!r} is not a buffer",
+            path + ("rescale", "dst"),
+        )
+    elif not buffer.carry:
+        chk.add(
+            "S-CAPABILITY",
+            f"rescale destination {name!r} is not declared carry: true; rescale updates "
+            "loop-carried state, so an ordinary tile is scaled with broadcast + elementwise",
+            path + ("rescale", "dst"),
+            hint=f"add `carry: true` to buffers.{name}, or use broadcast + elementwise mul (§9.3)",
+        )
+    axis = AXIS_INDEX[step.axis]
+    extents = _ref_extents(chk, step.dst)
+    if extents is not None and axis >= len(extents):
+        chk.add(
+            "S-SLICE",
+            f"rescale axis {step.axis!r} indexes axis {axis} of {step.dst!r}, whose extents are "
+            f"{extents}",
+            path + ("rescale", "axis"),
+        )
+        extents = None
+    if isinstance(step.factor, str):
+        _check_slice_ref(chk, step.factor, path + ("rescale", "factor"), allow_overrun=False)
+        factor = _ref_extents(chk, step.factor)
+        if factor is not None and not _is_vector(factor):
+            chk.add(
+                "S-SLICE",
+                f"rescale factor {step.factor!r} has extents {factor}; it must be rank-1 or "
+                "rank-2 with a unit axis",
+                path + ("rescale", "factor"),
+            )
+        elif factor is not None and extents is not None and max(factor) != extents[axis]:
+            chk.add(
+                "S-SLICE",
+                f"rescale factor {step.factor!r} has {max(factor)} element(s) but {step.dst!r} "
+                f"has {extents[axis]} on its {step.axis} axis",
+                path + ("rescale", "factor"),
+                where={"factor": factor, "dst": extents, "axis": axis},
+            )
+    _check_slots(chk, step, path, "rescale")
+
+
+def _is_predicate(expr: str) -> bool:
+    """Whether ``expr`` evaluates to a truth value rather than a number (contract §10.3)."""
+
+    try:
+        node = parse_expr(expr, where="predicate").body
+    except ExprError:
+        return True  # the parse failure is reported once, by `chk.expr`; do not double-report
+    if isinstance(node, ast.UnaryOp):
+        return isinstance(node.op, ast.Not)
+    return isinstance(node, (ast.Compare, ast.BoolOp))
+
+
+def _check_mask(chk: _Check, step: Any, path: tuple[Any, ...], allowed: set[str]) -> None:
+    """``mask``: a tile predicated by an affine condition over bound indices (contract §10.3)."""
+
+    _check_role(chk, step.role, path + ("mask", "role"))
+    if step.src is not None:
+        _check_slice_ref(chk, step.src, path + ("mask", "src"), allow_overrun=False)
+    _check_slice_ref(chk, step.dst, path + ("mask", "dst"), allow_overrun=False)
+    extents = _ref_extents(chk, step.dst)
+    if extents is not None and len(step.index) != len(extents):
+        chk.add(
+            "S-SLICE",
+            f"mask binds {len(step.index)} index name(s) {step.index} but {step.dst!r} has "
+            f"{len(extents)} axes {extents}; name one index per axis, in axis order",
+            path + ("mask", "index"),
+            where={"index": list(step.index), "dst": extents},
+        )
+    repeated = sorted({name for name in step.index if step.index.count(name) > 1})
+    if repeated:
+        chk.add(
+            "S-CAPABILITY",
+            f"mask index names must be distinct; {repeated} name more than one axis",
+            path + ("mask", "index"),
+            hint="give each axis of the destination its own index name",
+        )
+    shadowed = sorted(set(step.index) & allowed)
+    if shadowed:
+        chk.add(
+            "S-CAPABILITY",
+            f"mask index name(s) {shadowed} shadow an existing name",
+            path + ("mask", "index"),
+            hint="an index name must not reuse a param, tile.* or an enclosing loop variable",
+        )
+    chk.expr(step.where, allowed | set(step.index), path + ("mask", "where"), code="S-SLICE")
+    if not _is_predicate(step.where):
+        chk.add(
+            "S-SLICE",
+            f"mask where {step.where!r} is not a predicate; it must be a comparison or a "
+            "boolean combination of comparisons",
+            path + ("mask", "where"),
+        )
+    if step.src is not None:
+        _check_extents(chk, step.src, step.dst, path, "mask")
+    _check_slots(chk, step, path, "mask")
+
+
+def _check_carried(chk: _Check) -> None:
+    """What G1 proves about every ``carry: true`` buffer (contract §10.1).
+
+    A carried buffer is initialized before the loop that updates it, updated inside that loop,
+    never re-initialized by a ``fill`` inside it, and read somewhere. Deliberately *not* checked:
+    "updated exactly once per trip" (a running accumulator is legitimately written twice -- the
+    rescale and the matmul that accumulates into it) and "read after the loop" (a running row max
+    is consumed only inside the loop, by the factor it computes). Both stronger forms would reject
+    a correct online-softmax region, and the residue is a numeric fact for G4.
+    """
+
+    carried = [name for name, buffer in chk.doc.buffers.items() if buffer.carry]
+    if not carried:
+        return
+    writes: dict[str, list[tuple[tuple[Any, ...], tuple[_Loop, ...], str]]] = {}
+    reads: set[str] = set()
+    for step, path, loops in _iter_steps(chk.doc.body, ("body",)):
+        kind = step_kind(step)
+        body = getattr(step, STEP_KINDS[kind])
+        for field in WRITE_FIELDS:
+            name = _buffer_name(getattr(body, field, None))
+            if name in chk.doc.buffers:
+                writes.setdefault(name, []).append((path + (kind, field), loops, kind))
+        for field in READ_FIELDS:
+            name = _buffer_name(getattr(body, field, None))
+            if name is not None:
+                reads.add(name)
+    for name in carried:
+        at = ("buffers", name, "carry")
+        entries = writes.get(name, [])
+        in_loop = [entry for entry in entries if entry[1]]
+        if not in_loop:
+            chk.add(
+                "S-CAPABILITY",
+                f"buffer {name!r} declares carry: true but no step inside a for loop writes it; "
+                "a value no loop updates is not running state",
+                at,
+                hint="update it from a step inside the loop that carries it, or drop `carry: true`",
+            )
+            continue
+        carrying = in_loop[0][1][-1]
+        if not any(
+            carrying not in loops and _before(where, carrying.path) for where, loops, _ in entries
+        ):
+            chk.add(
+                "S-CAPABILITY",
+                f"carried buffer {name!r} is not initialized before the {carrying.var!r} loop "
+                f"that updates it ({loc_pointer(carrying.path)})",
+                at,
+                hint="fill or copy the running value once, before the loop; a carry has to start "
+                "from the identity of the update",
+            )
+        for where, loops, kind in entries:
+            if kind == "fill" and carrying in loops:
+                chk.add(
+                    "S-CAPABILITY",
+                    f"fill of carried buffer {name!r} inside the {carrying.var!r} loop "
+                    "re-initializes it every trip, which destroys the carry",
+                    where,
+                    hint="move the fill before the loop",
+                )
+        if name not in reads:
+            chk.add(
+                "S-CAPABILITY",
+                f"carried buffer {name!r} is never read; the running state it carries is dead",
+                at,
+                hint="consume it, inside the loop or in the epilogue, or drop the buffer",
+            )
+
+
+def _matmul_operands(chk: _Check) -> set[str]:
+    """Buffers a ``matmul`` reads as an ``a``/``b`` operand anywhere in the region."""
+
+    operands: set[str] = set()
+    for step, _, _ in _iter_steps(chk.doc.body, ("body",)):
+        if not hasattr(step, "matmul"):
+            continue
+        for ref in (step.matmul.a, step.matmul.b):
+            name = _buffer_name(ref)
+            if name in chk.doc.buffers:
+                operands.add(name)
+    return operands
+
+
+def _check_strides(chk: _Check) -> None:
+    """Row strides against the device's copy granule and mma leading-dimension rule (§10.5).
+
+    `m08-bad-stride` was predicted at G1 and observed at G3, because only the CUDA template's
+    string match noticed it. Both rules are skipped when the DeviceSpec omits their input (§7);
+    `trn2.yaml` declares no `ldm_multiple`, and a missing rule means *no* rule, never a guess.
+
+    Only a *declared* stride is checked against the copy granule: `stride` is by definition the
+    padding a lowering must preserve (spec §3), while the implied row width of a rank-1 statistic
+    vector is not a copy granule and must not be measured against one.
+    """
+
+    chunk = chk.device.copy_engines.chunk_bytes
+    matmul = chk.device.capabilities.matmul
+    operands = _matmul_operands(chk)
+    for name, buffer in chk.doc.buffers.items():
+        elem = _ELEM_BYTES[buffer.dtype]
+        stride = _as_int(try_eval(str(buffer.stride[0]), chk.tile)) if buffer.stride else None
+        if stride is not None and stride * elem % chunk:
+            chk.add(
+                "S-CAPABILITY",
+                f"buffer {name!r} row stride {buffer.stride[0]!r} is {stride} element(s) = "
+                f"{stride * elem} B, not a multiple of copy_engines.chunk_bytes {chunk} B",
+                ("buffers", name, "stride", 0),
+                hint=f"pad the row to a multiple of {chunk // elem} {buffer.dtype} element(s)",
+                where={"stride": stride, "bytes": stride * elem, "chunk_bytes": chunk},
+            )
+            continue  # one diagnostic per stride; the ldm rule would blame the same number twice
+        if matmul is None or matmul.ldm_multiple is None or name not in operands:
+            continue
+        width = _as_int(try_eval(str(buffer.shape[1]), chk.tile)) if len(buffer.shape) > 1 else None
+        ldm = stride if stride is not None else width
+        if ldm is None or ldm % matmul.ldm_multiple == 0:
+            continue
+        chk.add(
+            "S-CAPABILITY",
+            f"matmul operand {name!r} has leading dimension {ldm}, not a multiple of "
+            f"capabilities.matmul.ldm_multiple {matmul.ldm_multiple}",
+            ("buffers", name, "stride", 0) if buffer.stride else ("buffers", name, "shape"),
+            hint=f"pad the operand row to a multiple of {matmul.ldm_multiple} element(s)",
+            where={"ldm": ldm, "ldm_multiple": matmul.ldm_multiple},
+        )
+
+
 def _check_steps(chk: _Check) -> None:
     doc = chk.doc
     base = chk.params | {"tile.m", "tile.n", "tile.k", "bm", "bn"}
@@ -760,6 +1033,10 @@ def _check_steps(chk: _Check) -> None:
             _check_elementwise(chk, step.elementwise, path)
         if hasattr(step, "layout"):
             _check_layout(chk, step.layout, path)
+        if hasattr(step, "rescale"):
+            _check_rescale(chk, step.rescale, path)
+        if hasattr(step, "mask"):
+            _check_mask(chk, step.mask, path, allowed)
         if hasattr(step, "for_"):
             for_body: ForBody = step.for_
             chk.expr(for_body.trips, allowed | {for_body.var}, path + ("for", "trips"))
@@ -819,7 +1096,9 @@ def check_pkir(
     _resolve_tiers(chk)
     _check_placement(chk)
     _check_capacity(chk)
+    _check_strides(chk)
     _check_steps(chk)
+    _check_carried(chk)
     _check_boundary(chk, group, graph, plan)
 
     shape_names = chk.params | {"tile.m", "tile.n", "tile.k"}

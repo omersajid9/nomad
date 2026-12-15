@@ -127,7 +127,7 @@ class FusedNormGemmRegion:
 
     @property
     def shared_bytes_aligned(self) -> int:
-        """`shared_bytes` with each buffer's base rounded up to 16 B, which is what a launch asks."""
+        """`shared_bytes` with each buffer rounded up to 16 B, which is what a launch asks."""
         return sum(-(-part // 16) * 16 for part in self.smem_parts)
 
     @property
@@ -163,11 +163,20 @@ def _pinned_extent(assume: Any, param: str) -> int | None:
         values = [
             s.value
             for s in sides
-            if isinstance(s, ast.Constant) and isinstance(s.value, int) and not isinstance(s.value, bool)
+            if isinstance(s, ast.Constant)
+            and isinstance(s.value, int)
+            and not isinstance(s.value, bool)
         ]
         if names == [param] and len(values) == 1:
             return int(values[0])
     return None
+
+
+def _staged(ref: str, var: str, pointer: str) -> str:
+    """The buffer name of a staged reference `name[var]`, or a located `L-TEMPLATE`."""
+    match = re.fullmatch(rf"(\w+)\[{re.escape(var)}\]", _flat(ref))
+    _expect(match, pointer, f"expected a staged buffer indexed by {var}")
+    return match.group(1)
 
 
 def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
@@ -220,19 +229,18 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
     kt = gemm_loop["var"]
 
     # Buffers are identified from the steps that name them, so the document chooses the names.
-    x_stage = _flat(load_x["dst"])
-    ref = re.fullmatch(r"(\w+)\[%s\]" % re.escape(kt), x_stage)
-    _expect(ref, f"{_GEMM}/0/copy/dst", f"expected a staged buffer indexed by {kt}")
-    xs_buf = ref.group(1)
+    xs_buf = _staged(load_x["dst"], kt, f"{_GEMM}/0/copy/dst")
     _expect(
         _flat(stat_copy["dst"]) == f"{xs_buf}[{ks}]",
         f"{_STAT}/0/copy/dst",
         f"both passes must stage the activation through {xs_buf}",
     )
-    ref = re.fullmatch(r"(\w+)\[%s\]" % re.escape(kt), _flat(mm["b"]))
-    _expect(ref, f"{_GEMM}/7/matmul/b", f"expected a staged buffer indexed by {kt}")
-    b_buf = ref.group(1)
-    _expect(_flat(load_w["dst"]) == f"{b_buf}[{kt}]", f"{_GEMM}/1/copy/dst", f"expected {b_buf}[{kt}]")
+    b_buf = _staged(mm["b"], kt, f"{_GEMM}/7/matmul/b")
+    _expect(
+        _flat(load_w["dst"]) == f"{b_buf}[{kt}]",
+        f"{_GEMM}/1/copy/dst",
+        f"expected {b_buf}[{kt}]",
+    )
     _expect(mm.get("transpose_b") is True, f"{_GEMM}/7/matmul/transpose_b", "only W[N, K] operands")
 
     a_buf = _flat(normalize["dst"])
@@ -249,17 +257,30 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
     c_buf = _flat(to_shared["dst"])
 
     # The RMSNorm chain: square -> row sum -> accumulate -> mean -> + eps -> rsqrt -> broadcast.
+    stat_stage, gemm_stage = f"{xs_buf}[{ks}]", f"{xs_buf}[{kt}]"
     chain: tuple[tuple[Mapping, str, dict[str, Any]], ...] = (
-        (square, f"{_STAT}/1/elementwise", {"src": f"{xs_buf}[{ks}]", "op": "mul", "operand": f"{xs_buf}[{ks}]"}),
+        (
+            square,
+            f"{_STAT}/1/elementwise",
+            {"src": stat_stage, "op": "mul", "operand": stat_stage},
+        ),
         (rows, f"{_STAT}/2/reduce", {"src": xsq_buf, "op": "add", "axis": "row"}),
-        (accumulate, f"{_STAT}/3/elementwise", {"src": sqt_buf, "dst": sq_buf, "op": "add", "operand": sq_buf}),
+        (
+            accumulate,
+            f"{_STAT}/3/elementwise",
+            {"src": sqt_buf, "dst": sq_buf, "op": "add", "operand": sq_buf},
+        ),
         (mean, "/body/2/elementwise", {"src": sq_buf, "dst": sq_buf}),
         (eps_step, "/body/3/elementwise", {"src": sq_buf, "dst": sq_buf, "op": "add"}),
         (rsqrt, "/body/4/elementwise", {"src": sq_buf, "op": "rsqrt"}),
         (row_scale, f"{_GEMM}/3/broadcast", {"src": inv_buf, "axis": "row"}),
         (gain, f"{_GEMM}/4/broadcast", {"src": gs_buf, "axis": "col"}),
         (combine, f"{_GEMM}/5/elementwise", {"src": gt_buf, "op": "mul", "operand": rs_buf}),
-        (normalize, f"{_GEMM}/6/elementwise", {"src": f"{xs_buf}[{kt}]", "op": "mul", "operand": st_buf}),
+        (
+            normalize,
+            f"{_GEMM}/6/elementwise",
+            {"src": gemm_stage, "op": "mul", "operand": st_buf},
+        ),
     )
     for step, pointer, wanted in chain:
         for field, value in wanted.items():
@@ -296,10 +317,14 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
     _expect(set(doc["params"]) == {m, n, k}, "/params", f"expected exactly {m}, {n}, {k}")
 
     # Slices: the template realizes the canonical block-tile slices only.
+    def rows_of(name: str, axis: str, var: str) -> str:
+        block = f"b{axis}*tile.{axis}"
+        return f"{name}[{block}:{block}+tile.{axis},{var}*tile.k:{var}*tile.k+tile.k]"
+
     canon = {
-        f"{_STAT}/0/copy/src": f"{x_name}[bm*tile.m:bm*tile.m+tile.m,{ks}*tile.k:{ks}*tile.k+tile.k]",
-        f"{_GEMM}/0/copy/src": f"{x_name}[bm*tile.m:bm*tile.m+tile.m,{kt}*tile.k:{kt}*tile.k+tile.k]",
-        f"{_GEMM}/1/copy/src": f"{w_name}[bn*tile.n:bn*tile.n+tile.n,{kt}*tile.k:{kt}*tile.k+tile.k]",
+        f"{_STAT}/0/copy/src": rows_of(x_name, "m", ks),
+        f"{_GEMM}/0/copy/src": rows_of(x_name, "m", kt),
+        f"{_GEMM}/1/copy/src": rows_of(w_name, "n", kt),
         f"{_GEMM}/2/copy/src": f"{g_name}[{kt}*tile.k:{kt}*tile.k+tile.k]",
         "/body/8/copy/dst": f"{y_name}[bm*tile.m:bm*tile.m+tile.m,bn*tile.n:bn*tile.n+tile.n]",
     }
@@ -379,12 +404,14 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
     _expect(divisor > 0, "/body/2/elementwise/operand", "the mean divisor must be positive")
     pinned = _pinned_extent(doc.get("assume"), k)
     scale = divisor if mean["op"] == "scale" else 1.0 / divisor
+    found = f"`{k} == {pinned}`" if pinned is not None else f"no `{k} == <int>` predicate"
     _expect(
         pinned is not None and abs(scale * pinned - 1.0) <= 1e-9,
         "/body/2/elementwise/operand",
-        f"the mean over {k} is declared as a literal {mean['op']} by {divisor!r}, which is only "
-        f"sound while `assume` pins {k}; add `assume: [\"{k} == {round(1 / scale)}\"]` "
-        f"(found {pinned!r})",
+        f"the mean over {k} is declared as a literal {mean['op']} by {divisor!r}; PKIR v0.2 cannot "
+        f"name {k} as an operand, so that literal is only sound while `assume` pins {k}. Declare "
+        f'`assume: ["{k} == <length>"]` for the same length this operand divides by '
+        f"(`assume` carries {found})",
     )
     eps = _float(eps_step.get("operand"), "/body/3/elementwise/operand", "the rsqrt eps")
     _expect(eps >= 0, "/body/3/elementwise/operand", "eps must be non-negative")
@@ -462,8 +489,7 @@ class LoweredFusedKernel(LoweredKernel):
         return load_inline(
             name=self.name,
             cpp_sources=[
-                f"torch::Tensor {self.function}"
-                "(torch::Tensor x, torch::Tensor g, torch::Tensor w);"
+                f"torch::Tensor {self.function}(torch::Tensor x, torch::Tensor g, torch::Tensor w);"
             ],
             cuda_sources=[self.source],
             functions=[self.function],
@@ -492,7 +518,7 @@ def _gain(pad: bool) -> str:
     if pad:
         return (
             "const bool ok = k0 + c < K;  // pad: zero\n"
-            "    Gs[c] = ok ? G[k0 + c] : __float2half(0.0f);"
+            "      Gs[c] = ok ? G[k0 + c] : __float2half(0.0f);"
         )
     return "Gs[c] = G[k0 + c];  // no pad declared: unguarded"
 
@@ -548,7 +574,7 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
         stat_trips=r.trips[0],
         trips=r.trips[1],
         commit="cp_async_commit();" if any_async else "// no async copies: nothing to commit",
-        drain="cp_async_wait<0>();  // drain the statistics pass before the GEMM pass reuses a stage"
+        drain="cp_async_wait<0>();  // drain pass 1 before pass 2 reuses a stage"
         if any_async
         else "// no async copies: nothing to drain",
         stat_full_wait=(landed if any_async else "") + full
@@ -579,8 +605,8 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
     )
 
 
-_CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda (fused RMSNorm -> GEMM).
-// Do not edit: change the PKIR document and lower again.
+_CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.
+// Fused RMSNorm -> GEMM. Do not edit: change the PKIR document and lower again.
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
 #include <cuda_fp16.h>

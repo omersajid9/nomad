@@ -3,6 +3,10 @@
 `lower(doc, device)` is the single entry point every gate uses, and the only place that knows a
 backend exists (portability contract §6). The NKI backend is imported **lazily inside its branch**
 so a CPU or CUDA checkout never imports `nki`.
+
+Which *template* inside a backend covers a region is the backend's own business:
+`nomad.lowering.cuda.lower` routes between the tiled-GEMM and the fused RMSNorm -> GEMM templates
+on the constructs the body declares, so adding a region shape never edits this file.
 """
 
 from __future__ import annotations
@@ -12,11 +16,12 @@ from typing import TYPE_CHECKING, Any
 
 from nomad.devicespec.spec import DeviceSpec
 from nomad.lowering.common import LoweringError
-from nomad.lowering.cuda.tiled_gemm import (
+from nomad.lowering.cuda import (
+    TEMPLATES,
     CudaTarget,
     LoweredKernel,
 )
-from nomad.lowering.cuda.tiled_gemm import (
+from nomad.lowering.cuda import (
     lower as lower_cuda,
 )
 from nomad.pkir.models import PkirDoc, lowering_view
@@ -26,6 +31,7 @@ if TYPE_CHECKING:  # the frozen NKI interface; importing it for real would impor
 
 __all__ = [
     "BACKENDS",
+    "TEMPLATES",
     "CudaTarget",
     "LoweredKernel",
     "LoweringError",

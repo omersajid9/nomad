@@ -155,7 +155,7 @@ class GemmRegion:
 
     @property
     def shared_bytes_aligned(self) -> int:
-        """`shared_bytes` with each buffer's base rounded up to 16 B, which is what a launch asks."""
+        """`shared_bytes` with each buffer rounded up to 16 B, which is what a launch asks."""
         return sum(-(-part // 16) * 16 for part in self.smem_parts)
 
     @property
@@ -194,7 +194,9 @@ def _placement(doc: Mapping, target: CudaTarget) -> tuple[Any, str]:
     called directly. The pointer names whichever key the document actually writes.
     """
     places = doc.get("placement") or {}
-    key = target.name if target.name in places else "default" if "default" in places else target.name
+    key = target.name
+    if key not in places and "default" in places:
+        key = "default"
     return places.get(key), f"/placement/{key}"
 
 
@@ -513,8 +515,8 @@ def _epilogue(r: GemmRegion, target: CudaTarget, store: str) -> str:
     const int r = idx / BN, c = idx % BN;
     {store}
   }}"""
-    return f"""  // Merged epilogue (`copy {{src: acc, dst: <tensor>}}`): the document declares no scratch
-  // tile, so each warp stages one MMA fragment at a time -- the sm86 realization of a
+    return f"""  // Merged epilogue (`copy {{src: acc, dst: <tensor>}}`): no scratch tile is
+  // declared, so each warp stages one MMA fragment at a time -- the sm86 realization of a
   // register -> memory accumulator move (pkir-spec §4) -- and writes it out converted and masked.
   const int lane = tid % {target.threads_per_warp};
 #pragma unroll
