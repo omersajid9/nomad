@@ -649,16 +649,25 @@ def _agent_reasoning_share() -> float:
     return round(100 * reasoning / completion, 1)
 
 
-def _agent_plan_writes() -> tuple[int, int]:
-    """(runs that wrote ``plan.yaml``, runs that wrote anything).
+def _agent_plan_writes() -> tuple[int, int, int]:
+    """(runs that wrote ``plan.yaml``, runs that wrote ``graph.yaml``, runs that wrote anything).
 
     This is the whole of why E4 is a null result: ``mode: graph`` adds ``plan.yaml`` to the
     editable set and no run in either mode ever used it, because ``qkv_proj``'s graph has one op.
-    If this ever stops being (0, n) the paper's structural explanation is wrong.
+    If the first element ever stops being 0 the paper's structural explanation is wrong.
+
+    ``graph.yaml`` is counted beside it because the two answer different questions and the second
+    is the stronger one: declining the single extra action is one thing, never touching the
+    graph-level surface at all is another, and the second is the claim Sec.5.5 actually makes.
+    Every ``files_written`` value in the curated matrix is a kernel document or empty.
     """
     rows = _agent_runs()
     wrote = [r for r in rows if r["files_written"]]
-    return sum(1 for r in wrote if "plan.yaml" in r["files_written"]), len(wrote)
+    return (
+        sum(1 for r in wrote if "plan.yaml" in r["files_written"]),
+        sum(1 for r in wrote if "graph.yaml" in r["files_written"]),
+        len(wrote),
+    )
 
 
 def _agent_start_states_identical() -> dict[tuple[str, str], int]:
@@ -1777,6 +1786,29 @@ def _gpu_block_latency() -> tuple[int, int, int]:
     )
 
 
+def _gpu_block_latency_geomeans() -> tuple[int, float, float]:
+    """(shapes, SDPA geomean, torch.compile geomean) from the E1 TABLE's own 24 measured rows.
+
+    Not the same numbers as ``_gpu_baseline_geomeans``, and that is the point. The two files time
+    the same six shapes in different runs and disagree in the first decimal: ``baselines.csv`` gives
+    1.74/1.80 and this table 1.70/1.74. Sec.5.4 once said "both about 1.8x", which is true of
+    neither file -- generous to SDPA on both -- so both pairs are pinned here and the paper names
+    the source beside each. Two decimals rather than one, because at one decimal 1.6975 and 1.7394
+    both read 1.7 and the check could no longer tell the two baselines apart.
+    """
+    by_shape: dict[str, dict[str, float]] = {}
+    for row in _on_gpu("latency/on-gpu/block_latency.csv"):
+        if row["status"] == "ok":
+            by_shape.setdefault(row["shape"], {})[row["impl"]] = float(row["ms_median"])
+    sdpa = [d["eager"] / d["sdpa"] for d in by_shape.values()]
+    compiled = [d["eager"] / d["compile"] for d in by_shape.values()]
+    return (
+        len(by_shape),
+        round(statistics.geometric_mean(sdpa), 2),
+        round(statistics.geometric_mean(compiled), 2),
+    )
+
+
 def _gpu_nomad_column_reason() -> bool:
     """Every unavailable row in the GPU table blames the missing template, not the missing GPU.
 
@@ -2775,6 +2807,13 @@ CHECKS: list[tuple[str, object, object, str]] = [
         (6, 1.7, 1.8),
         "Sec.5.4",
     ),
+    (
+        "...and the E1 table's own 24 rows, which disagree in the first decimal (shapes, SDPA, "
+        "compile)",
+        _gpu_block_latency_geomeans,
+        (6, 1.70, 1.74),
+        "Sec.5.4, Sec.A.11",
+    ),
     # ---- E1, cost model ------------------------------------------------------------------------
     ("cost qkv flops", lambda: int(_cost_field("qkv_proj", "flops")), 805306368, "Sec.5.4"),
     (
@@ -2975,9 +3014,9 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.5",
     ),
     (
-        "E4's mechanism: plan.yaml writes / runs that wrote anything",
+        "E4's mechanism: plan.yaml / graph.yaml writes, over runs that wrote anything",
         _agent_plan_writes,
-        (0, 64),
+        (0, 0, 64),
         "Sec.5.5 (why E4 is null)",
     ),
     (

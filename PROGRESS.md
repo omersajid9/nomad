@@ -503,14 +503,14 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 15:55:37
+**Last watchdog poll:** 2026-12-15 16:01:12
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 6 | 6909 |
+| REPORT | 6 | 6968 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
@@ -519,7 +519,7 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GPU-LIAISON | 41 | 6615 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 175.77s (0:02:55)`
+**CPU suite:** `561 passed, 92 deselected in 191.27s (0:03:11)`
 <!-- AUTO:END -->
 
 ---
@@ -668,6 +668,16 @@ Kept here because every one of them cost us a real defect first, and none is che
   min and max, and I used *percentile* for a range position. The sentence I tried to fix was
   substantially right; the stale part was only the bound. **My restatement made an unchecked figure
   look independently confirmed** — "two derivations from one artifact are one check", in relay form.
+- **An auditor hunting one defect class starts manufacturing it.** After a day of finding stale and
+  unscoped prose I filed two suspected defects in an hour that were not defects: a body float
+  "floating past" the acknowledgments (there are **zero** body floats — all seven tables are in the
+  appendix), and an appendix heading reading *"the block is still not admitted"* against §5.4's
+  admitted-at-G5 (the paragraph scopes itself two sentences later: *"the all-bindings workspace above
+  is admitted; this paragraph is about the per-binding one, and the contrast between them is the
+  point"*). Both dissolved on **reading the surrounding text**, which is the same remedy as every
+  other find today. **A reviewer who flags too much gets ignored exactly like a guard that cries
+  wolf**, so the cost of a false positive is not zero — it is paid out of the attention the true
+  findings need. Check before filing, and say which findings you verified yourself.
 - **A gap is evidence of separation, not of clustering.** At the parity shape, `torch_ms`'s largest
   gap is 2.645 µs and `kernel_ms`'s is 2.661 µs — near-identical, and opposite in meaning. Torch's
   separates **26 draws from 6**; the kernel's separates **30 from 2**. One is a two-cluster
