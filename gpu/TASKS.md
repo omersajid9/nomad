@@ -770,9 +770,14 @@ and the reason is a single seed, not the phenomenon:
   6/6 and the p = 0.0022 row.
 - `tests-only` failures are **not** tolerance misses: five of six report `inf` worst error over
   300,936–311,791 of 393,216 elements (`worst |err| inf at (0, 20)`, etc.) — uninitialized or
-  never-stored output, the loop's mismatch signal at full strength. The sixth (`s6`) submitted a body
-  with no steps and never got past lowering (`L-UNSUPPORTED`: "no CUDA template covers a region whose
-  body declares no steps", `steps_used=0`, `$0.00`).
+  never-stored output, the loop's mismatch signal at full strength. The sixth (`s6`) is **not** a
+  difftest result at all: the model request failed at step 0
+  (`row.reason = model request failed: Expecting value: line 5 column 1 (char 22)` — a malformed
+  response the driver could not parse), so it made **no submission** (`steps_used=0`, `$0.00`); the
+  `L-UNSUPPORTED ... body declares no steps` in its `g4_reason` is just the untouched start workspace
+  going through the ladder afterwards. Excluding it as an infrastructural miss leaves
+  **5/6 vs 0/5, p = 0.0152** (unchanged), so the claim does not rest on that seed either way. Same
+  class as the T8 empty-completion request in `REQUESTS.md`, with a parse error besides.
 - Reasoning-token contrast reproduces: mean completion tokens **54,220** (`tests-only`) vs
   **24,990** (`full`).
 
