@@ -1,6 +1,6 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 16:28 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-15 20:55 · **Deadline:** 2026-12-18
 **Tests:** 561 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **`report/check_numbers.py` exiting 0 does NOT mean the paper is right** — it verifies the
@@ -10,6 +10,44 @@ artifacts against a hand-maintained transcription of the paper's claims and deli
 usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
 rather than held, so nobody blocks on someone else's half-landed file; the owning track fixes
 forward and the commit message says whose it is.
+
+## ⚠️ torch now runs on Trainium, and it beats our kernel by 69× and 401×
+
+**Done (316f88c).** `torch 2.13.0+cpu` + `torch-neuronx 2.13.3.0.1907` on the native `neuron`
+device. Sec.5.3's `speedup: null` finally has a baseline to divide by. Measured `x @ w.t()` in f16,
+20 iterations after 5 warmups, syncing every iteration:
+
+```text
+binding            NOMAD (device,ms)   eager (host,ms)   compile (host,ms)   eager/compile
+128x1024x3072      9.0936              0.1313            0.1604              0.819
+1000x1000x3000     73.2606             0.1827            0.2084              0.877
+1x64x64            0.0243              0.1110            0.1443              0.769
+```
+
+- **We lose by 69× and 401× on the two real GEMMs.** The timing bias runs *in our favour* (ours is
+  device-only, theirs includes host dispatch) and the gap survives it, so the bias cannot have
+  produced it. The 1×64×64 "4.56× win" is pure bias and we do not claim it.
+- **torch eager hits 32.85 TFLOP/s = 41.8% of the vendor's 78.64 TFLOP/s; we hit 0.113%.** So this
+  is not overhead on both sides — torch is doing real arithmetic near the rated rate.
+- **`torch.compile` is slower than eager at all three bindings** (1.22×, 1.14×, 1.30×) — same
+  direction as sm86, now on a second vendor's compiler. This one is a genuine cross-device result.
+- **Withdrawn:** Sec.5.3 said `speedup` was null because "`torch-neuronx` is not installed". It is
+  installed. The real reason is the device-vs-host measurement asymmetry.
+- **Four profilers are running now** on where the 69× goes: NEFF/dispatch granularity, tile size vs
+  the 128×128 PE array, the `tile.k + 8` stride padding (an sm86 bank-conflict idiom inherited
+  verbatim), and an adversarial audit of my own torch measurement. Open question: easy fix or
+  structural.
+- Why that torch build and not the vendor's own pin: runtime lib 2.34.10 lacks a symbol the 2.36
+  build needs; the fallback wants glibc 2.43 and we have 2.39. See `docs/trainium-torch-baseline.md`.
+
+## ⚠️ Corrected same day: the 58% spread was a loaded host, not a trend
+
+I widened `M1-K64-N64` to 0.3469–0.5495 (session floor 17→25) and wrote that the series had
+*predicted* its own widening. **That was an overstatement in our favour and is withdrawn.** Session
+133005 ran eager at 1.98× its cross-sweep median and compile at only 1.40×, so the ratio rose
+because the *baseline* degraded, not because compile improved; both GEMM bindings in that session
+are normal. The range still gets published (containment is what we test) but Sec.5.4 now attributes
+the step instead of counting it as evidence. Caught by the GPU liaison, verified independently here.
 
 ## ⚠️ The headline speedup is being restated: 11 draws → 32, and the published interval was wrong
 
