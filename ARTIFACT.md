@@ -88,12 +88,16 @@ Checked 42 packages in 49ms          # 0.16 s on an already-synced tree; a cold 
 
 $ uv run ruff check . && uv run ruff format --check .
 All checks passed!
-167 files already formatted            # .py AND .md: ruff formats python blocks inside markdown
+265 files already formatted            # .py AND .md: ruff formats python blocks inside markdown
+                                       # Verified in a clean clone at ba77b36, not just this tree.
+                                       # It rises as files land (241 at 7b32b46, eight commits
+                                       # earlier) -- the count is not a result, `All checks
+                                       # passed!` is. Do not treat it as a constant.
 
 $ uv run pytest -m "not gpu and not nki" -q
-499 passed, 92 deselected in 118.71s
+562 passed, 92 deselected in 211.54s   # BOTH counts rise as tracks land -- see the caution below
 
-$ bash tmp/ci_gate.sh                 # all three of the above, exactly as CI runs them
+$ bash scripts/ci_gate.sh              # all three of the above, exactly as CI runs them
                                       # exit 0, no output: that is what clean looks like
 ```
 
@@ -103,10 +107,11 @@ attempts to get a clean one.
 **The count moves hour to hour.** Several tracks were landing tests while this artifact was
 written: the collected total went 556 → 580 → 581 within half an hour, and the selected count went
 464 → 486 → 499. Treat it as "the suite is green", never as a constant. The authoritative check is
-`bash tmp/ci_gate.sh` (ruff check + ruff format + pytest, exactly what `.github/workflows/ci.yml`
-runs) exiting 0. One caution if you run it on a busy tree: it writes `tmp/.pytest_out`,
-`tmp/.suite_line` and `tmp/.ci_bad_files` at fixed paths, so two copies running at once overwrite
-each other's record — trust the exit code of *your* invocation, not those files.
+`bash scripts/ci_gate.sh` (ruff check + ruff format + pytest, exactly what
+`.github/workflows/ci.yml` runs) exiting 0. It drives everything through `uv run`, so it needs
+neither conda nor this node. The development copy at `tmp/ci_gate.sh` is scratch, is **not** in the
+repository, and writes shared records at fixed paths that two concurrent copies overwrite — if you
+have one, trust the exit code of *your* invocation and not those files.
 
 **It was not green in every run we took, and that is worth being specific about.** Over the
 half-hour this file was written, the same command returned `32 failed`
@@ -137,19 +142,22 @@ passing test and this artifact never counts one as such.
 **On this node specifically** (not for an outside reader): `AGENT_RULES.md` fixes the environments
 at `.conda/nomad` (CPU) and `.conda/nomad-nki` / `.conda/nomad-trn-dev` (Neuron), scratch at
 `./tmp`, and forbids SLURM entirely. `bash tmp/ci_gate.sh` runs exactly what CI runs using
-`.conda/nomad`, and exits 0 when the tree is green.
+`.conda/nomad` and exits 0 when the tree is green — the faster local path. It is gitignored, which
+is why the artifact instructions above send an outside reader to `scripts/ci_gate.sh` instead.
 
 ---
 
 ## 3. The scripts
 
-Three, all under [`scripts/`](scripts/). They write only under `tmp/` and make no network call.
+Four, all under [`scripts/`](scripts/). They write only under `tmp/` (creating it if a clean
+checkout lacks it, since it is gitignored) and make no network call.
 
 | script | what it answers | spends? |
 |---|---|---|
 | `bash scripts/hw_probe.sh` | which of the three situations am I in, and what will come back `unavailable` | no |
 | `bash scripts/repro_cpu.sh` | run every claim that needs no accelerator; PASS / FAIL / **SKIP-with-reason** per claim | no |
 | `bash scripts/agent_dryrun.sh` | exercise the agent path with **zero** provider calls | **no — that is its purpose** |
+| `bash scripts/ci_gate.sh` | is the tree green by CI's own three commands, run through `uv` | no |
 
 `repro_cpu.sh` takes `--only lint,tests,numbers,e2,e3,cost,block,qkv` and `--list`, keeps per-claim
 logs under `tmp/artifact-repro/<stamp>/`, and exits non-zero only if something **failed** — a claim

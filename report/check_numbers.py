@@ -4874,7 +4874,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
 # reproduces it. These are a review step, not an automated one.
 UNCHECKABLE: list[tuple[str, str]] = [
     (
-        "CPU suite: 561 passed, 92 deselected (measured at 1fc79b3, 2026-12-15T16:23Z; was 354 at "
+        "CPU suite: 562 passed, 92 deselected (measured at ba77b36, 2026-12-16T00:55Z; was 354 at "
         "7fc0150 09:45Z -- pure growth, the deselect count never moved). Re-stamp the commit AND "
         "the time with the number: the stamp is the only thing telling a reader this is a hand "
         "figure. The previous stamp read '2db3b11, 17:20Z', but 2db3b11 was committed 14:57Z and "
@@ -4895,7 +4895,7 @@ UNCHECKABLE: list[tuple[str, str]] = [
         ".conda/nomad/bin/python -m pytest tests/unit/test_lowering_fused.py --collect-only -q",
     ),
     (
-        "Neuron suite: 66 passed, 4 skipped (measured at 1fc79b3, 2026-12-15T16:23Z, SEPARATELY "
+        "Neuron suite: 66 passed, 4 skipped (re-measured at ba77b36, 2026-12-16T00:30Z, SEPARATELY "
         "from the CPU half -- different env, so one commit stamp covers both only when both were "
         "actually re-run; do not carry one half's stamp over to the other). The 4 are "
         "tests/nki/test_nki_device.py:146,160,179,193, which skip in this env because `nrtpy` is "

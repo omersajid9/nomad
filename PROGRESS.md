@@ -45,6 +45,30 @@ stale figure can hide under a green run. Two items cleared, one of them a real d
   carried (`norm_gemm_atol` takes inputs only, scales in `w` and `g`, invariant in `x`) are asserted
   in `tests/unit/test_fused_difftest.py:272-306`, and the "do not restore the CPU figure" warning
   now lives in the check's own docstring.
+### The artifact told an evaluator to run a script that is not in the repository
+
+- **`ARTIFACT.md` pointed three times at `bash tmp/ci_gate.sh`, and `tmp/` is gitignored.** Same
+  defect class as this morning's CI failure: a path that exists on every developer machine and on
+  no clean checkout. An evaluator following the artifact instructions got "No such file".
+- **Fixed by promoting it, not by deleting the reference.** New tracked `scripts/ci_gate.sh` drives
+  CI's three commands through `uv run`, so it needs neither conda nor this node. Verified by
+  running it in a clean clone with `tmp/` deleted: **exit 0**. The conda-pinned `tmp/ci_gate.sh`
+  stays as our faster local path, now labelled as scratch that an outside reader is not sent to.
+- **It had the same bug.** First draft did `mktemp -d "$ROOT/tmp/..."` *before* creating `tmp/` —
+  the exact assumption I spent this morning fixing. Caught before commit; `mkdir -p` now precedes it.
+- **Two stale figures in the artifact's expected-output transcript:** `499 passed` (now **562**) and
+  `167 files already formatted` (now **265**). An evaluator comparing against a transcript 63 tests
+  off would reasonably conclude the artifact does not reproduce.
+- **I got the second one wrong first, and the correction is the point.** I wrote 241 with an
+  explanation that untracked scratch inflates the count. Both were wrong: a genuinely fresh clone at
+  `ba77b36` reports **265**, identical to the working tree, so ruff *does* honour `.gitignore`. The
+  241 was simply an older commit — my "clean checkout" had silently failed to check out and was
+  eight commits behind. **A measurement from a tree you did not verify the state of is not a
+  measurement.** The figure now says which commit and which clone it came from.
+- **Suite figures restamped** from `1fc79b3`/561 to `ba77b36`/562 in `main.tex` (both occurrences)
+  and in the aid. They were stamped, so neither was ever false — a stamped number that moves is not
+  a stale number, which is the whole reason for stamping.
+
 - **And the audit found the hole it came through.** §4's sentence states *both* counts, and only the
   first was guarded — retiring an entry moves the two in **opposite directions at once**, so a
   silent miscount was one edit away. The exception count is now checked on the same footing, and

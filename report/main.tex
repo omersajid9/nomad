@@ -226,7 +226,7 @@ NOMAD is over 18{,}000 lines of Python under \code{src/nomad} --- a bound rather
 because the backends are still growing. \textbf{The agent's entire interface is nine \code{nomad}
 subcommands; it may edit only \code{plan.yaml} and \code{kernels/*.pkir.yaml}}, and the harness hashes
 \code{task.yaml}, \code{graph.yaml}, \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run
-if one changed. At \code{1fc79b3} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron
+if one changed. At \code{ba77b36} the CPU suite is \textbf{562 passed, 92 deselected} and the Neuron
 suite \textbf{66 passed, 4 skipped} --- the four being on-device tests that skip \emph{in the NKI
 environment}, which has no \code{nrtpy}; \S\ref{sec:portability}'s device results come from a
 separate environment that has it. \textbf{Nothing was
@@ -1016,7 +1016,7 @@ is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
 
-At \code{1fc79b3} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron suite is
+At \code{ba77b36} the CPU suite is \textbf{562 passed, 92 deselected} and the Neuron suite is
 \textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
 environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
 \S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
