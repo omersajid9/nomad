@@ -601,8 +601,8 @@ task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a findi
 runs the 95\% upper bound on a zero rate is roughly one in two, and at three runs per mode the
 per-mode comparison bounds nothing at all. \textbf{The obvious objection --- that the output budget
 was simply too small --- is a measured non-fix.} Re-running at \code{max\_tokens} \textbf{65{,}536},
-double that setting,
-still wrote no \code{plan.yaml} in either seed: both ended at max-steps, \code{plan.yaml} stayed
+double the 32{,}768 those six ran at, still wrote no \code{plan.yaml} in either seed: both ended at
+max-steps, \code{plan.yaml} stayed
 byte-identical to the pristine start, one seed reproduced the 32{,}768 outcome exactly for
 $2.2\times$ the tokens and the other ended \emph{worse} than its own start state. The failures did
 not disappear, they moved up to the new ceiling --- \textbf{five calls} across the two runs returned
@@ -758,13 +758,17 @@ AI-assisted coding was used throughout; interpretation of all results is ours.
 
 \appendix
 
-\section{Supporting detail: per-mutant tables, per-contrast tables, and E4 in full}
+\section{Supporting detail: the row-level tables, and every section in full}
 \label{sec:appendix}
 
-These two tables are the row-level evidence behind \S\ref{sec:gatestudy} and \S\ref{sec:agent}.
-Both are cited from the body and neither is required to follow the argument there; they are
-here so that every per-mutant verdict and every contrast remains inspectable at full detail
-rather than summarised away.
+The two tables below are the row-level evidence behind \S\ref{sec:gatestudy} and \S\ref{sec:agent},
+and the subsections after them carry each body section's derivation in full: the gate stack
+(\S\ref{sec:gatesfull}), the methodology and both hosts (\S\ref{sec:methodfull}), E1
+(\S\ref{sec:e1detail}), E2 (\S\ref{sec:e2detail}), E3 (\S\ref{sec:e3detail}), E4
+(\S\ref{sec:e4detail}) and the limitations (\S\ref{sec:limitsfull}). Nothing here was moved out of
+the body for being weak --- it was moved for being derivation, and \textbf{no measured result and no
+limitation was cut to shorten the body}. The body states each experiment's result, its $n$ and its
+sharpest number; everything behind those statements is here.
 
 \begin{table*}[t]
 \caption{E2 per-mutant first rejecting gate, \code{full} versus \code{tests-only}, on both hosts.
@@ -895,19 +899,13 @@ cost model still produces no roofline at all.
 The two hosts in full, how the checker treats sessions not yet curated into
 \code{experiments/}, and the derivation of the G4 tolerance.
 
-\code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{146 figures, all matching} at the time of writing,
-including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
-exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
+Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
 session id --- including each run's raw \code{log.jsonl}, because for the agent session the summary
 table and the log disagree about what the loop saw and only the log answers the question the section
 asks. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
-agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
-further 20 figures come from running a tool, or from raw runner output
-that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
-the command that reproduces each, and are a review step rather than an automated one.
+agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy.
 
 \paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
 GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,

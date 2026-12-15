@@ -90,14 +90,40 @@ both floats and a ~100-word summary that names what the table cannot — `m12` a
 any host, `m13`'s dependence on which shapes the task binds, the four unpredicted migrations, and
 the two manifest predictions left unedited.
 
+The gate stack, Methodology and E3 followed, as `\subsection{The gate stack in full}`
+(`\label{sec:gatesfull}`), `\subsection{Methodology in full}` (`\label{sec:methodfull}`) and
+`\subsection{E3 in full}` (`\label{sec:e3detail}`).
+
 | | excl. floats | incl. floats (PDF-comparable) |
 |---|---:|---:|
-| **body** (counts against the limit) | **7,889** | **8,941** |
-| appendix (does not) | 10,676 | 11,108 |
+| **body** (counts against the limit) | **6,361** | **7,413** |
+| appendix (does not) | 12,864 | 13,296 |
 
-Against the coordinator's ~3,750-word calibration the body is still **~2.4× over**, so the structural
-lever remains the binding one. The appendix now carries **more words than the body**, which is the
-intended end state: nothing measured was deleted to get here. **No page count in this project is measured** — there is no LaTeX on
+The appendix now carries **twice the body**, which is the intended end state: nothing measured was
+deleted to get here.
+
+### The 3,750 target is not reachable, and here is the arithmetic
+
+Against the ~3,750-word calibration the body is **~2.0× over**. Six structural moves have taken it
+from 12,946 to 7,413 and the cheap ones are now spent. What is left:
+
+| | words | reducible to | why not lower |
+|---|---:|---:|---|
+| body floats (5 tables) | **1,052** | 1,052 | `tab:e1` alone is 425 and is a proposal "never cut" item |
+| abstract + Introduction | 1,167 | ~650 | — |
+| five experiment summaries | 2,176 | ~1,400 | each must state its result, *n* and sharpest number |
+| Limitations | 551 | ~350 | a limitation is never cut |
+| Related work + Conclusion | 821 | ~500 | — |
+| exposition (separation, gate stack, Implementation, Methodology) | 1,646 | ~600 | already summaries pointing at the appendix |
+| **floor** | | **~4,550** | |
+
+So **~4,550 is the floor** under the four standing rules, and 3,750 is below it by ~800. Something
+has to give, and the honest candidates are: move a float (`tab:e1`, 425 words, but it is a "never
+cut" item), or re-examine the budget itself. **The 3,750 is an assumption, not a measurement** — it
+comes from one six-page acmart sample with a different float density, and **no page count in this
+project has ever been measured**, because there is no LaTeX on this host and `acmart.cls` is not in
+the repo. Before cutting 800 more words out of a paper that currently states every result with its
+*n*, the budget is the cheaper thing to check. **No page count in this project is measured** — there is no LaTeX on
 this host and `acmart.cls` is not in the repo — so ~3,650 is a calibration from one six-page acmart
 sample with a different float density, and should be quoted as an estimate wherever it appears.
 Next candidates by evidence-to-words: the E2 prose the tables already state.

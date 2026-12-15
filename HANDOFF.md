@@ -215,6 +215,22 @@ Each of these cost real time or real money to establish. None is obvious from th
   a device, and a numeric oracle became one refused by reasoning over the document alone. That is the
   project's thesis happening to one of our own mutants mid-series, and the per-sweep gate attribution
   dates it.
+- **Three independent artifacts date the `V-EQUIV` landing to session `043008`, and one of them looks
+  like a regression.** `mutants.csv` has `m09` go `G3 L-TEMPLATE → G2 V-EQUIV` and `m11` go
+  `G4 D-MISMATCH → G2 V-EQUIV`; `gates.csv` has `deepest_admitted` go **G2 → G1** (G0 for 3 sessions,
+  G2 for 6, G1 for every one of the 19 since). Different code paths, different workspaces, same
+  session boundary, nothing arranged for that to happen. **The G1 step reads as a capability loss and
+  is the exact opposite: a stronger G2 lowers `deepest_admitted` by construction**, because the
+  as-scaffolded block is now *rejected* at G2, so the deepest *admitted* gate must drop to G1. Nobody
+  caught it for 19 sessions because **a number going down is not what a stale-figure check looks
+  for.** Note also that "rejected at G2 by `V-EQUIV`" and "`deepest_admitted = G1`" are the same
+  statement in two artifacts, not a disagreement.
+- **`mutants.csv` has `expected_code` *before* `observed_codes`, and a careless grep reads the
+  prediction.** Scanning a row for the first gate-code-shaped match returns `expected_code`, which is
+  constant by design — so the series looks frozen and the real migration is invisible. I nearly
+  challenged the finding above on exactly that read. **A column that never changes across sessions
+  should prompt the question "am I reading a prediction rather than an observation?"** — which is the
+  inverse of the staleness check, where a frozen number is the thing you are hunting.
 - **`pad: zero` is not a generic fix for a `V-OOB` overhang.** It is safe exactly when the padded
   lane is never read by a reduction a valid element depends on. The NKI lowering **refuses it
   outright** and clips instead.
