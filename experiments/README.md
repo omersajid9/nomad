@@ -825,12 +825,25 @@ baselines use against us, pointed the other way.
 
 #### The two remaining caveats
 
-**The geomean covers 8 of 12 rows** (`contributes_to_geomean`), in every session so far. Both `norm` rows
-carry `torch_ms: null` and both `split` rows carry a `TypeError`. **The exclusions are not a random
-sample and they are biased toward us**: `split` and `merge` are the two layout regions that do a full
-round trip through global memory, so they are among the rows most likely to be slow — and `split` is
-excluded while `merge`, the volatile region that carries the headline, is counted. A geomean that
-drops one of the two expensive regions and keeps the other is not a whole-block number.
+**The geomean covers 8 of 12 rows in the first three sessions and 10 of 12 in `075008`**
+(`contributes_to_geomean`) — it is **not** "8 of 12 in every session so far", which is what this
+paragraph said until the fourth session landed. Both `norm` rows carry `torch_ms: null` in all four;
+the two `split` rows carried a `TypeError` until `b720aeb` and time from `075008` on. **The
+exclusions are not a random sample and they are biased toward us**: `split` and `merge` are the two
+layout regions that do a full round trip through global memory, so they are among the rows most
+likely to be slow — and in the first three sessions `split` was excluded while `merge`, the volatile
+region that carries the headline, was counted. A geomean that drops one of the two expensive regions
+and keeps the other is not a whole-block number.
+
+**The bias ran the opposite way to the one we argued, and the correction is worth more than the
+caveat.** We reasoned that excluding `split` biased the geomean *upward* because a global round trip
+must be slow. When `split` finally timed it was **4.7668 and 4.4667, the two fastest rows in the
+table** — because its `eager_layout` baseline is a reshape/permute/contiguous that pays the same
+round trip, so the ratio is a copy against a copy. The exclusion was biasing the figure *downward*.
+The reasoning error is the one `speedup_is_vs` exists to prevent: **an absolute cost and a ratio
+against a baseline paying the same cost are different quantities.** The conclusion survives anyway —
+a geomean over "the rows that happened to work" is not a whole-block number regardless of which way
+the omission leans — but it survives for a reason we had not established when we first wrote it.
 
 **These are per-region speedups and are not comparable to the whole-block baselines**
 (`speedup_is_vs`). Every `speedup` is a region against **its own** torch equivalent. The report

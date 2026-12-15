@@ -114,6 +114,18 @@ stable in character and unstable in its last digit, and the word "speedup" is do
 - **The geomean drifts across sessions: `0.56x`, `0.55x`, `0.58x`.** Same host, same shapes, same
   commit family. Almost all of it is the smallest shape, whose `compile_ms` moved `0.1065 / 0.1091 /
   0.0949` — so quote it to two significant figures at most, and prefer a range to a point.
+
+  **Updated 2026-12-15 with the full sweep, which is the figure to use: `0.54x` to `0.64x` over the
+  24 sessions that ran `qkvcompile`.** Min `0.54` (`061005`, `072005`), max `0.64` (`064005`), a
+  1.19x spread. The three values above are a window onto that, not the extent — enumerating three
+  sessions when 24 exist is the same understatement as quoting `attn` at `0.5574--0.6454` when a
+  fourth session put it at `0.8012`, and it is in the same direction, making our own number look
+  tighter than it is. **`report/main.tex:1839` already states the range as `0.54--0.64x`, inverted
+  to `1.6--1.9x slower`** — so this sweep is an independent confirmation of the paper rather than a
+  correction to it, which is the rarer outcome and worth labelling as such. The two files that still
+  quote a point are `report/README.md:259` (geomean **`0.59x`**, offered as the *correction* to the
+  flat `0.44x` error — so the fix for an over-precision error is itself one session's value) and
+  this track's own note in `gpu/TASKS.md`. Routed and corrected respectively.
 - **`M1000-K1000-N3000` returns `0.243712 ms` for *both* implementations in all three sessions,
   bit-identical.** Identical rather than merely close, reproduced six times, is not a coincidence and
   is not evidence that compile "ties" there — it is the signature of both paths dispatching the same
@@ -1519,11 +1531,21 @@ session  git_head   has b720aeb   has 786f8e3   split timed?
 075008   3a11883     YES          no            YES (4.7668 / 4.4667)
 ```
 
-The `split` column flips exactly where `b720aeb` enters and nowhere else. Three independent lines now
-agree — the diffstat (`b720aeb` edits `difftest/groups.py`, `c657920` edits no `src/` file), the
-commit timestamps (13:40 against 13:43), and this table, which uses neither. The third is the one to
-put in front of a reader, because it is the only one that cannot be wrong about *our* process: it
-reads what the box had, not what we think we did.
+The `split` column flips exactly where `b720aeb` enters and nowhere else.
+
+**Two independent lines agree, not three, and the first draft of this paragraph claimed three.** I
+wrote "the diffstat, the commit timestamps, and this table" as if they were three checks. The
+diffstat and the timestamps **both read the same git history** — one source, consulted twice, which
+is a tally and not corroboration. The genuinely separate line is the pairing of the box's recorded
+`git_head` with the *observed* behaviour of `split`: the ancestry test still reads the repo, but the
+"timed or errored" column does not, and that column is what carries the inference. **Counting
+restatements of one source as independent confirmations is the same error as quoting four runs of an
+unchanged pipeline as four-fold reproducibility**, which this file rules against two sections below,
+and I committed it while assembling evidence for a correction about over-claiming. (Caught by the
+coordinator.)
+
+So: put the table in front of a reader and mention the diffstat as corroboration. The table is the
+one that cannot be wrong about *our* process — it reads what the box had, not what we think we did.
 
 It also settles a second thing in passing. **No committed session carries `786f8e3`**, so `norm`'s
 two rows are excluded in all four *because those sessions predate the baseline*, not because the

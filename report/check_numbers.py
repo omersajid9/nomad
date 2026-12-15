@@ -237,13 +237,26 @@ _BLOCK_REASON_BODY = (
     "(--all-bindings, a document per region per binding): that workspace IS admitted at G5 "
     "with measured cuda-event timing. THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE "
     "SPEEDUP DOES NOT -- every blkall session is admitted at gate timing with 0 diagnostics, "
-    # NOTE, and it belongs here rather than in the quote: the `split` fix is b720aeb, which edits
-    # difftest/groups.py and harness/check.py. It is NOT c657920 -- that commit's subject describes
-    # the fix precisely and in the first person, and its diffstat touches no src/ file at all. Both
-    # this literal and main.tex said c657920 until the diffstats were read. A commit message is a
-    # claim; a diffstat is the artifact. Do not re-add this explanation INSIDE the string below:
-    # the string is a byte-exact quote of the CSV field and commentary in it is drift, which is
-    # exactly how this check caught the first attempt at this correction.
+    # NOTE, and it belongs here rather than in the quote: the `split` fix is b720aeb, not c657920.
+    # The evidence to prefer is the ARCHIVE, not our commit history -- each session's env.json
+    # records the git_head it ran at, and the coverage column flips exactly where b720aeb enters
+    # and nowhere else:
+    #
+    #     072005  172f26a  no b720aeb   split NOT timed (TypeError)
+    #     073006  2bf9349  no b720aeb   split NOT timed (TypeError)
+    #     074007  248251e  no b720aeb   split NOT timed (TypeError)
+    #     075008  3a11883  HAS b720aeb  split timed, 4.7668 / 4.4667
+    #
+    # That is evidence about the runs rather than about ourselves, for the same reason a device
+    # oracle beats a CPU model. The diffstat argument -- c657920's subject describes the fix in the
+    # first person while touching no src/ file -- reaches the same answer by reading the same git
+    # history, so it is the SAME check, not a second one, and is recorded here as corroboration
+    # rather than counted. A commit message is a claim; the archive is the artifact.
+    #
+    # Do not re-add any of this INSIDE the string below. It is a byte-exact quote of the CSV field,
+    # commentary in it is drift, and a `reason` field saying which commit carries a fix stops being
+    # a reason and becomes a changelog -- after which the caption's claim to quote it VERBATIM has
+    # to survive every future editorial addition. This check caught exactly that on the first try.
     "and every one reports a different geomean (over 8 of its 12 rows before b720aeb and 10 "
     "of 12 after, so two reported geomeans are comparable only at equal coverage: norm had no "
     "torch baseline, split raised TypeError in the timing path, fixed at b720aeb). "
@@ -1402,8 +1415,15 @@ def _block_g5() -> dict[str, object]:
 
     Coverage is asserted as CHANGING rather than as a constant. Four sessions are committed: the
     earlier ones count 8 of 12 and the later ones 10, because `split` raised a harness TypeError in
-    the timing path until b720aeb, and `norm`'s two rows are STILL uncounted in every session for
-    want of an rmsnorm entry in GROUP_BASELINES. So no session reports all 12, the excluded rows are
+    the timing path until b720aeb, and `norm`'s two rows are uncounted in every committed session
+    because all four PREDATE 786f8e3, which added the missing rmsnorm entry to GROUP_BASELINES.
+    That cause is worth stating exactly: an earlier version of this docstring said the rows were
+    uncounted "for want of an rmsnorm entry", which was true when written and is now false about
+    the SOURCE while remaining true about the ARCHIVE -- the entry exists at
+    src/nomad/reference/block.py, and no committed session carries the commit that added it. Prose
+    describing an artifact inherits the artifact's tense, so a reader who checks GROUP_BASELINES,
+    finds the entry and concludes this docstring is wrong would have the cause right and the
+    conclusion wrong. So no session reports all 12, the excluded rows are
     biased in our favour, and two reported geomeans are comparable only at equal coverage -- which
     is why the per-binding geomeans here are taken over the regions timed in EVERY session rather
     than over whatever each session managed.
@@ -3204,7 +3224,9 @@ CHECKS: list[tuple[str, object, object, str]] = [
 # reproduces it. These are a review step, not an automated one.
 UNCHECKABLE: list[tuple[str, str]] = [
     (
-        "CPU suite: 354 passed, 92 deselected (at 7fc0150, 2026-12-15T09:45Z)",
+        "CPU suite: 561 passed, 92 deselected (at 2db3b11, 2026-12-15T17:20Z; was 354 at 7fc0150 "
+        "09:45Z -- pure growth, the deselect count never moved). Re-stamp the commit AND the time "
+        "with the number: the stamp is the only thing telling a reader this is a hand figure",
         '.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q',
     ),
     (

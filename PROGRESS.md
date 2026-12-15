@@ -456,23 +456,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 14:53:49
+**Last watchdog poll:** 2026-12-15 15:00:29
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 6503 |
+| REPORT | 6 | 6713 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 6120 |
+| GPU-LIAISON | 41 | 6163 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 191.56s (0:03:11)`
+**CPU suite:** `561 passed, 92 deselected in 168.03s (0:02:48)`
 <!-- AUTO:END -->
 
 ---
@@ -536,6 +536,24 @@ Kept here because every one of them cost us a real defect first, and none is che
   six-page sample. See B10.
 - **Two blockers always reported together can hide that one tool closes both** — and a fix abandoned
   for the harder half is abandoned for the easier half too. Also B10.
+- **Scope a number to its run and it cannot go stale — it can only become incomplete.** The single
+  most useful rule produced all day. `block_g5_rows.py:19,26` quotes `8 of 12 rows`, `1.0057` and
+  `attn` at `0.6316` — all stale-era values, all still correct, because each names its session
+  *inside the sentence* ("In `20261215-072005` that is 8 of 12 rows"). **Every figure that went
+  stale today was written as a property; every figure written as an observation of a named run
+  survived.** Incompleteness is a far cheaper failure than falsity and a reader can see it.
+- **A check broken in the direction of good news is the expensive kind.** `^Overfull` returned 0
+  instead of 302; `-m gpu` returned 5 instead of 22. Both matched the *form* of the thing rather
+  than the thing, and both read as a clean bill of health.
+- **An understated range reads as a tighter result, so nothing about it feels wrong on re-reading** —
+  and a staleness guard watching for numbers that fail to grow will never look at a range that got
+  *narrower*. This is the mechanism behind the `deepest_admitted` G2→G1 inversion sitting unexamined
+  for 19 sessions, and behind `attn` being quoted as `0.5574–0.6454` in two separate files by two
+  separate tracks: three of four observations, max understated by 24%, **in our favour** both times.
+- **Counting restatements of one source as independent confirmations is a tally, not corroboration.**
+  A diffstat and a commit timestamp both read git. The separable line was the box's recorded
+  `git_head` paired with *observed* `split` behaviour, because the observation does not read the
+  repo. Same error as quoting four runs of an unchanged pipeline as four-fold reproducibility.
 
 What it said while in force: the start tree was six documents, `per_binding` defaulting to `False`,
 and the unedited scaffold rejecting at G2 with `V-EQUIV kernels/norm.pkir.yaml:216` — still true at

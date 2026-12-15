@@ -42,9 +42,13 @@
 % they cannot be made active retroactively -- `\_` can be redefined because it is a control
 % sequence. `\hyphenchar\font=-1` stops TeX adding a hyphen at any break it finds on its own.
 \newcommand{\codebrk}{\penalty100\hskip0pt\relax}
-\newcommand{\code}[1]{{\ttfamily\small\hyphenchar\font=-1\relax
-  \def\_{\char`\_\codebrk}%
-  #1}}
+% `\texttt`, not a bare `\ttfamily` group: `\code` is used inside math mode (`$1/\sqrt{\code{...}}$`)
+% and `\ttfamily` is invalid there, whereas `\texttt` switches to text and works in both.
+% `\char95`, not `` \char`\_ ``: the backtick form takes the code of the control sequence `\_`, which
+% this line has just redefined, so it re-enters itself and blows the input stack at the first
+% `\code{...}` holding an underscore. 95 is the underscore's ASCII code.
+\newcommand{\code}[1]{\texttt{\small\hyphenchar\font=-1\relax
+  \def\_{\char95\relax\codebrk}#1}}
 % Paragraph-level slack for the same cause. This does NOT fix a single token wider than the
 % column -- only the `\code` break points above can -- so it is the second half of the fix, not
 % an alternative to it.
@@ -254,7 +258,7 @@ because the backends are still growing --- with the template lowerings the large
 \textbf{The agent's entire interface is nine \code{nomad} subcommands; it may edit only
 \code{plan.yaml} and \code{kernels/*.pkir.yaml}}, and the harness hashes \code{task.yaml},
 \code{graph.yaml}, \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
-The CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite \textbf{66 passed, 4
+The CPU suite is \textbf{561 passed, 92 deselected} and the Neuron suite \textbf{66 passed, 4
 skipped}, the four being on-device tests that skip with their own reason. \textbf{Nothing was
 weakened to pass and nothing is marked \code{xfail}}; one assertion was \emph{inverted} when PKIR
 gained the constructs that made its premise false, and Appendix~\ref{sec:implfull} says which and
@@ -742,7 +746,10 @@ gate can distinguish the mutant \emph{on any host}; \code{absent} means no artif
 because the mutant was rejected before G3. Sources:
 \code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv} and the \code{on-gpu/} pair.}
 \label{tab:e2delta}
-\small
+% 7 columns of long diagnostic codes ran 168pt past the full text width. scriptsize plus a
+% 3pt column gap fits it without \resizebox, which would scale the type to an arbitrary size.
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{@{}lllllll@{}}
 \toprule
  & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
@@ -804,7 +811,9 @@ with \code{S-PLACEMENT} naming the target and listing the keys present. Re-runni
 document against \code{trn2} ourselves reproduces exactly the five diagnostics the report cap
 allows:
 
-{\small
+% scriptsize, not \small: these lines are the harness's own output and re-wrapping them
+% would edit a quotation the text calls verbatim. At \small they ran 56pt past the column.
+{\scriptsize
 \begin{verbatim}
 S-CAPACITY    /buffers      register footprint 16384 B exceeds
               memory_tiers.register.capacity_bytes 256 B
@@ -929,7 +938,7 @@ is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
 
-At \code{7fc0150} the CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite is
+At \code{2db3b11} the CPU suite is \textbf{561 passed, 92 deselected} and the Neuron suite is
 \textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
 environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
 \S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own

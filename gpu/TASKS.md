@@ -406,11 +406,23 @@ every session** rather than quietly deselecting itself.
 > `blkall,ok,0,44` every time, admitted every time, 0 diagnostics every time. **The admission
 > reproduces and the speedup does not**, which is the finding:
 >
-> | | `072005` | `073006` | `074007` |
-> |---|---|---|---|
-> | `geomean_speedup`, 8 of 12 rows | 1.2746 | 1.1742 | 1.2943 |
-> | D=1024 geomean | **1.0057** | **0.8682** | **0.9751** |
-> | D=256 geomean | 1.6155 | 1.5880 | 1.7181 |
+> | | `072005` | `073006` | `074007` | `075008` |
+> |---|---|---|---|---|
+> | `rows_counted` / `rows_total` | 8/12 | 8/12 | 8/12 | **10/12** |
+> | reported `geomean_speedup` | 1.2746 | 1.1742 | 1.2943 | **1.7427** |
+> | D=1024 geomean, common four | **1.0057** | **0.8682** | **0.9751** | **1.0319** |
+> | D=256 geomean, common four | 1.6155 | 1.5880 | 1.7181 | 1.8087 |
+>
+> **Read the `geomean_speedup` row across, and then do not.** `075008`'s 1.7427 is *not* a fourth
+> value of the first three: its denominator is different, because `b720aeb` let `split` time and
+> `split` came back as the two fastest rows in the table. The two rows below it *are* a series —
+> they are taken over the four regions timed in **every** session (`qkv`, `attn`, `merge`, `out`),
+> which is why they are the ones we publish. Held to those, `075008` reads 1.0319 and is
+> unremarkable. **The table above once had three columns and said "8 of 12 rows" in a header
+> spanning all of them**; when the fourth session arrived with different coverage, a reader working
+> across the row would have compared two geomeans over different region sets, which is the one claim
+> shape this section exists to prevent. The denominator is now a row of its own so it cannot be
+> factored out into a header again.
 >
 > **This is expected and it is not a problem with your box.** G4 compares a deterministic
 > computation against a deterministic oracle, so its figures are bit-identical across your sessions
@@ -419,14 +431,25 @@ every session** rather than quietly deselecting itself.
 > this is parity" off your first session; your second put that binding 13% below parity and the
 > claim was withdrawn. **Repeat runs of a timing stage are worth far more than the first to us** —
 > please keep letting `blkall` run on every default sweep rather than treating the result as
-> banked. Three sessions in, the D=1024 geomean is below 1.0 in two of them.
+> banked. ~~Three sessions in, the D=1024 geomean is below 1.0 in two of them.~~ **Four sessions in,
+> the D=1024 common-four geomean is 0.8682 / 0.9751 / 1.0057 / 1.0319 — below 1.0 in two of four.**
 >
 > What survives every one of your sessions, per region: `qkv` at D=1024 is **0.8432–0.8465**
-> (agreeing to **0.4% across three independent sessions**) and `attn` is **0.5574–0.6454** —
+> (agreeing to **0.4% across ~~three~~ four independent sessions**) and `attn` is
+> **~~0.5574–0.6454~~ 0.5574–0.8012** —
 > both reproducibly *slower* than eager at the large binding — while `out` is 1.0484–1.0652 and
 > `merge` swings 1.13–1.80. At D=256 every timed region is faster in every session. We are
 > publishing that per-region table rather than the geomean, and `qkv` at D=1024 is the single most
 > reproducible number your box has produced for us.
+>
+> **Those three strikes are the same error we routed to another track an hour ago, in our own file.**
+> We told the report track that quoting `attn` as `0.5574–0.6454` understates its best by 24% in our
+> favour, because it is three of four observations presented as the extent — and this paragraph did
+> exactly that, about the same number, while the sweep that found it was running. The correction is
+> not the interesting part; **the symmetry is.** An understated range reads as a *tighter* result, so
+> nothing about it feels wrong on re-reading, and a staleness check that watches for numbers failing
+> to grow will not look at a range that got narrower. `qkv` is the one figure here that genuinely
+> held: four sessions, 0.4%, unchanged by the harness fix that moved everything else.
 >
 > #### What to look for in the next sweep: `rows_counted` should read **12**, not 8 — both gaps are now fixed
 >
@@ -1834,6 +1857,16 @@ nothing to win or lose. Your `044007` summary line "geometric-mean torch.compile
 0.59x" is the geomean of those three and is correct; the curated session's geomean is 0.56x. Both are
 right and they are different quantities, so when either appears in the paper it will say which. Our
 flat "0.45x" averaged in a shape where the two are identical and overstated the case.
+
+**Updated 2026-12-15 after sweeping every session you have, because the two figures above are two
+draws and we were about to treat one as the answer.** Your `qkvcompile` line reports a geomean in
+**`0.54x` to `0.64x` across the 24 sessions that ran the stage** — min `0.54` (`061005`, `072005`),
+max `0.64` (`064005`), a 1.19x spread, same host and same three shapes throughout. So `0.59x`
+(`044007`) and `0.56x` (the curated session) are both inside the spread and neither is "the" figure;
+the paper quotes the range and inverts it to **1.6–1.9x slower**, because a "0.59x speedup" reads as
+a win when it is a 1.7x loss. **Nothing you ran is affected and there is nothing to re-run** — this
+is us reading twenty-four of your summary lines instead of two, which we should have done before
+writing "is correct" about either of them.
 
 Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a sample behind it.
 
