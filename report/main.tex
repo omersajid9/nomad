@@ -229,7 +229,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{150 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{152 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -328,7 +328,7 @@ the fused difftest and the \code{torch.compile} baselines. On Host A all 31 rows
 the host's reason; on Host B the 24 baseline rows are measured and the NOMAD column is empty on both.
 Over the six block shapes of \code{on-gpu/baselines.csv}, SDPA is \textbf{1.74$\times$} eager and
 \code{torch.compile} \textbf{1.80$\times$} by geomean of the per-shape medians; the E1 table's own
-rows give 1.70 and 1.74 over a different run, so the source travels with the number.
+rows give 1.70 and 1.74, so the source travels with the number.
 
 \textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
 \emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
@@ -352,9 +352,8 @@ geomeans are comparable only at equal coverage. Held to the four regions timed i
 in this paper --- and \code{attn} stays below 1.0 at that binding in all four. \textbf{At the
 production binding two of the timed regions are reproducibly slower than eager, and they are the two
 compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there wins, in every
-session in which it is timed} --- five of the six, four of four each except \code{split}, timed once;
-only \code{norm} is never timed: the cost model's launch-overhead prediction measured rather than
-argued. \code{qkv} and \code{out} held their bands
+session in which it is timed} --- five of the six, \code{norm} alone never timed: the cost model's
+launch-overhead prediction measured rather than argued. \code{qkv} and \code{out} held their bands
 \emph{through} the harness change that moved everything else --- a stronger form of reproducibility
 than four agreeing runs of an unchanged pipeline.
 
@@ -416,8 +415,7 @@ reject \emph{before} execution, not for what execution feedback supplies.
 \section{Limitations}
 \label{sec:limits}
 
-Every limitation is named here and discussed in full in Appendix~\ref{sec:limitsfull}; none is
-omitted from the body, and none was cut to shorten it.
+Every limitation is named here and discussed in full in Appendix~\ref{sec:limitsfull}.
 
 \textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
 device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
@@ -1058,9 +1056,9 @@ happened to land in an order that produced numerically correct output. A differe
 one interleaving per execution and reports what that interleaving computed; there is no threshold at
 which ``the answer was right this time'' becomes ``the synchronization is wrong''.
 And the companion observation keeps the claim honest: \textbf{\code{m05} is also a race, and
-difftest does catch it} --- \code{worst |err|} alternating between \code{inf} and 143.5, and
-\textbf{377{,}353 to 385{,}767} of 393{,}216 elements differing, a different count in every one of
-the 18 sessions that measured it. So ``difftest cannot see races'' is
+difftest does catch it} --- \code{worst |err|} taking four values across the sweep (143.5, 146.2,
+149, \code{inf}), and \textbf{375{,}767 to 385{,}767} of 393{,}216 elements differing, a different
+count in every one of the \textbf{26} sessions that measured it. So ``difftest cannot see races'' is
 false as a blanket statement. The defensible claim is narrower and stronger: \emph{some} races are
 execution-visible and some are not, a difftest cannot tell you which kind you have, and the only
 thing that decides \code{m06} is a static concurrency argument. One of two races slipping through is
@@ -1078,14 +1076,15 @@ only a plan-level gate can see it.
 \paragraph{Whether a difftest count reproduces is itself a classifier, and it is an argument for
 the static gates.} Across every committed session, \code{m11} --- which omits a k-tile, a
 deterministic wrong answer --- reports the \emph{identical} figure every time: 363{,}626 of
-393{,}216, worst $|err|$ 30.25, in all 34 rows. \code{m05} and \code{m13} never repeat: 18 distinct
-counts in 18 sessions each. The split is exact and it tracks the defect's \emph{kind}. A dropped
+393{,}216, worst $|err|$ 30.25, in all 34 rows --- 34 rows across \textbf{26} sessions, the row count
+exceeding the session count because the pre-\code{043008} sessions carry both arms. \code{m05} and
+\code{m13} never repeat: \textbf{26} distinct reason strings in 26 sessions each. The split is exact and it tracks the defect's \emph{kind}. A dropped
 barrier is a race and a dropped mask is a read of memory the program never defined; both are
 undefined behaviour, and the observable extent of undefined behaviour is not a function of the
 program, so there is no count to reproduce. A count that repeats indicates a deterministic
 miscomputation; a count that does not indicates UB. We report this because it cuts against the
 evidence we are ourselves relying on: \textbf{for two of these three defects the static gate names
-the fault identically in all 34 sessions, while the execution-based evidence for the same fault is
+the fault identically in all 34 rows, while the execution-based evidence for the same fault is
 a different number every time it is asked}. We therefore quote ranges rather than counts for
 \code{m05} and \code{m13}, and our own checker asserts only that the count is a strict subset of
 the elements --- an earlier draft pinned specific counts for both and was falsified by the next
@@ -1440,11 +1439,12 @@ so every cross-binding row refuses by name; an \emph{all-bindings} workspace is 
 its regions are timed on device (\S\ref{sec:e1}). The block's non-admission is therefore no longer
 the limitation; what replaces it sounds weaker and is better supported. \textbf{Two of the timed
 regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} holds
-0.8432--0.8465 across every session, and \code{attn} stays below 1.0 in all of them but ranges over
-0.5574--0.8012, so its \emph{sign} reproduces and its magnitude does not. The reported aggregate
-never covers all 12 region$\times$binding rows, and its coverage changes between sessions (8, then
-10, with \code{norm} never timed at all), with the excluded rows biased in our favour; and there is
-still no \emph{whole-block} time at all,
+0.8432--0.8465 across all four sessions that ran the stage, and \code{attn} stays below 1.0 at that
+binding in all four but ranges over 0.5574--0.8012, so its \emph{sign} reproduces and its magnitude
+does not. The reported aggregate never covers all 12 region$\times$binding rows, and its coverage
+changes between sessions (8 rows in three of the four, 10 in \code{075008}, with \code{norm} never
+timed at all), with the excluded rows biased in our favour; and there is still no \emph{end-to-end}
+whole-block time at all,
 because the runner cannot assemble one callable from per-group regions. E4's kernel-versus-graph
 question also still has no task to be asked on. Anyone repeating this should not read ``the block
 lowers'' as ``the block works'', nor ``admitted at G5'' as ``faster''. Multi-region buffer sharing was deferred by design. The graph

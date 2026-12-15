@@ -1414,7 +1414,11 @@ def _mutant_prediction_agreement() -> dict[str, object]:
     opposite directions -- the first is the gate stack beating its own registration -- so collapsing
     them into one count loses the fact that most of the misses went the honest way.
     """
-    rows = [r for r in _rows("bug_injection/mutants.csv") if r["gates"] == "full"]
+    return _agreement_buckets(_rows("bug_injection/mutants.csv"), "full")
+
+
+def _agreement_buckets(all_rows: list[dict[str, str]], arm: str) -> dict[str, object]:
+    rows = [r for r in all_rows if r["gates"] == arm]
     buckets: dict[str, list[str]] = {}
     for row in rows:
         verdict = row["agreement"].split(":")[0].strip()
@@ -1427,6 +1431,35 @@ def _mutant_prediction_agreement() -> dict[str, object]:
         ),
         **{k: sorted(v) for k, v in sorted(buckets.items())},
     }
+
+
+def _gpu_mutant_prediction_agreement() -> dict[str, object]:
+    """The same tally on sm86 SILICON, which is a different tally, and both are in the paper.
+
+    Sec.6 once gave the GPU-less numbers (10 match, `m12`/`m13` earlier, `m11` undecidable) with no
+    host named, and appended "and `m12` was simply wrong" -- which is true of a THIRD population,
+    the tests-only arm on silicon, where `m12` is `MISS: admitted`. Three (host, arm) pairs in one
+    sentence, each half true, which is the same defect shape as a span taken from one shape binding
+    and a count from another. Pinning the silicon `full` arm beside the GPU-less one is what makes
+    the difference visible: here `m09` joins the caught-earlier group and the match count is 9, not
+    10, because `V-EQUIV` reaches it on this host.
+    """
+    return _agreement_buckets(_on_gpu("bug_injection/on-gpu/mutants.csv"), "full")
+
+
+def _gpu_mutant_tests_only_miss() -> list[str]:
+    """Which registered predictions are outright WRONG, and only on the tests-only silicon arm.
+
+    This is the one `MISS` in the whole study and it is the one Sec.6 calls "simply wrong": the
+    manifest predicted G4 would catch `m12` and a tests-only loop admitted it instead. Kept
+    separate from the caught-earlier bucket on purpose -- those are opposite outcomes, and the
+    paper's older phrasing collapsed them.
+    """
+    return sorted(
+        r["mutant_id"].split("-")[0]
+        for r in _on_gpu("bug_injection/on-gpu/mutants.csv")
+        if r["gates"] == "tests-only" and r["agreement"].startswith("MISS")
+    )
 
 
 def _block_g5() -> dict[str, object]:
@@ -2630,6 +2663,23 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "undecided": ["m11"],
         },
         "Sec.6",
+    ),
+    (
+        "...and the SAME tally on sm86 silicon, which differs (m09 joins, match is 9 not 10)",
+        _gpu_mutant_prediction_agreement,
+        {
+            "registered predictions (excluding the control)": 13,
+            "control": ["m00"],
+            "match": ["m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m10"],
+            "caught EARLIER": ["m09", "m11", "m12", "m13"],
+        },
+        "Sec.6",
+    ),
+    (
+        "...and the one prediction that was outright WRONG: tests-only on silicon admitted it",
+        _gpu_mutant_tests_only_miss,
+        ["m12"],
+        "Sec.6, Sec.A.8",
     ),
     (
         "block G5: the ADMISSION reproduces, the SPEEDUP does not -- Sec.5.4",
