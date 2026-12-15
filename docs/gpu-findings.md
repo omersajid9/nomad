@@ -145,6 +145,12 @@ stack; it was a claim about a host that cannot run G4. With G4 live, `m05-droppe
 pair is **13-vs-10**, and the advantage it describes is 3 mutants, not 5. Anything citing 12-vs-7 as
 the gate advantage is citing a hardware limitation.
 
+Two of those three have since moved, and the next subsection is the correction, not a footnote to
+it: `m11` is now caught at **G2 `V-EQUIV`** in 0.05 s with no GPU, so it is no longer an example of
+difftest reaching something the static stack could not. **The 13-vs-10 pair above is unchanged** —
+both arms still catch `m11`, so nothing in this table moves — but the *reason* the arms agree on it
+has changed, and the sentence above should be read with that subsection, not without it.
+
 ### `V-EQUIV` moved two mutants earlier, and one of them off hardware entirely
 
 Session `20261215-044007` at the G2 symbolic-equivalence gate, curated into
@@ -375,6 +381,53 @@ One stale row was ours, not theirs — **now fixed**:
 ## 6. Open gaps the GPU box reported without filing
 
 Read the session `summary.csv` and `REPORT.md`, not only `REQUESTS.md`.
+
+### The gap that is ours, not theirs: `run_gpu.sh` has no block stage, and T5 cannot be picked up
+
+**This is the reason the whole-block G4 run keeps not happening, and it is not a dispatch problem.**
+`ALL_STAGES` is `env tests gates qkvcompile latency mutants portability cost sanitizer` — nine
+stages, none of which runs the block to G4. The only `block` reference in the script is
+`block_latency.py` inside `latency`, which is the GPU-less *reason* harness and emits no verdict.
+
+The evidence is now six consecutive sessions. Every one requested exactly the nine default stages
+(`bash gpu/run_gpu.sh` with no `--only`), and every one produced no `blk*` directory:
+
+| session | stages requested | `blk*` |
+|---|---|---|
+| `050004`, `051005`, `052008`, `053008`, `055008` | the nine defaults | none |
+| `050410` | *not via the runner* — hand-assembled | `blk1024`, `blk256` |
+
+The one session that produced a block result is the one that bypassed the runner, and it has no
+`summary.csv` or `env.json` *because* it bypassed it. So the box can do the run and has done it
+once; what it cannot do is reach it through the workflow it actually uses.
+
+**No amount of rewriting T5 fixes this.** The task text has been clarified four times — the commit
+named, the discriminator stated numerically, the expected refusals pre-framed, the whole thing
+reduced to two copy-paste commands. None of that matters if the runner cannot be asked for it. A
+task that is only reachable by hand will be run by hand occasionally and skipped the rest of the
+time, which is exactly the observed pattern.
+
+The fix is about fifteen lines in a file this track does not own, in the house pattern, after the
+`latency` block:
+
+```sh
+if wants blk; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    for D in 1024 256; do
+      run_py -m nomad.harness.cli init attention_block "$OUT/blk$D" --device sm86
+      stage "blk$D" "blk$D.json" run_py experiments/latency/block_g4.py \
+        --run-dir "$OUT/blk$D" --d "$D" --upto G4 --out "$OUT/blk$D.json"
+    done
+  else
+    skip blk "needs a GPU: the whole-block G4 verdict is the point"
+  fi
+fi
+```
+
+plus `blk` in `ALL_STAGES`. `block_g4.py` already does the per-binding document regeneration, so the
+stage body is one command per binding and no YAML is hand-edited. Routed; not landed at the time of
+writing. **Recorded here rather than only in a message because it was routed once verbally and did
+not stick, and a blocker that lives only in a conversation is a blocker nobody owns.**
 
 - **`sanitizer` is `skipped`, and the proposal names Compute Sanitizer explicitly.** The reason
   string is real and specific (`sanitizer-probe.log`):

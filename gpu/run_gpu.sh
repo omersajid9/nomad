@@ -22,7 +22,7 @@ export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
 
 # ---------------------------------------------------------------- stages
-ALL_STAGES="env tests gates qkvcompile latency mutants portability cost sanitizer"
+ALL_STAGES="env tests gates qkvcompile latency blk mutants portability cost sanitizer"
 ONLY=""
 ITERS=100
 WARMUP=20
@@ -214,6 +214,34 @@ if wants latency; then
   else
     skip latency "needs a GPU"
     skip baselines "needs a GPU"
+  fi
+fi
+
+# The whole-block G4 row: the last thing experiment 1 needs, and the reason it kept not arriving.
+# Six consecutive sessions ran the nine defaults and produced no `blk*` directory, because until now
+# there was no stage to ask for. The one session that did produce a block result (20261215-050410)
+# bypassed this runner entirely and was hand-assembled -- which is also why it has no `env.json`.
+# A task reachable only by hand gets run by hand occasionally and skipped the rest of the time.
+#
+# One workspace per binding, because `block_v0` binds `D` to two different values (1024 with H=16,
+# 256 with H=8) and no single document is right for both. `block_g4.py` regenerates every region's
+# document for the requested binding via `kernel_doc_for_binding`, so there is no YAML to hand-edit
+# -- the hand edit is what broke a previous attempt at this.
+block_binding() { # D
+  local d="$1" ws="$OUT/blk$d"
+  run_py -m nomad.harness.cli init attention_block "$ws" --device sm86 --start unfused || return 1
+  run_py experiments/latency/block_g4.py --run-dir "$ws" --d "$d" --out "$OUT/block_g4_d$d.json"
+}
+
+if wants blk; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    # Per binding, so one binding's refusal cannot hide the other's numbers. Both are wanted: the
+    # D=1024 row is the headline, and D=256 is the one that exercises the 32-wide head templates.
+    stage blk1024 "$RUNID/blk1024" block_binding 1024
+    stage blk256 "$RUNID/blk256" block_binding 256
+  else
+    skip blk1024 "needs a GPU: the whole point is G4 against a real device oracle"
+    skip blk256 "needs a GPU: the whole point is G4 against a real device oracle"
   fi
 fi
 

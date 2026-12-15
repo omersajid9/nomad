@@ -14,9 +14,10 @@ import yaml
 from nomad.devicespec.spec import DeviceSpec, load_device
 from nomad.graph.catalog import DEFAULT_CATALOG
 from nomad.graph.ingest import graph_from_export, load_export
-from nomad.graph.plan import PlanDoc
+from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
-from nomad.harness.templates import scaffold_group
+from nomad.harness.templates import kernel_doc_for_binding, scaffold_group
+from nomad.pkir.models import PkirDoc
 from nomad.reference.block import (
     TASK_SHAPES,
     graph_attention_block,
@@ -67,6 +68,98 @@ def _plan_unfused(graph: GraphDoc) -> dict[str, Any]:
         "layouts": {},
         "rewrites": [],
     }
+
+
+def task_bindings(task_doc: dict[str, Any]) -> list[dict[str, int]]:
+    """The task's active shape bindings, read without importing the difftest stack (and torch).
+
+    Same rule as `difftest.groups.shape_bindings`, which is the authority; this is a scaffold-time
+    reader, and `nomad init` must not pull torch in to answer it.
+    """
+    shapes = (task_doc.get("shape_sets") or {}).get(task_doc.get("shapes")) or []
+    return [{str(k): int(v) for k, v in binding.items()} for binding in shapes]
+
+
+def _document_stem(path: str) -> str:
+    name = Path(path).name
+    return name[: -len(".pkir.yaml")] if name.endswith(".pkir.yaml") else Path(path).stem
+
+
+def _binding_suffix(doc: PkirDoc, fallback: int) -> str:
+    """`_d1024` for a document whose `assume` pins `D == 1024`; `_s3` when it pins nothing.
+
+    The name is read back out of the document's own pins rather than invented from the binding, so
+    the file name and the `assume` the gates select on can never disagree. `pins_from_assume` is the
+    existing reader of exactly that (`verifier/shapes.py`), and is reused rather than re-derived.
+    """
+    from nomad.verifier.shapes import pins_from_assume, tile_env
+
+    params = {str(name) for name in doc.params if isinstance(name, str)}
+    pins = pins_from_assume(doc, params, tile_env(doc))
+    if not pins:
+        return f"_s{fallback}"
+    return "".join(f"_{name.lower()}{value}" for name, value in sorted(pins.items()))
+
+
+def scaffold_group_per_binding(
+    run_dir: str | Path,
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    device: str,
+    bindings: list[dict[str, int]],
+    *,
+    template: bool = True,
+) -> list[str]:
+    """Scaffold one PKIR document per shape binding for `group`; return the plan-relative paths.
+
+    The scaffold-side half of the per-binding mechanism, and the only `src/` caller of
+    `templates.kernel_doc_for_binding`. A region whose document bakes a bound extent in -- the
+    RMSNorm mean divisor, the head templates' `tile.k`, which PKIR v0.3 can only spell as literals
+    (`docs/blockers.md` B13) -- gets one document per binding, each stating in its own `assume` what
+    it is correct for, which is what `harness/check.py` selects on.
+
+    **Two bindings that produce the same document get one document, not two.** `qkv` and `out` are
+    plain GEMMs: they bake in nothing, come back byte-identical at both of the block's bindings, and
+    are measured correct at both on silicon. A second copy would be covered by two documents at
+    every binding, which selection must then refuse as ambiguous -- so deduplicating here is not an
+    optimization, it is the difference between a legal plan and an illegal one. Deduplication is on
+    the serialized document, so it is exact rather than a guess about which regions are general.
+
+    The single-document case keeps the group's canonical `kernels/<group>.pkir.yaml` name, so a task
+    that binds one shape -- and any region needing only one document -- scaffolds exactly the file
+    it always did.
+    """
+    run_dir = Path(run_dir)
+    ordered: list[tuple[str, dict[str, Any]]] = []
+    for binding in bindings:
+        doc = kernel_doc_for_binding(graph, plan, group, device, binding, template=template)
+        text = yaml.safe_dump(doc, sort_keys=False)
+        if text not in {seen for seen, _ in ordered}:
+            ordered.append((text, doc))
+    if not ordered:  # a task with no shape bindings has nothing to specialize for
+        return [
+            str(
+                scaffold_group(run_dir, graph, plan, group, device, template=template).relative_to(
+                    run_dir
+                )
+            )
+        ]
+
+    stem = _document_stem(group.pkir)
+    paths: list[str] = []
+    for index, (text, doc) in enumerate(ordered):
+        parsed = PkirDoc.model_validate(doc)
+        name = (
+            group.pkir
+            if len(ordered) == 1
+            else f"kernels/{stem}{_binding_suffix(parsed, index)}.pkir.yaml"
+        )
+        path = run_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        paths.append(name)
+    return paths
 
 
 def _task_doc(
@@ -172,8 +265,18 @@ def init_run(
     mode: str = "graph",
     start: str = "unfused",
     device: str = "sm86",
+    per_binding: bool = True,
 ) -> Path:
-    """Create a run workspace. ``init`` is harness-only; the agent never calls it."""
+    """Create a run workspace. ``init`` is harness-only; the agent never calls it.
+
+    ``per_binding`` scaffolds **one document per shape binding** for any region whose document bakes
+    a bound extent in, and writes the group's ``pkir`` as the list of them (`graph/plan.py`). It is
+    off by default on purpose, and the default is a *contract* decision rather than a wiring one:
+    `start: unfused` is agent-contract §8's start state, the measured "one agent repair spent on a
+    schema limitation" of `docs/blockers.md` B13 is a claim about exactly that start state, and
+    several tests and `scripts/repro_cpu.sh` assert the unpinned scaffold by name. Flipping the
+    default is one word here; what it costs is those claims, so it is not this function's call.
+    """
 
     if mode == "kernel" and start in {"unfused", "scratch"}:
         raise ValueError("kernel mode requires start: <plan path or run dir>")
@@ -220,11 +323,24 @@ def init_run(
         if source.is_dir() and (source / "kernels").is_dir():
             shutil.copytree(source / "kernels", run_dir / "kernels", dirs_exist_ok=True)
         template = False
+    plan = PlanDoc.model_validate(plan_doc)
+    bindings = task_bindings(task_doc)
+    for index, group in enumerate(plan.groups):
+        if (run_dir / group.pkir).is_file():
+            continue  # a `start: <plan>` run brought its own documents, list spelling included
+        if per_binding:
+            names = scaffold_group_per_binding(
+                run_dir, graph, plan, group, device.name, bindings, template=template
+            )
+            # One name stays the bare string every plan has always written; several become the
+            # list, which is the whole point of the group carrying more than one document.
+            plan_doc["groups"][index]["pkir"] = names[0] if len(names) == 1 else names
+        else:
+            scaffold_group(run_dir, graph, plan, group, device.name, template=template)
+    # Dumped after scaffolding, not before: per-binding scaffolding is what decides how many
+    # documents a group names, so the plan on disk has to be written once that is known.
     _dump(run_dir / "plan.yaml", plan_doc)
     plan = PlanDoc.model_validate(plan_doc)
-    for group in plan.groups:
-        if not (run_dir / group.pkir).is_file():
-            scaffold_group(run_dir, graph, plan, group, device.name, template=template)
 
     state = {
         "run_id": run_dir.name,

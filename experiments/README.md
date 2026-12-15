@@ -250,13 +250,19 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **12 sessions** on the same host:
+Across **13 sessions** on the same host:
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
-| `M128-K1024-N3072` | 12 | 0.430 – 0.457 | compile is ~2.2–2.3x **slower** |
-| `M1000-K1000-N3000` | 12 | 1.000 – 1.000 | **identical in 12 of 12** — see below |
-| `M1-K64-N64` | 12 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; the widest shape |
+| `M128-K1024-N3072` | 13 | 0.411 – 0.457 | compile is ~2.2–2.4x **slower**; spread 11% |
+| `M1000-K1000-N3000` | 13 | 1.000 – 1.000 | **identical in 13 of 13** — see below |
+| `M1-K64-N64` | 13 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; spread 32%, the widest |
+
+**Re-run this whenever a session lands; the ranges move.** At twelve sessions the GEMM read
+0.430–0.457, a 6% spread, which supported a clean contrast against the small shape's 32%. The
+thirteenth session came in at **0.4107** and widened it to 11% — so the contrast is a factor of three,
+not five. The launch-overhead argument survives; the specific multiple did not, and the paper was
+corrected downward rather than keeping the better number.
 
 Three things this settles that one session could not:
 
@@ -777,13 +783,26 @@ and are listed here as known gaps rather than silently absorbed:
   `credits_after` and the next batch's `credits_before`** — inside the bracket, attributable to
   nothing in the table. Use the per-call `provider_cost_usd` sum to attribute, and the account
   delta only to bound.
-- **`cached_prompt_tokens` is not always 0.** It was 0 on every call across all 96 `qkv_proj` runs,
-  and `experiments/README.md` said so. On `attention_block` it is **nonzero on 7 of 12 runs, up to
-  9,472 tokens in one run**: the six-region prompt is ~9.4k tokens against `qkv_proj`'s ~2k, and the
-  larger static prefix finally crossed this provider's cache threshold. `render_prompt` always put
-  the static context first so a provider *could* prefix-cache it; this is the first measurement
-  where one did. It lowers input cost only, and input is ~11x cheaper than output here, so it
-  barely moves the bill — but a row showing 0 is now a measurement, not a constant.
+- **`cached_prompt_tokens` is not always 0 — including on `qkv_proj`, which this file got wrong.**
+  Re-measured against the committed artifact: of the 96 `qkv_proj` rows in
+  `experiments/ablation/ablation.csv`, **80 are non-zero, totalling 166,272 cached prompt tokens,
+  max 7,552 in one run.** This bullet previously said it was "0 on every call across all 96
+  `qkv_proj` runs" and built an explanation on top of that: that `attention_block`'s ~9.4k prompt
+  crossed a cache threshold which `qkv_proj`'s ~2k did not. **Both halves were wrong.** `qkv_proj`
+  caches on 5 of every 6 runs, and at up to 7,552 tokens it is within range of the 9,472 the block
+  reached — so there is no evidence here for a prompt-size threshold, and the contrast the bullet
+  was drawn to illustrate does not exist.
+
+  What survives is the narrow, checkable part: `render_prompt` puts the static context first, so a
+  provider *can* prefix-cache it, and these artifacts show one doing so. It lowers input cost only,
+  and input is ~11x cheaper than output here, so it barely moves the bill.
+
+  The bullet's own closing line was *"a row showing 0 is now a measurement, not a constant"* — and
+  it then froze the `qkv_proj` side into exactly the constant it was warning about, from a reading
+  taken before the artifact moved. **Caching behaviour is provider-side and changes without notice,
+  so any claim about it has to name the artifact and the date, or be re-measured rather than
+  quoted.** Found by the report track checking this file against the CSV; the error was this
+  track's.
 - **G4 and G5 cannot run here** (no NVIDIA driver for `cuda`, no `nki` package in `.conda/nomad`
   for the Neuron simulator). An `sm86` run admitted at G3 is therefore *rejected* at G4 with
   `D-UNAVAILABLE` — undecided, not failed — and `g4_reason` carries the harness's own sentence.

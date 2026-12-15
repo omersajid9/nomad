@@ -45,7 +45,7 @@ ran a few hundred words low; the figures below supersede them.
 | `6fe7142` | 13,597 | block G2 rejection |
 | `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
-| working tree | **14,443** | inverted-hazard clause, cross-session `torch.compile` |
+| working tree | **14,350** | cross-session `torch.compile`; Tab.3 + Tab.6a moved to an appendix |
 
 The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
 authorised cut so far has been swamped within a day**, which is the number that matters for planning:
@@ -70,8 +70,21 @@ By section, which is where the structural decision actually lives:
 | §8 Conclusion | 453 | 3% |
 
 **§5 is 62% of the paper and §§1–4 together are 17%.** No amount of tightening in the framing
-sections moves the total; any real reduction is a decision about how many of the six experiments
-§5 reports, which is why this is a scope call and not an editing one.
+sections moves the total.
+
+### Option (2) is done; narration compression is the remaining work
+
+Per the scope call — **do not cut an experiment** — Table 3 (the per-mutant `table*`) and Table 6a
+(the contrasts) now live in `\appendix` as `tab:e2delta` and `tab:agentcontrasts`. Table 6 was a
+single float holding two panels; it was split, panel (b) stays in §5.5 as `tab:agent`, and the three
+`Table~\ref{tab:agent}a/b` call sites were repointed. **Body floats: 7 → 5**, including the only
+double-column float, which is worth roughly a page of main-body space.
+
+That does *not* move the word count (floats were never in it) — it buys pages, not words. The
+remaining lever is compressing how each §5 result is narrated. That work has **not** been done: it
+needs a careful pass that preserves every pinned figure, and it should be started fresh rather than
+tacked onto the end of a long session, because every one of the 136 checks mirrors a specific
+sentence and a careless rewrite silently desynchronises the paper from its own checker.
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
