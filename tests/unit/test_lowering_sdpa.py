@@ -347,8 +347,8 @@ def test_the_two_index_map_forms_emit_their_own_host_entry(doc, target):
 @needs_nvcc
 @pytest.mark.parametrize(
     ("path", "masked"),
-    [(EXAMPLE, True), (CAUSAL, True), (EXAMPLE, False)],
-    ids=["key-edge", "causal", "unmasked"],
+    [(EXAMPLE, True), (CAUSAL, True), (HEAD32, True), (EXAMPLE, False)],
+    ids=["key-edge", "causal", "head32", "unmasked"],
 )
 def test_the_emitted_device_source_compiles_for_sm86(path, masked, target, tmp_path):
     doc = with_scale(read(path))
