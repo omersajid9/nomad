@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0 -- /home/hk/nomad/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/hk/nomad
+configfile: pyproject.toml
+collecting ... collected 653 items / 631 deselected / 22 selected
+
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[128-1024-3072] PASSED [  4%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[1024-1024-3072] PASSED [  9%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[4096-1024-3072] PASSED [ 13%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[2048-2048-6144] PASSED [ 18%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[154-1024-3072] PASSED [ 22%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[512-1024-3072] PASSED [ 27%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[1000-1000-3000] PASSED [ 31%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[77-264-200] PASSED [ 36%]
+tests/gpu/test_lowered_qkv.py::test_lowered_matches_the_reference_and_the_oracle[1-64-64] PASSED [ 40%]
+tests/gpu/test_lowered_qkv.py::test_assume_is_checked_on_the_host PASSED [ 45%]
+tests/gpu/test_pipeline_gpu.py::test_qkv_pipeline_through_timing PASSED  [ 50%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[128-1024-3072] PASSED [ 54%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[1024-1024-3072] PASSED [ 59%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[4096-1024-3072] PASSED [ 63%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[2048-2048-6144] PASSED [ 68%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[154-1024-3072] PASSED [ 72%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[512-1024-3072] PASSED [ 77%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[1000-1000-3000] PASSED [ 81%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[77-264-200] PASSED [ 86%]
+tests/gpu/test_qkv_tile.py::test_matches_fp32_reference[1-64-64] PASSED  [ 90%]
+tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu PASSED [ 95%]
+tests/unit/test_lowering_sdpa.py::test_difftest_against_the_group_reference 
+1x64x512x8           floor 0.00074  atol 0.02000  margin 0.016
+2x77x256x4           floor 0.00074  atol 0.02000  margin 0.016
+2x128x256x4          floor 0.00069  atol 0.02000  margin 0.016
+1x1024x512x8         floor 0.00057  atol 0.02000  margin 0.010
+PASSED [100%]
+
+====================== 22 passed, 631 deselected in 5.45s ======================

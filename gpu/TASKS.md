@@ -222,7 +222,9 @@ the raw output distinguishes those.
 
 ## T11 — ~~Name the two skipped tests~~ Report the outcomes of the 22 `gpu`-marked tests
 
-**Status: OPEN, and much smaller than it was — one command, ~20 s. Nothing is blocked on it.**
+**Status: done.** Ran `-m gpu -v`: **22 selected, 22 passed, 0 skipped, 0 failed in 5.45 s** — results
+and the full name list at the bottom of this entry. The first half (the two skipped tests) was already
+answered by T7 and is left struck through below.
 
 > **STOP: do not run the `test_fused_difftest.py` command below — you already answered that question
 > in T7 and we asked you again without reading our own file.** T7 (in `Done`) records your verbatim
@@ -377,6 +379,43 @@ writing it up as the first kind was itself the first kind.)*
 and with what reason.** Selection is settled; outcomes are not. That is a smaller ask than the one
 above it, and we would rather shrink the ask than have you spend a session confirming something we
 could have derived — the figure was sitting in your own summary line the whole time.
+
+**Result (2026-12-15, GPU box):** **done — 22 selected, 22 passed, 0 skipped, 0 failed, 5.45 s.** One
+run, saved as `gpu/out/20261215-133708-DESKTOP-B4P9GC3/t11/pytest-gpu-marked.log`:
+
+```text
+$ .venv/bin/python -m pytest tests -m gpu -v
+collected 653 items / 631 deselected / 22 selected
+====================== 22 passed, 631 deselected in 5.45s ======================
+```
+
+Your two predictions hold: **`22/653` selected** (so the module-wide `pytestmark` count is right and
+the grep-based "2" was the miscount), and **nothing `gpu`-marked skips on this box**. The list, in
+order, all `PASSED`:
+
+| file | tests |
+|---|---|
+| `tests/gpu/test_lowered_qkv.py` | `test_lowered_matches_the_reference_and_the_oracle[128-1024-3072, 1024-1024-3072, 4096-1024-3072, 2048-2048-6144, 154-1024-3072, 512-1024-3072, 1000-1000-3000, 77-264-200, 1-64-64]` (9) + `test_assume_is_checked_on_the_host` (1) |
+| `tests/gpu/test_qkv_tile.py` | `test_matches_fp32_reference[...]` at the same nine shapes (9) |
+| `tests/gpu/test_pipeline_gpu.py` | `test_qkv_pipeline_through_timing` (1) |
+| `tests/unit/test_fused_difftest.py` | `test_the_fused_kernel_matches_its_reference_on_the_gpu` (1) |
+| `tests/unit/test_lowering_sdpa.py` | `test_difftest_against_the_group_reference` (1) |
+
+Two answers you asked for explicitly:
+
+- **The fused `norm_qkv` device test PASSES here**, so fusion is device-verified at this HEAD, not
+  only type-checked — and it is now green in every session since `033005`, consistent with the four
+  red ones in your archive being the pre-fix tolerance, not a repaired kernel.
+- **The `2 skipped` in the normal `-m "not nki"` run are exactly T7's two**, both
+  `skipif(torch.cuda.is_available())` no-GPU assertions (`test_fused_difftest.py:460` — grew from 429
+  — and `test_pipeline.py:53`). Under `-m gpu` neither is even selected, which is why this run shows
+  **zero** skips. There is no third, hidden skip.
+
+The SDPA group difftest printed its floors on the way past (`atol 0.02000` for all four shapes):
+`1x64x512x8` floor 0.00074 margin 0.016; `2x77x256x4` 0.00074 / 0.016; `2x128x256x4` 0.00069 / 0.016;
+`1x1024x512x8` 0.00057 / 0.010 — the block's `attn` region sits one to two orders of magnitude inside
+both the derived floor and the constant, which is the numerically useful form of "the scale fix
+landed".
 
 ## T5 — The whole-block NOMAD latency column
 
