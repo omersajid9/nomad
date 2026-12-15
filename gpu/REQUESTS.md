@@ -512,10 +512,11 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   `driver_sha256 c9e85fe119f17ca7`, 4/6 against 1/6, 8 retries all `empty-content`, 0 of 12 admitted.
   The 12 runs are now curated as `experiments/ablation/ablation_t10.csv`.
 
-### the agent oscillates `L-TEMPLATE` ↔ `D-MISMATCH` instead of converging, and we do not know why
+### the agent oscillates `L-TEMPLATE` ↔ `D-MISMATCH` instead of converging — **RESOLVED, and it is our diagnostic, not the model**
 - **date:** 2026-12-15
 - **stage:** agent (T10)
-- **file:line:** unknown — that is the request
+- **file:line:** `src/nomad/difftest/harness.py` (the `D-MISMATCH` payload), `src/nomad/agent/driver.py:229-230`
+  and `:561-573` (what the agent is shown, and that it is shown nothing else)
 - **what happened:** with the retry policy live and the loop surviving to `max-steps`, the in-loop
   gate sequences do not walk toward admission; they alternate between two rejection classes. Read
   from `log.jsonl` in `gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/`:
@@ -528,19 +529,48 @@ Use this shape, and **paste the real error text**, not a paraphrase:
 
   `s6` ends on `L-TEMPLATE` having twice reached `D-MISMATCH` — it regressed from "lowers but
   computes the wrong numbers" to "does not lower at all", which is why its `deepest_gate_admitted` is
-  **G0** where the other five are G3. Across all 12 runs: **54 in-loop checks, 59 `D-MISMATCH`
-  codes, 0 repairs**, with `max_abs_err` `inf` or `FLT_MAX` throughout.
+  **G0** where the other five are G3. Across all 12 runs: **47 in-loop checks, 59 `D-MISMATCH`
+  codes, 0 repairs**, with `max_abs_err` `inf` or `FLT_MAX` throughout. (An earlier version of this
+  entry said "54 in-loop checks". 54 is `steps_ledger`, the agent's step count; the check count is
+  **47** = `log_checks_total` 83 minus the 3-check post-run ladder probe that every one of the 12
+  runs emits. Both figures are columns of `ablation_t10.csv`; only one of them counts checks.)
 - **repro:** read the ledgers; no run needed.
   `gpu/out/20261215-133708-DESKTOP-B4P9GC3/{retries0,retries2}/agentws/*/log.jsonl`, curated as
   `experiments/ablation/ablation_t10.csv`.
-- **why it blocks:** it does not block a measurement — it blocks an *explanation*. "The agent cannot
+- **why it blocked:** it did not block a measurement — it blocked an *explanation*. "The agent cannot
   repair a mismatch" and "the agent undoes its own working lowering while chasing the numbers" are
   different findings with different implications for whether G4-in-the-loop is worth anything, and
-  0-of-12 alone does not distinguish them. The trajectory says the second is at least sometimes
-  happening. Answering it means diffing each run's `snapshots/` to see what the agent actually
-  changed between a `D-MISMATCH` and the next `L-TEMPLATE`.
-- **status:** open · **ours, not the GPU box's.** Deferred by the orchestrator until the curation
-  lands; filed here so it is not lost. Nothing to run on the box.
+  0-of-12 alone does not distinguish them.
+- **answer:** it is the second, and the cause is on our side. Three facts, each checked against the
+  artifacts and the source rather than inferred:
+
+  1. **The toggle is one spelling of one region, not a change of approach.** Eleven of the twelve
+     final documents carry the staged form (`a: "A[kt]"`, `stages: 2`); the one run that ends at
+     `L-TEMPLATE` carries `a: "A"` with no `stages`, and is otherwise the *same* document —
+     same `fill → for{copy, copy, matmul} → copy` skeleton, same slices, same `transpose_b`,
+     `pad: zero`, `cast: f16`, `mask: true`. The agent is flipping two lines back and forth.
+  2. **`D-MISMATCH` names no place in the document.** All 23 archived `D-MISMATCH` diagnostics in
+     this session carry `pointer: /body` and `line: 1` — the whole body, every time — and their
+     `where` field names an index in the *output tensor*, never a node in the document. `L-TEMPLATE`
+     by contrast carries `/body/1/for/body/2/matmul/a` at line 99 and names the required form. So the
+     agent is told exactly what to fix at G3 and only *that* something is wrong at G4, while the
+     prompt instructs it to "fix the first one".
+  3. **The loop has no memory.** `driver.py:561-573` sends exactly two messages per step — a fixed
+     system line and one user message built fresh by `render_prompt` — and `:229-230` includes only
+     `diagnostics/latest.json`, which each check overwrites. There is no assistant history and no
+     record of earlier attempts, so nothing in the loop can tell the agent it has already tried the
+     other spelling.
+
+  **The control is in the other session and it is clean.** In `20261215-041620` the six **full**-arm
+  runs (G1+G2 live) are monotone — `S-CAPABILITY` → `L-TEMPLATE` → admitted, with no class
+  recurring after it is cleared in any of the six — while the six **tests-only** runs all terminate
+  in `D-MISMATCH`. The oscillation appears only where the gates that produce located, semantically
+  specified diagnostics are switched off.
+- **status:** resolved · **ours, not the GPU box's.** Nothing to run on the box. What we would change
+  if there were time: give `D-MISMATCH` a document pointer, and carry `(code, pointer, message)` in
+  `log.jsonl`'s `check` records instead of bare codes — with `diagnostics/latest.json` rolling and
+  `snapshots/` covering only the post-run probe, **23 of this session's 24 `L-TEMPLATE` messages were
+  not retained**, which is why "is it the same template failure each time?" is still unanswered.
 
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15

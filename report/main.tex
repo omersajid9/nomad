@@ -234,7 +234,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{161 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{162 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -1505,6 +1505,56 @@ correctness: \textbf{a hardware difftest rejection reached an agent loop for the
 project, and the loop's response was to get worse.} That argues for gates that reject \emph{before}
 execution --- this paper's claim --- but it is an argument about what execution feedback fails to
 supply.
+
+\paragraph{What it fails to supply is a \emph{location}, and that is our defect rather than the
+model's.} T10 (Table~\ref{tab:agent}) lets us say why the repair count is zero, and the answer
+narrows the previous paragraph rather than supporting it. \textbf{The two rejection classes the loop
+alternates between differ in exactly one respect: one names a node in the document and the other
+does not.} All \textbf{23} archived \code{D-MISMATCH} diagnostics in that session carry
+\code{pointer: /body} --- the whole body, every time --- and a \code{where} field naming an index in
+the \emph{output tensor}, never a node in the document; the message is quantitatively rich and
+causally silent (``325{,}372 of 393{,}216 elements differ; worst $|$err$|$ 194 at (34, 2830)'').
+\code{L-TEMPLATE} is the inverse: six words, but located at
+\code{/body/1/for/body/2/matmul/a}, naming the required form in the prompt's own vocabulary.
+\textbf{The agent acts on the located one.} Eleven of the twelve final documents are in the staged
+form \code{L-TEMPLATE} asks for ---
+\code{a: A[kt]} with \code{stages: 2} --- which is a two-line edit at one pointer, and the twelfth
+reached that form twice and then left it. Meanwhile \textbf{7 of the 12 runs contain a
+\code{D-MISMATCH}$\rightarrow$\code{L-TEMPLATE} regression, and 6 of the 6 runs that survived to a
+fourth in-loop check regressed}; the five that did not are short runs that died early on the
+reasoning-only abort. \textbf{Every run given enough steps to oscillate, oscillated.}
+
+\textbf{Two properties of our own driver make that alternation the expected behaviour rather than a
+surprise.} First, \emph{the loop is memoryless}: each step sends exactly two messages, a fixed system
+line and one rendered prompt, and the only diagnostic in it is \code{diagnostics/latest.json}, which
+every check overwrites. Nothing in the loop can tell the agent it has already tried the other
+spelling, so a fixer handed one located rejection and one unlocated one has no state with which to
+avoid a cycle. Second, \emph{we wrote per-code repair guidance and never showed it to the model}:
+\code{nomad explain} carries a repair for each semantic code --- \code{V-EQUIV} gets roughly twenty
+lines naming the edit that closes the residual, \code{V-RACE}, \code{V-DEADLOCK} and
+\code{L-RESOURCE} each name theirs --- against one sentence for \code{D-MISMATCH}, and
+\code{src/nomad/agent/driver.py} never imports \code{explain} at all. \textbf{The prompt contains the
+cheatsheet, the read-only files, the kernels and the raw diagnostics JSON, and none of the repair
+text.}
+
+\textbf{The control, and the confound in it.} In session \code{041620}, the \code{full} arm ---
+where \code{S-CAPABILITY} and \code{V-RACE} are both located --- shows \textbf{0 gate regressions in
+6 runs}, and the \code{tests-only} arm with those gates disabled terminates at \code{D-MISMATCH} in
+\textbf{5 of 6}. That is consistent with the mechanism, but it is \emph{not} a clean test of
+locatedness and we will not present it as one: five of the six \code{full} runs \textbf{admit}, so
+no oscillation could have arisen in them whatever their diagnostics said. The arm differs in
+success, not only in pointer quality, and only the within-\code{tests-only} comparison above
+isolates the alternation. Two further limits. We retained \textbf{1 of the 24} \code{L-TEMPLATE}
+messages --- \code{snapshots/} captures only post-run probe submissions and
+\code{diagnostics/latest.json} is a single rolling file --- so ``the same template failure each
+time'' is the strong hypothesis given that the terminal forms differ only at that one pointer, and
+\code{tiled\_gemm.py} has 37 distinct \code{\_expect} sites that could have produced different ones.
+And this is an explanation \emph{consistent with} 0 of 12, not a demonstration that a located
+\code{D-MISMATCH} would be repaired; that arm has not been run. \textbf{It does, however, make the
+claim falsifiable and cheap to falsify}: give \code{D-MISMATCH} a pointer into the document and the
+prediction is that the repair rate moves off zero. It also gives the gate contrast a mechanism
+rather than only a $p$-value --- and the mechanism is not that the verifier catches more, but that
+\emph{the verifier says where}.
 
 \paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
 runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a

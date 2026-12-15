@@ -140,7 +140,13 @@ _SESSION_G4LOOP = "gpu/out/20261215-041620-DESKTOP-B4P9GC3"
 #: weaker run by accident. Sec.5.4 reads blk1024 AND blk256: the whole point of the result is that
 #: it holds at both, so a check reading one of them would not be checking the claim.
 _SESSION_BLOCK_G4 = "gpu/out/20261215-062004-DESKTOP-B4P9GC3"
-_SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
+#: T10, the retry control. Its 12 runs are curated as `ablation/ablation_t10.csv`, but Sec.5.5's
+#: diagnostic-locality argument reads two things the CSV cannot carry: the archived diagnostic
+#: POINTERS, and the in-loop gate SEQUENCE (the CSV has a code tally, which cannot show an order and
+#: therefore cannot show a regression). Note the layout differs from the other two: workspaces are
+#: under `<arm>/agentws/`, not `agentws/`, because the session runs two arms.
+_SESSION_T10 = "gpu/out/20261215-133708-DESKTOP-B4P9GC3"
+_SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4, _SESSION_T10}
 
 #: First committed sweep in which the `full` arm reports 13 of 13. The three sweeps before it
 #: report 12 because m09 came back `harness_error` -- a harness fault, not a missed mutant -- and
@@ -1232,6 +1238,128 @@ def _ablation_t10() -> dict[str, object]:
         # easy off-by-5x and it is the reason this is pinned here rather than recomputed in prose.
         "in-loop codes, with multiplicity": dict(sorted(codes.items())),
         "in-loop checks": sum(int(r["in_loop_checks"] or 0) for r in rows),
+    }
+
+
+def _agent_diagnostic_locality() -> dict[str, object]:
+    """Sec.5.5: the loop acts on diagnostics that name a node and cycles on ones that do not.
+
+    This is the mechanism behind 0-of-12, and every element of it is read from artifacts rather
+    than argued. Four things are pinned.
+
+    **The pointer asymmetry**, which is the whole claim. ``D-MISMATCH`` is emitted at ``/body`` --
+    the entire region body -- so it tells the agent THAT the numbers are wrong and never WHERE;
+    ``L-TEMPLATE`` is emitted at a specific node. If a future change gives ``D-MISMATCH`` a real
+    pointer this check fires, which is correct: the paper's explanation would no longer apply and
+    its prediction (the repair rate moves off zero) would be testable instead of pending.
+
+    **Convergence on the located form.** The staged spelling ``a: A[kt]`` + ``stages: 2`` is what
+    ``cuda/tiled_gemm.py`` demands at that pointer, and it is a two-line edit. Counting final
+    documents in that form measures whether the located diagnostic was acted on at all.
+
+    **The regressions, which need an ORDER and so cannot come from the curated CSV.**
+    ``ablation_t10.csv`` carries a code TALLY per run; a tally cannot distinguish
+    ``L -> D`` from ``D -> L``, and the direction is the finding. Hence ``log.jsonl``. Note the
+    post-run probe must be stripped and its LENGTH VARIES -- five records for an admitted run
+    (the full ladder) against three for one that dies -- so a fixed ``[:-3]`` silently corrupts the
+    sequence. It is split at the probe's re-entry into ``parse`` instead; getting this wrong once
+    made the control arm look like it regressed in every run.
+
+    **The control, with its confound recorded in the same dict.** The ``full`` arm shows no gate
+    regression, but it also ADMITS in five of six, so no oscillation could have arisen there
+    whatever its pointers were. Both numbers are returned so the confound cannot be dropped when
+    the control is quoted -- Sec.5.5 states it explicitly.
+    """
+    ladder = {"parse": 0, "static": 1, "verify": 2, "lower": 3, "difftest": 4, "timing": 5}
+
+    def _in_loop(records: list[dict]) -> list[dict]:
+        checks = [r for r in records if "submission" in r and "gate" in r]
+        cut = len(checks)
+        for i in range(len(checks) - 1, -1, -1):
+            if checks[i]["gate"] == "parse":
+                cut = i
+                break
+        return checks[:cut]
+
+    def _runs(session: str, arm_dir: str, glob: str) -> dict[str, list[dict]]:
+        base = _session_path(session, arm_dir)
+        found = sorted(p for p in base.glob(glob) if (p / "log.jsonl").is_file())
+        if not found:
+            raise FileNotFoundError(f"no workspaces under {base.relative_to(ROOT)}/{glob}")
+        return {
+            f"{arm_dir}/{p.name}": [
+                json.loads(line)
+                for line in (p / "log.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            for p in found
+        }
+
+    t10: dict[str, list[dict]] = {}
+    for arm in ("retries0", "retries2"):
+        t10.update(_runs(_SESSION_T10, f"{arm}/agentws", "graph-tests-only-scratch-sm86-s*"))
+
+    regressed = deep = deep_regressed = 0
+    for records in t10.values():
+        gates = [ladder[r["gate"]] for r in _in_loop(records)]
+        back = any(gates[i + 1] < gates[i] for i in range(len(gates) - 1))
+        regressed += back
+        if len(gates) >= 4:
+            deep += 1
+            deep_regressed += back
+
+    # Archived diagnostic pointers, by code, over the whole T10 session.
+    pointers: dict[str, set[str]] = {}
+    for path in sorted((ROOT / _SESSION_T10).glob("**/diagnostics/*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        items = payload if isinstance(payload, list) else payload.get("diagnostics", [])
+        for item in items:
+            if isinstance(item, dict) and item.get("code"):
+                pointers.setdefault(item["code"], set()).add(str(item.get("pointer")))
+
+    staged = 0
+    for arm in ("retries0", "retries2"):
+        for path in sorted(
+            _session_path(_SESSION_T10, f"{arm}/agentws").glob(
+                "graph-tests-only-scratch-sm86-s*/kernels/*.pkir.yaml"
+            )
+        ):
+            text = path.read_text(encoding="utf-8")
+            staged += bool(re.search(r"a:\s*[\"']?\w+\[kt\]", text)) and "stages:" in text
+
+    driver_src = (ROOT / "src/nomad/agent/driver.py").read_text(encoding="utf-8")
+
+    control: dict[str, object] = {}
+    for arm in ("full", "tests-only"):
+        runs = _runs(_SESSION_G4LOOP, "agentws", f"graph-{arm}-scratch-sm86-s*")
+        backs = admits = ends_at_difftest = 0
+        for records in runs.values():
+            loop = _in_loop(records)
+            gates = [ladder[r["gate"]] for r in loop]
+            backs += any(gates[i + 1] < gates[i] for i in range(len(gates) - 1))
+            admits += any(r["exit"] == 0 for r in loop)
+            ends_at_difftest += bool(loop) and loop[-1]["gate"] == "difftest"
+        control[arm] = {
+            "runs": len(runs),
+            "regressed": backs,
+            "admitted": admits,
+            "ending at difftest": ends_at_difftest,
+        }
+
+    return {
+        # The asymmetry. A set per code: D-MISMATCH must be {/body} and nothing else.
+        "D-MISMATCH pointers": sorted(pointers.get("D-MISMATCH", set())),
+        "L-TEMPLATE pointers": sorted(pointers.get("L-TEMPLATE", set())),
+        "T10 runs": len(t10),
+        "final documents in the staged form L-TEMPLATE asks for": staged,
+        "runs with a D-MISMATCH -> L-TEMPLATE regression": regressed,
+        "runs reaching a 4th in-loop check": deep,
+        "...of those, how many regressed": deep_regressed,
+        # Control AND confound together, deliberately.
+        "control session 041620, by arm": control,
+        # `explain` carries repair text for the semantic codes and the driver never imports it, so
+        # none of it reaches the model. Checked as a source fact because Sec.5.5 asserts it.
+        "driver.py imports explain": "explain" in driver_src,
     }
 
 
@@ -3961,6 +4089,25 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "loop admissions, over both arms": 0,
             "in-loop codes, with multiplicity": {"D-MISMATCH": 59, "L-TEMPLATE": 23},
             "in-loop checks": 47,
+        },
+        "Sec.5.5",
+    ),
+    (
+        "Sec.5.5's mechanism: D-MISMATCH names no node, L-TEMPLATE does, and the loop cycles",
+        _agent_diagnostic_locality,
+        {
+            "D-MISMATCH pointers": ["/body"],
+            "L-TEMPLATE pointers": ["/body/1/for/body/2/matmul/a"],
+            "T10 runs": 12,
+            "final documents in the staged form L-TEMPLATE asks for": 11,
+            "runs with a D-MISMATCH -> L-TEMPLATE regression": 7,
+            "runs reaching a 4th in-loop check": 6,
+            "...of those, how many regressed": 6,
+            "control session 041620, by arm": {
+                "full": {"runs": 6, "regressed": 0, "admitted": 5, "ending at difftest": 0},
+                "tests-only": {"runs": 6, "regressed": 1, "admitted": 0, "ending at difftest": 5},
+            },
+            "driver.py imports explain": False,
         },
         "Sec.5.5",
     ),

@@ -31,6 +31,45 @@
   `1x64x64` draw. **The unit of correlated error is the session, not the row** — which is now the
   paper's stated reason for quoting `1000x1000x3000` and nothing else.
 
+## §5.5 now has a mechanism, and it blames our diagnostics rather than the model
+
+The paper said "the loop received the feedback and did not act on it". The artifacts say something
+narrower and more useful. **The agent acts on feedback that names a location and cannot act on
+feedback that does not.** All verified independently against the artifacts and source:
+
+- **All 23 archived `D-MISMATCH` diagnostics carry `pointer: /body`** — the whole region body, every
+  time — with a `where` naming an index in the *output tensor*, never a node in the document.
+  `L-TEMPLATE` is the inverse: six words, but located at `/body/1/for/body/2/matmul/a`.
+- **The agent acts on the located one: 11 of 12 final documents** reach the staged form
+  `L-TEMPLATE` asks for (`a: A[kt]` + `stages: 2`, a two-line edit at one pointer). The twelfth
+  reached it twice and then left it.
+- **7 of 12 runs regress `D-MISMATCH` → `L-TEMPLATE`, and 6 of the 6** that survived to a fourth
+  in-loop check regressed. Every run given enough steps to oscillate, oscillated.
+- **The loop is memoryless by construction** — two messages per step (a fixed system line and one
+  prompt), and the only diagnostic is `diagnostics/latest.json`, which every check overwrites. So
+  nothing can tell the agent it already tried the other spelling.
+- **We wrote per-code repair guidance and never showed it to the model.** `nomad explain` gives
+  `V-EQUIV` ~20 lines naming the edit that closes the residual, and `D-MISMATCH` one sentence — and
+  `src/nomad/agent/driver.py` never imports `explain` at all.
+- **This is falsifiable and cheap to falsify:** give `D-MISMATCH` a pointer and the prediction is
+  that the repair rate moves off zero. It gives the gate contrast a mechanism rather than only a
+  p-value — not "the verifier catches more" but **"the verifier says where"**.
+
+**Two corrections I made to the liaison's version of this**, both found by recomputing rather than
+transcribing. Its draft said the gates-disabled arm "regresses in five of six"; it is **1 of 6** —
+5 of 6 *terminate* at `D-MISMATCH`, which is a different statement. And its "54 in-loop checks" was
+`steps_ledger`, not checks; **47** is right and is recomputable from the CSV. It owned both.
+
+**The confound, stated in the paper rather than buried:** the `full` control arm shows 0 regressions
+in 6 runs but also *admits* in 5 of 6, so no oscillation could have arisen there whatever its
+pointers said. The arm differs in success, not only in pointer quality. Only the
+within-`tests-only` comparison isolates the alternation. Also recorded: we retained **1 of 24**
+`L-TEMPLATE` messages, so "the same template failure each time" is a hypothesis, not a demonstration.
+
+**A trap worth remembering:** the post-run probe's length *varies* — 5 records for an admitted run
+(the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
+look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
+
 ## A guard that looked structural was three fitted constants
 
 - **`_gpu_parity_structure` hardcoded 0.0470 / 0.0485 / 0.0500 ms**, fitted to an observed gap, and
