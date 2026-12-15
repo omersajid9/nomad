@@ -78,7 +78,8 @@ By section, which is where the structural decision actually lives:
 | §8 Conclusion | 453 | 3% |
 
 **§5 is 62% of the paper and §§1–4 together are 17%.** No amount of tightening in the framing
-sections moves the total.
+sections moves the total. (Re-measured after the compression pass below: §5 is 9,889 of 15,652
+words, **63%** — the share has not moved, because the compression came out of §5 itself.)
 
 ### Option (2) is done; narration compression is the remaining work
 
@@ -108,7 +109,7 @@ returns roughly **1,000 words**, taking the paper to about **14,600**. Against a
 target that is still **2.8× over**. Narration compression cannot close a 3× overage; at ~25% of the
 compressible subset it is a 6–7% lever on the whole paper.
 
-So the measured remainder is: **~9,400 words over target, with ~1,000 of it reachable by editing.**
+So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
 The rest is a scope decision. Note also that every one of the 141 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.

@@ -35,7 +35,7 @@ directory carries the GPU session's own `env.json` so a row's provenance travels
 
 ---
 
-## 0. The three honesty rules every table obeys
+## 0. The four honesty rules every table obeys
 
 1. **A gate that cannot run here is a row, not a gap.** `status=unavailable` or `status=undecided`
    with the harness's own reason (`D-UNAVAILABLE`, `L-TOOLCHAIN`, a missing `trn2.yaml`). No runner
@@ -47,6 +47,20 @@ directory carries the GPU session's own `env.json` so a row's provenance travels
 3. **Nothing about the gate stack is hardcoded.** Gate order comes from `nomad.harness.check.GATES`,
    the observed gate from the report, and unknown codes fall back to the §7 prefix rule
    (`P-`→G0, `S-`→G1, `V-`→G2, `L-`→G3, `D-`→G4). A new code such as `V-DEADLOCK` needs no edit here.
+4. **Quantify over a running series; never tally it.** The GPU box sweeps on a timer, so any
+   sentence of the form "across 17 sessions" is wrong within the hour and keeps being wrong in a way
+   no check will catch — a floor check still passes while the prose reads stale. Write "**every**
+   committed sweep since `<session>`", or "all of them", and give a count only with an explicit
+   *"at the time of writing"* when the reader genuinely needs the magnitude. This rule was added
+   after three separate claims in this file went stale the same way inside one afternoon: the
+   compile ranges (14 → 17 → 19 sessions), the mutation sweep count (4 → 17 → 18), and the
+   block-G4 repeat count (2 → 3 → 4). **The quantifier is also the stronger claim**, since "every
+   one we have run" asserts more than any particular number of them.
+
+   Two corollaries, both learned the same afternoon. A frozen population is fine to count — "all 12
+   T8/T9 runs" cannot grow, so it is a fact, not a tally. And a *historical* series should keep its
+   counts ("after 12 sessions the spread was 6.3%"), because the point of that table is precisely
+   that the figure moved; what must not carry a count is the claim about the present.
 
 ### What this host cannot do
 
@@ -508,12 +522,12 @@ attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
 attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 ```
 
-**It reproduced exactly in the next three sessions.** `20261215-064005`, `20261215-065008` and
+**It has reproduced exactly in every session since.** `20261215-064005`, `20261215-065008` and
 `20261215-070009` each give the same 12/12 and the same `attn` figures to the last bit — `0.00048828125` and
 `0.0009765625`. Worth stating because the mutation study's own counts do *not* reproduce (see "Which
 mismatch counts are reproducible" above): these regions are deterministic computations, so a
 bit-identical repeat is the expected result and its absence would have been a finding. The committed
-table is `062004`, the first of the four.
+table is `062004`, the first of them.
 
 #### Reproducibility across independent sessions, stated as its own claim
 
@@ -522,7 +536,7 @@ independent sweeps of the same runner on the same host, with no curation step in
 
 | measurement | sessions | result |
 |---|---|---|
-| whole-block G4, per region per binding | `062004`, `064005`, `065008`, `070009` | **12/12 pass, 0 mismatched, every figure bit-identical** |
+| whole-block G4, per region per binding | **every** session carrying `blk*` workspaces since `062004` | **12/12 pass, 0 mismatched, every figure bit-identical** |
 | mutation study, full gate set | **every** committed `full`-arm sweep since `030008` | **13/13 caught, 0 undecided** |
 
 **Two corrections to an earlier version of this table, both of which change what it is evidence
