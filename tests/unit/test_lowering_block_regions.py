@@ -1,0 +1,392 @@
+"""The two CUDA templates that complete the attention block, on CPU (runs in CI).
+
+`lowering/cuda/split_merge.py` covers the boundary head split/merge (`single` over `layout`) and
+`lowering/cuda/rmsnorm.py` the standalone two-pass RMSNorm (`single` over `rmsnorm`). Together with
+`sdpa.py` they are what takes `attention_block` from "three regions have no template" to a whole
+block that lowers; `test_graph_open.py` and `test_harness_workspace.py` assert that end of it, and
+this file asserts the templates themselves.
+
+Four things are checked here:
+
+1. the regions match and emit, and the emitted device source really compiles for sm_86
+   (`nvcc -ptx`, which needs no GPU);
+2. the **index maps** are what `reference.block.block` means by a head split and merge. A CPU replay
+   of the grid/block/thread arithmetic the kernel emits reproduces `unflatten/transpose` exactly,
+   covers every element once, and leaves none unwritten. It is a replay of the *emitted algorithm*,
+   not of the kernel -- the same standing caveat as `docs/tolerances.md` §4 -- but it is the only
+   way to check an index map without a device, and an index map is all a layout region is;
+3. `pad: zero` and `mask: true` guard the **same** axis in both templates. That is not a detail: in
+   `examples/sdpa.pkir.yaml` a `pad: zero` on the *key* axis contaminated the softmax denominator of
+   every query row while the store's `mask: true` only dropped padded *query* rows, and a mask on
+   one axis does not undo contamination on another. Here the only ragged axis is the sequence row,
+   both the read and the write guard it, and a layout region has no reduction for a padded element
+   to contaminate at all;
+4. the located refusals: the RMSNorm mean divisor against its `assume` pin, a lossy `cast` on a
+   layout copy, and the dtype of the statistic chain.
+
+Correctness against the PyTorch reference is a G4 question and cannot be answered on this machine:
+there is no NVIDIA driver here, so nothing in this file executes a kernel.
+"""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+import torch
+import yaml
+
+from nomad.devicespec.spec import load_device
+from nomad.graph.plan import PlanDoc
+from nomad.graph.schema import GraphDoc
+from nomad.harness.lower import compile_ptx, find_nvcc
+from nomad.harness.templates import kernel_doc_for_group
+from nomad.lowering import target_for
+from nomad.lowering.common import LoweringError
+from nomad.lowering.cuda import template_for
+from nomad.lowering.cuda.rmsnorm import lower as lower_rmsnorm
+from nomad.lowering.cuda.split_merge import lower as lower_layout
+from nomad.reference.block import BlockShape, graph_attention_block, make_inputs
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "examples"
+SM86 = target_for(load_device("sm86"))
+
+needs_nvcc = pytest.mark.skipif(find_nvcc() is None, reason="nvcc is not available on this host")
+
+#: The block binding the templates are exercised at: `block_v0`'s first shape, whose sequence
+#: length is deliberately *not* a multiple of `tile.m` (77 over 64), so the ragged edge is live.
+SHAPE = BlockShape(batch=2, seq=77, d_model=1024, n_heads=16)
+
+
+def scaffold(group_id: str) -> dict:
+    """The unfused scaffold of one `attention_block` group, as `nomad scaffold` writes it."""
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": graph.graph,
+            "groups": [
+                {
+                    "id": op.id,
+                    "pattern": "single",
+                    "ops": [op.id],
+                    "pkir": f"kernels/{op.id}.pkir.yaml",
+                }
+                for op in graph.ops
+            ],
+        }
+    )
+    doc = kernel_doc_for_group(graph, plan, plan.group(group_id), "sm86")
+    assert doc is not None, group_id
+    return doc
+
+
+def pinned_norm() -> dict:
+    """The `norm` scaffold with the repair its own G3 diagnostic asks for (see `templates.py`)."""
+    doc = copy.deepcopy(scaffold("norm"))
+    doc["assume"] = [f"D == {SHAPE.d_model}", *doc["assume"]]
+    doc["body"][2]["elementwise"]["operand"] = float(SHAPE.d_model)
+    return doc
+
+
+# --------------------------------------------------------------------- routing and emission
+
+
+def test_the_dispatcher_routes_each_block_region_to_its_own_template() -> None:
+    """Positive discrimination: every arm names a construct the covered region must declare."""
+
+    assert template_for(scaffold("split")) == "layout"
+    assert template_for(scaffold("merge")) == "layout"
+    assert template_for(scaffold("norm")) == "rmsnorm"
+    assert template_for(scaffold("attn")) == "sdpa"
+    assert template_for(scaffold("qkv")) == "tiled_gemm"
+    assert template_for(yaml.safe_load((EXAMPLES / "norm_qkv.pkir.yaml").read_text())) == (
+        "fused_norm_gemm"
+    )
+    # A body with no construct any template claims routes nowhere, which `lower` turns into
+    # `L-UNSUPPORTED`. A softmax reduces but has no `rsqrt`, so it is not an RMSNorm region.
+    assert template_for(yaml.safe_load((EXAMPLES / "softmax.pkir.yaml").read_text())) is None
+    assert template_for({"body": []}) is None
+
+
+def test_the_split_region_matches_and_states_its_geometry() -> None:
+    kernel = lower_layout(scaffold("split"), SM86)
+    region = kernel.region
+    assert region.to_heads is True
+    assert region.flat == "qkv" and region.heads == ("q", "k", "v")
+    assert region.parts == 3
+    assert region.space == ("B", "H", "S", "D / H")
+    assert region.pad == (True, True, True) and region.mask == (True, True, True)
+    # `[B*S, 3*D]` carries neither B nor H, so the entry is told them; merge needs no such thing.
+    assert kernel.inputs == ("qkv", "batch", "heads")
+    assert kernel.prototype.startswith("std::vector<torch::Tensor> split(")
+
+
+def test_the_merge_region_matches_and_states_its_geometry() -> None:
+    kernel = lower_layout(scaffold("merge"), SM86)
+    assert kernel.region.to_heads is False
+    assert kernel.region.flat == "o2" and kernel.region.heads == ("o",)
+    assert kernel.inputs == ("o",)
+    assert kernel.prototype == "torch::Tensor merge(torch::Tensor o);"
+
+
+def test_the_rmsnorm_region_matches_both_spellings_of_pass_two() -> None:
+    """The gain form the scaffolder writes, and the gain-free `examples/rmsnorm.pkir.yaml`."""
+
+    gained = lower_rmsnorm(pinned_norm(), SM86)
+    assert gained.region.gained is True
+    assert gained.inputs == ("x", "g")
+    assert gained.meta["mean_divisor"] == float(SHAPE.d_model)
+    assert gained.meta["pinned_axis"] == SHAPE.d_model
+    assert gained.meta["h_roundings_to_f16"] == 1
+
+    plain = lower_rmsnorm(yaml.safe_load((EXAMPLES / "rmsnorm.pkir.yaml").read_text()), SM86)
+    assert plain.region.gained is False
+    assert plain.inputs == ("x",)
+    assert "this region declares no gain" in plain.source
+
+
+@needs_nvcc
+@pytest.mark.parametrize("group_id", ["split", "merge", "norm"])
+def test_the_emitted_device_source_compiles_for_sm86(group_id: str, tmp_path: Path) -> None:
+    """`nvcc -ptx` over the device-only half: no GPU needed, and it is a real compile."""
+
+    doc = pinned_norm() if group_id == "norm" else scaffold(group_id)
+    lower = lower_rmsnorm if group_id == "norm" else lower_layout
+    ptx = compile_ptx(lower(doc, SM86), tmp_path / f"{group_id}.ptx")
+    assert ptx.is_file() and ptx.stat().st_size > 0
+    assert ".visible .entry" in ptx.read_text(encoding="utf-8")
+
+
+@needs_nvcc
+def test_the_gain_free_rmsnorm_example_also_compiles(tmp_path: Path) -> None:
+    """The proposal's named fallback region, unchanged, on the CUDA backend as well as on NKI."""
+
+    doc = yaml.safe_load((EXAMPLES / "rmsnorm.pkir.yaml").read_text())
+    assert compile_ptx(lower_rmsnorm(doc, SM86), tmp_path / "rmsnorm.ptx").is_file()
+
+
+# ------------------------------------------------------------------------ the index maps
+
+
+def replay_split(qkv: torch.Tensor, shape: BlockShape, tile_m: int, tile_k: int):
+    """Replay the emitted `split` kernel's addressing on the CPU, element by element.
+
+    Every loop bound and every index below is the emitted source's: the grid is
+    `(B*H, ceil_div(S, BM))`, `b = bn / H` and `h = bn % H`, the flat column of part `t` of head `h`
+    starts at `(h + t*H) * BK`, the head element is `((b*H + h)*S + s)*BK + d`, the read is guarded
+    by `pad: zero` on `s0 + row < S` and the write by `mask: true` on the same predicate.
+
+    Returns `(q, k, v, writes)` where `writes` counts how many times each output element was
+    written, so "covers everything exactly once" is checkable rather than assumed.
+    """
+    heads = [
+        torch.full((shape.batch, shape.n_heads, shape.seq, tile_k), float("nan")) for _ in range(3)
+    ]
+    writes = torch.zeros_like(heads[0], dtype=torch.int32)
+    for bn in range(shape.batch * shape.n_heads):
+        b, h = bn // shape.n_heads, bn % shape.n_heads
+        for bm in range(-(-shape.seq // tile_m)):
+            s0 = bm * tile_m
+            for part in range(3):
+                staged = torch.zeros(tile_m, tile_k)  # the scratch tile
+                for row in range(tile_m):
+                    ok = s0 + row < shape.seq  # pad: zero
+                    if ok:
+                        staged[row] = qkv[b * shape.seq + s0 + row][
+                            (h + part * shape.n_heads) * tile_k : (h + part * shape.n_heads + 1)
+                            * tile_k
+                        ]
+                for row in range(tile_m):
+                    if s0 + row < shape.seq:  # mask: true
+                        heads[part][b, h, s0 + row, :] = staged[row]
+                        writes[b, h, s0 + row, :] += 1
+    return (*heads, writes)
+
+
+def test_the_split_index_map_is_the_reference_head_split() -> None:
+    """The emitted addressing reproduces `unflatten(-1, (H, Dh)).transpose(1, 2)`, exactly.
+
+    `reference.block.block` splits `F.linear(h, w_qkv).chunk(3, dim=-1)` and then re-ranks each
+    chunk, so `q[b, h, s, d] == qkv[b*S + s, h*Dh + d]`, `k` is one whole `D` further along and `v`
+    two. A layout region moves elements unchanged, so this is an equality and not a tolerance.
+    """
+
+    torch.manual_seed(0)
+    qkv = torch.randn(SHAPE.batch * SHAPE.seq, 3 * SHAPE.d_model)
+    want = [
+        t.unflatten(-1, (SHAPE.n_heads, SHAPE.head_dim)).transpose(1, 2)
+        for t in qkv.unflatten(0, (SHAPE.batch, SHAPE.seq)).chunk(3, dim=-1)
+    ]
+    q, k, v, writes = replay_split(qkv, SHAPE, tile_m=64, tile_k=SHAPE.head_dim)
+    for got, expected, name in zip((q, k, v), want, "qkv", strict=True):
+        assert torch.equal(got, expected), name
+    # Every element written exactly once: no gap left at the ragged edge, no element written twice.
+    assert int(writes.min()) == 1 and int(writes.max()) == 1
+    assert not torch.isnan(q).any() and not torch.isnan(k).any() and not torch.isnan(v).any()
+
+
+def test_the_merge_index_map_is_the_reference_head_merge() -> None:
+    """`o2[b*S + s, h*Dh + d] == o[b, h, s, d]`, i.e. `transpose(1, 2).flatten(2)`."""
+
+    torch.manual_seed(0)
+    o = torch.randn(SHAPE.batch, SHAPE.n_heads, SHAPE.seq, SHAPE.head_dim)
+    want = o.transpose(1, 2).flatten(2).flatten(0, 1)
+    tile_m, tile_k = 64, SHAPE.head_dim
+    got = torch.full((SHAPE.batch * SHAPE.seq, SHAPE.n_heads * tile_k), float("nan"))
+    writes = torch.zeros_like(got, dtype=torch.int32)
+    for bn in range(SHAPE.batch * SHAPE.n_heads):
+        b, h = bn // SHAPE.n_heads, bn % SHAPE.n_heads
+        for bm in range(-(-SHAPE.seq // tile_m)):
+            s0 = bm * tile_m
+            staged = torch.zeros(tile_m, tile_k)
+            for row in range(tile_m):
+                if s0 + row < SHAPE.seq:  # pad: zero
+                    staged[row] = o[b, h, s0 + row, :]
+            for row in range(tile_m):
+                if s0 + row < SHAPE.seq:  # mask: true
+                    got[b * SHAPE.seq + s0 + row, h * tile_k : (h + 1) * tile_k] = staged[row]
+                    writes[b * SHAPE.seq + s0 + row, h * tile_k : (h + 1) * tile_k] += 1
+    assert torch.equal(got, want)
+    assert int(writes.min()) == 1 and int(writes.max()) == 1
+
+
+def test_split_then_merge_round_trips_through_the_reference() -> None:
+    """The two regions are inverses on the q part, which is the cheapest end-to-end statement."""
+
+    torch.manual_seed(1)
+    qkv = torch.randn(SHAPE.batch * SHAPE.seq, 3 * SHAPE.d_model)
+    q, _, _, _ = replay_split(qkv, SHAPE, tile_m=64, tile_k=SHAPE.head_dim)
+    back = q.transpose(1, 2).flatten(2).flatten(0, 1)
+    assert torch.equal(back, qkv[:, : SHAPE.d_model])
+
+
+# --------------------------------------------------------- what `pad: zero` is allowed to do
+
+
+def test_pad_and_mask_guard_the_same_axis_in_both_templates() -> None:
+    """The lesson from `examples/sdpa.pkir.yaml`: a mask on one axis cannot clean another.
+
+    There, `pad: zero` made a padded *key* score 0, so it contributed `exp(0 - m)` to the softmax
+    denominator of every query row, while the store's `mask: true` only dropped padded *query*
+    rows -- different axis, so 202 of 616 valid elements were wrong. Both templates here are built
+    so that cannot happen, and the emitted source is the evidence:
+
+    * the layout regions guard read and write with the *same* predicate on the *same* (sequence row)
+      axis, and the column axis is never ragged because the host checks `Dh == tile.k`. A layout
+      region also has no reduction at all, so there is nothing a padded element could contaminate;
+    * the RMSNorm region does have a reduction, and zero is `add`'s identity, so a zero-padded
+      element contributes exactly nothing to a sum of squares -- and the mean divides by the
+      *pinned* extent, not by the padded tile width, so the statistic is the reference's.
+    """
+
+    layout = lower_layout(scaffold("split"), SM86).source
+    assert layout.count("const bool ok = s0 + row < S;  // pad: zero") == 3
+    assert layout.count("if (s0 + row < S)  // mask: true") == 3
+    assert "TORCH_CHECK(DH == BK," in layout  # the column axis is never ragged
+    for reducing in ("reduce", "rescale", "matmul", "wmma"):
+        assert reducing not in layout, reducing
+
+    norm = lower_rmsnorm(pinned_norm(), SM86).source
+    # the read guards both axes, the store guards both axes: same predicate, same axes
+    assert "const bool ok = m0 + r < M && k0 + col < K;  // pad: zero" in norm
+    assert "if (m0 + r < M && k0 + c < K) y[" in norm
+    # the mean divides by the pinned extent, not by the staged tile width
+    assert "sq[r] / 1024.0f" in norm and "/ BK" not in norm
+
+
+def test_the_rmsnorm_numerics_are_the_reference_obligations() -> None:
+    """fp32 statistic, `eps` inside the rsqrt, and `h` rounded to f16 exactly once.
+
+    The same three obligations `reference.block.rmsnorm` and `fused_norm_gemm` carry. The third is
+    what decides this region's G4 tolerance: with one rounding and no dot product, every error term
+    is proportional to the result (`docs/tolerances.md` §7 step 2), so no derived absolute floor is
+    needed and `GROUP_ATOL` deliberately has no entry for this pattern.
+    """
+
+    source = lower_rmsnorm(pinned_norm(), SM86).source
+    assert "float rowsum = 0.0f;" in source and "rowsum += v * v;" in source
+    assert "ms = ms + RMS_EPS;" in source and "inv[r] = rsqrtf(ms);" in source
+    assert source.index("ms = ms + RMS_EPS;") < source.index("inv[r] = rsqrtf(ms);")
+    # exactly one f16 rounding on the activation path: the store
+    assert source.count("__float2half(h)") == 1
+    assert source.count("__float2half") == 2  # the store, and the gain's zero pad
+
+    from nomad.difftest.groups import GROUP_ATOL
+
+    assert ("rmsnorm",) not in GROUP_ATOL
+
+
+# ------------------------------------------------------------------------- located refusals
+
+
+def test_an_unpinned_mean_divisor_is_refused_at_the_operand() -> None:
+    """The v0.2 expressiveness gap, located: the divisor and the `assume` must agree."""
+
+    with pytest.raises(LoweringError) as info:
+        lower_rmsnorm(scaffold("norm"), SM86)
+    assert info.value.code == "L-TEMPLATE"
+    assert info.value.pointer == "/body/2/elementwise/operand"
+
+    disagreeing = copy.deepcopy(scaffold("norm"))
+    disagreeing["assume"] = ["D == 512", *disagreeing["assume"]]
+    disagreeing["body"][2]["elementwise"]["operand"] = 1024.0
+    with pytest.raises(LoweringError) as mismatch:
+        lower_rmsnorm(disagreeing, SM86)
+    assert mismatch.value.pointer == "/body/2/elementwise/operand"
+
+
+def test_an_f16_row_statistic_is_refused_before_g4_can_miss_it() -> None:
+    """`docs/tolerances.md` §5 relies on this: precision defects are rejected at G3, not at G4."""
+
+    for name in ("sq", "Xsq", "inv"):
+        doc = pinned_norm()
+        doc["buffers"][name]["dtype"] = "f16"
+        with pytest.raises(LoweringError) as info:
+            lower_rmsnorm(doc, SM86)
+        assert info.value.code == "L-TEMPLATE", name
+        assert info.value.pointer == f"/buffers/{name}/dtype", name
+
+
+def test_a_lossy_cast_on_a_layout_copy_is_refused() -> None:
+    """A layout region has no error budget: it moves elements, so a converting copy is not one."""
+
+    doc = copy.deepcopy(scaffold("merge"))
+    doc["body"][1]["copy"]["cast"] = "f16"
+    with pytest.raises(LoweringError) as info:
+        lower_layout(doc, SM86)
+    assert info.value.code == "L-TEMPLATE"
+    assert info.value.pointer == "/body/1/copy/cast"
+
+
+def test_a_layout_body_that_covers_only_part_of_its_tensor_is_refused() -> None:
+    """`qkv[B*S, 3*D]` with two `copy` pairs would leave a third of the tensor unread."""
+
+    doc = copy.deepcopy(scaffold("split"))
+    doc["body"] = doc["body"][:4]
+    doc["tensors"].pop("v")
+    with pytest.raises(LoweringError) as info:
+        lower_layout(doc, SM86)
+    assert info.value.code == "L-TEMPLATE"
+    assert info.value.pointer == "/tensors/qkv/shape/1"
+
+
+def test_a_layout_tile_k_off_the_copy_chunk_is_refused() -> None:
+    """The move is realized in 16-byte chunks, so a head dimension off that is not lowerable."""
+
+    doc = copy.deepcopy(scaffold("split"))
+    doc["tile"]["k"] = 60
+    with pytest.raises(LoweringError) as info:
+        lower_layout(doc, SM86)
+    assert info.value.pointer in ("/tile/k", "/buffers/Ts/shape")
+
+
+def test_the_block_inputs_the_templates_will_be_handed_are_the_shapes_they_declare() -> None:
+    """A cheap guard that the geometry in the docstrings is the geometry the reference uses."""
+
+    x, params = make_inputs(SHAPE, device="cpu")
+    assert tuple(x.flatten(0, 1).shape) == (SHAPE.batch * SHAPE.seq, SHAPE.d_model)
+    assert tuple(params.g.shape) == (SHAPE.d_model,)
+    assert SHAPE.head_dim == scaffold("split")["tile"]["k"]

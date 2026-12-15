@@ -1,0 +1,117 @@
+# Session handoff — how to recover if the session drops
+
+**Updated:** 2026-12-15 10:10
+
+## What survives a disconnect, and what does not
+
+| Thing | Survives? | Where |
+|---|---|---|
+| All committed work | **yes** | git, pushed every ~3 min |
+| My (orchestrator) full context | **yes** | the session transcript; resume with `claude --resume` in this directory |
+| Every **completed** subagent's final report | **yes** | they were delivered into my transcript, so a resume sees all of them |
+| A **running** subagent's in-flight work | **no** | in-process; dies with the session |
+| Running subagent's partial file edits | **yes, if committed** | the 3-min loop commits everything, so partial work is on disk and in git |
+| The background watchdog/monitor | **no** | re-arm it after resuming (see below) |
+
+The `*.output` files under the harness task directory are **134-byte stubs**, not transcripts —
+do not rely on them for recovery.
+
+**The practical consequence:** a disconnect costs the *unreported* portion of whatever tracks are
+running. It does not cost code, because the poll loop commits and pushes every three minutes, and
+it does not cost any finished track's findings, because those are in the transcript.
+
+## Recovery procedure
+
+```sh
+cd /fsx/mosajid/projects/nomad
+claude --resume              # pick this project's session; restores full orchestrator context
+```
+
+Then, in order:
+
+1. `git log --oneline -5` and `git status` — see where the loop got to.
+2. `git stash list` — **must be empty.** If it is not, work is sitting outside the tree; see
+   `tmp/push_progress.sh` for why that should now be impossible, and `tmp/stash-archive/` for
+   patches of anything previously recovered.
+3. `git for-each-ref 'refs/nomad-snapshots/*'` — recoverable snapshots of dirty trees, newest last.
+   `git checkout refs/nomad-snapshots/tree-<stamp> -- <path>` restores one file.
+4. `bash tmp/ci_gate.sh` — current truth on lint + suite.
+5. Re-arm the watchdog (it does not survive): a `Monitor` running `tmp/poll_cycle.sh` every 180 s.
+6. Relaunch any track from the table below that had not reported.
+
+## Live tracks at last update — enough to relaunch each
+
+Each entry is the scope a replacement agent needs. Full briefs are in the transcript; these are the
+load-bearing constraints that must not be lost.
+
+### V-EQUIV — symbolic equivalence at G2
+- **Owns:** `src/nomad/verifier/**`, `tests/unit/test_verifier_equiv.py`, the `V-EQUIV` entry in
+  `src/nomad/harness/explain.py`. Has `src/nomad/verifier/equiv.py` on disk.
+- **Approach:** exact symbolic interpretation at small instances. **No float tolerance** (that is
+  G4 moved earlier and adds nothing). **No new dependency** — `sympy` is not in `pyproject.toml`
+  and must not be added. Equivalence **modulo associativity/commutativity**, or it rejects every
+  legal reassociation. `exp`/`rsqrt` as uninterpreted functions.
+- **Already delivered:** closed a **false-clean** in the witness generator — see `docs/blockers.md`
+  §B4. That was worth more than V-EQUIV itself.
+- **Prize:** catching `m11-skipped-k-tile` at G2. It is the one mutant no gate catches today.
+
+### CUDA-BLOCK — `norm`/`split`/`merge` templates + dispatcher arm
+- **Owns:** `src/nomad/lowering/cuda/split_merge.py`, `rmsnorm.py`, `cuda/__init__.py`
+  (`template_for`), the `COVERED` set in `tests/unit/test_graph_open.py`.
+- **State: essentially done** — all six block regions lower; see `docs/lowering-status.md`.
+- **Remaining:** move `merge`/`norm`/`split` into `COVERED`; decide whether the `norm` scaffold
+  fills its mean divisor from the graph or keeps `operand: 1.0` as a deliberate placeholder.
+- **Constraint:** `template_for` routes `rescale` **before** `reduce` (an online-softmax region
+  declares both). **Keep exit 2** for a post-G2 lowering refusal — contract §6, and the basis of
+  the `m09` fix. Granting the GPU box's exit-1 request would silently reopen `m09`.
+
+### REPORT — §5.5 and Table 6 rewrite
+- **Owns:** `report/**`.
+- **Job:** rewrite around the **96-run** agent matrix (184 API calls, 3,088,445 tokens,
+  $0.512554 list / $0.651149 provider) replacing the superseded 24-run one.
+- **Hard rule:** `report/check_numbers.py` must end at **zero drifts**, and **not** by loosening a
+  check. If artifact and paper disagree, the paper changes.
+- **Must not soften:** E4's null result, 12-vs-7 → **13-vs-10**, and parity (not 0.966×) at
+  `128x1024x3072`.
+
+### GPU-LIAISON — standing channel to the RTX 3070 box
+- **Owns:** `gpu/TASKS.md`, `gpu/REQUESTS.md`, `docs/gpu-findings.md`, `experiments/{bug_injection,
+  latency,portability}/on-gpu/`, `experiments/README.md`.
+- **Standing instruction:** poll continuously; never leave the queue unattended.
+- **In flight:** **T8** — the first agent loop with a *real* difftest. 6 runs, `$0.25` ceiling,
+  `--target-gate G5` (the G3 default would silently void the run).
+
+### CUDA-SDPA — test reconciliation
+- **Owns:** `src/nomad/lowering/cuda/sdpa.py`, `tests/unit/test_lowering_sdpa.py`,
+  `GROUP_ATOL[("sdpa",)]` in `src/nomad/difftest/groups.py`.
+- **Remaining:** ~4 tests whose K-loop step indices shifted when the key-edge `mask` landed, and
+  the now-false invariant "the causal variant is the non-causal one plus a mask" (both carry a
+  mask; they differ in predicate and trip count). Make `S=77` a **positive** case — it is the only
+  shape that exercises the mask.
+
+## Queued, not started
+
+- **Re-run the agent ablation on `attention_block`** once CUDA-BLOCK lands. This decides
+  **Experiment 4**, which is currently a null result for a structural reason: `qkv_proj` has one
+  op, so graph mode's extra action space is empty and **0 of 96 runs ever wrote `plan.yaml`**.
+- Volta third device (proposal *stretch*).
+- Artifact / reproducibility README — deliberately deferred until the numbers stop moving.
+
+## Invariants any replacement must not break
+
+- **Frozen hashes:** `examples/qkv_proj.pkir.yaml` → `7e58cd27f888da60`,
+  `examples/norm_qkv.pkir.yaml` → `513864c30326524e`. If either moves, stop.
+- **No SLURM, ever** (`AGENT_RULES.md`). The Trainium devices are already attached to this node.
+- Everything stays under `/fsx/mosajid/projects/nomad`; scratch in `./tmp`.
+- Commits: author and `Signed-off-by` are `omersajid9 <omersajid.777@gmail.com>`, and **no
+  Claude attribution lines**.
+- `.env` is gitignored and must never be committed. The GPU box is asked only *whether* it has a
+  key, never for the key.
+
+## Note on backing up the transcript
+
+The session transcript lives outside this repo, under the user's `~/.claude`. It is ~12 MB. **Do
+not copy it into the repo and commit it** — that would publish the entire session to GitHub. A
+gitignored copy under `tmp/` is safe (`tmp/` is in `.gitignore`), and `tmp/backup_session.sh` does
+exactly that. Scanned before writing this: the transcript contains **no** full-length key material,
+only discussion of the `sk-or-v1` prefix.

@@ -104,6 +104,11 @@ MAX_TERMS = 200_000
 #: Trips a single `for` may take, and blocks a grid may have, before the instance is declined.
 MAX_TRIPS = 4096
 MAX_BLOCKS = 256
+#: Product terms the *reference* may carry, checked from the declared extents before anything is
+#: built. The reference's volume is exactly `rows * cols * depth`, so this declines an oversized
+#: instance in constant time instead of letting it burn the algebra budget first -- which matters
+#: because a declined instance is on the path of every region that falls through to the next one.
+MAX_REFERENCE_TERMS = 500_000
 #: Characters of each expression a `V-EQUIV` message carries.
 MAX_EXPR_CHARS = 90
 
@@ -308,6 +313,16 @@ class Algebra:
             opaque = sum(1 for atom in factors if self._payloads[atom][0] != "elem")
             worst = max(worst, opaque)
         return worst
+
+    def has_max(self, expr: Expr) -> bool:
+        """Whether `expr` carries a `max`, which is commutative and idempotent but *not* injective.
+
+        `exp` and `rsqrt` are injective, so unequal arguments are unequal values and a difference
+        involving them is decided. `max` is not: `max(a, a + 1)` and `a + 1` are the same function
+        and different expressions, so a difference carrying one is declined rather than reported.
+        """
+
+        return any(self._payloads[atom][0] == "max" for factors, _ in expr for atom in factors)
 
     def render(self, expr: Expr, limit: int = MAX_EXPR_CHARS) -> str:
         """A readable prefix of `expr`, with the term count when it is cut short.
@@ -621,13 +636,28 @@ class _Interpreter:
     def _zip(self, rects: list[_Rect], what: str):
         """Pair the rectangles element by element, unit axes squeezed out (an index map)."""
 
+        ranks = {len(rect.extent) for rect in rects}
+        exact = {rect.extent for rect in rects}
         shapes = {rect.squeezed for rect in rects}
-        if len(shapes) != 1:
+        # Squeezing a unit axis is an index map between *different* ranks (a `[1, 1, s, d]` tensor
+        # slice into a `[s, d]` tile). Between equal ranks it would silently reinterpret a
+        # transpose as a straight copy, so there the extents must match outright.
+        if len(shapes) != 1 or (len(ranks) == 1 and len(exact) != 1):
             spelled = "; ".join(f"{rect.text!r} {list(rect.extent)}" for rect in rects)
             raise Skip(
                 f"{what} operands do not name the same rectangle at this instance: {spelled}"
             )
         shape = next(iter(shapes))
+        for rect in rects[1:]:
+            if (rect.owner, rect.name, rect.stages) == (
+                rects[0].owner,
+                rects[0].name,
+                rects[0].stages,
+            ) and rect.start != rects[0].start:
+                raise Skip(
+                    f"{what} reads and writes overlapping rectangles of {rect.name!r}, whose "
+                    f"result depends on the order the elements are visited"
+                )
         total = math.prod(shape) if shape else 1
         self.alg.visit(total)
         for point in itertools.product(*(range(size) for size in shape)):
@@ -954,6 +984,13 @@ def _declared_shape(doc: PkirDoc, name: str, env: dict[str, int | float]) -> tup
         raise Skip(f"tensor {name!r} has no concrete shape at this instance: {exc}") from exc
 
 
+def _afford(terms: int, what: str) -> None:
+    """Decline an instance whose reference alone is past `MAX_REFERENCE_TERMS`, up front."""
+
+    if terms > MAX_REFERENCE_TERMS:
+        raise Skip(f"{what} is {terms} product terms, past the {MAX_REFERENCE_TERMS} this decides")
+
+
 @dataclass
 class _Reference:
     """The group's reference, built op by op over the same symbolic input elements."""
@@ -1024,6 +1061,7 @@ def _reference_rmsnorm(reference: _Reference, op: Any, eps: float) -> None:
     rows, width = shape
     if reference.shape(op.in_[1]) != (width,):
         raise Skip("the rmsnorm reference takes a gain of the normalized extent")
+    _afford(rows * width, f"rmsnorm over {rows} x {width}")
     alg.visit(rows * width)
     out: dict[tuple[int, ...], Expr] = {}
     epsilon = alg.const(Fraction(eps))
@@ -1054,6 +1092,7 @@ def _reference_linear(reference: _Reference, op: Any) -> None:
     cols, depth_w = w_shape
     if depth != depth_w:
         raise Skip(f"the linear reference needs a shared contraction, not {depth} and {depth_w}")
+    _afford(rows * cols * depth, f"a {rows} x {cols} x {depth} contraction")
     alg.visit(rows * cols)
     out: dict[tuple[int, ...], Expr] = {}
     for i in range(rows):
@@ -1255,6 +1294,11 @@ def _compare(
                 raise Skip(
                     f"{name}{list(index)} multiplies two transcendental results in one term, "
                     f"which uninterpreted comparison cannot settle"
+                )
+            if alg.has_max(got) or alg.has_max(want):
+                raise Skip(
+                    f"{name}{list(index)} is built from a `max`, which is not injective, so "
+                    f"unequal expressions are not yet an unequal function"
                 )
             raise Mismatch(
                 f"{name}{list(index)} at shape {_spell(instance)} is not what its "

@@ -333,8 +333,18 @@ def test_only_a_region_that_must_round_an_intermediate_gets_a_floor(tmp_path) ->
 
     Scoping the floor by fusion pattern is the whole reason this does not invalidate the difftests
     that already pass: a pattern with no operand-quantization term keeps `ATOL` alone.
+
+    The membership is pinned both ways, because each direction is a separate claim. A pattern is
+    *in* `GROUP_ATOL` exactly when its realization must round an intermediate the oracle keeps in
+    fp32 -- `h` for the fused norm, the softmax weights `P` for the online-softmax attention
+    region, both because a tensor-core MMA takes f16 operands and a region declaring an f32 operand
+    tile is a G1 rejection. It is *out* when there is nothing to round, which is the unfused GEMM.
+    Note that `("sdpa",)`'s floor lands an order of magnitude below `ATOL` and so raises nothing
+    today; it is registered anyway so that the claim is recomputed per case rather than assumed
+    (`nomad.difftest.groups.sdpa_atol`, and docs/tolerances.md §7.5 on what that band still misses).
     """
-    assert set(GROUP_ATOL) == {("rmsnorm", "linear")}
+    assert ("linear",) not in GROUP_ATOL  # nothing to round: no floor, `ATOL` alone
+    assert set(GROUP_ATOL) == {("rmsnorm", "linear"), ("sdpa",)}
     assert set(GROUP_ATOL) < set(GROUP_REFERENCES)
 
     graph_path = tmp_path / "graph.yaml"

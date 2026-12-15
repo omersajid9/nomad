@@ -11,11 +11,17 @@ What this file pins is the *layering*, in both directions:
 
 * G1 asks only whether the IR can express the region, so all four reach `check_pkir` and their
   scaffolds are clean there and at G2;
-* G3 still asks whether *this backend* has a template, and answers per region: `attn` lowers, now
-  that `lowering/cuda/sdpa.py` covers the online-softmax region, and `norm`, `split` and `merge`
-  are still refused, located, with `L-TEMPLATE` -- which is the correct answer for a region no
-  backend covers yet, not a failure to work around. `COVERED` is the boundary between the two, and
-  both sides of it are asserted;
+* G3 still asks whether *this backend* has a template, and all four regions now have one: `attn`
+  from `lowering/cuda/sdpa.py`, `split`/`merge` from `lowering/cuda/split_merge.py` and `norm` from
+  `lowering/cuda/rmsnorm.py`. `COVERED` is the boundary and it has closed over `OPENED`;
+* "no template covers this" is still asked and still answered, located -- it has just moved off the
+  block and onto the region shapes that genuinely have no CUDA template (`UNCOVERED_EXAMPLES`),
+  where the dispatcher answers `L-UNSUPPORTED` rather than letting a template complain about a body
+  it was never meant to cover;
+* a covered region may still be refused for a reason that is *not* the template: `norm`'s scaffold
+  leaves the RMSNorm mean divisor unpinned, because PKIR v0.2 cannot name a tensor extent as an
+  `elementwise` operand. That refusal is located at the divisor and names its own repair, and both
+  the refusal and the repair are asserted;
 * an op kind the IR genuinely cannot spell is still `S-UNSUPPORTED`. The set is enumerated.
 
 Nothing here runs a kernel. This host has no GPU and no on-device Trainium: G3 emits source, and
@@ -24,6 +30,7 @@ G4 returns `D-UNAVAILABLE`.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -55,9 +62,35 @@ UNFUSED = ("norm", "qkv", "split", "attn", "merge", "out")
 OPENED = {"norm": "rmsnorm", "split": "layout", "attn": "sdpa", "merge": "layout"}
 
 #: Of those four, the ones the sm86 backend now has a template for. `attn` moved into this set when
-#: `lowering/cuda/sdpa.py` landed; the other three are still answered `L-TEMPLATE` at G3, which is
-#: what keeps the "expressible, but not covered by this backend" state under test.
-COVERED = {"attn"}
+#: `lowering/cuda/sdpa.py` landed, and `norm`, `split` and `merge` when `lowering/cuda/rmsnorm.py`
+#: and `lowering/cuda/split_merge.py` did -- so the set is now all of `OPENED`, which is the result
+#: this file exists to record. The "expressible, but not covered by this backend" state is still
+#: under test, by `UNCOVERED_EXAMPLES` below: it has moved off the block and onto the region shapes
+#: that genuinely have no CUDA template.
+COVERED = {"attn", "merge", "norm", "split"}
+
+#: The host entry each covered region emits, which is what G4 checks before calling the artifact.
+#: `split` takes two integers as well as the flattened tensor because `[B*S, 3*D]` determines
+#: neither `B` nor `H`; every other region's geometry is carried by its tensors.
+ENTRY_INPUTS = {
+    "attn": ("q", "k", "v"),
+    "merge": ("o",),
+    "norm": ("x", "g"),
+    "split": ("qkv", "batch", "heads"),
+}
+
+#: The one covered region whose *scaffold* is deliberately incomplete. PKIR v0.2 cannot name a
+#: tensor extent as an `elementwise` operand, so the RMSNorm mean divisor has to be a literal, and
+#: this graph states the normalized axis as the parameter `D` -- which `block_v0` binds to 1024 and
+#: to 256. No literal is right for both, so the scaffold leaves it unpinned and G3 locates the gap
+#: (`harness/templates.py`). `pin_normalized_axis` is the repair that diagnostic asks for.
+NEEDS_PIN = {"norm"}
+
+#: Region shapes this backend still has no template for, spelled by their normative examples. Every
+#: *block* region is covered now, so this is what carries the other half of the layering claim: a
+#: softmax region reduces, is perfectly expressible, passes G1 and G2, and is still answered
+#: `L-UNSUPPORTED` at G3 -- by the dispatcher, not by a template guessing at a shape.
+UNCOVERED_EXAMPLES = ("softmax.pkir.yaml", "softmax_col.pkir.yaml", "softmax_transposed.pkir.yaml")
 
 needs_trn2 = pytest.mark.skipif(
     not (DEVICES / "trn2.yaml").is_file(),
@@ -321,39 +354,117 @@ def test_the_fused_attention_group_folds_the_split_and_merge_into_the_region(tmp
 # ------------------------------------------------------- G3 is where the template question lives
 
 
-@pytest.mark.parametrize("group_id", sorted(set(OPENED) - COVERED))
-def test_each_uncovered_region_reaches_a_located_l_template(group_id: str) -> None:
-    """The honest outcome for a region no backend covers: G1/G2 clean, `L-TEMPLATE` at G3.
+def pin_normalized_axis(doc: dict[str, Any], extent: int) -> dict[str, Any]:
+    """The repair the RMSNorm scaffold's own G3 diagnostic asks for, applied to a copy.
 
-    It is not a failure being worked around: the sm86 backend has templates for a tiled GEMM, a
-    fused RMSNorm -> GEMM and the fused online-softmax attention region, and says so, located,
-    about everything else. `attn` is excluded because it is now covered -- see
-    `test_each_covered_region_lowers`, which asserts the *other* half of the same split.
+    Declare `<axis> == extent` and divide the row sum of squares by the same number. Both halves
+    are required and the template checks that they agree: with only the `assume`, the diagnostic
+    narrows to "`assume` carries `D == 1024`" and still refuses the divisor that disagrees with it.
     """
 
-    graph, plan = unfused_plan()
-    doc = scaffold(graph, plan, group_id)
+    doc = copy.deepcopy(doc)
+    axis = str(doc["tensors"][next(iter(doc["tensors"]))]["shape"][1])
+    doc["assume"] = [f"{axis} == {extent}", *doc.get("assume", [])]
+    doc["body"][2]["elementwise"]["operand"] = float(extent)
+    return doc
+
+
+def test_every_region_the_block_opens_is_now_covered() -> None:
+    """The result this file was written to track: the uncovered set is empty.
+
+    `norm`, `split`, `merge` and `attn` were all refused at the *plan* check once, then all refused
+    at G3 for want of a template, and now all four have one. Both halves of the layering claim are
+    still asserted -- `test_each_covered_region_lowers` below, and
+    `test_a_region_no_template_covers_reaches_a_located_l_unsupported` for the shapes that remain
+    genuinely uncovered.
+    """
+
+    assert set(OPENED) - COVERED == set()
+    assert set(ENTRY_INPUTS) == COVERED
+
+
+@pytest.mark.parametrize("example", UNCOVERED_EXAMPLES)
+def test_a_region_no_template_covers_reaches_a_located_l_unsupported(example: str) -> None:
+    """The honest outcome for a region shape no backend covers: `L-UNSUPPORTED` at `/body`.
+
+    A softmax region reduces, so before the dispatcher grew a "no template covers this" arm it fell
+    through to the fused RMSNorm -> GEMM matcher and came back with that template's complaint about
+    a body it was never meant to cover. The code is `L-UNSUPPORTED` and the message names the step
+    kinds the body declares. The *exit* code is untouched: `L-UNSUPPORTED` is not in
+    `harness/check.py`'s `_AGENT_FIXABLE_LOWERING`, so a post-G2 refusal still exits 2 per
+    agent-contract §6, which is what the `m09` mutation-study result rests on.
+    """
+
+    doc, diags = parse_pkir(EXAMPLES / example)
+    assert doc is not None and diags == []
     with pytest.raises(LoweringError) as info:
-        lower(PkirDoc.model_validate(doc), load_device("sm86"))
-    assert info.value.code == "L-TEMPLATE"
+        lower(doc, load_device("sm86"))
+    assert info.value.code == "L-UNSUPPORTED"
     assert info.value.pointer == "/body"
+    assert "reduce" in info.value.message  # it names what the body does declare
 
 
 @pytest.mark.parametrize("group_id", sorted(COVERED))
 def test_each_covered_region_lowers(group_id: str) -> None:
     """The regions whose G3 answer has become "yes": they emit CUDA, they do not raise.
 
-    `attn` is the `single` `sdpa` group, lowered by `lowering/cuda/sdpa.py` as the fused
-    online-softmax region of `examples/sdpa.pkir.yaml`. The scaffold reads the 4-D head-split
-    tensors, so its host entry takes `(q, k, v)`, which is also the group's input arity -- the fact
-    G4 checks before it calls the artifact.
+    Each one's host entry arity is asserted too, because that is the fact G4 checks before it calls
+    the artifact (`difftest.groups.kernel_inputs`). `norm` takes the documented repair first; see
+    `NEEDS_PIN`.
     """
 
     graph, plan = unfused_plan()
     doc = scaffold(graph, plan, group_id)
+    if group_id in NEEDS_PIN:
+        doc = pin_normalized_axis(doc, 1024)
     kernel = lower(PkirDoc.model_validate(doc), load_device("sm86"))
     assert kernel.function == group_id
-    assert kernel.inputs == ("q", "k", "v")
+    assert kernel.inputs == ENTRY_INPUTS[group_id]
+    assert f"PKIR kernel `{group_id}` lowered for sm86" in kernel.source
+
+
+def test_the_attention_region_emits_online_softmax() -> None:
+    """`attn` is the `single` `sdpa` group, lowered as the region of `examples/sdpa.pkir.yaml`.
+
+    The scaffold reads the 4-D head-split tensors, so its host entry takes `(q, k, v)`, which is
+    also the group's input arity.
+    """
+
+    graph, plan = unfused_plan()
+    kernel = lower(PkirDoc.model_validate(scaffold(graph, plan, "attn")), load_device("sm86"))
     assert "online (streaming) softmax" in kernel.source
     # the carried state is declared outside the K-loop, which is what `carry: true` means
     assert kernel.source.index("mrun[r] = -INFINITY;") < kernel.source.index("for (int kt = 0;")
+
+
+def test_the_rmsnorm_scaffold_names_its_own_repair_and_narrows() -> None:
+    """The `norm` scaffold's G3 refusal, both times: unpinned, then pinned-but-disagreeing.
+
+    This is the agent-loop property worth pinning. As scaffolded, the divisor is a placeholder and
+    nothing pins the normalized axis, so the diagnostic names the `assume` to declare. Add only the
+    `assume` and it does not repeat itself: it reports that `assume` now carries `D == 1024` while
+    the operand still divides by something else, so the region is still refused -- correctly, since
+    a divisor that disagrees with the pin computes a different mean. Both messages name the field
+    and the repair, which is what makes this fixable from the report alone.
+    """
+
+    graph, plan = unfused_plan()
+    scaffolded = scaffold(graph, plan, "norm")
+    assert scaffolded["body"][2]["elementwise"]["operand"] == 1.0  # the placeholder
+    assert not [p for p in scaffolded["assume"] if p.startswith("D ==")]
+
+    with pytest.raises(LoweringError) as unpinned:
+        lower(PkirDoc.model_validate(scaffolded), load_device("sm86"))
+    assert unpinned.value.code == "L-TEMPLATE"
+    assert unpinned.value.pointer == "/body/2/elementwise/operand"
+    assert "no `D == <int>` predicate" in unpinned.value.message
+
+    half = copy.deepcopy(scaffolded)
+    half["assume"] = ["D == 1024", *half["assume"]]
+    with pytest.raises(LoweringError) as disagreeing:
+        lower(PkirDoc.model_validate(half), load_device("sm86"))
+    assert disagreeing.value.pointer == "/body/2/elementwise/operand"
+    assert "`assume` carries `D == 1024`" in disagreeing.value.message
+
+    # And with both halves, the region lowers.
+    lower(PkirDoc.model_validate(pin_normalized_axis(scaffolded, 1024)), load_device("sm86"))

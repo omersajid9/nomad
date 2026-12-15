@@ -415,6 +415,53 @@ def test_a_predicate_that_holds_nowhere_is_a_difference() -> None:
     assert report("qkv_proj", mutate).status == "differs"
 
 
+def test_a_difference_carrying_a_max_is_declined_rather_than_reported() -> None:
+    """`max` is commutative and idempotent but not injective, so it decides nothing on its own.
+
+    Clamping the accumulator at zero really does change the function, and the check still declines
+    to say so: `max(a, a + 1)` and `a + 1` are the same function spelled two ways, and there is no
+    sound way to tell that case from this one with `max` left opaque.
+    """
+
+    def mutate(data: dict) -> None:
+        data["body"].insert(
+            2,
+            {
+                "elementwise": {
+                    "role": "mma",
+                    "src": "acc",
+                    "dst": "acc",
+                    "op": "max",
+                    "operand": 0.0,
+                }
+            },
+        )
+
+    result = report("qkv_proj", mutate)
+    assert result.status == "skipped", result.reason
+    assert "not injective" in result.reason
+
+
+def test_overlapping_in_place_rectangles_are_declined() -> None:
+    """A step whose source and destination are shifted views of one buffer has no element order."""
+
+    def mutate(data: dict) -> None:
+        data["body"].insert(
+            3,
+            {
+                "copy": {
+                    "role": "mma",
+                    "src": "C[0 : tile.m - 1, 0 : tile.n]",
+                    "dst": "C[1 : tile.m, 0 : tile.n]",
+                }
+            },
+        )
+
+    result = report("qkv_proj", mutate)
+    assert result.status == "skipped", result.reason
+    assert "overlapping" in result.reason
+
+
 def test_a_rescale_by_two_is_a_difference() -> None:
     def mutate(data: dict) -> None:
         data["buffers"]["acc"]["carry"] = True
@@ -437,13 +484,12 @@ def test_verify_equivalence_returns_only_diagnostics() -> None:
     assert verify_equivalence(doc, group, graph, plan, group.pkir, lines) == []
 
 
-def test_the_located_diagnostic_names_a_real_line() -> None:
+def test_the_located_diagnostic_names_a_real_line(tmp_path: Path) -> None:
     """With a real line map the pointer resolves to the step that wrote the differing element."""
 
     data = yaml.safe_load((EXAMPLES / "qkv_proj.pkir.yaml").read_text())
     loop(data)["trips"] = "ceil_div(K, tile.k) - 1"
-    path = ROOT / "tmp" / "v-equiv" / "located.pkir.yaml"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "qkv_proj.pkir.yaml"
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     doc, diags = parse_pkir(path, display="kernels/qkv_proj.pkir.yaml")
     assert doc is not None and diags == []

@@ -22,7 +22,18 @@ Two gaps are deliberate and both are visible in the emitted document:
 
 * the RMSNorm mean divisor is a literal, which is only sound while ``assume`` pins the normalized
   axis; when the graph states that axis symbolically the scaffold leaves it unpinned and G3 reports
-  a located ``L-TEMPLATE`` at the operand (same rule as the fused template);
+  a located ``L-TEMPLATE`` at the operand (same rule as the fused template). **This placeholder is
+  deliberate, not a gap waiting to be filled.** The graph states the axis as a *parameter* (``D``
+  for the attention block), not as an integer, and ``task.yaml`` binds that parameter per shape --
+  ``block_v0`` binds ``D`` to 1024 *and* to 256. There is therefore no literal the scaffold could
+  write that is correct for the task, and no ``assume: ["D == n"]`` that is true at every binding.
+  Writing one anyway would hand the agent a document that is silently wrong at one of its own
+  shapes instead of loudly incomplete at G3, so the scaffold writes a value no shape can satisfy and
+  lets the lowering locate it. When the graph *does* state the axis as an integer -- a graph
+  ingested at fixed shapes -- ``extent`` is not ``None`` and both the operand and the ``assume`` are
+  filled in, which is the path to take if this ever needs to be right by construction. The real fix
+  is a schema one (a parameter-valued ``elementwise`` operand, or a ``mean`` reduce op) and is
+  recorded as a v0.4 item, because it widens what every backend matches against;
 * the SDPA region scores ``Q.K^T`` **unscaled**, exactly as ``examples/sdpa.pkir.yaml`` does. The
   reference ``sdpa`` op scales by ``1/sqrt(D/H)``, which is the catalog's ``fold_attn_scale``
   rewrite (one weight transform at load) or an ``elementwise`` scale step the agent adds; with a
@@ -348,6 +359,11 @@ def _norm_gemm_doc(
                     "src": "sq",
                     "dst": "sq",
                     "op": "div",
+                    # `1.0` is a deliberate placeholder, not an unfinished default: a symbolic
+                    # normalized axis has no literal that is right for every shape binding of the
+                    # task (`block_v0` binds `D` to 1024 *and* 256; `qkv_v0` binds `K` to three
+                    # values), so the scaffold declines to guess and G3 locates it at this field.
+                    # See the module docstring for why that is better than filling it in.
                     "operand": float(extent) if extent is not None else 1.0,
                 }
             },
@@ -707,6 +723,11 @@ def _rmsnorm_doc(
                     "src": "sq",
                     "dst": "sq",
                     "op": "div",
+                    # `1.0` is a deliberate placeholder, not an unfinished default: a symbolic
+                    # normalized axis has no literal that is right for every shape binding of the
+                    # task (`block_v0` binds `D` to 1024 *and* 256; `qkv_v0` binds `K` to three
+                    # values), so the scaffold declines to guess and G3 locates it at this field.
+                    # See the module docstring for why that is better than filling it in.
                     "operand": float(extent) if extent is not None else 1.0,
                 }
             },

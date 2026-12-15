@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| `main.tex` | the paper: acmart `sigconf`, `[nonacm]`, targeting 5 pages (**not yet compiled** — see Build) |
+| `main.tex` | the paper: acmart `sigconf`, `[nonacm]`, targeting 5 pages (**not yet compiled** — see Build, and see Length: it is currently far over) |
 | `refs.bib` | bibliography, every entry copied from `docs/refs/index.md` (fetched metadata, not recalled) |
 | `check_numbers.py` | re-derives every artifact-backed number in `main.tex` from the CSVs; exits non-zero on drift |
 | `../docs/results-tables.md` | **the ledger**: every number in the paper beside the artifact or command that produced it, plus the list of numbers that do not exist yet |
@@ -16,117 +16,154 @@ latexmk -pdf main.tex        # or: pdflatex main && bibtex main && pdflatex main
 
 **`acmart.cls` is not installed on this node, and there is no LaTeX toolchain here at all**
 (`pdflatex`, `xelatex`, `latexmk`, `tectonic` and `pandoc` are all absent). `main.tex` has
-therefore been written but **never compiled**. Its length is 6,087 words of source including
-markup, 6 tables (one `table*`) and 22 references — **probably ~7 typeset pages**, so it needs
-real cutting (see below). That is an estimate from content volume, **not a measured page count**:
-do not claim "5 pages" anywhere until it has actually been built. Before submission, on a box with
-TeX Live:
+therefore been written but **never compiled**. Do not claim a page count anywhere until it has
+actually been built (`docs/blockers.md` B10). Before submission, on a box with TeX Live:
 
 ```sh
 tlmgr install acmart   # or drop acmart.cls + ACM-Reference-Format.bst next to main.tex
 latexmk -pdf main.tex
 ```
 
-## Length, and what each cut costs
+Two bits of markup worth a compile check, since neither has ever been typeset: Table 2 and Table 3
+use `\cmidrule(lr)` for a spanning header (needs `booktabs`, which is loaded), and Table 6 is a
+single `table` float containing **two** `tabular`s with a `\medskip` and a bold caption line
+between them. If the float misbehaves, split it into `tab:agent` and `tab:agentarms` and fix the
+two `Table~\ref{tab:agent}a` references in §5.5.
 
-Measured source words, `\maketitle` onward (`check_numbers.py` does not check these; re-measure
-after editing):
+## Length — the paper is roughly 70% over, and this is the open decision
+
+Measured source words, `\maketitle` onward, tables and captions excluded (re-measure after
+editing; `check_numbers.py` does **not** check these):
 
 | section | words | tables |
 |---|---:|---:|
-| abstract | 297 | — |
-| §1 Introduction | 453 | — |
-| §2 The separation (2.1/2.2/2.3) | 182 / 214 / 167 | — |
-| §3 The ordered gate stack | 700 | 1 |
-| §4 Implementation | 163 | — |
-| §5.1 Methodology + host | 244 | — |
-| §5.2 E2 gate study | 861 | 2 (one `table*`) |
-| §5.3 E3 portability | 607 | 1 |
-| §5.4 E1 latency + cost model | 459 | 1 |
-| §5.5 E4 ablation + agent | 826 | 1 |
-| §6 Limitations | 392 | — |
-| §7 Related work | 328 | — |
-| §8 Conclusion | 143 | — |
-| **total** | **6,040** | **6** |
+| abstract | 344 | — |
+| §1 Introduction | 511 | — |
+| §2 The separation (2.1/2.2/2.3) | 180 / 223 / 166 | — |
+| §3 The ordered gate stack | 644 | 1 |
+| §4 Implementation | 326 | — |
+| §5.1 Methodology, the two hosts, the derived tolerance | 751 | — |
+| §5.2 E2 gate study | 1,056 | 2 (one `table*`) |
+| §5.3 E3 portability | 764 | 1 |
+| §5.4 E1 latency + cost model | 853 | 1 |
+| §5.5 E4 ablation + agent | **1,844** | 1 (two panels) |
+| §6 Limitations | 674 | — |
+| §7 Related work | 344 | — |
+| §8 Conclusion | 244 | — |
+| **total** | **8,925** | **6** |
 
-At sigconf density (~1,050 words/page) that is ~5.7 pages of text, plus ~1.0 page of tables and
-~0.55 page of bibliography: **roughly 7 pages.** Trimming prose alone will not reach 5. The
-authors have to choose, so here is what each cut buys and what it loses.
+At sigconf density (~1,050 words/page) that is ~8.5 pages of text plus ~1.2 pages of tables and
+~0.55 page of bibliography: **roughly 10 pages against a 5-page target.** The paper grew from
+~6,040 words when every GPU row read `unavailable`; it is longer now because the measurements
+arrived and because three previously-quoted numbers turned out to need correcting *in print*
+(12-vs-7 → 13-vs-10, the `0.966×` parity, the null E4). Prose trimming will not close a 5-page gap.
+
+**The structural choice, which the authors must make and we have not made for them.** §5.5 is now
+the longest section in the paper at 1,844 words, and §5.2 is the second longest. Three routes:
+
+- **(A) Cut E4's agent matrix to Table 6 plus one paragraph.** Saves ~1.2 pages. Loses: the
+  cross-check (experiment 2 with an agent in the loop — 45% of tests-only-admitted documents
+  rejected at G1), the portability-of-agent-output result, the device contrast, and the
+  "bottleneck is getting any well-formed output at all" analysis. Keeps the headline (64/96
+  admitted) and the null. **This is the biggest single saving and the costliest.**
+- **(B) Move E2's per-mutant table (`table*`, Table 3) to an appendix and keep only the four
+  named-mutant paragraphs.** Saves ~0.5 page. Low loss *if* the paragraphs keep naming the gate
+  and code per mutant, which they do.
+- **(C) Promote to a 10-page format.** If the venue allows it, nothing has to be cut, and the
+  negatives (which are the paper's distinguishing feature) survive intact.
+
+Smaller cuts, each costed:
 
 | # | Cut | Saves | What the paper loses |
 |---|---|---:|---|
-| 1 | §7 Related work: 4 paragraphs → 2 | ~0.16 pg | The per-system contrast with MultiKernelBench / KernelEvolve / Contour — *"they parameterize the agent over targets; we parameterize the IR and the checks."* That sentence **is** the novelty delta. Without it a reader cannot distinguish NOMAD from a multi-backend agent benchmark. |
-| 2 | §3: halve the G1 paragraph | ~0.23 pg | Little. G1's content is restated by the Table 3 rows. **Do not touch the "What G2 is not" paragraph** — it is the paper's soundness anchor and the thing a reviewer will check. |
-| 3 | §2.1–2.2: drop the "three things are deliberately absent" list and the alias prose | ~0.13 pg | Moderate. The role-tagged tier set and the reserved `default` key **must survive verbatim** — Table 4 is unreadable without them. |
-| 4 | Abstract 297 → 200 | ~0.09 pg | Low. Compress the negatives to one clause; §6 carries them in full. |
-| 5 | Table 5 (E1) → 3 rows, reasons to a footnote | ~0.15 pg | Low–moderate. Its content is "31/31 unavailable" plus two reason strings. But the table is what makes the absence *visible* rather than buried in prose — shrink it, don't delete it. |
-| 6 | Bibliography 22 → 14 refs | ~0.20 pg | Only coherent **together with cut 1**; the dropped refs are exactly the ones cut 1 stops citing. |
-| 7 | §5.2: drop the `m10` `S-SLICE` quote and the m07/m08 to-do | ~0.20 pg | The `m10` quote is the only concrete *located* diagnostic in the whole evaluation. If you cut it here, **move it into §3** or "localized diagnostics" becomes an unsupported assertion. |
-
-Cuts 1–7 total ~1.16 pages, leaving ~0.85 over. That last page has to come from a **substantive**
-choice between two things, and the authors should make it, not us:
-
-- **(a)** Reduce §5.5 to Table 6 plus two sentences. Loses the three-claims analysis — including
-  the categorical *"none of 16 runs was rejected for its schedule"*, which is the paper's only
-  evidence that the IR is authorable rather than merely checkable.
-- **(b)** Reduce §5.4's fused-template paragraph to one sentence. Loses the paper's only evidence
-  for graph-level fusion — i.e. the answer to gap #2 of the three the introduction promises.
-
-(a) weakens a result; (b) leaves one of the three motivating gaps unanswered. Our reading is that
-(a) is the lesser loss, because Table 6 survives the cut and carries the headline; but it is a
-judgement call about which gap the report is *for*.
+| 1 | §7 Related work: 4 paragraphs → 2 | ~0.16 pg | The per-system contrast with MultiKernelBench / KernelEvolve / Contour — *"they parameterize the agent over targets; we parameterize the IR and the checks."* That sentence **is** the novelty delta. |
+| 2 | §3: halve the G1 paragraph | ~0.22 pg | Little. **Do not touch "What G2 is not"** — it is the soundness anchor a reviewer will check. |
+| 3 | §5.1: fold the two host paragraphs into Table 1's caption | ~0.25 pg | Moderate. The `nki.runtime` misdiagnosis story is the best worked example in the paper of "a probe that passes every static check and fails at load" — which is *why* G4 gates on a `selfcheck()`. Keep that sentence if nothing else. |
+| 4 | Abstract 344 → 220 | ~0.12 pg | Low. Compress the three corrections to one clause; §5 carries them. |
+| 5 | §5.4: drop the three-bullet speedup breakdown for one sentence | ~0.20 pg | **High, and we advise against it.** The bullets are the whole reason the paper says "parity" instead of quoting a ratio. Collapsing them is how `0.966×` got into the repo in the first place. |
+| 6 | Bibliography 22 → 14 refs | ~0.20 pg | Only coherent **together with cut 1**. |
+| 7 | §5.2: drop the `m10` `S-SLICE` quote | ~0.08 pg | The `m10` quote is the only concrete *located* diagnostic in the evaluation. If cut here, **move it into §3**. |
 
 **One free 0.55 page:** confirm whether the course's "ASPLOS acmart, 5 pp." counts the
-bibliography. ASPLOS itself excludes references from the page limit. If this report does too, cuts
-1 and 6 become unnecessary and only ~0.3 page of prose trimming is needed.
+bibliography. ASPLOS itself excludes references from the page limit.
+
+## What changed in this draft, and what it replaced
+
+Everything below is a number the repo previously stated and that the artifacts no longer support.
+They are listed because a reader of an earlier draft (or of `docs/`) will find the old values.
+
+| was | is | why |
+|---|---|---|
+| E2 `full` 12/13 vs `tests-only` 7/13, 5 mutants separating them | **13/13 vs 10/13 with 3 admitted**, 3 mutants separating them | 12-vs-7 was measured on a host that cannot run G4. With G4 live, `m05`, `m11` and `m13` are caught by difftest alone. Both pairs are now in Table 2, labelled by host, and the disagreement is reported as the result. |
+| E1 `0.966×` at `128x1024x3072` | **parity**, no ratio quoted | One draw of a two-valued distribution: `torch_ms` is bimodal, `kernel_ms` is not. 11 draws over 7 sessions. |
+| no measured speedup anywhere | **1.10× at `1000x1000x3000`**, median of 11 draws | — |
+| Trainium correctness simulated, timing a cost-model estimate | both **measured on an attached NeuronCore** | `docs/blockers.md` B1. `speedup` stays `null`: no device-side baseline. |
+| 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
+| E4 open | E4 **null, for a structural reason** | 0 of 96 runs wrote `plan.yaml`; `qkv_proj` has one op, so graph mode's extra action space is empty on this task. |
+| one `deepest_gate_admitted: none` row contradicting its own `admitted` flag | **0 inconsistencies in 96 rows** | `ladder_status`/`ladder_error` make "the ladder could not run" statable. |
+| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | admitted through G2, **3 `L-TEMPLATE` at G3** | G1 was answering G3's question. The committed GPU reason strings still say the old thing and the paper quotes them verbatim, flagged. |
+| G4 `atol = 2e-2` everywhere | **derived per shape binding** for the fused pattern | `docs/tolerances.md`; floor 0.34662 measured against ≈0.344 predicted. |
+| 25 diagnostic codes | **26** | `L-*` is 6, not 5. |
 
 ## Known re-stamps pending
 
-1. **Table 6 and §5.5 (the agent matrix) are incomplete.** Eight of 24 runs are `runner-error` from
-   a transient `ImportError: cannot import name 'GROUP_BASELINES' from 'nomad.reference.block'`
-   that landed while the matrix was running. Two of the eight cells have no data. Re-run
-   `experiments/ablation/run_ablation.py --agent` once the tree is green and re-stamp.
-2. **The test counts in §4** were taken at `3b6dc54`; the same ImportError broke `pytest` collection
-   minutes later. Re-run both suites.
-3. ~~`experiments/*.csv` is a stale copy of `results/*.csv`.~~ **Fixed 08:32Z** — the trees agree
-   and the checker exits clean against either.
-4. ~~`nomad explain V-OOB`/`V-DEADLOCK` return pre-implementation text.~~ **Fixed 08:33Z** — §6's
-   drift claim has been **deleted** (it was no longer true) and §3 now quotes the corrected
-   strings, which state the soundness posture better than our prose did.
-5. **The `trn2` `occupancy_hint: 774` bug is still open** and §6 still reports it against us.
-   Delete that paragraph only when the cost-model owner confirms the fix — and then check whether
-   §5.3's trn2 G5 estimate needs re-stamping too.
+1. **`experiments/portability/retarget_summary.csv` diverges from `results/`** — the curated copy
+   has 13 rows and the raw one 10 (the runner gained `source-recheck-*` phases), so here the
+   *curated* copy is the newer one. Every E3 figure the paper quotes agrees in both. Re-copy or
+   re-run; the checker prints the warning either way. Not ours to fix.
+2. **The test counts and the line count in §4 are a moving target.** Four tracks are landing code;
+   `src/nomad` grew 739 lines during one editing session, which is why §4 states a bound rather
+   than a digit. Re-run both suites before submission.
+3. **`attention_block`'s G3 rejection count will keep moving** as templates land (4 → 3 during this
+   draft). §5.4 states it with the date and the command; re-check it last.
+4. **The `trn2` `occupancy_hint: 774` bug is still open** and §6 still reports it against us
+   (`docs/blockers.md` B5). It no longer taints §5.3's G5 numbers, which are measured.
+5. **The agent's buffer-tier tally is not machine-checked**, because it is derived from the run
+   trees under `results/`, which `.gitignore` excludes. If it needs pinning, the ablation runner
+   should emit the tally as a column. The command is in `check_numbers.py`'s `UNCHECKABLE` list.
 
 ## Check the numbers before you submit
 
 ```sh
 cd /fsx/mosajid/projects/nomad
-.conda/nomad/bin/python report/check_numbers.py --source results --show
+.conda/nomad/bin/python report/check_numbers.py --show
 ```
 
-This reads the experiment CSVs and `src/nomad/devices/trn2.yaml`, recomputes **64** figures, and
-compares them to what the paper says. It also warns when the curated `experiments/*.csv` disagrees
-with the raw `results/*.csv`. As of 08:32Z the two agree and both exit clean; the `--source` flag
-exists because they did not, earlier — see the banner at the top of `docs/results-tables.md`.
+This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
+`src/nomad/devices/trn2.yaml`, recomputes **101** figures, and compares them to what the paper
+says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
+`--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
+and `trn2_device/` tables have only one and are read from `experiments/` regardless.
 
-One check is worth knowing about: `_schedule_rejections()` asserts that **zero** agent failures are
-attributable to the proposed schedule rather than to serialization. That is the form §5.5's
-strongest claim takes, so a future agent run that *is* rejected for its schedule will fail the
-checker loudly instead of silently invalidating a sentence.
+Three checks are worth knowing about, because each is the form a *claim* takes rather than a
+restatement of a cell:
 
-**Sixteen** further numbers come from running a tool, or are derivations rather than artifacts (the
-Fisher exact *p*, the `nomad explain` strings); `check_numbers.py` prints each with the command
-that reproduces it. Re-run them and re-stamp if the tree has moved. The test counts in particular
-are a moving target while the other tracks land code.
+- `_schedule_rejections()` asserts that **zero** agent failures are attributable to the proposed
+  schedule rather than to serialization. A future run that *is* rejected for its schedule fails the
+  checker loudly instead of silently invalidating a sentence.
+- `_agent_plan_writes()` asserts that **no** run wrote `plan.yaml`. That is the entire reason E4 is
+  reported as a structural null; if it ever stops holding, the explanation in §5.5 is wrong.
+- `_gpu_parity_is_bimodal()` asserts that the `128x1024x3072` speedup straddles 1.0 *and* that
+  every `torch_ms` draw falls outside a gap in the middle. If the baseline stops being bimodal,
+  the reason §5.4 reports parity instead of a ratio has evaporated and the check fires.
+
+The Fisher exact *p*-values in Table 6 are **recomputed** by the checker (`_fisher`, exact
+enumeration, stdlib `math.comb`) rather than restated, so they cannot drift from the counts beside
+them.
+
+**Eighteen** further numbers come from running a tool, or from raw runner output that
+`.gitignore` excludes; `check_numbers.py` prints each with the command that reproduces it. Re-run
+them and re-stamp if the tree has moved.
 
 ## The one rule
 
 Every number in `main.tex` traces to an artifact under `experiments/`, `results/`,
-`mutants/manifest.yaml`, `src/nomad/devices/`, or to a command recorded in
-`docs/results-tables.md`. A cell that could not be measured says `unavailable` and carries the
-artifact's own reason string.
+`mutants/manifest.yaml`, `src/nomad/devices/`, `gpu/out/`, or to a command recorded in
+`check_numbers.py`'s `UNCHECKABLE` list. A cell that could not be measured says `unavailable` and
+carries the artifact's own reason string.
 
 **Do not replace an `unavailable` with an interpolation, an estimate, or a plausible-looking
-placeholder.** A fabricated number in a paper whose contribution is *sound admission of kernels*
-would refute the paper. If a number is missing, it belongs in §10 of `docs/results-tables.md`
-("Numbers the paper needs that do not exist yet"), not in a table.
+placeholder, and do not quote a figure measured on one host as if it came from the other.** A
+fabricated number in a paper whose contribution is *sound admission of kernels* would refute the
+paper. If a number is missing, it belongs in §10 of `docs/results-tables.md` ("Numbers the paper
+needs that do not exist yet"), not in a table.

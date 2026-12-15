@@ -331,6 +331,15 @@ pointless: the agent would be told to reach G3, stop there, and never see a diff
 **If you cross $0.25, stop and report.** Report actual spend either way — `credits.json` next to the
 CSVs carries the run totals, and `--credits` adds OpenRouter's own account usage before and after.
 
+**Watch `provider_cost_usd`, not `cost_usd`.** `cost_usd` is list rate recomputed from token counts;
+`provider_cost_usd` is what OpenRouter actually billed, and across our 96 runs the two diverge — the
+per-run ratio has median 0.997 but the **aggregate is 1.270**, and one run billed **4.49×** list. So
+the list column can understate the bill materially, and the ceiling applies to whichever is higher.
+For calibration: our 24 committed `sm86` `kernel` runs averaged **$0.004946/run** provider cost, so
+your six should land near **$0.03** and cannot honestly exceed **$0.06**. A total anywhere near $0.25
+is a 4–8× anomaly — check the model id and the step count before believing it, rather than accepting
+it because it is technically under budget.
+
 ```sh
 git pull --rebase --autostash origin main
 RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)

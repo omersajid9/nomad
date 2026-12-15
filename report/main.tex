@@ -3,11 +3,17 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% The ledger is docs/results-tables.md -- it lists each number beside the artifact or command
-% that produced it, and (in its sec. 10) every number the paper still needs and does not have.
-% report/check_numbers.py re-derives every CSV-derived figure below and fails on drift.
+% report/check_numbers.py re-derives every CSV-derived figure below (101 of them) and fails on
+% drift; the 18 that come from running a tool, or from raw runner output that .gitignore excludes,
+% are in that script's UNCHECKABLE table with the command that reproduces each.
+% docs/results-tables.md is the longer-form ledger.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
 % reason string. Do not replace one with an interpolation.
+%
+% TWO HOSTS. A = this project's trn2.48xlarge (Trainium live, no NVIDIA GPU); B = the sm86 GPU
+% box. Their E2 tables DISAGREE and that disagreement is a result (Sec.5.2): on a host that cannot
+% run G4 the gates look like a 5-mutant advantage, and on silicon they are a 3-mutant one.
+% Never merge the two tables, and never quote 12-vs-7 as a gate-stack result.
 
 \documentclass[sigconf,nonacm,10pt]{acmart}
 
@@ -327,9 +333,13 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift; it also compares the curated \code{experiments/} copy against
-the raw \code{results/} copy and reports any divergence rather than preferring whichever agrees
-with the paper.
+tables and exits non-zero on drift --- \textbf{101 figures, all matching} at the time of writing,
+including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
+exact enumeration rather than restating. It also compares the curated \code{experiments/} copy
+against the raw \code{results/} copy and reports any divergence rather than preferring whichever
+agrees with the paper. A further 18 figures come from running a tool, or from raw runner output
+that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
+the command that reproduces each, and are a review step rather than an automated one.
 
 \paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
 GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,
@@ -741,23 +751,25 @@ version is held fixed. \emph{Bottom:} both prompt arms by start state, with the 
 Source: \code{experiments/ablation/ablation.csv}.}
 \label{tab:agent}
 \small
+\textbf{(a) Contrasts, prompt arm v2, $n = 56$}
+
 \begin{tabular}{@{}llll@{}}
 \toprule
-\multicolumn{4}{@{}l}{\textbf{(a) Contrasts, prompt arm v2, $n = 56$}} \\
-\midrule
 Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
 \midrule
 \code{mode}   & \code{graph} 18/24 (75\%)   & \code{kernel} 23/32 (72\%)     & 1.000 \\
 \code{gates}  & \code{full} 19/24 (79\%)    & \code{tests-only} 22/32 (69\%) & 0.544 \\
 \code{device} & \code{sm86} \textbf{24/27 (89\%)} & \code{trn2} \textbf{17/29 (59\%)} & \textbf{0.015} \\
 \code{start}  & \code{scratch} 17/26 (65\%) & \code{unfused} 24/30 (80\%)    & 0.243 \\
-\addlinespace
-\multicolumn{4}{@{}l}{\textbf{(b) Both prompt arms, all 96 runs}} \\
+\bottomrule
 \end{tabular}
+
+\medskip
+\textbf{(b) Both prompt arms, all 96 runs}
 
 \begin{tabular}{@{}llrrrr@{}}
 \toprule
-Prompt arm & Start & $n$ & adm.\ at G3 & inv.\ YAML & reasoning-only \\
+Prompt arm & Start & $n$ & adm.\ G3 & inv.\ YAML & reas.-only \\
 \midrule
 v1 (slices unquoted) & \code{scratch} & 22 & 12 (55\%) & \textbf{6} & 4 \\
 v1                   & \code{unfused} & 18 & 11 (61\%) & 0 & 7 \\
@@ -770,7 +782,7 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 \end{table}
 
 \paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
-(577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.9\% of all
+(577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.8\% of all
 completion tokens --- are reasoning tokens}). Cost is reported twice because the two figures
 disagree and neither is the other's correction: \textbf{\$0.512554} computed from the two list rates
 that every row carries, and \textbf{\$0.651149} summed from the provider's own per-call
@@ -854,7 +866,7 @@ in the reasoning channel and returns empty content, so it is already at the cap 
 An earlier draft of this paper concluded from a smaller matrix that ``the bottleneck is output
 formatting, not kernel reasoning''. That survives in sharpened form, and the sharpening matters:
 \textbf{the bottleneck is getting any well-formed output out of the model at all} --- not the
-schedules it proposes. 95.9\% of completion tokens went to reasoning, and not one of the 32 failures
+schedules it proposes. 95.8\% of completion tokens went to reasoning, and not one of the 32 failures
 is a rejection of a proposed schedule.
 
 \paragraph{The gates cross-check: experiment 2 with an agent actually in the loop.} Admission

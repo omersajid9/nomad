@@ -10,9 +10,23 @@ TWO COPIES OF EVERY TABLE EXIST.
   ``experiments/<exp>/*.csv``  the curated, committed copy -- what a reader of the repo sees.
   ``results/<exp>/*.csv``      the raw output of the most recent runner invocation.
 ``experiments/README.md`` §5 says the first is produced by copying the second. They can therefore
-disagree, and on 2026-12-15 they did: ``experiments/`` was overwritten with an older pre-fix run.
-This script checks BOTH and reports the divergence, because silently preferring whichever one
-agrees with the paper is exactly the failure mode the paper is about.
+disagree, and on 2026-12-15 they did, in both directions at different times. This script checks
+BOTH and reports the divergence, because silently preferring whichever one agrees with the paper is
+exactly the failure mode the paper is about.
+
+A THIRD KIND OF TABLE HAS NO SECOND COPY: ``experiments/*/on-gpu/*.csv``, curated from the GPU
+box's sessions (``experiments/README.md`` §5.1). Those are read through ``_on_gpu`` and ignore
+``--source``, because the one thing §5.1 forbids is overwriting a GPU-less table with a GPU one or
+the reverse: the two answer the same question on different hardware and, for E2, their
+*disagreement* is the paper's result. Likewise ``experiments/trn2_device/`` carries the on-silicon
+Trainium run and ``experiments/ablation/ablation_config.csv`` the no-model configuration arm.
+
+WHERE A CHECK IS ROUNDED, THAT IS DELIBERATE. The GPU track appends sessions to its curated tables
+as the box runs, so a check pinned to five decimal places would fire on a fresh session rather than
+on a changed claim. Checks over those tables therefore pin the precision the paper actually
+states -- "1.10x", "both about 1.7x" -- plus the structural facts the prose rests on: that the
+``128x1024x3072`` ratio straddles 1.0, and that its ``torch_ms`` values are bimodal with a gap.
+If the physics behind the parity claim changes, those fire. If a session is appended, they do not.
 
 It deliberately does **not** parse main.tex. A regex over LaTeX would be a second thing to trust;
 the EXPECTED column below is the human-readable restatement of what the paper says, and keeping
@@ -69,6 +83,7 @@ _ON_GPU_FILES = {
     "bug_injection/on-gpu/gate_delta.csv",
     "latency/on-gpu/qkv_g4_g5.csv",
     "latency/on-gpu/block_latency.csv",
+    "latency/on-gpu/baselines.csv",
 }
 
 
@@ -603,6 +618,27 @@ def _gpu_parity_is_bimodal() -> tuple[bool, bool, int]:
     return straddles, gapped, sum(1 for t in torch_ms if t < 0.0470)
 
 
+def _gpu_baseline_geomeans() -> tuple[int, float, float]:
+    """(shapes, SDPA geomean vs eager, torch.compile geomean vs eager), to one decimal.
+
+    One decimal is the precision the paper claims ("both about 1.7x, within a percent of each
+    other"); the GPU track re-curates this file as new sessions land, and pinning more digits
+    would make the check fire on a fresh session rather than on a changed claim.
+    """
+    by_shape: dict[str, dict[str, float]] = {}
+    for row in _on_gpu("latency/on-gpu/baselines.csv"):
+        if row["status"] != "ok":
+            raise AssertionError(f"baseline row not ok: {row['shape']} {row['baseline']}")
+        by_shape.setdefault(row["shape"], {})[row["baseline"]] = float(row["ms_median"])
+    sdpa = [d["eager"] / d["sdpa"] for d in by_shape.values()]
+    compiled = [d["eager"] / d["compile"] for d in by_shape.values()]
+    return (
+        len(by_shape),
+        round(statistics.geometric_mean(sdpa), 1),
+        round(statistics.geometric_mean(compiled), 1),
+    )
+
+
 def _gpu_block_latency() -> tuple[int, int, int]:
     """(rows, measured, unavailable) in the GPU copy of the block-latency table."""
     rows = _on_gpu("latency/on-gpu/block_latency.csv")
@@ -652,6 +688,15 @@ def _trn2_g4() -> tuple[int, set[str], set[str], set[str]]:
         {r["execution"] for r in rows},
         {r["simulated"] for r in rows},
     )
+
+
+def _trn2_achieved_gflops(shape: str) -> float:
+    """Measured GFLOP/s at one binding. Sec.5.3 states this and declines to divide it by the
+    vendor peak, per ``docs/blockers.md`` B9."""
+    for row in _trn2_device_rows("g5_timing.csv"):
+        if row["shape"] == shape:
+            return round(float(row["achieved_flops"]) / 1e9, 2)
+    raise KeyError(shape)
 
 
 def _trn2_g5() -> tuple[set[str], set[str], set[str]]:
@@ -1006,7 +1051,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "qkv G5 1000x1000x3000 -- the one defensible speedup (n, median, min, max)",
         lambda: _gpu_speedup("1000x1000x3000"),
-        (11, 1.103, 1.101, 1.109),
+        (11, 1.104, 1.101, 1.109),
         "Sec.5.4, abstract",
     ),
     (
@@ -1018,7 +1063,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "qkv G5 1x64x64 is launch overhead, recorded and not quoted (n, median, min, max)",
         lambda: _gpu_speedup("1x64x64"),
-        (11, 1.879, 1.646, 2.05),
+        (11, 1.88, 1.646, 2.05),
         "Sec.5.4",
     ),
     # ---- Trainium on silicon -------------------------------------------------------------------
@@ -1033,6 +1078,18 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _trn2_g5,
         ({"True"}, {"nrtpy-device-benchmark"}, {""}),
         "Sec.5.3",
+    ),
+    (
+        "trn2 achieved GFLOP/s at 128x1024x3072 (stated; NOT divided by the vendor peak)",
+        lambda: _trn2_achieved_gflops("128x1024x3072"),
+        88.56,
+        "Sec.5.3",
+    ),
+    (
+        "E1 sm86 baselines (shapes, SDPA geomean, torch.compile geomean, vs eager)",
+        _gpu_baseline_geomeans,
+        (6, 1.7, 1.7),
+        "Sec.5.4",
     ),
     # ---- E1, cost model ------------------------------------------------------------------------
     ("cost qkv flops", lambda: int(_cost_field("qkv_proj", "flops")), 805306368, "Sec.5.4"),
@@ -1133,72 +1190,54 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "kernels/qkv_proj.pkir.yaml",
         "Sec.5.5",
     ),
-    # ---- The agent matrix, Table 6 (results/ only; the schema landed 2026-12-15T08:16Z) --
-    (
-        "agent graph/full+scratch admitted",
-        lambda: (
-            _agent_summary("graph/full", "scratch", "admitted"),
-            _agent_summary("graph/full", "scratch", "runs"),
-        ),
-        ("2", "3"),
-        "Tab.6, abstract, Sec.5.5",
-    ),
-    (
-        "agent graph/full+scratch deepest gate",
-        lambda: _agent_summary("graph/full", "scratch", "deepest_gate_admitted"),
-        "G0x1;G3x2",
-        "Tab.6, Sec.5.5",
-    ),
-    (
-        "agent graph/full+unfused admitted",
-        lambda: _agent_summary("graph/full", "unfused", "admitted"),
-        "2",
-        "Tab.6",
-    ),
-    (
-        "agent graph/tests-only+unfused admitted",
-        lambda: _agent_summary("graph/tests-only", "unfused", "admitted"),
-        "3",
-        "Tab.6, Sec.5.5",
-    ),
-    (
-        "agent kernel/tests-only has no data",
-        lambda: (
-            _agent_summary("kernel/tests-only", "scratch", "agent_statuses"),
-            _agent_summary("kernel/tests-only", "unfused", "agent_statuses"),
-        ),
-        ("runner-errorx3", "runner-errorx3"),
-        "Tab.6, Sec.5.5",
-    ),
+    # ---- The agent matrix, Table 6 (96 runs, 2026-12-15T08:16--09:09Z) ------------------------
+    # The earlier 24-run matrix lost 8 runs to a transient `ImportError` and left two
+    # `kernel/tests-only` cells empty. This one drops nothing; `_agent_reached` pins that.
+    # NOTE: these accessors aggregate over `ablation.csv` (one row per run) rather than indexing
+    # `ablation_summary.csv` by (cell, start), which is no longer a key: the summary now has 33
+    # rows keyed by (cell, start, device, prompt_arm), so the old accessor silently returned
+    # whichever row came first. Aggregating from the per-run table is strictly stronger -- it
+    # cannot be satisfied by a reordering -- and it is what the paper's own counts are.
     (
         "agent status counts",
         _agent_status_counts,
-        {"admitted": 10, "agent-error": 6, "runner-error": 8},
+        {"admitted": 64, "agent-error": 32},
+        "Tab.6, Sec.5.5",
+    ),
+    (
+        "agent totals (runs, api_calls, tokens, list-rate usd)",
+        _agent_totals,
+        (96, 184, 3088445, 0.512554),
+        "Tab.6, Sec.5.5",
+    ),
+    (
+        "agent cost two ways (list rate, provider usage.cost, ratio)",
+        _agent_cost_two_ways,
+        (0.512554, 0.651149, 1.27),
         "Sec.5.5",
     ),
     (
-        "agent totals (runs, api_calls, tokens, usd)",
-        _agent_totals,
-        (24, 23, 408631, 0.069836),
-        "Tab.6, Sec.5.5",
+        "agent reasoning share of completion tokens (%)",
+        _agent_reasoning_share,
+        95.8,
+        "Sec.5.5, abstract",
     ),
-    ("agent reasoning share of completion tokens (%)", _agent_reasoning_share, 96, "Sec.5.5"),
     (
         "agent runs that reached the agent (total, admitted, failed)",
         _agent_reached,
-        (16, 10, 6),
-        "Sec.5.5",
+        (96, 64, 32),
+        "Tab.6, Sec.5.5",
     ),
     (
         "agent token sums (prompt, completion, reasoning)",
         _agent_token_sums,
-        (65329, 343302, 330092),
+        (577665, 2510780, 2406141),
         "Sec.5.5",
     ),
     (
         "invalid-YAML failures by start state (bad, n)",
         _yaml_failures_by_start,
-        {"scratch": (4, 9), "unfused": (0, 7)},
+        {"scratch": (6, 48), "unfused": (0, 48)},
         "Sec.5.5",
     ),
     (
@@ -1206,6 +1245,129 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _schedule_rejections,
         0,
         "Sec.5.5 (the categorical claim)",
+    ),
+    (
+        "Table 6(b): (arm, start) -> (runs, admitted, invalid-YAML, reasoning-only)",
+        _agent_arm_table,
+        {
+            ("v1", "scratch"): (22, 12, 6, 4),
+            ("v1", "unfused"): (18, 11, 0, 7),
+            ("v2", "scratch"): (26, 17, 0, 9),
+            ("v2", "unfused"): (30, 24, 0, 6),
+        },
+        "Tab.6b, Sec.5.5",
+    ),
+    # Table 6(a). E4 is the first of these and it is a NULL RESULT: p = 1.000. The paper leads
+    # with the mechanism (`_agent_plan_writes`) rather than the p-value, and says plainly that E4
+    # is not decided by this data.
+    (
+        "Tab.6a mode: graph vs kernel (the E4 null)",
+        lambda: _agent_contrast("mode", "graph", "kernel"),
+        ("18/24", "23/32", 1.0),
+        "Tab.6a, Sec.5.5",
+    ),
+    (
+        "Tab.6a gates: full vs tests-only",
+        lambda: _agent_contrast("gates", "full", "tests-only"),
+        ("19/24", "22/32", 0.544),
+        "Tab.6a, Sec.5.5",
+    ),
+    (
+        "Tab.6a device: sm86 vs trn2 (the one significant contrast)",
+        lambda: _agent_contrast("device", "sm86", "trn2"),
+        ("24/27", "17/29", 0.015),
+        "Tab.6a, Sec.5.5",
+    ),
+    (
+        "Tab.6a start: scratch vs unfused",
+        lambda: _agent_contrast("start", "scratch", "unfused"),
+        ("17/26", "24/30", 0.243),
+        "Tab.6a, Sec.5.5",
+    ),
+    (
+        "device contrast pooled over both prompt arms",
+        lambda: _agent_contrast("device", "sm86", "trn2", arm=None),
+        ("39/48", "25/48", 0.004),
+        "Sec.5.5",
+    ),
+    (
+        "E4's mechanism: plan.yaml writes / runs that wrote anything",
+        _agent_plan_writes,
+        (0, 64),
+        "Sec.5.5 (why E4 is null)",
+    ),
+    (
+        "E4's two arms started byte-identically: distinct start docs per (start, device)",
+        _agent_start_states_identical,
+        {("scratch", "sm86"): 1, ("scratch", "trn2"): 1, ("unfused", "sm86"): 1, ("unfused", "trn2"): 1},
+        "Sec.5.5",
+    ),
+    (
+        "the schema fix: (ladder ok, ladder errors, self-inconsistent rows)",
+        _agent_ladder_health,
+        (96, 0, 0),
+        "Sec.5.5",
+    ),
+    (
+        "G4 never ran in the agent matrix (undecided rows, distinct reasons)",
+        _agent_g4_undecided,
+        (71, 2),
+        "Sec.5.5",
+    ),
+    (
+        "device mechanism: from scratch, (admitted, runs, min steps) per device",
+        _agent_steps_from_scratch,
+        {"sm86": (20, 24, 1), "trn2": (9, 24, 4)},
+        "Sec.5.5",
+    ),
+    (
+        "prompt fix removed the failure class: v1 vs v2 invalid-YAML on scratch",
+        _agent_yaml_fix,
+        ("6/22", "0/26", 0.006),
+        "Sec.5.5",
+    ),
+    (
+        "prompt fix mechanism: under v1, scratch vs unfused",
+        _agent_yaml_by_start_v1,
+        ("6/22", "0/18", 0.024),
+        "Sec.5.5",
+    ),
+    (
+        "...and admission did NOT move: v1 vs v2 admitted on scratch",
+        _agent_admission_did_not_move,
+        ("12/22", "17/26", 0.557),
+        "Sec.5.5 (the half that is a negative)",
+    ),
+    # ---- Experiment 2's agent half: re-gating a tests-only loop's own output ------------------
+    (
+        "crosscheck (tests-only runs re-gated, admitted at G3, rejected at G1)",
+        _crosscheck_counts,
+        (48, 33, 15),
+        "Sec.5.5",
+    ),
+    (
+        "crosscheck: what the full stack rejected them for, per document",
+        _crosscheck_defects,
+        {"S-CAPABILITY (slot name)": 12, "S-CAPABILITY": 1, "S-CAPACITY": 2},
+        "Sec.5.5",
+    ),
+    (
+        "crosscheck: agent-authored only (rejected, admitted at G3)",
+        _crosscheck_agent_authored,
+        (13, 31),
+        "Sec.5.5",
+    ),
+    (
+        "crosscheck holds in both prompt arms",
+        lambda: _crosscheck_split("prompt_arm"),
+        {"v1": (6, 10), "v2": (9, 23)},
+        "Sec.5.5",
+    ),
+    (
+        "crosscheck holds on both devices",
+        lambda: _crosscheck_split("device"),
+        {"sm86": (9, 21), "trn2": (6, 12)},
+        "Sec.5.5",
     ),
     # ---- DeviceSpec honesty markers ------------------------------------------------
     ("trn2 fields marked UNVERIFIED", _unverified_fields, 3, "Sec.2.3, Sec.6"),
@@ -1224,30 +1386,36 @@ CHECKS: list[tuple[str, object, object, str]] = [
 ]
 
 
-# Numbers in the paper that come from running a tool, not from a committed file.
+# Numbers in the paper that come from running a tool, or from raw runner output that
+# ``.gitignore`` excludes, rather than from a committed file. Each carries the command that
+# reproduces it. These are a review step, not an automated one.
 UNCHECKABLE: list[tuple[str, str]] = [
     (
-        "CPU suite: 257 passed, 37 deselected (at 3b6dc54, 2026-12-15T08:24:24Z)",
+        "CPU suite: 354 passed, 92 deselected (at 7fc0150, 2026-12-15T09:45Z)",
         '.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q',
     ),
     (
-        "Neuron suite: 17 passed",
-        "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q",
+        "Neuron suite: 66 passed, 4 skipped -- the 4 are the on-device tests, which skip in this "
+        "env because `nrtpy` is installed in .conda/nomad-trn-dev instead; the skip carries that "
+        "reason",
+        "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q -rs",
     ),
     (
-        "7 added test files (2923 insertions) + 1 modified (3 lines) since e8d9b5c",
-        "git diff --stat e8d9b5c HEAD -- tests/",
+        "14 added test files (5820 insertions, 8 deletions) + 2 extended since e8d9b5c; the 8 "
+        "deletions are the INVERTED attention_block assertion reported in Sec.4, not a weakening",
+        "git diff --stat e8d9b5c HEAD -- tests/ ; git diff e8d9b5c HEAD -- tests/ | grep '^-'",
     ),
     (
-        "portable PKIR md5 654d986cfb6ce19a9ed14e71013174d3 admitted G3 on sm86 and G1 on trn2",
+        "portable PKIR md5 654d986cfb6ce19a9ed14e71013174d3 admitted G3 on sm86 and G1 on trn2 "
+        "(G4/G5 on each box need that box's runtime; see the two device checks above)",
         "nomad init qkv_proj <ws> --device {sm86,trn2}; cp the portable doc; "
         "nomad check <ws> --upto {G3,G1}",
     ),
     (
-        "trn2 G5 admitted: NKI 3616 B, NEFF 6994 B, nki.simulate max_abs_err "
-        "0.0625 / 0.0625 / 0.000244140625 over 3 shapes, 0 mismatched",
-        "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python "
-        "-m nomad.harness.cli check <trn2-ws> --upto G5",
+        "trn2 lowered artifacts: qkv_proj.py 3616 B, qkv_proj.neff ~7 kB (6991 B in the committed "
+        "device run, 6996 B in the simulator run -- the NEFF is NOT byte-reproducible, which is "
+        "why Sec.5.3 quotes a magnitude and not a digit)",
+        "ls -l results/runs/trn2-device-qkv/lowered/",
     ),
     (
         "sm86 lowered: qkv_proj.cu 6893 B, qkv_proj.ptx 23074 B, "
@@ -1259,14 +1427,42 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad cost <trn2-ws> --group qkv_proj",
     ),
     (
-        "attention_block: 4 of 6 groups S-UNSUPPORTED; with a fused norm_gemm group, 3 of 5",
+        "attention_block is admitted through G2 and rejected at G3 with 3 L-TEMPLATE "
+        "(norm, split, merge); `attn` lowers via lowering/cuda/sdpa.py. This MOVES as the "
+        "templates land -- it was 4 at 7ec784b and the committed reason strings still say 4",
         "nomad init attention_block <ws>; nomad check <ws> --upto G3",
     ),
     (
-        "fused template: 789 lines, 9798 B CUDA, 31 unit tests pass, "
+        "fused norm_gemm template: 840 lines, 37 unit tests pass, "
         "footprint 43584 B scratch / 49408 B register",
         "wc -l src/nomad/lowering/cuda/fused_norm_gemm.py ; "
         "pytest tests/unit/test_lowering_fused.py -q",
+    ),
+    (
+        "the derived G4 floor confirmed on silicon: atol_floor 0.34661795 (CPU model predicted "
+        "~0.344), max_abs_err 0.125, rms|ref| 31.3277, max|ref| 154.875, 3 elements missing the "
+        "old 2e-2 at max|ref| 0.281982 among them",
+        "gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log ; docs/tolerances.md",
+    ),
+    (
+        "Compute Sanitizer unavailable on the GPU box: 'Device not supported' under WSL2/WDDM, "
+        "only /dev/dxg present, and the attach failure returns exit 0",
+        "gpu/out/20261215-031003-DESKTOP-B4P9GC3/sanitizer-t1.log ; docs/blockers.md B3",
+    ),
+    (
+        "trn2 vendor peak quoted in Sec.5.3: _PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9 "
+        "(78.64 TFLOP/s/NeuronCore), from the pinned neuronx-cc 2.29.16866.0",
+        "sed -n '701,714p' .conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/"
+        "ncc_driver.py",
+    ),
+    (
+        "what the agent wrote, Sec.5.5: across the 29 scratch-admitted documents the buffer tiers "
+        "are scratch x67, accumulator x29, global x3 (no shared, no register); 29/29 use "
+        "worker_tile (27 with .unit, 2 with the .mma alias); 5/29 key placement under `default`. "
+        "NOT CHECKED HERE because it is derived from the run trees under results/, which "
+        ".gitignore excludes -- if this claim needs pinning, the runner should emit the tally "
+        "into a curated CSV column",
+        "grep -h '  *tier:' results/ablation/*/kernels/qkv_proj.pkir.yaml | sort | uniq -c",
     ),
     (
         "5 diagnostics when the legacy doc is retargeted to trn2 (the report cap is 5)",
@@ -1274,28 +1470,24 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad check <ws> --upto G1",
     ),
     (
-        "3 agent pilots, all 'model returned no content'; no cmd:agent record in any log.jsonl",
-        "cat tmp/pilot0*.log ; grep '\"cmd\"' results/runs/*/log.jsonl",
-    ),
-    (
         "pilot-03 admitted G0/G1/G2 with 0 diagnostics, rejected at G3 L-TEMPLATE "
-        "'expected fill, for, copy, copy'",
+        "'expected fill, for, copy, copy'. The three pilots ran at max_tokens 4096 and are NOT "
+        "pooled with the 96-run matrix, which ran at 32768",
         "cat results/runs/pilot-03/log.jsonl results/runs/pilot-03/diagnostics/latest.json",
     ),
     (
-        "Fisher exact p = 0.0885 two-tailed (4/9 scratch vs 0/7 unfused YAML failures)",
-        "derived from the 'invalid-YAML failures by start state' check above with math.comb; "
-        "a derivation, not an artifact -- re-derive if the matrix is re-run",
-    ),
-    (
-        "nomad explain V-OOB / V-EQUIV strings quoted in Sec.3 (fixed 2026-12-15T08:33Z)",
+        "nomad explain V-OOB / V-EQUIV strings quoted in Sec.3",
         "nomad explain V-OOB ; nomad explain V-EQUIV ; nomad explain V-DEADLOCK",
     ),
     (
-        "25 diagnostic codes",
+        "26 diagnostic codes: P-* 2, S-* 10, V-* 4, L-* 6, D-* 4",
         "grep -rhoE '\"[PSVLD]-[A-Z-]+\"' src/nomad --include=*.py | sort -u | wc -l",
     ),
-    ("line counts in Sec.4", "wc -l src/nomad/**/*.py"),
+    (
+        "Sec.4's 'over 18,000 lines': a bound rather than a digit, because four tracks are still "
+        "landing code (it moved by 739 lines during one editing session)",
+        "find src/nomad -name '*.py' | xargs wc -l | tail -1",
+    ),
 ]
 
 

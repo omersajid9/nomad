@@ -223,13 +223,18 @@ def test_attention_block_unfused_is_admitted_at_g1(tmp_path):
 
 
 def test_attention_block_unfused_reaches_the_lowering(tmp_path):
-    """G3 is where "no template for this region" is answered, and it answers it, located.
+    """G3 is where "no template for this region" is answered, and what is left of that answer.
 
-    Three of the block's six unfused regions -- `norm`, `split` and `merge` -- have no sm86
-    template and are rejected with `L-TEMPLATE` naming their own file. The other three lower: the
-    two linear ones, and `attn`, which `lowering/cuda/sdpa.py` covers as the fused online-softmax
-    region. Nothing here runs a kernel: this host has no GPU, and `nomad check --upto G4` on a
-    region that does lower returns `D-UNAVAILABLE`.
+    Five of the block's six unfused regions lower as scaffolded: the two linear ones, `attn`
+    (`lowering/cuda/sdpa.py`), and `split`/`merge` (`lowering/cuda/split_merge.py`). The sixth,
+    `norm`, is refused -- and not for want of a template. `lowering/cuda/rmsnorm.py` covers it; the
+    *scaffold* is deliberately incomplete, because PKIR v0.2 cannot name a tensor extent as an
+    `elementwise` operand and this graph states the normalized axis as the parameter `D`. So the
+    refusal is located at the divisor and names its own repair, which
+    `test_the_block_lowers_once_the_normalized_axis_is_pinned` then applies.
+
+    Nothing here runs a kernel: this host has no GPU, and `nomad check --upto G4` on a region that
+    does lower returns `D-UNAVAILABLE`.
     """
 
     run = block_run(tmp_path)
@@ -237,15 +242,42 @@ def test_attention_block_unfused_reaches_the_lowering(tmp_path):
     assert code == 2, report.summary()  # §6: a G3 refusal after G1+G2 passed is charged to us
     assert report.gate == "lower"
     assert {d.code for d in report.bounded()} == {"L-TEMPLATE"}
-    assert {d.file for d in report.bounded()} == {
-        "kernels/norm.pkir.yaml",
-        "kernels/split.pkir.yaml",
-        "kernels/merge.pkir.yaml",
-    }
+    assert {d.file for d in report.bounded()} == {"kernels/norm.pkir.yaml"}
+    assert {d.pointer for d in report.bounded()} == {"/body/2/elementwise/operand"}
     assert all(d.line > 0 for d in report.bounded())
-    for name in ("qkv.cu", "out.cu", "attn.cu"):
+    for name in ("qkv.cu", "out.cu", "attn.cu", "split.cu", "merge.cu"):
         assert (run / "lowered" / name).is_file(), name
-    assert not (run / "lowered" / "split.cu").exists()
+    assert not (run / "lowered" / "norm.cu").exists()
+
+
+def test_the_block_lowers_once_the_normalized_axis_is_pinned(tmp_path):
+    """The whole block at G3, after the one edit its own G3 diagnostic asks for.
+
+    The scaffold leaves the RMSNorm mean divisor at a placeholder and the normalized axis unpinned,
+    because `block_v0` binds `D` to **two** different values (1024 and 256), so no literal is right
+    for the task -- see `harness/templates.py`. Declaring the pin and dividing by it is one edit to
+    one document, and it is the agent's to make. With it, every region of the attention block
+    lowers and emits CUDA: the proposal's full-block lowering, which is what G4/G5 need to exist at
+    all.
+    """
+
+    run = block_run(tmp_path)
+    doc = load_yaml(run / "kernels" / "norm.pkir.yaml")
+    doc["assume"] = ["D == 1024", *doc["assume"]]
+    doc["body"][2]["elementwise"]["operand"] = 1024.0
+    dump_yaml(run / "kernels" / "norm.pkir.yaml", doc)
+
+    code, report = run_check(run, upto="G3")
+    assert code == 0, report.summary()
+    assert report.verdict == "admitted" and report.gate == "lower"
+    # `*.ptx.cu` is the device-only half `nvcc -ptx` is handed, not a region's artifact.
+    emitted = sorted(
+        path.name for path in (run / "lowered").glob("*.cu") if not path.name.endswith(".ptx.cu")
+    )
+    assert emitted == ["attn.cu", "merge.cu", "norm.cu", "out.cu", "qkv.cu", "split.cu"]
+    # G4 is the next question and this host cannot answer it: no CUDA runtime, so no kernel ran.
+    code, report = run_check(run, upto="G4")
+    assert [d.code for d in report.bounded()] == ["D-UNAVAILABLE"]
 
 
 def test_an_unknown_op_kind_is_still_unsupported(tmp_path):
