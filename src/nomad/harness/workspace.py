@@ -60,12 +60,14 @@ def _plan_unfused(graph: GraphDoc) -> dict[str, Any]:
     }
 
 
-def _task_doc(task: str, mode: str = "graph", start: str = "unfused") -> dict[str, Any]:
+def _task_doc(
+    task: str, mode: str = "graph", start: str = "unfused", device: str = "sm86"
+) -> dict[str, Any]:
     shape_name = "block_v0" if task == "attention_block" else "qkv_v0"
     return {
         "contract": 0,
         "task": task,
-        "device": "sm86",
+        "device": device,
         "shapes": shape_name,
         "shape_sets": TASK_SHAPES,
         "mode": mode,
@@ -159,7 +161,8 @@ def init_run(
     graph_path: str | Path | None = None,
     export_path: str | Path | None = None,
     mode: str = "graph",
-    start: str = "scratch",
+    start: str = "unfused",
+    device: str = "sm86",
 ) -> Path:
     """Create a run workspace. ``init`` is harness-only; the agent never calls it."""
 
@@ -185,7 +188,7 @@ def init_run(
     (run_dir / "diagnostics").mkdir()
     (run_dir / "snapshots").mkdir()
 
-    task_doc = _task_doc(task, mode=mode, start=start)
+    task_doc = _task_doc(task, mode=mode, start=start, device=device)
     _dump(run_dir / "task.yaml", task_doc)
     device: DeviceSpec = load_device(task_doc["device"])
     _dump(run_dir / "devicespec.yaml", device.model_dump(by_alias=True))

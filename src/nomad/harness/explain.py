@@ -37,8 +37,9 @@ EXPLAIN: dict[str, str] = {
         "pad: zero / mask: true, or addresses a staged buffer without a trip index."
     ),
     "S-PLACEMENT": (
-        "placement is not keyed by the target device, or warps/warp_tile exceed the device's "
-        "runtime or do not divide the tile."
+        "placement names neither the target device nor the reserved `default` key, or "
+        "workers/worker_tile (legacy spelling: warps/warp_tile) exceed the device's runtime, do "
+        "not divide the tile, or do not match capabilities.matmul.shapes."
     ),
     "S-CAPACITY": (
         "The region's shared or register footprint exceeds the target DeviceSpec's memory tier. "
@@ -58,7 +59,10 @@ EXPLAIN: dict[str, str] = {
     "V-EQUIV": (
         "Verifier: symbolic equivalence is reserved; G4 currently supplies the oracle check."
     ),
-    "L-TARGET": "Lowering: no template exists for the target DeviceSpec.",
+    "L-TARGET": (
+        "Lowering: no backend or template exists for the target DeviceSpec. The backend comes from "
+        "`backend` (cuda | nki), or from `arch` when it is absent."
+    ),
     "L-TEMPLATE": (
         "Lowering: the region does not match the available template (shape, slice, operand "
         "layout, or placement). The pointer names the rejected field."
@@ -66,9 +70,18 @@ EXPLAIN: dict[str, str] = {
     "L-RESOURCE": (
         "Lowering: register or shared over-subscription; change tiles, stages or placement."
     ),
-    "L-TOOLCHAIN": "Lowering: the required compiler (nvcc) is not available on this machine.",
-    "L-COMPILE": "Lowering: generated CUDA failed to compile; see log.jsonl for compiler output.",
-    "D-UNAVAILABLE": "Difftest: this host has no CUDA runtime, so no lowered kernel can run.",
+    "L-TOOLCHAIN": (
+        "Lowering: the backend's compiler is not available on this machine (nvcc for cuda, "
+        "neuronx-cc for nki), or the backend itself is not installed. The generated source is "
+        "still written under lowered/."
+    ),
+    "L-COMPILE": (
+        "Lowering: the generated source failed to compile; see log.jsonl for compiler output."
+    ),
+    "D-UNAVAILABLE": (
+        "Difftest: this host cannot run the backend's oracle - no CUDA runtime for cuda, no nki "
+        "package for the nki simulator - so no lowered kernel can be exercised."
+    ),
     "D-MISMATCH": "Difftest: lowered output differs from the PyTorch reference over a shape.",
     "D-NONFINITE": (
         "Difftest found NaN/Inf (reserved; compare uses non-finite values as mismatches)."

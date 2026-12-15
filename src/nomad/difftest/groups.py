@@ -3,6 +3,11 @@
 v0 covers the `single` linear region because that is the only PKIR v0.1 template. The shape
 bindings come from `task.yaml` (`shape_sets`), not from the lowering, so a wider tile or a different
 schedule is tested over the same block shapes.
+
+Both backends compare against the **same** reference (`F.linear` in fp32, cast back to fp16); only
+the way the candidate is run differs: `run_group` calls the built CUDA extension on the GPU,
+`run_group_nki` calls `LoweredNkiKernel.simulate()` on the CPU (portability contract §6). A result
+from the simulator is therefore a real correctness verdict, but not a measurement on silicon.
 """
 
 from __future__ import annotations
@@ -40,9 +45,18 @@ def _shape(tensor_shape: list[Any], env: dict[str, int]) -> tuple[int, ...]:
 
 
 def linear_case(
-    graph: GraphDoc, plan: PlanDoc, group: Group, binding: dict[str, int]
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    binding: dict[str, int],
+    *,
+    device: str = "cuda",
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, str]:
-    """Return `(x, w, reference, shape_id)` for one single-linear group."""
+    """Return `(x, w, reference, shape_id)` for one single-linear group.
+
+    `device` is where the inputs and the reference are built: `cuda` for a lowered extension, `cpu`
+    for the NKI simulator. The seed and the reference computation are identical either way.
+    """
     if len(group.ops) != 1 or graph.op(group.ops[0]).kind != "linear":
         raise GroupCaseError(
             f"group {group.id!r} is not a single linear; G4 v0 has no adapter for it"
@@ -62,9 +76,9 @@ def linear_case(
     if k_w != k or y_shape != (m, n):
         raise GroupCaseError(f"linear shapes disagree: x{x_shape}, w{w_shape}, y{y_shape}")
     shape_id = "x".join(str(v) for v in (m, k, n))
-    generator = torch.Generator(device="cuda").manual_seed(0)
-    x = torch.randn(m, k, dtype=torch.float16, device="cuda", generator=generator)
-    w = torch.randn(n, k, dtype=torch.float16, device="cuda", generator=generator)
+    generator = torch.Generator(device=device).manual_seed(0)
+    x = torch.randn(m, k, dtype=torch.float16, device=device, generator=generator)
+    w = torch.randn(n, k, dtype=torch.float16, device=device, generator=generator)
     ref = F.linear(x.float(), w.float()).half()
     return x, w, ref, shape_id
 
@@ -88,6 +102,48 @@ def run_group(
         try:
             y = fn(x, w)
             torch.cuda.synchronize()
+        except Exception as exc:
+            results.append(ShapeResult(shape_id, ok=False, error=f"{type(exc).__name__}: {exc}"))
+            continue
+        results.append(compare(y, ref, shape_id, atol=atol, rtol=rtol))
+    return results
+
+
+def _as_tensor(value: Any) -> torch.Tensor:
+    """Normalize whatever the NKI simulator returns (torch tensor, numpy array, 1-tuple) to CPU."""
+    if isinstance(value, (tuple, list)) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu()
+    return torch.as_tensor(value)
+
+
+def run_group_nki(
+    kernel: Any,
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    task: dict[str, Any],
+    *,
+    atol: float = ATOL,
+    rtol: float = RTOL,
+) -> list[ShapeResult]:
+    """Run a lowered NKI region through `nki.simulate` and compare to the PyTorch reference.
+
+    `kernel` is the `LoweredNkiKernel` of contract §6. The simulator runs on the CPU and takes no
+    Neuron device, so this is a correctness verdict only: G5 on `trn2` reports an estimate, never a
+    simulated latency.
+    """
+    simulate = getattr(kernel, "simulate", None)
+    if simulate is None:
+        raise GroupCaseError(
+            f"the lowered kernel for {group.id!r} exposes no simulate(); G4 has no NKI oracle"
+        )
+    results: list[ShapeResult] = []
+    for binding in shape_bindings(task):
+        x, w, ref, shape_id = linear_case(graph, plan, group, binding, device="cpu")
+        try:
+            y = _as_tensor(simulate(x, w))
         except Exception as exc:
             results.append(ShapeResult(shape_id, ok=False, error=f"{type(exc).__name__}: {exc}"))
             continue

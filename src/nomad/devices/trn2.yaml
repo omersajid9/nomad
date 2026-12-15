@@ -1,0 +1,148 @@
+# Trainium2 (NeuronCore-v3) DeviceSpec, written against docs/portability-contract.md.
+#
+# Scope of one `trn2` device: ONE NeuronDevice (one Trainium2 chip) holding 4 NeuronCores, the same
+# way sm86.yaml scopes one GPU holding 84 SMs. On-chip capacities below are per NeuronCore, the
+# analogue of sm86's per-SM `shared`.
+#
+# PROVENANCE. Every number carries the command or installed-package symbol it came from. Three
+# conventions are used:
+#   `probe:`  read at runtime from the installed nki 0.8.0 with NEURON_PLATFORM_TARGET_OVERRIDE=trn2
+#             (nc_version gen3) -- see the probe transcript in the TRN2 track report.
+#   `pkg:`    a constant or documented rule read out of the installed nki / nkilib source.
+#   `tool:`   read from /opt/aws/neuron tooling on this node.
+# Anything that could not be sourced is marked `# UNVERIFIED` and is called out in the report.
+# Toolchain the values were read from: nki 0.8.0+44686950052.g5b291982,
+# neuronx-cc 2.29.16866.0+afdc7c06.
+#
+# NOTE ON LNC. `neuron-ls` on this node reports `logical-neuroncore-config: 2`, but nki 0.8.0 still
+# defaults a kernel to LNC=1 (it warns that the default flips to 2 on trn2+ in the next release).
+# Everything below describes ONE PHYSICAL NeuronCore-v3, i.e. LNC=1. At LNC=2 two physical cores are
+# fused into one logical core and the on-chip capacities double; that is a different DeviceSpec.
+name: trn2
+model: trainium2
+arch: trn2
+backend: nki              # contract §4; also inferable from arch `trn*`
+runtime:
+  # Lanes inside one worker. On trn2 a worker addresses the 128 SBUF/PSUM partitions, the way a
+  # CUDA warp addresses 32 threads.
+  worker_lanes: 128       # probe: nki.language.tile_size.pmax
+  # Parallel workers inside one NeuronCore = the engine sequencers. Unlike warps these are
+  # HETEROGENEOUS (Tensor / Scalar / Vector / GpSimd / Sync), so this is a ceiling on how many
+  # PKIR roles can run concurrently, not a pool of interchangeable workers.
+  workers_per_block_max: 5  # pkg: nki/isa/_advanced.py:1422 register_alloc docstring, which
+                            #      enumerates the five engine sequencers per NeuronCore
+  parallel_units: 4       # tool: `neuron-ls -j` -> nc_count: 4 NeuronCores per NeuronDevice
+  # OMITTED ON PURPOSE (contract §7: skip a check rather than guess it):
+  #   workers_per_unit_max - trn2 has no SM-style residency of multiple blocks per core, so there
+  #     is no warps-per-SM analogue. Occupancy therefore has no declared term and the cost model
+  #     must emit `occupancy_hint: null` rather than invent one.
+  #   lanes_per_block_max  - the 128-partition limit is a TILE-SHAPE limit (already stated by
+  #     `worker_lanes`), not a per-region lane budget shared across workers: all five sequencers
+  #     address the same 128 partitions, so `workers * worker_lanes` is not a lane count here.
+memory_tiers:
+  hbm:
+    role: global
+    capacity_bytes: 103079215104   # tool: `neuron-ls -j` -> memory_size (96 GiB per NeuronDevice)
+    alignment_bytes: 16            # pkg: the DMA `tran_size` is 16 B -- nkilib/experimental/mla/
+                                   #      deepseek/mla_qkv_cte.py:130 and .../glm/glm_indexer.py:71
+  sbuf:
+    role: scratch
+    capacity_bytes: 29360128       # probe: nl.tile_size.sbuf_size_bytes (gen3) = 128 x 224 KiB
+    max_per_block_bytes: 27261952  # probe: 128 partitions x nl.tile_size.sbuf_fmax_bytes (212984);
+                                   #        16 KiB per partition is reserved, +8 B on gen3
+    alignment_bytes: 4             # probe: nl.tile_size.sbuf_min_align
+  psum:
+    role: accumulator
+    capacity_bytes: 2097152        # probe: 128 partitions x 8 banks (nl.tile_size.psum_num_banks)
+                                   #        x 2048 B (nl.tile_size.psum_bank_fmax_bytes) = 2 MiB
+    alignment_bytes: 4             # probe: nl.tile_size.psum_min_align
+  register:
+    role: register
+    capacity_bytes: 256            # pkg: nki/isa/_advanced.py:1423 -- "64x 32-bit registers per
+                                   #      engine sequencer in NeuronCore v2-v4". These hold SCALARS
+                                   #      (loop bounds, predicates), never tiles: no PKIR tile
+                                   #      buffer can live here, which is why `accumulate_in` below
+                                   #      is `accumulator` and not `register`.
+    alignment_bytes: 4             # pkg: same line -- the registers are 32-bit
+copy_engines:
+  chunk_bytes: 16          # pkg: DMA `tran_size` = 16 B (see hbm.alignment_bytes). Unlike sm86's
+                           #      cp.async this is an alignment/granule, not a fixed per-lane
+                           #      transfer width: a Neuron DMA moves a descriptor-described access
+                           #      pattern of arbitrary extent.
+  element_bytes: 2         # the f16/bf16 operand element size this region moves (dtype-derived,
+                           #      same as sm86)
+  async: true              # pkg: nki/isa/_copy.py dma_copy -- DMA engines run on their own queues;
+                           #      completion is observed through a semaphore edge
+                           #      (nkilib/experimental/topk/chunked_topk.py:284)
+  commit_groups: false     # Neuron has no cp.async-style commit/wait-group; completion is a
+                           #      semaphore, so `async: true` is observed per transfer, not per
+                           #      group. Declared false so no lowering claims group semantics.
+  zero_fill_on_guard_false: false  # pkg: nki/isa/_enums.py oob_mode has exactly `error` and `skip`.
+                                   #      An out-of-bounds DMA is SKIPPED, never zero-filled, so
+                                   #      `pad: zero` must be realized by the lowering (the NKI
+                                   #      tiled-GEMM realizes it by clipping the slice, which
+                                   #      contributes nothing to the contraction -- equivalent).
+capabilities:
+  matmul:
+    # `shapes` is read as a divisibility rule (contract §5.3). trn2's Tensor Engine states MAXIMA,
+    # not a native granularity: nc_matmul accepts any partition/free extent up to
+    #   contraction (partition of both operands) <= 128   [probe: nl.tile_size.pmax]
+    #   stationary free dim (-> dst partitions)   <= 128   [probe: gemm_stationary_fmax]
+    #   moving free dim     (-> dst free)         <= 512   [probe: gemm_moving_fmax, = one PSUM
+    #                                                       bank of fp32, NeuronCore-v3]
+    # The only real granularity is the systolic array's row/column tiling, which slices the 128x128
+    # PE array into 2x64 or 4x32 tiles (pkg: nki/isa/_matmul.py nc_matmul "Tiling mode"). 32 is
+    # therefore the finest extent that maps onto an integral set of PE tiles, and the moving free
+    # dim has no granularity requirement at all (hence 1). This is CONSERVATIVE: it can reject a
+    # worker tile that would in fact run. The maxima above are enforced by the NKI lowering
+    # (`nomad.lowering.nki.tiled_gemm.NkiTarget`), which keeps them in sync with `nl.tile_size`.
+    shapes: [[32, 1, 32]]
+    # Both operands must present the CONTRACTION dimension on the partition axis (pkg:
+    # nki/isa/_matmul.py nc_matmul "Layout"). That is neither row_major nor col_major in the sm86
+    # sense -- it is a partition-axis requirement -- so it is spelled for what it is.
+    a: {dtype: f16, layout: partition_contraction}
+    b: {dtype: f16, layout: partition_contraction}
+    acc: f32                 # pkg: nc_matmul "Data types" -- internal accumulation is fp32 and the
+                             #      dst tile MUST be float32 on NeuronCore-v3
+    accumulate_in: accumulator  # pkg: nc_matmul "Memory types" -- operands from SBUF, dst in PSUM
+    # ldm_multiple deliberately absent: trn2 has no leading-dimension rule (contract §4).
+  transcendental:
+    ops: [exp, rsqrt]        # probe: nki.language.exp and nki.language.rsqrt both exist in 0.8.0
+    # UNVERIFIED. No accuracy bound for exp/rsqrt is stated anywhere in the installed nki 0.8.0.
+    # The only activation-accuracy figure the package gives is for `reciprocal` (400 ULP over
+    # 2^-42 <= |x| < 2^42, nki/language/_operators.py:780). Measuring exp/rsqrt through
+    # `nki.simulate` CANNOT establish this bound: the simulator evaluates them in numpy, so its
+    # error is ~0 and says nothing about the Scalar Engine's lookup tables. Value carried over from
+    # contract §4's own example; it is a placeholder, not a measurement.
+    max_rel_error: 1.0e-3    # UNVERIFIED
+  reduce:
+    ops: [add, max]          # probe: nki.language.sum -> tensor_reduce(add), nki.language.max
+    # `tile_row` (reduce along the FREE axis, one value per row) is native: nisa.tensor_reduce
+    # reduces free dimensions only -- "must be free dimensions, not partition dimension (0)"
+    # (pkg: nki/language/_math_funcs.py:76-78). `tile_col` (along the partition axis) is realizable
+    # but NOT a single instruction: it needs a transpose first (nisa.nc_transpose / nl.transpose).
+    # Declared because it is realizable; the reduce lowering owes the transpose.
+    scopes: [tile_row, tile_col]
+  convert:
+    pairs: [[f32, f16], [f32, bf16]]
+    # UNVERIFIED on hardware. The installed simulator casts fp32 -> float via numpy `.astype`
+    # (round-nearest-even) but carries an explicit TODO(NKI-2426) saying HW-matching fp32 -> float
+    # conversion is NOT YET implemented (nki/_backends/simulator/dtype_cast.py:30-45). RNE is
+    # documented for fp32 -> int on trn2/trn3 (same file, :48-52); fp32 -> f16 is assumed to match.
+    rounding: nearest_even   # UNVERIFIED (simulator: yes; hardware: not stated by the toolchain)
+sync:
+  primitives: [semaphore]    # pkg: engine/DMA ordering on Neuron is a semaphore edge --
+                             #      nkilib/experimental/topk/chunked_topk.py:284 ("`Flow` means a
+                             #      semaphore edge exists"). There is no block barrier and no
+                             #      cp.async wait-group, so `barrier_scope` and `async_wait` are
+                             #      deliberately absent (contract §4 makes both optional).
+cost:
+  # UNVERIFIED -> DECLARED EMPTY. Nothing in neuronx-cc 2.29, nki 0.8.0 or /opt/aws/neuron states a
+  # clock frequency or a FLOP rate, and on-device benchmarking is out of scope for this track, so
+  # peak FLOPs cannot be sourced on this node. What IS sourced is the structural half: the Tensor
+  # Engine is a 128x128 systolic array (pkg: nki/isa/_matmul.py nc_matmul "Tiling mode"), i.e.
+  # 2 * 128 * 128 = 32768 FLOP/cycle/NeuronCore; the clock is the missing factor. Per contract §7 a
+  # guessed peak would be indistinguishable from a measured one in the final table, so no dtype
+  # entry is declared and any roofline for trn2 must come out `null` until one is measured.
+  peak_flops: {}           # UNVERIFIED
+  # bandwidth_bytes_s also omitted: HBM bandwidth is not reported by any tool on this node.

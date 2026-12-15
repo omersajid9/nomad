@@ -1,31 +1,109 @@
-"""G2 verifier v0: slot discipline for the tiled-GEMM template.
+"""G2 verifier: slot discipline, loop-dependent memory safety and deadlock freedom.
 
-This is deliberately a structural verifier, not the symbolic-equivalence core. It checks the
-publication/consumption edges the lowering's template relies on: a staged operand copy must wait
-for its `free` slot and publish `full`; the matmul must consume `full` and release `free`; the
-epilogue must publish `C.full` before the store consumes it. Missing pad/mask semantics and
-numeric equivalence are G4's job, because only a reference comparison can decide them.
+Every check is phrased in PKIR names (`A.full`, buffer and step ids, JSON Pointers) and never in
+device instructions, so the same diagnostics serve every backend.
 
-The checks are phrased in PKIR names (`A.full`, `C.full`), never CUDA instructions, so the same
-diagnostics serve every backend.
+* **Slot discipline** (`V-RACE`). The publication/consumption edges the lowering's template relies
+  on: a staged operand copy waits for its `free` slot and publishes `full`; the matmul consumes
+  `full` and releases `free`; the epilogue publishes `C.full` before the store consumes it.
+* **Memory safety** (`V-OOB`). Whether a declared slice can leave its buffer or tensor extent *for
+  some trip of the enclosing `for` loops*. `pkir/static.py` already rejects a structurally
+  unbounded or numerically over-long slice as `S-SLICE`; what a structural check cannot see is
+  loop-dependent indexing, where every bound is well formed but the affine expression walks off the
+  extent at a particular trip. We evaluate each affine bound over the trip range implied by the
+  enclosing `trips` and the grid extents and report the step, the offending expression and the trip
+  at which it escapes. Extents that depend on `params` are instantiated at shape witnesses that
+  satisfy the region's `assume` predicates, so every report is backed by a concrete trip: the check
+  never flags a clean region, but over parametric shapes it is a bug finder at those witnesses, not
+  a proof for every shape. An overrun is excused exactly where the IR excuses it (`pad: zero` on a
+  source, `mask: true` on a destination), which is the same rule G1 applies.
+* **Deadlock freedom** (`V-DEADLOCK`). Over the wait/signal slot graph of the region, a `wait` no
+  step can ever satisfy. Two shapes: a slot that no step in the region signals (`full` has no
+  initial credit, so it is unsatisfiable outright; `free` holds initially, so it is unsatisfiable
+  only once the buffer's `stages` credits are spent inside a loop), and a wait that precedes every
+  signal of its slot in program order -- the cyclic wait ordering a mis-rotated pipeline produces,
+  where each stage waits for a publication that only a later stage makes. Both are distinct from
+  `V-RACE`, which reports a *missing* edge rather than an unsatisfiable one.
+
+Missing pad/mask semantics and numeric equivalence (`V-EQUIV`) are still G4's job, because only a
+reference comparison can decide them.
+
+Step walking is deliberately generic: a step's body is whichever of its model fields is set, and
+anything carrying `var`/`trips`/`body` is treated as a loop. New PKIR v0.2 step kinds (`reduce`,
+`broadcast`, `elementwise`, `layout`) therefore get the slot, slice and deadlock checks for free
+instead of crashing the walk.
 """
 
 from __future__ import annotations
 
+import itertools
+from dataclasses import dataclass
 from typing import Any
 
 from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import Group
+from nomad.pkir.expr import ExprError, eval_expr, names, parse_slice, try_eval
 from nomad.pkir.models import PkirDoc, Step
 from nomad.yaml_lines import LineMap, loc_line, loc_pointer
 
+_SLOT_STATES = {"full", "free"}
+# Fields that may carry a `name[...]` slice on any step kind, v0.1 or v0.2.
+_SLICE_FIELDS = ("src", "dst", "a", "b", "operand")
+_MAX_WITNESSES = 32
+_MAX_WITNESS_TRIES = 2048
+_MAX_INDEX_VALUES = 16
+_MAX_EXPR_CHARS = 90
 
-def _iter_steps(body: list[Step], base: tuple[Any, ...]):
+
+@dataclass(frozen=True)
+class _Loop:
+    """An enclosing loop: its variable and the expression for its trip count."""
+
+    var: str
+    trips: str
+
+
+@dataclass(frozen=True)
+class _StepRef:
+    """One step, located, in program order, with the loops enclosing it."""
+
+    kind: str
+    body: Any
+    path: tuple[Any, ...]
+    order: int
+    loops: tuple[_Loop, ...]
+
+
+def _step_body(step: Any) -> tuple[str, Any]:
+    """Return ``(yaml key, body)`` for any step model, including kinds added after this file."""
+    fields = getattr(type(step), "model_fields", None) or {}
+    for name, info in fields.items():
+        body = getattr(step, name, None)
+        if body is None:
+            continue
+        alias = getattr(info, "alias", None)
+        return (alias or name).rstrip("_"), body
+    return "", None
+
+
+def _iter_steps(
+    body: list[Step], base: tuple[Any, ...], loops: tuple[_Loop, ...], counter: list[int]
+):
+    """Walk steps in program order, carrying the enclosing loops. Unknown kinds are generic."""
     for index, step in enumerate(body):
         here = base + (index,)
-        yield step, here
-        if hasattr(step, "for_"):
-            yield from _iter_steps(step.for_.body, here + ("for", "body"))
+        kind, inner = _step_body(step)
+        if inner is None:
+            continue
+        counter[0] += 1
+        yield _StepRef(kind=kind, body=inner, path=here, order=counter[0], loops=loops)
+        nested_body = getattr(inner, "body", None)
+        if isinstance(nested_body, list):
+            var, trips = getattr(inner, "var", None), getattr(inner, "trips", None)
+            inner_loops = loops
+            if isinstance(var, str) and isinstance(trips, str):
+                inner_loops = loops + (_Loop(var=var, trips=trips),)
+            yield from _iter_steps(nested_body, here + (kind, "body"), inner_loops, counter)
 
 
 def _buffer(name: str) -> str:
@@ -33,11 +111,32 @@ def _buffer(name: str) -> str:
 
 
 def _slots(value: Any) -> set[str]:
-    return set(value or [])
+    if not isinstance(value, (list, tuple, set)):
+        return set()
+    return {slot for slot in value if isinstance(slot, str)}
+
+
+def _clip(text: str, limit: int = _MAX_EXPR_CHARS) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _num(value: Any) -> Any:
+    try:
+        return int(value) if float(value).is_integer() else value
+    except (TypeError, ValueError):
+        return value
 
 
 def _diag(
-    code: str, message: str, display: str, lines: LineMap, path: tuple[Any, ...], group: str | Group
+    code: str,
+    message: str,
+    display: str,
+    lines: LineMap,
+    path: tuple[Any, ...],
+    group: str | Group,
+    hint: str | None = None,
+    where: dict[str, Any] | None = None,
 ):
     return Diagnostic(
         code=code,
@@ -46,6 +145,8 @@ def _diag(
         line=loc_line(lines, path),
         pointer=loc_pointer(path),
         group=group.id if isinstance(group, Group) else group,
+        hint=hint,
+        where=where,
     )
 
 
@@ -71,7 +172,7 @@ def _check_slots(
                     group,
                 )
             )
-        elif edge not in {"full", "free"}:
+        elif edge not in _SLOT_STATES:
             diags.append(
                 _diag(
                     "V-RACE",
@@ -85,6 +186,317 @@ def _check_slots(
     return diags
 
 
+# --------------------------------------------------------------------------------------------
+# V-OOB: can an affine slice leave its extent for some trip of the enclosing loops?
+# --------------------------------------------------------------------------------------------
+
+
+def _tile_env(doc: PkirDoc) -> dict[str, int | float]:
+    return {"tile.m": doc.tile.m, "tile.n": doc.tile.n, "tile.k": doc.tile.k}
+
+
+def _witnesses(doc: PkirDoc) -> list[dict[str, int]]:
+    """Shape instantiations for `params` that satisfy every `assume` predicate.
+
+    Trip counts and tensor extents are symbolic in `params`, so bounding a loop requires a concrete
+    shape. The candidates are two tiles wide (never sub-tile, so a region is not blamed for shapes
+    smaller than its own tile) and cover the three divisibility cases the ragged-tile obligation
+    turns on: exactly tile aligned, element aligned but tile ragged, and fully ragged.
+    """
+    tile = _tile_env(doc)
+    base = 2 * max(int(value) for value in tile.values())
+    candidates = (base, base + 8, base + 1)
+    params = [name for name in doc.params if isinstance(name, str)]
+    if not params:
+        return [{}]
+    out: list[dict[str, int]] = []
+    for tries, values in enumerate(itertools.product(candidates, repeat=len(params))):
+        if len(out) >= _MAX_WITNESSES or tries >= _MAX_WITNESS_TRIES:
+            break
+        witness = dict(zip(params, values, strict=True))
+        env: dict[str, int | float] = {**tile, **witness}
+        legal = True
+        for predicate in doc.assume:
+            try:
+                if not eval_expr(str(predicate), env):
+                    legal = False
+                    break
+            except (ExprError, ZeroDivisionError):
+                # An assumption we cannot evaluate may well exclude this shape: drop the witness
+                # rather than risk blaming a region for a shape its caller never passes.
+                legal = False
+                break
+        if legal:
+            out.append(witness)
+    return out
+
+
+def _index_values(count: int) -> list[int]:
+    if count <= 0:
+        return []
+    if count <= _MAX_INDEX_VALUES:
+        return list(range(count))
+    return sorted({0, 1, 2, count // 2, count - 2, count - 1})
+
+
+def _extents(doc: PkirDoc, name: str) -> tuple[list[str] | None, str]:
+    tensor = doc.tensors.get(name)
+    if tensor is not None:
+        return [str(part) for part in tensor.shape], "tensor"
+    buffer = doc.buffers.get(name)
+    if buffer is not None:
+        return [str(part) for part in buffer.shape], "buffer"
+    return None, ""
+
+
+@dataclass(frozen=True)
+class _Escape:
+    axis: int
+    expr: str
+    reason: str
+    value: Any
+    extent: Any
+    index: dict[str, int]
+    shape: dict[str, int]
+
+
+def _find_escape(
+    doc: PkirDoc,
+    part: Any,
+    extents: list[str],
+    domains: dict[str, str],
+    witnesses: list[dict[str, int]],
+) -> _Escape | None:
+    """First trip at which an affine range leaves ``extents``, or None if it never does."""
+    tile = _tile_env(doc)
+    params = {name for name in doc.params if isinstance(name, str)}
+    for axis, (lo_expr, hi_expr) in enumerate(part.ranges):
+        if hi_expr is None or axis >= len(extents):
+            continue  # S-SLICE already reports an unbounded range; rank is a structural matter
+        extent_expr = extents[axis]
+        try:
+            used = names(lo_expr) | names(hi_expr) | names(extent_expr)
+        except ExprError:
+            continue
+        free = {name for name in used if name not in tile}
+        if free - set(domains) - params:
+            continue  # an undeclared name is G1's S-CAPABILITY, not a safety fact
+        index_vars = sorted(name for name in free if name in domains)
+        shape_names = sorted(name for name in free if name in params)
+        for witness in witnesses:
+            env: dict[str, int | float] = {**tile, **witness}
+            counts = [try_eval(str(domains[var]), env) for var in index_vars]
+            if any(count is None for count in counts):
+                continue  # a trip count we cannot bound: say nothing rather than guess
+            extent = try_eval(extent_expr, env)
+            if extent is None:
+                continue
+            grids = [_index_values(int(count)) for count in counts]
+            for combo in itertools.product(*grids):
+                point = dict(env)
+                point.update(dict(zip(index_vars, combo, strict=True)))
+                hi, lo = try_eval(hi_expr, point), try_eval(lo_expr, point)
+                reason = expr = value = None
+                if hi is not None and hi > extent:
+                    reason, expr, value = "upper bound", hi_expr, hi
+                elif lo is not None and lo < 0:
+                    reason, expr, value = "lower bound", lo_expr, lo
+                if reason is None:
+                    continue
+                return _Escape(
+                    axis=axis,
+                    expr=str(expr),
+                    reason=reason,
+                    value=_num(value),
+                    extent=_num(extent),
+                    index={var: int(point[var]) for var in index_vars},
+                    shape={name: int(witness[name]) for name in shape_names},
+                )
+    return None
+
+
+def _check_memory_safety(
+    doc: PkirDoc,
+    steps: list[_StepRef],
+    display: str,
+    lines: LineMap,
+    group: str,
+) -> list[Diagnostic]:
+    diags: list[Diagnostic] = []
+    witnesses = _witnesses(doc)
+    if not witnesses:
+        return diags
+    grid = {"bm": doc.grid.bm, "bn": doc.grid.bn}
+    for ref in steps:
+        for field in _SLICE_FIELDS:
+            value = getattr(ref.body, field, None)
+            if not isinstance(value, str) or "[" not in value:
+                continue
+            if field == "src" and getattr(ref.body, "pad", None) == "zero":
+                continue  # out-of-extent source elements read as zero (pkir-spec §4)
+            if field == "dst" and getattr(ref.body, "mask", None):
+                continue  # the store is predicated on the destination extent
+            try:
+                part = parse_slice(value)
+            except ExprError:
+                continue  # an unparsable slice is G1's S-SLICE
+            if part.staged_index or not part.ranges:
+                continue  # `A[kt]` is stage `kt mod stages`, in range by construction
+            extents, owner = _extents(doc, part.name)
+            if extents is None:
+                continue
+            domains: dict[str, str] = {loop.var: loop.trips for loop in ref.loops}
+            for key, expr in grid.items():
+                domains.setdefault(key, expr)
+            escape = _find_escape(doc, part, extents, domains, witnesses)
+            if escape is None:
+                continue
+            at = ", ".join(f"{var} = {val}" for var, val in escape.index.items())
+            at = ", ".join(filter(None, [at, *(f"{k} = {v}" for k, v in escape.shape.items())]))
+            diags.append(
+                _diag(
+                    "V-OOB",
+                    f"{ref.kind} {field} slice {_clip(value)!r} leaves the {owner} extent of "
+                    f"{part.name!r}: axis {escape.axis} {escape.reason} "
+                    f"{_clip(escape.expr, 40)!r} reaches {escape.value} "
+                    f"against extent {escape.extent} at {at or 'every trip'}",
+                    display,
+                    lines,
+                    ref.path + (ref.kind, field),
+                    group,
+                    hint=(
+                        "intersect the affine range with the extent, as pkir-spec §5 slice safety "
+                        "requires"
+                    ),
+                    where={
+                        "slice": _clip(value),
+                        "axis": escape.axis,
+                        "bound": escape.value,
+                        "extent": escape.extent,
+                        "index": escape.index,
+                        "shape": escape.shape,
+                    },
+                )
+            )
+            break  # one escaping axis per field is enough to locate the defect
+    return diags
+
+
+# --------------------------------------------------------------------------------------------
+# V-DEADLOCK: a wait no step in the region can satisfy.
+# --------------------------------------------------------------------------------------------
+
+
+def _acquisitions(
+    loops: tuple[_Loop, ...],
+    tile: dict[str, int | float],
+    witnesses: list[dict[str, int]],
+    credits: int,
+) -> int | None:
+    """How many times the enclosing loops acquire a slot, if that outruns ``credits``."""
+    for witness in witnesses:
+        env: dict[str, int | float] = {**tile, **witness}
+        total = 1
+        for loop in loops:
+            trips = try_eval(str(loop.trips), env)
+            if trips is None:
+                total = 0
+                break
+            total *= int(trips)
+        if total > credits:
+            return total
+    return None
+
+
+def _check_deadlock(
+    doc: PkirDoc,
+    steps: list[_StepRef],
+    display: str,
+    lines: LineMap,
+    group: str,
+    missing_signals: set[str],
+) -> list[Diagnostic]:
+    diags: list[Diagnostic] = []
+    witnesses = _witnesses(doc)
+    tile = _tile_env(doc)
+    signals: dict[str, list[_StepRef]] = {}
+    waits: list[tuple[str, _StepRef]] = []
+    for ref in steps:
+        for slot in sorted(_slots(getattr(ref.body, "signal", None))):
+            signals.setdefault(slot, []).append(ref)
+        for slot in sorted(_slots(getattr(ref.body, "wait", None))):
+            waits.append((slot, ref))
+
+    for slot, ref in waits:
+        name, _, state = slot.partition(".")
+        if name not in doc.buffers or state not in _SLOT_STATES:
+            continue  # malformed slots are already reported by the slot-discipline checks
+        here = loc_pointer(ref.path)
+        producers = signals.get(slot, [])
+        if producers:
+            if state == "free" or any(producer.order < ref.order for producer in producers):
+                continue  # `free` holds initially; an earlier signal satisfies the first trip
+            where = ", ".join(loc_pointer(producer.path) for producer in producers[:3])
+            diags.append(
+                _diag(
+                    "V-DEADLOCK",
+                    f"step {here} ({ref.kind}) waits for {slot!r} before any step signals it: "
+                    f"{slot!r} is signalled only at {where}, so the first trip blocks",
+                    display,
+                    lines,
+                    ref.path + (ref.kind, "wait"),
+                    group,
+                    hint="publish the slot before the step that acquires it",
+                    where={"slot": slot, "waits_at": here, "signals_at": where},
+                )
+            )
+            continue
+        if slot in missing_signals:
+            continue  # already reported as a missing edge (V-RACE), which is the sharper message
+        if state == "full":
+            diags.append(
+                _diag(
+                    "V-DEADLOCK",
+                    f"step {here} ({ref.kind}) waits for {slot!r}, which no step in the region "
+                    f"ever signals",
+                    display,
+                    lines,
+                    ref.path + (ref.kind, "wait"),
+                    group,
+                    hint="every wait on .full needs a producing step that signals it",
+                    where={"slot": slot, "waits_at": here},
+                )
+            )
+            continue
+        if not ref.loops:
+            continue  # a single `free` acquire is covered by the initial credit
+        credits = doc.buffers[name].stages or 1
+        acquisitions = _acquisitions(ref.loops, tile, witnesses, credits)
+        if acquisitions is None:
+            continue  # we cannot show the loops outrun the credits, so we say nothing
+        loop = ref.loops[-1]
+        diags.append(
+            _diag(
+                "V-DEADLOCK",
+                f"step {here} ({ref.kind}) consumes {slot!r} on every trip of {loop.var!r} but no "
+                f"step signals it: the {credits} initial credit(s) of {name!r} cover only "
+                f"{credits} of {acquisitions} acquisitions",
+                display,
+                lines,
+                ref.path + (ref.kind, "wait"),
+                group,
+                hint="a consumer of the buffer must release the slot each trip",
+                where={
+                    "slot": slot,
+                    "waits_at": here,
+                    "stages": credits,
+                    "acquisitions": acquisitions,
+                },
+            )
+        )
+    return diags
+
+
 def verify_region(
     doc: PkirDoc,
     group: Group,
@@ -94,17 +506,28 @@ def verify_region(
     """Return G2 diagnostics for one region, empty when its declared edges are complete."""
     diags: list[Diagnostic] = []
     buffers = doc.buffers
-    steps = list(_iter_steps(doc.body, ("body",)))
+    steps = list(_iter_steps(doc.body, ("body",), (), [0]))
+    group_id = group.id if isinstance(group, Group) else group
+    # Slots a V-RACE already blames a producer for not signalling; V-DEADLOCK stays quiet on those.
+    missing_signals: set[str] = set()
 
-    for step, path in steps:
-        if hasattr(step, "copy_"):
-            copy = step.copy_
+    for ref in steps:
+        step, path = ref.body, ref.path
+        for edge in ("wait", "signal"):
+            diags.extend(
+                _check_slots(
+                    _slots(getattr(step, edge, None)),
+                    buffers,
+                    display,
+                    lines,
+                    path + (ref.kind, edge),
+                    group_id,
+                )
+            )
+        if ref.kind == "copy":
+            copy = step
             src_buf, dst_buf = _buffer(copy.src), _buffer(copy.dst)
             waits, signals = _slots(copy.wait), _slots(copy.signal)
-            for edge, slots in (("wait", waits), ("signal", signals)):
-                diags.extend(
-                    _check_slots(slots, buffers, display, lines, path + ("copy", edge), group)
-                )
             src = buffers.get(src_buf)
             dst = buffers.get(dst_buf)
             staged = bool(
@@ -113,6 +536,7 @@ def verify_region(
             if copy.async_ and dst is not None:
                 full = f"{dst_buf}.full"
                 if full not in signals:
+                    missing_signals.add(full)
                     diags.append(
                         _diag(
                             "V-RACE",
@@ -120,7 +544,7 @@ def verify_region(
                             display,
                             lines,
                             path + ("copy", "signal"),
-                            group,
+                            group_id,
                         )
                     )
             if staged and dst is not None:
@@ -133,7 +557,7 @@ def verify_region(
                             display,
                             lines,
                             path + ("copy", "wait"),
-                            group,
+                            group_id,
                         )
                     )
             # Epilogue: shared/register -> global must consume the epilogue publication.
@@ -147,12 +571,13 @@ def verify_region(
                             display,
                             lines,
                             path + ("copy", "wait"),
-                            group,
+                            group_id,
                         )
                     )
             if src is not None and dst is not None and src.tier == "register":
                 full = f"{dst_buf}.full"
                 if full not in signals:
+                    missing_signals.add(full)
                     diags.append(
                         _diag(
                             "V-RACE",
@@ -160,16 +585,12 @@ def verify_region(
                             display,
                             lines,
                             path + ("copy", "signal"),
-                            group,
+                            group_id,
                         )
                     )
-        elif hasattr(step, "matmul"):
-            mm = step.matmul
+        elif ref.kind == "matmul":
+            mm = step
             waits, signals = _slots(mm.wait), _slots(mm.signal)
-            for edge, slots in (("wait", waits), ("signal", signals)):
-                diags.extend(
-                    _check_slots(slots, buffers, display, lines, path + ("matmul", edge), group)
-                )
             for operand in (mm.a, mm.b):
                 name = _buffer(operand)
                 if name not in buffers:
@@ -180,7 +601,7 @@ def verify_region(
                             display,
                             lines,
                             path + ("matmul", "a" if operand == mm.a else "b"),
-                            group,
+                            group_id,
                         )
                     )
                     continue
@@ -192,10 +613,11 @@ def verify_region(
                             display,
                             lines,
                             path + ("matmul", "wait"),
-                            group,
+                            group_id,
                         )
                     )
                 if f"{name}.free" not in signals:
+                    missing_signals.add(f"{name}.free")
                     diags.append(
                         _diag(
                             "V-RACE",
@@ -203,7 +625,10 @@ def verify_region(
                             display,
                             lines,
                             path + ("matmul", "signal"),
-                            group,
+                            group_id,
                         )
                     )
+
+    diags.extend(_check_memory_safety(doc, steps, display, lines, group_id))
+    diags.extend(_check_deadlock(doc, steps, display, lines, group_id, missing_signals))
     return diags

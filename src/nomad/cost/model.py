@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from nomad.devicespec.spec import load_device_from_path
+from nomad.devicespec.spec import DeviceSpec, load_device_from_path
 from nomad.graph.catalog import load_catalog
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import is_supported_group
 from nomad.harness.workspace import read_task
 from nomad.pkir.expr import try_eval
-from nomad.pkir.models import Buffer, parse_pkir
+from nomad.pkir.models import Buffer, PkirDoc, Placement, parse_pkir
 from nomad.yaml_lines import load_yaml
 
 _ELEM_BYTES = {"f16": 2, "f32": 4}
@@ -48,6 +48,50 @@ def _footprint(buffer: Buffer, tile: dict[str, int]) -> int | None:
     return int(rows) * int(width) * _ELEM_BYTES[buffer.dtype] * (buffer.stages or 1)
 
 
+def _tier_bytes(doc: PkirDoc, device: DeviceSpec, tile: dict[str, int]) -> dict[str, int]:
+    """Footprint per resolved physical tier name (contract §5.1)."""
+
+    totals: dict[str, int] = {}
+    for buffer in doc.buffers.values():
+        try:
+            name = device.tier_name_for(buffer.tier)
+        except KeyError:
+            continue  # G1 reports the unresolvable tier; cost stays silent rather than guessing.
+        size = _footprint(buffer, tile)
+        if size is None:
+            continue
+        totals[name] = totals.get(name, 0) + size
+    return totals
+
+
+def _role_bytes(device: DeviceSpec, tier_bytes: dict[str, int], role: str) -> int:
+    """Bytes resident in the tier(s) carrying ``role``; the legacy shared/register columns."""
+
+    tiers = device.memory_tiers
+    return sum(size for name, size in tier_bytes.items() if role in tiers[name].roles)
+
+
+def _occupancy(
+    device: DeviceSpec, tier_bytes: dict[str, int], placement: Placement | None
+) -> int | None:
+    """Regions resident per parallel unit, over only the terms the device declares (contract §7).
+
+    The two terms are the on-chip staging capacity (the ``scratch``-role tier) and the resident
+    worker budget (``runtime.workers_per_unit_max``). A device declaring neither yields ``None``:
+    a guessed occupancy is indistinguishable from a measured one in the final table.
+    """
+
+    terms: list[int] = []
+    for name, size in tier_bytes.items():
+        tier = device.memory_tiers[name]
+        if size > 0 and "scratch" in tier.roles:
+            terms.append(tier.capacity_bytes // size)
+    workers_per_unit = device.runtime.workers_per_unit_max
+    if workers_per_unit is not None and placement is not None:
+        terms.append(workers_per_unit // placement.workers)
+    return min(terms) if terms else None
+
+
 def estimate(run_dir: str | Path, group_id: str | None = None) -> dict[str, Any]:
     run_dir = Path(run_dir)
     task = read_task(run_dir)
@@ -63,8 +107,6 @@ def estimate(run_dir: str | Path, group_id: str | None = None) -> dict[str, Any]
     bindings = (shape_sets.get(shape_name) or [{}])[0]
     env = {k: int(v) for k, v in bindings.items()}
 
-    shared_capacity = device.memory_tiers["shared"].capacity_bytes
-    warp_capacity = device.runtime.warps_per_sm_max or 48
     groups: list[dict[str, Any]] = []
     for group in plan.groups:
         if group_id is not None and group.id != group_id:
@@ -97,21 +139,8 @@ def estimate(run_dir: str | Path, group_id: str | None = None) -> dict[str, Any]
         flops = 2 * m * n * k
         bytes_per_block = (doc.tile.m + doc.tile.n) * doc.tile.k * 2 * k_tiles
         bytes_per_block += doc.tile.m * doc.tile.n * 2
-        shared = 0
-        register = 0
-        for buffer in doc.buffers.values():
-            size = _footprint(buffer, tile)
-            if size is None:
-                continue
-            if buffer.tier == "shared":
-                shared += size
-            else:
-                register += size
-        warps = doc.placement[device.name].warps
-        occupancy = min(
-            shared_capacity // shared if shared else 10**9,
-            (device.runtime.warps_per_sm_max or warp_capacity) // warps,
-        )
+        tier_bytes = _tier_bytes(doc, device, tile)
+        placement = doc.placement_for(device.name)
         groups.append(
             {
                 "group": group.id,
@@ -121,9 +150,10 @@ def estimate(run_dir: str | Path, group_id: str | None = None) -> dict[str, Any]
                 "tile": {"m": doc.tile.m, "n": doc.tile.n, "k": doc.tile.k},
                 "flops": flops,
                 "bytes_per_block": bytes_per_block,
-                "shared_bytes": shared,
-                "register_bytes": register,
-                "occupancy_hint": occupancy,
+                "tier_bytes": tier_bytes,
+                "shared_bytes": _role_bytes(device, tier_bytes, "scratch"),
+                "register_bytes": _role_bytes(device, tier_bytes, "register"),
+                "occupancy_hint": _occupancy(device, tier_bytes, placement),
                 "estimated": True,
             }
         )

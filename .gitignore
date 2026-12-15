@@ -14,6 +14,10 @@ dist/
 # Raw experiment output (curated tables/figures are committed under experiments/)
 results/
 
+# In-root scratch and project-local conda envs (AGENT_RULES.md rule 2)
+tmp/
+.conda/
+
 # Generated kernel and toolchain artifacts
 *.cubin
 *.ptx
@@ -25,3 +29,6 @@ results/
 # Editor / OS
 .DS_Store
 .env
+*.swp
+*.swo
+*~

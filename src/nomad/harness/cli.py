@@ -45,6 +45,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
         export_path=args.export,
         mode=args.mode,
         start=args.start,
+        device=args.device,
     )
     print(run_dir)
     return 0
@@ -239,7 +240,10 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--graph", help="path to a graph.yaml (overrides the built-in task)")
     init.add_argument("--from-export", dest="export", help="torch.export .py factory or .pt2")
     init.add_argument("--mode", choices=["graph", "kernel"], default="graph")
-    init.add_argument("--start", default="scratch", help="scratch, unfused, or a plan/run path")
+    init.add_argument("--start", default="unfused", help="unfused, scratch, or a plan/run path")
+    init.add_argument(
+        "--device", default="sm86", help="target DeviceSpec name, e.g. sm86 or trn2 (I1)"
+    )
     init.set_defaults(func=_cmd_init)
 
     check = sub.add_parser("check", help="run the ordered gates and write diagnostics/latest.json")

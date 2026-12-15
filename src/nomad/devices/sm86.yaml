@@ -1,8 +1,14 @@
 # sm86 device family, calibrated for an NVIDIA A40 (GA102).
 # Values are datasheet values; verify peak_flops on the CUDA box if timing is used.
+#
+# The `runtime` keys below are deliberately written in the legacy CUDA spelling
+# (threads_per_warp, warps_per_block_max, ...): the portability contract (§4) accepts them as
+# aliases of the portable names (worker_lanes, workers_per_block_max, ...), and keeping this file
+# in the old spelling is the standing proof that an unmodified device file still loads.
 name: sm86
 model: a40
 arch: sm86
+backend: cuda
 runtime:
   threads_per_warp: 32
   warps_per_block_max: 32
@@ -11,13 +17,17 @@ runtime:
   sm_count: 84
 memory_tiers:
   global:
+    role: global
     capacity_bytes: 48000000000
     alignment_bytes: 256
   shared:
+    role: scratch
     capacity_bytes: 102400   # usable shared memory per SM on GA102/A40 (100 KB)
     max_per_block_bytes: 101376
     alignment_bytes: 16
   register:
+    # One physical tier serves two portable roles: tensor-core accumulators live in registers.
+    roles: [register, accumulator]
     capacity_bytes: 262144
     alignment_bytes: 4
 copy_engines:
@@ -33,10 +43,22 @@ capabilities:
     b: {dtype: f16, layout: col_major}
     acc: f32
     ldm_multiple: 8
+    accumulate_in: register
   convert:
     pairs: [[f32, f16]]
     rounding: nearest_even
+  transcendental:
+    # expf/rsqrtf exist in CUDA; 1e-3 is a conservative relative-error bound that any realization
+    # (including the fast __expf intrinsic) stays inside, and is what G4's tolerance is justified
+    # against. It is a bound, not a measurement.
+    ops: [exp, rsqrt]
+    max_rel_error: 1.0e-3
+  reduce:
+    # Warp-shuffle / shared-memory reductions along either tile axis.
+    ops: [add, max]
+    scopes: [tile_row, tile_col]
 sync:
+  primitives: [barrier]
   barrier_scope: block
   async_wait: group
 cost:

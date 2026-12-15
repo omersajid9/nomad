@@ -1,9 +1,20 @@
-"""G3: lower PKIR regions, write CUDA source, and optionally compile PTX.
+"""G3: lower PKIR regions, write the backend's source artifact, and optionally compile it.
 
 The harness owns this step; the agent only edits PKIR. A lowering error is an `L-*` diagnostic
 located by the PKIR JSON Pointer the template rejected. Source generation is always available;
-compilation to PTX or a loadable extension needs a CUDA toolchain and is reported separately so a
-CPU checkout can still inspect the generated CUDA.
+compiling it needs a toolchain and is reported separately so a checkout without one can still
+inspect the generated source.
+
+Two backends, one artifact shape (portability contract §6):
+
+| backend | source            | binary              | compiler     |
+|---------|-------------------|---------------------|--------------|
+| `cuda`  | `lowered/G.cu`    | `lowered/G.ptx`     | `nvcc -ptx`  |
+| `nki`   | `lowered/G.py`    | `lowered/G.neff`    | `neuronx-cc` |
+
+`lowered/GROUP.json` describes either one. Only keys the backend actually has are written: a
+Trainium region has no `threads` and no `shared_bytes`, and contract §7 forbids substituting a CUDA
+default to keep a key alive.
 """
 
 from __future__ import annotations
@@ -12,31 +23,69 @@ import json
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from nomad.devicespec.spec import DeviceSpec, load_device_from_path
 from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import PlanDoc
-from nomad.lowering import LoweredKernel, LoweringError, lower
+from nomad.lowering import LoweredKernel, LoweringError, backend_for, lower
 from nomad.pkir.models import PkirDoc, parse_pkir
 from nomad.yaml_lines import LineMap, load_yaml, loc_line
 
 LOWERED_DIR = "lowered"
 _POINTER_KEYS = {"async": "async_", "for": "for_", "copy": "copy_", "matmul": "matmul"}
 
+#: Source suffix per backend; a lowering may override it with its own `suffix` field.
+SOURCE_SUFFIX = {"cuda": ".cu", "nki": ".py"}
+#: Compiled-artifact suffix per backend.
+BINARY_SUFFIX = {"cuda": ".ptx", "nki": ".neff"}
+#: The compiler each backend's binary artifact needs, for honest `L-TOOLCHAIN` messages.
+BINARY_COMPILER = {"cuda": "nvcc", "nki": "neuronx-cc"}
+#: Where a number produced *downstream* of this artifact comes from. `nki` artifacts are exercised
+#: by `nki.simulate` on the CPU, so a reader of the results table can tell simulation from silicon.
+BINARY_EXECUTION = {"cuda": "device", "nki": "cpu-simulator"}
+
+#: Region facts worth recording when a backend exposes them (contract §7: never defaulted).
+_REGION_FACTS = ("tile", "stages", "warps", "workers", "threads", "shared_bytes")
+#: Keys lifted from `lowered/GROUP.json` into the gate report's metrics.
+_METRIC_KEYS = (
+    "backend",
+    "source",
+    "binary",
+    "ptx",
+    "compiled",
+    "shared_bytes",
+    "threads",
+    "compile_error",
+    "binary_error",
+    "ptx_error",
+)
+
 
 @dataclass(frozen=True)
 class LoweredArtifact:
     group: str
-    kernel: LoweredKernel
+    kernel: Any  # LoweredKernel (cuda) | LoweredNkiKernel (nki)
     source_path: Path
     meta_path: Path
-    ptx_path: Path | None = None
+    backend: str = "cuda"
+    binary_path: Path | None = None  # .ptx on cuda, .neff on nki
     compiled: bool = False
     compile_error: str | None = None
-    ptx_error: str | None = None
+    binary_error: str | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ptx_path(self) -> Path | None:
+        """Back-compat alias: the CUDA binary artifact, `None` on any other backend."""
+        return self.binary_path if self.backend == "cuda" else None
+
+    @property
+    def ptx_error(self) -> str | None:
+        return self.binary_error if self.backend == "cuda" else None
 
 
 def _pointer_loc(pointer: str) -> tuple[Any, ...]:
@@ -66,8 +115,17 @@ def _lower_diag(
     )
 
 
+def _which(program: str) -> str | None:
+    """`program` on PATH, or beside the running interpreter (conda envs are not on PATH here)."""
+    found = shutil.which(program)
+    if found:
+        return found
+    candidate = Path(sys.executable).resolve().parent / program
+    return str(candidate) if candidate.is_file() else None
+
+
 def find_nvcc() -> str | None:
-    """Locate nvcc on PATH or under CUDA_HOME/CUDA_PATH."""
+    """Locate nvcc on PATH or under CUDA_HOME/CUDA_PATH. CUDA only."""
     found = shutil.which("nvcc")
     if found:
         return found
@@ -80,8 +138,30 @@ def find_nvcc() -> str | None:
     return None
 
 
+def find_neuronx_cc() -> str | None:
+    """Locate neuronx-cc on PATH, beside the interpreter, or under NEURON_HOME. NKI only."""
+    found = _which("neuronx-cc")
+    if found:
+        return found
+    root = os.environ.get("NEURON_HOME")
+    if root:
+        candidate = Path(root) / "bin" / "neuronx-cc"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def find_compiler(backend: str) -> str | None:
+    """The compiler `backend`'s binary artifact needs, or `None` when this host has none."""
+    if backend == "cuda":
+        return find_nvcc()
+    if backend == "nki":
+        return find_neuronx_cc()
+    return None
+
+
 def compile_ptx(kernel: LoweredKernel, output: Path, *, timeout: int = 180) -> Path:
-    """Compile the device-only half of a lowered kernel to PTX with `nvcc -ptx`."""
+    """Compile the device-only half of a lowered CUDA kernel to PTX with `nvcc -ptx`."""
     nvcc = find_nvcc()
     if nvcc is None:
         raise LoweringError(
@@ -114,17 +194,106 @@ def compile_ptx(kernel: LoweredKernel, output: Path, *, timeout: int = 180) -> P
     return output
 
 
+def compile_neff(kernel: Any, output: Path) -> Path:
+    """Compile a lowered NKI kernel to a NEFF through the lowering's own `compile_neff`."""
+    compiler = getattr(kernel, "compile_neff", None)
+    if compiler is None:
+        raise LoweringError(
+            "L-TOOLCHAIN",
+            "",
+            "the nki lowering exposes no compile_neff; cannot emit a NEFF on this machine",
+        )
+    if find_neuronx_cc() is None:
+        raise LoweringError(
+            "L-TOOLCHAIN",
+            "",
+            "neuronx-cc not found on PATH or under NEURON_HOME; cannot emit a NEFF on this machine",
+        )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    return Path(compiler(output))
+
+
+def compile_binary(kernel: Any, backend: str, output: Path) -> Path:
+    """Compile the backend's binary artifact: PTX on `cuda`, NEFF on `nki`."""
+    if backend == "cuda":
+        return compile_ptx(kernel, output)
+    if backend == "nki":
+        return compile_neff(kernel, output)
+    raise LoweringError("L-TARGET", "", f"no binary artifact defined for backend {backend!r}")
+
+
+def _region_meta(region: Any) -> dict[str, Any]:
+    """Collect only the region facts the backend's lowering actually exposes.
+
+    A Trainium region has neither `threads` nor `shared_bytes`; those keys are therefore written
+    when the lowering has them and omitted otherwise. Contract §7 forbids guessing them.
+    """
+    out: dict[str, Any] = {}
+    for name in _REGION_FACTS:
+        value = getattr(region, name, None)
+        if value is None:
+            continue
+        out[name] = list(value) if isinstance(value, (tuple, list)) else value
+    return out
+
+
+def _artifact_meta(
+    *,
+    group: str,
+    backend: str,
+    kernel: Any,
+    run_dir: Path,
+    source_path: Path,
+    binary_path: Path | None,
+    compiled: bool,
+    compile_error: str | None,
+    binary_error: str | None,
+) -> dict[str, Any]:
+    """Build `lowered/GROUP.json` for either backend."""
+    binary = str(binary_path.relative_to(run_dir)) if binary_path is not None else None
+    # A lowering's own metadata first (NKI tiles, tiers, byte footprints per contract §6), then the
+    # region facts it exposes, then the harness-owned identity and paths, which always win.
+    meta: dict[str, Any] = dict(getattr(kernel, "meta", None) or {})
+    meta.update(_region_meta(getattr(kernel, "region", None)))
+    meta.update(
+        {
+            "group": group,
+            "backend": backend,
+            "kernel": kernel.function,
+            "module": kernel.name,
+            "source": str(source_path.relative_to(run_dir)),
+            "binary": binary,
+            "compiled": compiled,
+            "compile_error": compile_error,
+            "binary_error": binary_error,
+            "provenance": {
+                "backend": backend,
+                "toolchain": BINARY_COMPILER.get(backend),
+                # Where downstream numbers come from: silicon on `cuda`, the CPU simulator on `nki`.
+                "execution": BINARY_EXECUTION.get(backend),
+            },
+        }
+    )
+    if backend == "cuda":  # back-compat aliases for the CUDA artifact readers
+        meta["ptx"] = binary
+        meta["ptx_error"] = binary_error
+        meta["cuda_cflags"] = list(getattr(kernel, "cuda_cflags", ()))
+    elif backend == "nki":
+        meta["neff"] = binary
+    return meta
+
+
 def lower_run(
     run_dir: str | Path,
     plan: Any,
     docs: dict[str, PkirDoc],
     device: DeviceSpec,
     *,
-    want_ptx: bool = False,
+    want_binary: bool = False,
     build: bool = False,
     group_id: str | None = None,
 ) -> tuple[dict[str, LoweredArtifact], list[Diagnostic]]:
-    """Lower every group and write `lowered/GROUP.cu` (+ `.ptx` when requested)."""
+    """Lower every group and write `lowered/GROUP.<suffix>` (+ the binary when requested)."""
     run_dir = Path(run_dir)
     root = run_dir / LOWERED_DIR
     root.mkdir(exist_ok=True)
@@ -138,22 +307,26 @@ def lower_run(
         display = group.pkir
         _, lines = load_yaml(run_dir / group.pkir)
         try:
+            backend = backend_for(device)
             kernel = lower(doc, device)
         except LoweringError as exc:
             diags.append(_lower_diag(exc, group.id, display, lines))
             continue
 
-        source_path = root / f"{group.id}.cu"
+        suffix = str(getattr(kernel, "suffix", None) or SOURCE_SUFFIX.get(backend, ".txt"))
+        source_path = root / f"{group.id}{suffix}"
         meta_path = root / f"{group.id}.json"
         source_path.write_text(kernel.source, encoding="utf-8")
 
-        ptx_path: Path | None = None
-        ptx_error: str | None = None
-        if want_ptx:
+        binary_path: Path | None = None
+        binary_error: str | None = None
+        if want_binary:
             try:
-                ptx_path = compile_ptx(kernel, root / f"{group.id}.ptx")
+                binary_path = compile_binary(
+                    kernel, backend, root / f"{group.id}{BINARY_SUFFIX.get(backend, '.bin')}"
+                )
             except LoweringError as exc:
-                ptx_error = exc.message
+                binary_error = exc.message
                 diags.append(_lower_diag(exc, group.id, display, lines))
 
         compiled = False
@@ -165,49 +338,40 @@ def lower_run(
             except Exception as exc:  # compilation is external; keep the message bounded
                 compile_error = f"{type(exc).__name__}: {exc}"[:300]
 
-        meta = {
-            "group": group.id,
-            "kernel": kernel.function,
-            "module": kernel.name,
-            "source": str(source_path.relative_to(run_dir)),
-            "ptx": str(ptx_path.relative_to(run_dir)) if ptx_path is not None else None,
-            "compiled": compiled,
-            "compile_error": compile_error,
-            "ptx_error": ptx_error,
-            "cuda_cflags": list(kernel.cuda_cflags),
-            "shared_bytes": kernel.region.shared_bytes,
-            "threads": kernel.region.threads,
-            "tile": list(kernel.region.tile),
-            "warps": list(kernel.region.warps),
-        }
+        meta = _artifact_meta(
+            group=group.id,
+            backend=backend,
+            kernel=kernel,
+            run_dir=run_dir,
+            source_path=source_path,
+            binary_path=binary_path,
+            compiled=compiled,
+            compile_error=compile_error,
+            binary_error=binary_error,
+        )
         meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
         artifacts[group.id] = LoweredArtifact(
             group=group.id,
             kernel=kernel,
             source_path=source_path,
             meta_path=meta_path,
-            ptx_path=ptx_path,
+            backend=backend,
+            binary_path=binary_path,
             compiled=compiled,
             compile_error=compile_error,
-            ptx_error=ptx_error,
+            binary_error=binary_error,
+            meta=meta,
         )
 
     return artifacts, diags
 
 
 def artifact_metrics(artifacts: dict[str, LoweredArtifact], run_dir: str | Path) -> dict[str, Any]:
+    """Project each artifact's metadata into the gate report (`run_dir` fixes the paths' root)."""
     run_dir = Path(run_dir)
     return {
         "lowered": {
-            group: {
-                "source": str(art.source_path.relative_to(run_dir)),
-                "ptx": str(art.ptx_path.relative_to(run_dir)) if art.ptx_path else None,
-                "compiled": art.compiled,
-                "shared_bytes": art.kernel.region.shared_bytes,
-                "threads": art.kernel.region.threads,
-                "compile_error": art.compile_error,
-                "ptx_error": art.ptx_error,
-            }
+            group: {key: art.meta[key] for key in _METRIC_KEYS if key in art.meta}
             for group, art in artifacts.items()
         }
     }
@@ -219,7 +383,10 @@ def lower_workspace(
     want_ptx: bool = False,
     group_id: str | None = None,
 ) -> tuple[dict[str, LoweredArtifact], list[Diagnostic], dict[str, Any]]:
-    """Load a run's plan and PKIR, lower it, and return artifacts, diagnostics and metrics."""
+    """Load a run's plan and PKIR, lower it, and return artifacts, diagnostics and metrics.
+
+    `want_ptx` also compiles the backend's binary artifact: PTX on `cuda`, NEFF on `nki`.
+    """
     run_dir = Path(run_dir)
     plan_data, _ = load_yaml(run_dir / "plan.yaml")
     plan = PlanDoc.model_validate(plan_data)
@@ -239,7 +406,7 @@ def lower_workspace(
         plan,
         docs,
         device,
-        want_ptx=want_ptx,
+        want_binary=want_ptx,
         group_id=group_id,
     )
     return artifacts, diags, artifact_metrics(artifacts, run_dir)

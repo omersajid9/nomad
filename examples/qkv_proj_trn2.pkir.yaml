@@ -1,0 +1,74 @@
+# PKIR v0.1 - QKV projection region, written in the PORTABLE spellings (portability contract §2/§3).
+#
+# Same region as examples/qkv_proj.pkir.yaml (Y[M,N] = X[M,K] * W[N,K]^T, f16 in, f32 accumulate),
+# with the two portability leaks removed:
+#   * `buffers.*.tier` names portable ROLES (`scratch`, `accumulator`) instead of the CUDA tier
+#     names `shared` / `register`. `scratch` resolves to `shared` on sm86 and `sbuf` on trn2;
+#     `accumulator` resolves to `register` on sm86 (which carries both roles) and `psum` on trn2.
+#   * `placement` uses only the reserved `default` key, so retargeting edits no PKIR at all.
+# `tile`, `stages` and `stride` are schedule decisions, not device parameters (pkir-spec §1): they
+# are inherited unchanged from the sm86 document so the two are the same region, not two regions.
+pkir: 0
+kernel: qkv_proj
+params: [M, N, K]
+assume: ["K % 8 == 0"]
+tensors:
+  X: {shape: [M, K], dtype: f16}
+  W: {shape: [N, K], dtype: f16}
+  Y: {shape: [M, N], dtype: f16, out: true}
+tile: {m: 64, n: 64, k: 32}
+grid: {bm: "ceil_div(M, tile.m)", bn: "ceil_div(N, tile.n)"}
+roles:
+  load: {kind: move}
+  mma: {kind: matrix}
+buffers:
+  A: {tier: scratch, shape: [tile.m, tile.k], dtype: f16, stages: 2, stride: [tile.k + 8, 1]}
+  B: {tier: scratch, shape: [tile.n, tile.k], dtype: f16, stages: 2, stride: [tile.k + 8, 1]}
+  acc: {tier: accumulator, shape: [tile.m, tile.n], dtype: f32}
+  C: {tier: scratch, shape: [tile.m, tile.n], dtype: f32, stride: [tile.n + 4, 1]}
+placement:
+  # One worker covering the whole tile: on trn2 a single nc_matmul produces the full 64x64 output
+  # from a 32-deep contraction, so there is nothing to partition across workers.
+  default: {workers: 1, specialize: false, worker_tile: {unit: [tile.m, tile.n]}}
+body:
+  - fill: {role: mma, dst: acc, value: 0.0}
+  - for:
+      var: kt
+      trips: "ceil_div(K, tile.k)"
+      body:
+        - copy:
+            role: load
+            src: "X[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+            dst: "A[kt]"
+            pad: zero
+            async: true
+            wait: [A.free]
+            signal: [A.full]
+        - copy:
+            role: load
+            src: "W[bn*tile.n : bn*tile.n + tile.n, kt*tile.k : kt*tile.k + tile.k]"
+            dst: "B[kt]"
+            pad: zero
+            async: true
+            wait: [B.free]
+            signal: [B.full]
+        - matmul:
+            role: mma
+            acc: acc
+            a: "A[kt]"
+            b: "B[kt]"
+            transpose_b: true
+            wait: [A.full, B.full]
+            signal: [A.free, B.free]
+  - copy:
+      role: mma
+      src: acc
+      dst: C
+      signal: [C.full]
+  - copy:
+      role: load
+      src: C
+      dst: "Y[bm*tile.m : bm*tile.m + tile.m, bn*tile.n : bn*tile.n + tile.n]"
+      cast: f16
+      mask: true
+      wait: [C.full]

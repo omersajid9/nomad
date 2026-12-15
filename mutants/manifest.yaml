@@ -1,0 +1,274 @@
+# NOMAD mutation study — injected-bug manifest (agent-contract §9, proposal experiment 2)
+#
+# Each entry is ONE defect injected into an otherwise ADMITTED run workspace. The runner
+# (experiments/bug_injection/run_study.py) builds a fresh workspace per mutant with `nomad init`,
+# confirms the unmutated workspace is admitted, applies exactly one edit from this file, and then
+# runs `nomad check` in a FRESH PROCESS, recording the first rejecting gate and its codes.
+#
+# A mutant is a *patch*, not a frozen copy of a PKIR file. The baseline PKIR and plan are generated
+# by the harness (`nomad init` -> `nomad scaffold`), so freezing copies here would silently rot as
+# `src/nomad/harness/templates.py` changes. A patch keyed on a JSON Pointer either applies cleanly
+# or fails loudly, and the runner writes the resulting unified diff next to each mutant's workspace
+# so every run is self-documenting.
+#
+# ---------------------------------------------------------------------------------------------
+# `class` is defined here, once, because the structural/semantic split is the point of the study:
+#
+#   structural  The defect contradicts a statically decidable rule: YAML schema, plan legality,
+#               a DeviceSpec capability, a tier capacity, placement, or an internal consistency
+#               constraint of the document. No reference semantics and no execution are needed to
+#               see that the document is wrong.
+#
+#   semantic    The document stays legal under every static rule. Only the *computed result* — or
+#               the synchronization that protects it — is wrong. Seeing it needs a synchronization
+#               argument (G2), a lowering that refuses the region (G3), or execution against a
+#               reference (G4). These are the mutants a `np.allclose`-style loop is supposed to
+#               catch and, for the race cases, demonstrably may not.
+#
+# This is the same split docs/midterm-brief.md §9.2 used ("missing slots", "non-transposed weight",
+# "wrong stride", "missing store wait" are counted as semantic there). The old 22/22 and 0/6
+# numbers in that section have no artifacts behind them and are NOT reused: every number in
+# experiments/bug_injection/*.csv is produced by running this manifest.
+#
+# ---------------------------------------------------------------------------------------------
+# Entry fields
+#   id                   stable short id; the CSV key
+#   class                structural | semantic, as defined above
+#   description          one line: the injected defect
+#   named_class          the defect class as named in the proposal / midterm brief
+#   file                 workspace-relative file to mutate; `{group}` -> plan.groups[0].id
+#   pointer              RFC 6901 JSON Pointer to the *container* of the mutated field
+#   field                key (or list index) inside that container
+#   edit                 one of
+#                          {op: set,          value: <new value>}
+#                          {op: delete}
+#                          {op: rename_key,   to: <new key>}
+#                          {op: replace_text, from: <substring>, to: <replacement>}
+#                        `replace_text` must match exactly once, so a renamed tensor in the
+#                        scaffold template fails the mutant loudly instead of silently no-op'ing.
+#   expected_first_gate  G0..G5: the gate we predict rejects it first, from agent-contract §6
+#                        and docs/pkir-spec.md §5 — a prediction, not a recording
+#   expected_code        the diagnostic code we predict at that gate
+#   rationale            why that gate, and what it would take to catch it earlier
+#
+# Disagreements between `expected_*` and the observed columns are findings, not errors to hide.
+
+version: 1
+
+baseline:
+  # The only task PKIR v0.1 can carry through G3; `attention_block` is rejected at G1 with
+  # S-UNSUPPORTED for four of its six regions, so a mutation study over it would measure nothing.
+  task: qkv_proj
+  start: unfused
+  upto: G5
+  gates: [full, tests-only]
+
+mutants:
+  # ---------------------------------------------------------------- structural: G0 parse --------
+  - id: m01-unknown-key
+    class: structural
+    named_class: unknown key (schema closure)
+    description: the A-operand copy spells `pad` as `padding`, so the zero-pad flag is not a key
+      the PKIR schema defines.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for/body/0/copy
+    field: pad
+    edit: {op: rename_key, to: padding}
+    expected_first_gate: G0
+    expected_code: P-UNKNOWN-KEY
+    rationale: "PKIR is a closed vocabulary (agent-contract §6, G0 'unknown keys are errors').
+      This is the control for the whole study - both `gates: full` and `gates: tests-only` run G0,
+      so every configuration must catch it."
+
+  # ---------------------------------------------------------------- structural: G1 static -------
+  - id: m02-acc-dtype-f16
+    class: structural
+    named_class: wrong accumulator dtype
+    description: the matmul accumulator buffer is declared f16, contradicting the device's
+      declared tensor-core accumulate type.
+    file: kernels/{group}.pkir.yaml
+    pointer: /buffers/acc
+    field: dtype
+    edit: {op: set, value: f16}
+    expected_first_gate: G1
+    expected_code: S-CAPABILITY
+    rationale: capabilities.tensor_core_mma.acc is f32 on sm86, so an f16 accumulator is a
+      capability contradiction decidable from the DeviceSpec alone.
+
+  - id: m03-capacity-overflow
+    class: structural
+    named_class: capacity overflow
+    description: tile.m is raised 64 -> 256, pushing the region's scratch footprint past the
+      target tier's per-block capacity.
+    file: kernels/{group}.pkir.yaml
+    pointer: /tile
+    field: m
+    edit: {op: set, value: 256}
+    expected_first_gate: G1
+    expected_code: S-CAPACITY
+    rationale: agent-contract §6 - "Capacity overflow is a G1 rejection because it is a static
+      fact, not an estimate." The cost model must not be the thing that notices.
+
+  - id: m04-plan-pattern
+    class: structural
+    named_class: illegal fusion plan
+    description: the group claims the `norm_gemm` fusion pattern while containing a single
+      `linear` op.
+    file: plan.yaml
+    pointer: /groups/0
+    field: pattern
+    edit: {op: set, value: norm_gemm}
+    expected_first_gate: G1
+    expected_code: S-PATTERN
+    rationale: the only plan-level mutant in the set. A group's op sequence must match its
+      catalog pattern (agent-contract §4); `norm_gemm` is rmsnorm -> linear.
+
+  # ---------------------------------------------------------------- semantic: G2 verify ---------
+  - id: m05-dropped-barrier
+    class: semantic
+    named_class: dropped barrier
+    description: the matmul no longer waits on the operand `full` slots, so it may read a stage
+      the copies have not finished publishing.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for/body/2/matmul
+    field: wait
+    edit: {op: delete}
+    expected_first_gate: G2
+    expected_code: V-RACE
+    rationale: the lowering emits a barrier only where a step declares the wait
+      (lowering/cuda/tiled_gemm.py `full_edge`), so deleting the wait deletes the
+      `__syncthreads()`. The document stays schema- and capability-legal; only the
+      producer/consumer edge is gone. A difftest can pass this mutant by luck, which is exactly
+      the KernelBench-style failure mode the gate stack is supposed to remove.
+
+  - id: m06-missing-store-wait
+    class: semantic
+    named_class: missing store wait
+    description: the epilogue store no longer waits for `C.full`, so it may read the shared
+      epilogue buffer before every warp has stored its fragments.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/3/copy
+    field: wait
+    edit: {op: delete}
+    expected_first_gate: G2
+    expected_code: V-RACE
+    rationale: same mechanism as m05 but on the store side (`out_edge`). Half the output tile can
+      be stale and, for the small shapes in the table, often is not - another mutant a test-only
+      loop can admit.
+
+  # ---------------------------------------------------------------- G3 lower --------------------
+  - id: m07-stages-mismatch
+    class: structural
+    named_class: bad stages count
+    description: the B operand buffer declares 3 pipeline stages while A still declares 2, so the
+      two operand slot arrays no longer agree.
+    file: kernels/{group}.pkir.yaml
+    pointer: /buffers/B
+    field: stages
+    edit: {op: set, value: 3}
+    expected_first_gate: G1
+    expected_code: S-CAPABILITY
+    rationale: two staged buffers consumed by the same matmul trip must have the same stage count;
+      that is an internal consistency fact, decidable at G1 without lowering. We predict G1 and
+      expect the observed gate to be later, because only the CUDA template currently checks it.
+
+  - id: m08-bad-stride
+    class: structural
+    named_class: wrong buffer stride
+    description: the A operand's row stride drops from tile.k + 8 to tile.k + 4, which is no longer
+      a multiple of the device's copy chunk width.
+    file: kernels/{group}.pkir.yaml
+    pointer: /buffers/A/stride
+    field: 0
+    edit: {op: set, value: "tile.k + 4"}
+    expected_first_gate: G1
+    expected_code: S-CAPABILITY
+    rationale: copy_engines.chunk_bytes and tensor_core_mma.ldm_multiple are DeviceSpec facts, so a
+      stride that violates them is statically decidable. We predict G1; if only the lowering
+      notices, the capability check is incomplete.
+
+  - id: m09-no-transpose
+    class: semantic
+    named_class: non-transposed weight
+    description: transpose_b is set false, so the region computes y = x * w instead of
+      y = x * w^T.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for/body/2/matmul
+    field: transpose_b
+    edit: {op: set, value: false}
+    expected_first_gate: G3
+    expected_code: L-TEMPLATE
+    rationale: the document stays legal - W is still [N, K] and every slot edge is intact - but the
+      math is wrong. Nothing before G3 compares the region to its group's reference, so the
+      lowering refusing the operand layout is the earliest honest rejection. With a G2 equivalence
+      core (V-EQUIV) this would move to G2.
+
+  - id: m10-oob-tile
+    class: semantic
+    named_class: out-of-bounds tile
+    description: the A-operand copy reads 2 * tile.k columns of X into a stage that is only tile.k
+      wide, overrunning the destination buffer.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for/body/0/copy
+    field: src
+    edit:
+      op: replace_text
+      from: "kt*tile.k : kt*tile.k + tile.k]"
+      to: "kt*tile.k : kt*tile.k + 2*tile.k]"
+    expected_first_gate: G1
+    expected_code: S-SLICE
+    rationale: docs/pkir-spec.md §5 makes slice safety a *static* obligation - "every copy slice is
+      the intersection of its affine range with the tensor or buffer extent". The source tensor's
+      extents are symbolic (M, K) but the destination buffer's are not (tile.m, tile.k), so a
+      checker that evaluates extents in the tile environment can decide this. We predict G1
+      S-SLICE; a later rejection means the G1 slice check is not evaluating extents.
+
+  # ---------------------------------------------------------------- semantic: G4 difftest -------
+  - id: m11-skipped-k-tile
+    class: semantic
+    named_class: skipped K-tile
+    description: the K loop runs ceil_div(K, tile.k) - 1 trips, dropping the last K-tile from the
+      accumulation.
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for
+    field: trips
+    edit: {op: set, value: "ceil_div(K, tile.k) - 1"}
+    expected_first_gate: G4
+    expected_code: D-MISMATCH
+    rationale: "the trip count is a legal affine expression over declared names, every slot edge
+      is intact, and the lowering happily emits the shortened loop. Only a reference comparison
+      sees the missing contribution. This is the canonical 'test-passing kernel that is still
+      broken' shape, except the error is large enough that a difftest does catch it - which is the
+      point: the gates and the tests agree here, and disagree on m05/m06."
+
+  - id: m12-missing-pad
+    class: semantic
+    named_class: "missing pad: zero"
+    description: "`pad: zero` is removed from the A-operand copy, so the ragged last M/K tile
+      reads out-of-extent global memory instead of zeros."
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/1/for/body/0/copy
+    field: pad
+    edit: {op: delete}
+    expected_first_gate: G4
+    expected_code: D-MISMATCH
+    rationale: this is the defect docs/midterm-brief.md §3.2 names as the worked example of a
+      structurally valid, semantically broken kernel. It is invisible for shapes whose M and K are
+      multiples of the tile, so the shape table must contain a ragged row (qkv_v0 has
+      M=1000, K=1000) or the mutant is admitted.
+
+  - id: m13-missing-mask
+    class: semantic
+    named_class: missing output mask
+    description: "`mask: true` is removed from the epilogue store, so the ragged output tile
+      writes past the end of Y."
+    file: kernels/{group}.pkir.yaml
+    pointer: /body/3/copy
+    field: mask
+    edit: {op: delete}
+    expected_first_gate: G4
+    expected_code: D-MISMATCH
+    rationale: an out-of-extent *store*, so the observable may be a corrupted neighbour tensor or a
+      fault rather than a wrong element; D-CRASH is an equally correct observation and the runner
+      accepts any D-* code at G4 as agreement on the gate. Compute Sanitizer would localize it, and
+      cannot run on this host (no NVIDIA driver).

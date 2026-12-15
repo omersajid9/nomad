@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,14 +10,15 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from nomad.cost.model import estimate
 from nomad.devicespec.spec import load_device_from_path
 from nomad.diagnostics import Diagnostic, Report, write_report
-from nomad.difftest.groups import run_group, time_group
+from nomad.difftest.groups import run_group, run_group_nki, time_group
 from nomad.graph.catalog import load_catalog
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import check_plan, is_supported_group
-from nomad.harness.lower import artifact_metrics, find_nvcc, lower_run
+from nomad.harness.lower import artifact_metrics, find_compiler, lower_run
 from nomad.harness.workspace import (
     admit_snapshot,
     log_event,
@@ -25,6 +27,7 @@ from nomad.harness.workspace import (
     verify_readonly,
     write_state,
 )
+from nomad.lowering import LoweringError, backend_for
 from nomad.pkir.models import PkirDoc, parse_pkir
 from nomad.pkir.static import check_pkir
 from nomad.verifier import verify_region
@@ -165,12 +168,71 @@ def _cuda_available() -> bool:
     return torch.cuda.is_available()
 
 
+def _nki_available() -> bool:
+    """True when the `nki` package is importable, i.e. the CPU simulator can run (G4's NKI oracle).
+
+    On-device execution is a separate, stricter condition this host does not meet; G4 only needs
+    `nki.simulate`.
+    """
+    try:
+        return importlib.util.find_spec("nki") is not None
+    except (ImportError, ValueError):  # pragma: no cover - a broken `nki` install
+        return False
+
+
+#: Per backend: how a G4 candidate is run, and what that means for the results table. `cuda` runs
+#: the lowered extension on the GPU; `nki` runs the generated kernel on the CPU simulator.
+_ORACLE = {
+    "cuda": {"runner": "lowered CUDA extension", "execution": "device", "simulated": False},
+    "nki": {"runner": "nki.simulate", "execution": "cpu-simulator", "simulated": True},
+}
+
+
+def _oracle_unavailable(backend: str) -> Diagnostic | None:
+    """`D-UNAVAILABLE` when this host cannot run the backend's G4 oracle at all, else `None`."""
+    if backend == "cuda":
+        if _cuda_available():
+            return None
+        return Diagnostic(
+            code="D-UNAVAILABLE",
+            message="G4 needs a CUDA runtime; the lowered source is available under lowered/",
+            file="task.yaml",
+            line=1,
+            pointer="/device",
+            hint="run this gate on the sm86 GPU box, or stop at --upto G3",
+        )
+    if backend == "nki":
+        if _nki_available():
+            return None
+        return Diagnostic(
+            code="D-UNAVAILABLE",
+            message=(
+                "G4 needs the nki package for the CPU simulator; the lowered source is available "
+                "under lowered/"
+            ),
+            file="task.yaml",
+            line=1,
+            pointer="/device",
+            hint="run this gate in the Neuron environment (.conda/nomad-nki), or stop at --upto G3",
+        )
+    return Diagnostic(
+        code="D-UNAVAILABLE",
+        message=f"no G4 oracle is defined for backend {backend!r}",
+        file="devicespec.yaml",
+        line=1,
+        pointer="/backend",
+    )
+
+
 def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     """Run the ordered gate stack through ``upto``.
 
-    G0 parse -> G1 static -> G2 verify -> G3 lower -> G4 difftest -> G5 timing. G3 writes CUDA
-    source even without a toolchain; G4 and G5 need a CUDA runtime, so a CPU checkout stops at G3
-    with a `D-UNAVAILABLE` diagnostic rather than pretending a kernel ran.
+    G0 parse -> G1 static -> G2 verify -> G3 lower -> G4 difftest -> G5 timing. G3 dispatches on the
+    DeviceSpec's backend and writes the generated source even without a toolchain. G4 needs that
+    backend's oracle — a CUDA runtime on `cuda`, the `nki` package on `nki` — so a host without one
+    stops at G3 with a `D-UNAVAILABLE` diagnostic rather than pretending a kernel ran. G5 is a
+    measurement on `cuda` and the cost-model estimate, marked `estimated`, on everything else; it
+    never rejects.
     """
     run_dir = Path(run_dir)
     if upto not in GATES:
@@ -311,13 +373,34 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 run_dir, state, "verify", checks_left=checks_left, tokens_used=tokens_used
             )
 
-    # G3: lower every region and write CUDA source (+ PTX when nvcc is available).
+    # G3: lower every region for the device's backend and write its source artifact (+ the compiled
+    # binary when this host has the compiler: PTX via nvcc on cuda, NEFF via neuronx-cc on nki).
+    try:
+        backend = backend_for(device)
+    except LoweringError as exc:
+        return _reject(
+            run_dir,
+            state,
+            "lower",
+            [
+                Diagnostic(
+                    code=exc.code,
+                    message=exc.message,
+                    file="devicespec.yaml",
+                    line=1,
+                    pointer="/arch",
+                    hint="declare `backend: cuda` or `backend: nki` in the DeviceSpec",
+                )
+            ],
+            checks_left=checks_left,
+            tokens_used=tokens_used,
+        )
     artifacts, g3 = lower_run(
         run_dir,
         plan,
         docs,
         device,
-        want_ptx=find_nvcc() is not None,
+        want_binary=find_compiler(backend) is not None,
     )
     if g3:
         return _reject(
@@ -334,67 +417,69 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             metrics=lower_metrics,
         )
 
-    if not _cuda_available():
+    unavailable = _oracle_unavailable(backend)
+    if unavailable is not None:
         return _reject(
             run_dir,
             state,
             "difftest",
-            [
-                Diagnostic(
-                    code="D-UNAVAILABLE",
-                    message=(
-                        "G4 needs a CUDA runtime; the lowered source is available under lowered/"
-                    ),
-                    file="task.yaml",
-                    line=1,
-                    pointer="/device",
-                    hint="run this gate on the sm86 GPU box, or stop at --upto G3",
-                )
-            ],
+            [unavailable],
             checks_left=checks_left,
             tokens_used=tokens_used,
             metrics=lower_metrics,
         )
 
-    # G4: build each lowered extension and compare over the task's shape bindings.
+    # G4: run each lowered region against its reference over the task's shape bindings. On `cuda`
+    # the candidate is the built extension; on `nki` it is the kernel under `nki.simulate`.
     built: dict[str, Any] = {}
     g4: list[Diagnostic] = []
-    for group, artifact in artifacts.items():
-        try:
-            built[group] = artifact.kernel.build()
-        except Exception as exc:  # external compiler output; keep the diagnostic bounded
-            g4.append(
-                Diagnostic(
-                    code="D-CRASH",
-                    message=f"cannot build lowered {group!r}: {type(exc).__name__}: {exc}"[:300],
-                    file=group,
-                    line=1,
-                    pointer="/kernel",
-                    group=group,
+    if backend == "cuda":
+        for group, artifact in artifacts.items():
+            try:
+                built[group] = artifact.kernel.build()
+            except Exception as exc:  # external compiler output; keep the diagnostic bounded
+                detail = f"cannot build lowered {group!r}: {type(exc).__name__}: {exc}"
+                g4.append(
+                    Diagnostic(
+                        code="D-CRASH",
+                        message=detail[:300],
+                        file=group,
+                        line=1,
+                        pointer="/kernel",
+                        group=group,
+                    )
                 )
+        if g4:
+            return _reject(
+                run_dir,
+                state,
+                "difftest",
+                g4,
+                checks_left=checks_left,
+                tokens_used=tokens_used,
+                metrics=lower_metrics,
             )
-    if g4:
-        return _reject(
-            run_dir,
-            state,
-            "difftest",
-            g4,
-            checks_left=checks_left,
-            tokens_used=tokens_used,
-            metrics=lower_metrics,
-        )
 
     difftest_metrics: dict[str, Any] = {}
     for group, artifact in artifacts.items():
         try:
-            results = run_group(
-                built[group],
-                artifact.kernel.function,
-                graph,
-                plan,
-                plan.group(group),
-                task,
-            )
+            if backend == "cuda":
+                results = run_group(
+                    built[group],
+                    artifact.kernel.function,
+                    graph,
+                    plan,
+                    plan.group(group),
+                    task,
+                )
+            else:
+                results = run_group_nki(
+                    artifact.kernel,
+                    graph,
+                    plan,
+                    plan.group(group),
+                    task,
+                )
         except Exception as exc:
             g4.append(
                 Diagnostic(
@@ -465,7 +550,11 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             metrics=lower_metrics,
         )
 
-    g4_metrics = {**lower_metrics, "difftest": difftest_metrics}
+    g4_metrics = {
+        **lower_metrics,
+        "difftest": difftest_metrics,
+        "oracle": {"backend": backend, **_ORACLE.get(backend, {})},
+    }
     if upto == "G4":
         return _admit(
             run_dir,
@@ -474,6 +563,33 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             checks_left=checks_left,
             tokens_used=tokens_used,
             metrics=g4_metrics,
+        )
+
+    if backend != "cuda":
+        # G5 without hardware in the loop (agent-contract §6: `trn2` reports the cost-model
+        # estimate, marked `estimated`). Nothing here is a measurement, so nothing is reported as
+        # one; the model never rejects, so this still admits.
+        try:
+            cost: dict[str, Any] = estimate(run_dir)
+        except Exception as exc:  # the cost model is feedback, never a gate
+            cost = {"error": f"{type(exc).__name__}: {exc}"[:300], "estimated": True}
+        return _admit(
+            run_dir,
+            state,
+            "timing",
+            checks_left=checks_left,
+            tokens_used=tokens_used,
+            metrics={
+                **g4_metrics,
+                "timing": {"estimated": True, "cost": cost},
+                "timing_source": {
+                    "estimated": True,
+                    "measured": False,
+                    "source": "cost-model",
+                    "reason": f"no timed execution path for backend {backend!r} on this host",
+                },
+                "geomean_speedup": None,
+            },
         )
 
     # G5: measured timing for each group; never rejects.
@@ -507,5 +623,10 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         "timing",
         checks_left=checks_left,
         tokens_used=tokens_used,
-        metrics={**g4_metrics, "timing": timing, "geomean_speedup": geomean},
+        metrics={
+            **g4_metrics,
+            "timing": timing,
+            "timing_source": {"estimated": False, "measured": True, "source": "cuda-events"},
+            "geomean_speedup": geomean,
+        },
     )
