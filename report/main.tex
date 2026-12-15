@@ -911,12 +911,14 @@ in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ s
 ``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
 stays within 0.411--0.501, a spread of at most 22\%, with compile \textbf{2.0--2.4$\times$ slower};
-at $1\times64\times64$ it swings across 0.355--0.514, up to \textbf{45\%} across identical runs,
+at $1\times64\times64$ it swings across 0.347--0.514, up to \textbf{48\%} across identical runs,
 independently confirming that this binding measures launch overhead rather than arithmetic; and at
 $1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
 than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
-22\% as the thirteenth and seventeenth sessions each landed outside the range published before them.
-Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
+22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
+and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
+had all landed inside}, which is exactly the point at which a reader would be tempted to call it
+settled. Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
 quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
 exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
 is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
@@ -1053,24 +1055,23 @@ of the model at all} --- not one of the 32 failures is a rejection of a proposed
 
 \paragraph{The gates cross-check: experiment 2 with an agent actually in the loop.} Admission
 \emph{rate} barely moves between \code{gates: full} and \code{gates: tests-only}
-(Table~\ref{tab:agentcontrasts}, $p = 0.544$), which on its own would read as ``the gates cost nothing and
-buy nothing''. Re-gating says otherwise. \code{crosscheck.py} takes each \code{tests-only} run's
-final document, copies it, flips the cell to \code{gates: full} with the hash set re-pinned through
-the harness's own library call, and probes G0--G2 --- which needs no GPU, and is what makes this
-claim decidable on a GPU-less host. Of the \textbf{33} documents a \code{tests-only} loop admitted
-at G3 --- i.e.\ lowered to CUDA or NKI source and ready to hand to a difftest loop ---
-\textbf{15 (45\%) are rejected by the full static stack at G1}; the other 18 are admitted through
-G0--G2 as well. It holds in both prompt arms (6/10 v1, 9/23 v2) and on both devices (9/21
-\code{sm86}, 6/12 \code{trn2}). The catches are real defects rather than style: \textbf{12} are
+(Table~\ref{tab:agentcontrasts}, $p = 0.544$), which alone would read as ``the gates cost nothing and
+buy nothing''. Re-gating says otherwise. \code{crosscheck.py} copies each \code{tests-only} run's
+final document, flips the cell to \code{gates: full} with the hash set re-pinned through the
+harness's own library call, and probes G0--G2 --- which needs no GPU, and so is decidable on a
+GPU-less host. Of the \textbf{33} documents a \code{tests-only} loop admitted at G3 --- lowered to
+CUDA or NKI source and ready for a difftest loop --- \textbf{15 (45\%) are rejected by the full
+static stack at G1}; the other 18 pass G0--G2 as well. It holds in both prompt arms (6/10 v1, 9/23
+v2) and on both devices (9/21 \code{sm86}, 6/12 \code{trn2}). The catches are real defects, not
+style: \textbf{12} are
 malformed slot names (\code{wait: [free]} or \code{[A\_free]} where the contract is
 \code{<buffer>.<full|free>}), \textbf{2} are a 16\,KB register footprint against \code{trn2}'s
 256\,B register tier, and \textbf{1} is a copy-granule violation on a buffer stride, reported
-alongside an \code{S-PLACEMENT}. We separate two of the 15 honestly: in those the agent produced no
-document at all, so what the full stack rejected is the \code{unfused} scaffold itself --- already
-E3's finding --- leaving \textbf{13 of the 31 agent-authored documents} rejected. Either way, a
-difftest-only loop would have accepted a document that the static gates reject on the agent's own
-output, which is the experiment-2 claim with the agent in the loop rather than with a hand-injected
-mutant.
+alongside an \code{S-PLACEMENT}. Two of the 15 we separate out: there the agent produced no document,
+so what the full stack rejected is the \code{unfused} scaffold itself --- already E3's finding ---
+leaving \textbf{13 of the 31 agent-authored documents} rejected. Either way, a difftest-only loop
+would have accepted a document the static gates reject, on the agent's own output rather than on a
+hand-injected mutant.
 
 \paragraph{Twelve runs with a real difftest in the loop, and the sample size stays in the sentence.}
 The cross-check above is static re-gating; it says what the gates \emph{would} have caught, not what

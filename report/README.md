@@ -49,7 +49,8 @@ ran a few hundred words low; the figures below supersede them.
 | `83ed6b8` | 15,782 | sweep-reproducibility paragraph (+124) |
 | — | 15,783 | one clause reworded so no sentence pins a count that grows |
 | — | 15,652 | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
-| working tree | **15,668** | three stale tallies converted to quantifiers |
+| — | 15,668 | three stale tallies converted to quantifiers |
+| working tree | **15,552** | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
 
 The last three rows were measured with a **reimplementation** of the counting rule, not the original
 script, so the series is comparable only to within about a hundred words: the reimplementation reads
@@ -102,6 +103,11 @@ preserved (checker stayed at exit 0 throughout):
 | "The loop received the feedback and did not act on it" | 451 | ~330 | 27% |
 | "We deliberately do not report a geomean over the three" | 349 | ~255 | 27% |
 | "Experiment 4 is a null result" | 339 | ~270 | 20% |
+
+A second pass then targeted **E4 specifically**, on the coordinator's measurement that it holds 22.8%
+of the paper for the weakest-supported experiment: the retry paragraph (222 → ~145, and it describes
+something that *has not run*), the confound's tail, the provenance-gaps paragraph (183 → ~140) and
+the cross-check paragraph. **E4: 3,492 → 3,336 words.**
 
 **~25% off the fattest narration, which is the best case, not the average** — these three were
 chosen because they carried the most restatement and meta-commentary. §5 went 10,053 → 9,889 words.
@@ -235,6 +241,16 @@ carries a quantifier, not a count** — a frozen population may be counted, and 
 keeps its counts because the movement is the point. The paper's own "N figures, all matching"
 sentence was the same bug one level up; it drifted 140 → 141 → 142 unnoticed, so `main()` now
 re-derives it from `len(CHECKS)` and fails on mismatch.
+
+**The containment check has now fired three times, and the third is the instructive one.** Sessions
+13 and 17 each landed outside the GEMM range published before them (6% → 11% → 22%). Session **21**
+(`072005`) then landed outside the *small shape's* floor at **0.3469** against a published 0.3547,
+taking the geomean to 0.5354 against 0.543 — **after the previous four sessions had all landed
+inside** (0.5145, 0.4119, 0.3830, 0.4368). Both were re-derived, never loosened: the paper now reads
+0.347–0.514 and **48%**. The lesson for anyone tempted to call these converged is that four
+consecutive in-range sweeps preceded the break, so "it has held for the last N" is not evidence about
+N+1 — which is why the paper says *lower bounds*, and why the sentence now names the near-miss
+explicitly rather than just the bound.
 
 Seven checks are worth knowing about, because each is the form a *claim* takes rather than a
 restatement of a cell:

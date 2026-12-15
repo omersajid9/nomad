@@ -193,9 +193,9 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 17
 _QKV_PUBLISHED_RANGES = {
     "M128-K1024-N3072": (0.4107, 0.5013),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.3547, 0.5145),
+    "M1-K64-N64": (0.3469, 0.5145),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.543, 0.6365)
+_QKV_PUBLISHED_GEOMEAN = (0.5354, 0.6365)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the

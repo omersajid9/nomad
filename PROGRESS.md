@@ -91,11 +91,41 @@ gate are closed and reproduced on silicon**. One thing stands between us and sub
      at `tile.k = 64` and is *refused* at 32 — at binding 1, `tile.n` happens to equal `tile.k / 2`.
      The semantically correct expression is `[tile.m/2, tile.k/2]`, identical in value at 64. A
      constant that is right for the wrong reason survives exactly until the second binding.
-3. **The paper is ~15,745 words against a 5-page target, and it is now the ONLY blocking item.**
-   Every other row on this page is measured. §5 alone is ~62% of the body, so narration compression
-   inside §5 is the whole lever; Table 3 and Table 6a move to an appendix. **Decided: do not cut an
-   experiment.** We would be deleting measured results to fit a page count, which is the one edit
-   that makes the paper less true rather than shorter.
+3. **The paper is 17,003 words against a ~3,650-word 5-page budget, and it is now the ONLY blocking
+   item.** Every other row on this page is measured. The gap is **~79%**, which is past what prose
+   compression can reach — at this density, cutting further starts deleting the located diagnostics
+   and reason strings that *are* the evidence. §5 is ~63% of the body and E4 alone is 3,490 words
+   (22.8%), more than Introduction + Separation + Gate stack + Implementation + Related work +
+   Conclusion combined, on the weakest evidence in the paper.
+
+   **The budget is measured, not folklore.** We cannot typeset here — there is no LaTeX on this host
+   and conda's `texlive-core` ships binaries with no macro tree — but acmart's CTAN distribution
+   includes `samples/sigconf.pdf`, a real render of the real class, so `pdftotext` gives the real
+   conversion factor:
+
+   ```text
+   sigconf.pdf — 6 pp, 612x792 pts, 4,598 words
+     p1 (title block + abstract)  423     p4 (float-heavy)  560
+     p2 (float-heavy)             805     p5 (dense body)   981
+     p3 (dense body)              863     p6 (dense body)   966
+   ```
+
+   **Dense body runs ~937 words/page, not the ~1,050 we had been assuming; float pages 560–805; and
+   page 1 yields only ~423 because the title block takes a third of it.** 5 pages ≈ 423 + 4 pages at
+   560–937 ≈ **3,100–4,200 words**. Still an estimate — one sample, different float density from
+   ours — and labelled as one wherever it appears.
+
+   **ASSUMPTION, stated because it changes the plan: 5 pages of body, references excluded, appendix
+   unlimited.** `docs/proposal.pdf` says only *"Final report (ASPLOS acmart, 5 pp.) + artifact
+   README/scripts"*. It does not say what counts — but it names ASPLOS, and **ASPLOS's own rule
+   excludes the bibliography and permits appendices beyond the limit.** Citing a format imports its
+   page-counting rule. If that reading is wrong, we re-plan.
+
+   **On that reading nothing measured gets deleted.** Body holds the result and the n for each
+   experiment; the appendix carries per-mutant detail, the gate-migration series, E4's full table and
+   its three refuted pre-registrations, the device contrast and the cross-check — beyond the limit,
+   so it costs nothing and loses nothing. **Decided: do not cut an experiment.** Deleting measured
+   results to fit a page count is the one edit that makes the paper less true rather than shorter.
 4. **The three-region fused plan now lowers too, and nobody had it on a list.** `split → sdpa →
    merge` folded into `attention` was previously refused at G3 for *every* binding, including the
    first: the flattened entry takes one tensor, so `ceil_div(S, tile.m) x B*H` cannot be recovered
