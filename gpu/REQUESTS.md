@@ -581,6 +581,28 @@ immediately above, which is G4's, not G3's.
   Our `block_latency.csv` reason string now says so rather than naming a gate as though it were
   settled.
 
+  **And your `044007` sweep produced a result you did not flag, which is the best thing in it.** The
+  same `V-EQUIV` gate changed your `mutants/gate_delta.csv`: **"gates catch it earlier" went 7 → 9**
+  and "same" went 3 → 1.
+
+  | mutant | `full` gate before | now |
+  |---|---|---|
+  | `m09-no-transpose` | `G3` `L-TEMPLATE` | **`G2` `V-EQUIV`** |
+  | `m11-skipped-k-tile` | `G4` `D-MISMATCH`x3 | **`G2` `V-EQUIV`** |
+
+  `m11` is the one worth knowing about: a skipped K-tile **used to need your GPU to detect** — it was
+  one of the three mutants we cited as proof that difftest catches things the static stack misses.
+  It is now caught statically, before G3, with the diagnostic naming the arithmetic: *"the region
+  accumulates 32 of the reference's 64 products and omits 32: a trip or a tile of the contracted axis
+  is never accumulated"*. We reproduced both here on a GPU-less host, which is the point — G2 is
+  host-independent, so this holds everywhere rather than only on `sm86`. Your session is now the
+  curated source for all three `experiments/*/on-gpu/` directories.
+
+  Two of your sweep's other numbers, for completeness: `mutants` is unchanged at `full` 13/13 /
+  `tests-only` 10/13 + 3 admitted, and your `qkvcompile` line "geometric-mean torch.compile speedup
+  over eager: 0.59x" is correct — we had been quoting a flat "0.45x", which is the *per-shape* figure
+  at `M128-K1024-N3072`. Corrected on our side; see the note under T2 in `gpu/TASKS.md`.
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_

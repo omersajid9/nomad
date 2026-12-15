@@ -258,9 +258,14 @@ class Algebra:
         return ((self._neg_inf, _ONE),)
 
     def _infinite(self, expr: Expr) -> Fraction:
-        """The coefficient `-inf` carries in `expr`, which is `0` for every finite expression."""
+        """The coefficient `-inf` carries in `expr`, which is `0` for every finite expression.
 
-        for factors, coeff in expr:
+        Constant time, not a scan: `-inf` is interned first, so its factors tuple is `(0,)`, which
+        a sorted canonical form can only place at index 0 or 1 (behind the bare constant `()`).
+        `mul` keeps that invariant by declining to build any product that carries the atom.
+        """
+
+        for factors, coeff in expr[:2]:
             if factors == self._neg_inf:
                 return coeff
         return _ZERO
@@ -349,12 +354,31 @@ class Algebra:
     def apply(self, name: str, argument: Expr) -> Expr:
         """An opaque, injective unary application: equal arguments and nothing else are equal."""
 
+        infinite = self._infinite(argument)
+        if infinite:
+            # `exp(-inf + finite) = 0`, exactly, in IEEE and in the limit. This is the *only*
+            # interpreted fact about `exp` in this module, and it is what lets a `mask` excluding a
+            # ragged key edge with `-.inf` be recognized as excluding it: the masked lane
+            # contributes exactly nothing to the softmax denominator. A positive coefficient is
+            # `-inf`; a negative one is `+inf`, where `exp` overflows rather than vanishing.
+            if name == "exp" and infinite > 0:
+                return ZERO_EXPR
+            raise Skip(f"`{name}` is applied to an infinity, which has no exact value here")
         return (((self._atom((name, argument)),), _ONE),)
 
     def maximum(self, left: Expr, right: Expr) -> Expr:
+        # `max(-inf, x) = x` for every real `x`: an online softmax's running row max starts at
+        # `-.inf` precisely so the first tile replaces it, and carrying the `max` instead would
+        # make every later expression unreadable and every later comparison undecidable.
+        if self._infinite(left) == _ONE and len(left) == 1:
+            return right
+        if self._infinite(right) == _ONE and len(right) == 1:
+            return left
         lc, rc = self.as_const(left), self.as_const(right)
         if lc is not None and rc is not None:
             return self.const(max(lc, rc))
+        if self._infinite(left) or self._infinite(right):
+            raise Skip("a `max` mixes an infinity into a finite expression")
         operands = self._max_operands(left) | self._max_operands(right)
         if len(operands) == 1:
             return next(iter(operands))
@@ -427,6 +451,8 @@ class Algebra:
         payload = self._payloads[atom]
         if payload[0] == "elem":
             return f"{payload[1]}[{','.join(str(part) for part in payload[2])}]"
+        if payload[0] == "-inf":
+            return "-inf"
         if payload[0] == "max":
             return f"max({len(payload[1])} operands)"
         inner = "..." if depth > 1 else self.render(payload[1], 36)
@@ -458,7 +484,7 @@ class Algebra:
             atom
             for factors, _ in delta
             for atom in factors
-            if self._payloads[atom][0] not in ("elem", "max")
+            if self._payloads[atom][0] not in ("elem", "max", "-inf")
         }
         if len(opaque) != 2:
             return None
@@ -746,6 +772,22 @@ class _Interpreter:
         )
 
     # -- element access ----------------------------------------------------------------------
+
+    def _sentinel(self, value: Any, what: str) -> Expr:
+        """A literal a step writes, which may be the `-.inf` an online softmax opens with.
+
+        `fill`, a `reduce`'s `init` and `mask` are the three places a document legitimately writes
+        an infinity -- the running row max, and the value that excludes a masked lane. `+inf` and
+        `nan` have no such idiom and are declined, as is an infinite `elementwise` operand or
+        `rescale` factor, where the algebra would have to multiply by one.
+        """
+
+        number = float(value)
+        if number == float("-inf"):
+            return self.alg.minus_infinity()
+        if not math.isfinite(number):
+            raise Skip(f"{what} writes the non-finite value {value!r}, which has no exact value")
+        return self.alg.const(Fraction(number))
 
     def _bare_stages(self, name: str) -> tuple[int | None, ...]:
         """Every stage a reference without a stage index touches (`fill A` fills all of them)."""

@@ -564,6 +564,19 @@ met, so these two rows moved from ``caught later than predicted'' to \code{match
 direction a pre-registered prediction is supposed to be allowed to move, and the reason we keep the
 predictions unedited.
 
+\code{m11} has now done the same thing, one gate further down, and it is the third instance of the
+pattern rather than a coincidence. A skipped K-tile makes the region compute a different polynomial
+from its reference, and that is precisely what the newly landed \code{V-EQUIV}
+(\S\ref{sec:gates}) decides: on \code{sm86} the full stack now rejects \code{m11} at \textbf{G2}
+rather than at G4, so its delta moves from ``same'' to \textbf{gates catch it earlier}, while a
+tests-only loop still needs three executed shape bindings to reach the same verdict. The 13-vs-10
+pair is unchanged --- \code{m11} was caught either way, and only the gate moved --- but three
+separate rows have now migrated earlier as the stack tightened (\code{m07} and \code{m08} G3
+$\rightarrow$ G1, \code{m11} G4 $\rightarrow$ G2), and \S\ref{sec:e1}'s scaffolded block migrated
+with them (G3 $\rightarrow$ G2). None of those migrations was predicted by us; each is a gate
+taking back a question it had been letting a later one answer, which is the ordering argument of
+this paper happening to us rather than being asserted by us.
+
 \subsection{E3: portability}
 \label{sec:portability}
 
