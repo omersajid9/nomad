@@ -84,8 +84,17 @@ Two things about the G5 method, both verified in `src/` (read-only) rather than 
   (`GROUP_BASELINES`), deliberately not the fp32 oracle, and not SDPA or `torch.compile`.
 
 Eager is the right baseline for this GEMM: the GPU box's own
-`experiments/latency/on-gpu/qkv_baselines.csv` measures `torch.compile` at **0.45x of eager** on the
-same shape — compiling it makes it slower.
+`experiments/latency/on-gpu/qkv_baselines.csv` measures `torch.compile` at **0.44x of eager** on the
+same shape (`0.4381` in the curated session, `0.4476` in `20261215-044007`) — compiling it makes it
+slower, so eager is the harder baseline rather than the flattering one.
+
+**Do not promote that to a claim about `torch.compile` in general, and do not quote it as a geomean.**
+Per shape it is `0.438`/`0.448` at `M128-K1024-N3072`, `0.401`/`0.453` at `M1-K64-N64`, and
+**exactly `1.0` at `M1000-K1000-N3000` in both sessions** — at the large shape compile and eager are
+the same call, so there is nothing to win or lose. The geomean over the three is therefore `0.56x`
+(curated) / `0.59x` (`044007`), and a session summary line reporting "geomean 0.59x" is that figure,
+not the per-shape one. A flat "`torch.compile` is 0.45x" overstates it by averaging in a shape where
+the two are identical.
 
 ## 2. On silicon, a tests-only loop *admits* three known-broken kernels
 

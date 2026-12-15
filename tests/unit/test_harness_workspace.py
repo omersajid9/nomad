@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+import torch
 import yaml
 
 from nomad.harness.check import BudgetExhausted, HarnessError, run_check
@@ -285,9 +286,18 @@ def test_the_block_lowers_once_the_normalized_axis_is_pinned(tmp_path):
         path.name for path in (run / "lowered").glob("*.cu") if not path.name.endswith(".ptx.cu")
     )
     assert emitted == ["attn.cu", "merge.cu", "norm.cu", "out.cu", "qkv.cu", "split.cu"]
-    # G4 is the next question and this host cannot answer it: no CUDA runtime, so no kernel ran.
+    # G4 is the next question, and which answer is correct depends on the host. Asserting
+    # `D-UNAVAILABLE` unconditionally made this test fail on the one machine it matters most on:
+    # a GPU box *executes* G4 here and returns real block diagnostics, so the bare assertion was
+    # only ever true by accident of running on a CPU node.
     code, report = run_check(run, upto="G4")
-    assert [d.code for d in report.bounded()] == ["D-UNAVAILABLE"]
+    codes = [d.code for d in report.bounded()]
+    if torch.cuda.is_available():  # pragma: no cover - only the GPU box reaches this
+        # Whether the block *passes* G4 is not settled -- `attn` is currently wrong at this
+        # binding -- so pin only the thing that is: G4 actually ran, rather than declining.
+        assert "D-UNAVAILABLE" not in codes, report.summary()
+    else:
+        assert codes == ["D-UNAVAILABLE"]
 
 
 def test_an_unknown_op_kind_is_still_unsupported(tmp_path):

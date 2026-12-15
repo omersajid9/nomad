@@ -1394,12 +1394,16 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is a "
             "trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.",
             "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
-            "attention_block workspace to time. The block passes G0-G2 and five of its six "
-            "regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the "
-            "RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the "
-            "agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right "
-            "for the task). With that one edit the whole block lowers and this column can be "
-            "filled; without it there is no implementation to time.",
+            "attention_block workspace to time. As scaffolded the block is rejected over its "
+            "RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- "
+            "deliberately, because block_v0 binds D to both 1024 and 256, so no literal is "
+            "right for the task and declaring the pin is the agent's edit. With that one edit "
+            '(`assume: ["D == 1024"]` and a matching 1024.0 divisor) the whole block is '
+            "admitted at G3 and all six regions emit CUDA, so this column is fillable on a "
+            "host with a GPU; without it there is no implementation to time. The gate that "
+            "reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, "
+            "then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the "
+            "blocker has always been this one divisor.",
         },
         "Tab.5 (VOLATILE -- the latency track is still editing this sentence)",
     ),

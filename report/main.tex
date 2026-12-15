@@ -698,10 +698,13 @@ B \code{sm86} & 31 (same) & 24 & 7 \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA
 runtime on this host (\code{torch.cuda.is\_available()} is False; this box is a
 \code{trn2.48xlarge} with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.'' Its
-\code{GEOMEAN} row adds: ``the block passes G0--G2 and \emph{five of its six regions lower}; as
-scaffolded, \code{norm} is rejected at G3 with \code{L-TEMPLATE} because the RMSNorm mean divisor is
-a placeholder and \code{assume} does not pin \code{D}, which is the agent's edit to make. With that
-one edit the whole block lowers and this column can be filled.''} \\
+\code{GEOMEAN} row adds: ``as scaffolded the block is rejected over its RMSNorm mean divisor, which
+is a placeholder \code{div 1.0} that no \code{assume} pins --- deliberately, because
+\code{block\_v0} binds \code{D} to both 1024 and 256\ldots\ With that one edit
+(\code{assume: ["D == 1024"]} and a matching 1024.0 divisor) the whole block is admitted at G3 and
+all six regions emit CUDA\ldots\ \emph{The gate that reports the unpinned divisor has moved as the
+stack tightened (G1 \code{S-UNSUPPORTED}, then G3 \code{L-TEMPLATE}, now G2 \code{V-EQUIV})} --- the
+blocker has always been this one divisor.''} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B, the 7 \code{nomad} and
 \code{GEOMEAN} rows:} ``no \code{-{}-run-dir} given: there is no admitted \code{attention\_block}
 workspace to time. PKIR v0.1 lowers only single linear regions
@@ -718,18 +721,33 @@ over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.7$\
 geomean of the per-shape medians, within a percent of each other --- and \textbf{the NOMAD column is
 still empty}. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are carried
 verbatim: there is no admitted \code{attention\_block} workspace to time. Since the GPU session was
-curated, \textbf{all six regions of the block lower}: \code{qkv}, \code{norm}, \code{attn},
-\code{split}, \code{merge} and \code{out} each emit \code{.cu} and \code{.ptx} on \code{sm86}
-behind five registered templates (\code{tiled\_gemm}, \code{fused\_norm\_gemm}, \code{sdpa},
-\code{rmsnorm}, \code{layout}), and \code{nomad check -{}-upto G3} reports \code{admitted at lower}.
-Two \emph{document} edits are needed first, and both are scaffold placeholders rather than template
-gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean divisor set to match,
-because PKIR v0.2 cannot name a tensor extent as an \code{elementwise} operand. We reproduced the
-diagnostic that asks for exactly those two repairs --- ``\emph{the mean over D is declared as a
-literal div by 1.0; PKIR v0.2 cannot name D as an operand, so that literal is only sound while
-\code{assume} pins D}'' --- and it narrows rather than repeating on the second attempt. Those are
-one-line PKIR edits inside the agent's action space, and the scaffold cannot make them for the agent
-because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is right for the task.
+curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
+\code{fused\_norm\_gemm}, \code{sdpa}, \code{rmsnorm} and \code{layout} --- and with two
+\emph{document} edits \textbf{all six regions emit \code{.cu} and \code{.ptx} on \code{sm86}} and
+\code{nomad check -{}-upto G3} reports \code{admitted at lower}. The two edits are scaffold
+placeholders, not template gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean
+divisor set to match, because PKIR v0.2 cannot name a tensor extent as an \code{elementwise}
+operand. They are one-line PKIR edits inside the agent's action space, and the scaffold cannot make
+them for the agent because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is
+right for the task.
+
+\textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
+re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single
+\code{V-EQUIV} and emits no \code{.cu} at all. The diagnostic is the strongest single output this
+project produces, so we quote it whole: ``\emph{\code{h[0, 0]} at shape \code{B = 8, D = 64, H = 8,
+S = 8} is not what its \code{rmsnorm} reference computes: the argument of \code{rsqrt} differs: the
+region's exceeds the reference's by \code{63/64*x[0,0]*x[0,0]} (64 terms); its argument is
+\code{64x} the reference's: divide the reduced sum by \code{D}, declaring
+\code{assume: ["D == <length>"]}}''. That is exact rational arithmetic naming both the discrepancy
+and the repair, before a byte of code is emitted.
+\textbf{The single most instructive thing in this subsection is which gate reports that divisor,
+because it has moved three times as the stack tightened: G1 \code{S-UNSUPPORTED}, then G3
+\code{L-TEMPLATE}, and now G2 \code{V-EQUIV}} --- the newly implemented symbolic equivalence check
+of \S\ref{sec:gates} catches, in exact rational arithmetic and before any code is emitted, that
+dividing by 1.0 is not dividing by \code{D}. The defect never changed; the earliest gate able to
+name it did, three times, and each move is a gate taking back a question it had been letting a later
+one answer. That is the ordering argument of this paper happening to us rather than being asserted
+by us.
 
 The gate at which that rejection lands is itself a correction we are reporting rather than quietly
 fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
@@ -744,7 +762,8 @@ copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and
 check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
 moving number in the paper: the count of regions that do not lower went 4, then 3, then 1, then
 \textbf{0} over the course of writing this section, as \code{sdpa.py} and then the split/merge and
-\code{rmsnorm} templates landed.
+\code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
+G2 in the same window.
 
 \paragraph{The block's first G4 ran on silicon, and it rejected. That --- not the missing
 runtime --- is why the NOMAD column is empty.} A session on Host~B
