@@ -480,6 +480,14 @@ So the D=1024 binding's `attn` kernel is numerically wrong, not merely unreferen
 binding crashes on `head_dim == 32`. The three reference gaps are exactly as described above.
 Artifacts: `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{lowered,diagnostics/latest.json}`.
 
+**Per-region update (2026-12-15, head `1fa3a29`, run `20261215-050410`):** with `("layout",)` and
+`("rmsnorm",)` references now in place, `merge`, `norm` and `split` all **pass** G4 at the D=1024
+binding (0 mismatched). The row is **5/6 regions** at D=1024; `attn` is the only failure there
+(153,435/157,696, max err 4.048). At D=256, `attn`, `split` and `merge` crash with `head_dim == 32`
+(the `tile.k` specialization), while `out` and `qkv` pass. So the two remaining blockers are exactly
+the `attn` numerics and `head_dim == 32` support — not missing references. Artifacts:
+`gpu/out/20261215-050410-DESKTOP-B4P9GC3/{blk1024,blk256}`.
+
 **VERIFIED + UPDATED 2026-12-15 (GPU-liaison), per binding rather than from the aggregate.** I
 rebuilt every group's G4 case on CPU against your own pushed workspace
 (`gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{graph,plan}.yaml`), at both `block_v0` bindings. Three

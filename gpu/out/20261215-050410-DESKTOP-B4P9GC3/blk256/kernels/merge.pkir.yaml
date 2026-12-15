@@ -1,0 +1,68 @@
+pkir: 0
+kernel: merge
+params:
+- B
+- S
+- D
+- H
+assume:
+- D % H == 0
+tensors:
+  o:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  o2:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+    out: true
+tile:
+  m: 64
+  n: 1
+  k: 64
+grid:
+  bm: ceil_div(S, tile.m)
+  bn: B * H
+roles:
+  load:
+    kind: move
+buffers:
+  Ts:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f16
+    stride:
+    - tile.k + 8
+    - 1
+placement:
+  default:
+    workers: 1
+    specialize: false
+body:
+- copy:
+    role: load
+    src: 'o[bn / H : bn / H + 1, bn % H : bn % H + 1, bm*tile.m : bm*tile.m + tile.m,
+      0 : tile.k]'
+    dst: Ts
+    pad: zero
+    wait:
+    - Ts.free
+    signal:
+    - Ts.full
+- copy:
+    role: load
+    src: Ts
+    dst: 'o2[(bn / H) * S + bm*tile.m : (bn / H) * S + bm*tile.m + tile.m, (bn % H)
+      * tile.k : (bn % H) * tile.k + tile.k]'
+    mask: true
+    wait:
+    - Ts.full
+    signal:
+    - Ts.free

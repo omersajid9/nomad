@@ -1,0 +1,51 @@
+{
+  "template": "rmsnorm",
+  "passes": 2,
+  "online_state": false,
+  "gain": true,
+  "mean_divisor": 256.0,
+  "mean_op": "div",
+  "pinned_axis": 256,
+  "eps": 1e-06,
+  "h_roundings_to_f16": 1,
+  "registers_realized_from_scratch": [
+    "sqt",
+    "Xsq",
+    "rs",
+    "H",
+    "gt",
+    "st"
+  ],
+  "assume_not_checked_on_the_host": [
+    "D % H == 0"
+  ],
+  "tile": [
+    64,
+    1,
+    32
+  ],
+  "stages": 2,
+  "workers": 1,
+  "threads": 32,
+  "shared_bytes": 10816,
+  "group": "norm",
+  "backend": "cuda",
+  "kernel": "norm",
+  "module": "nomad_norm_59becde6c8ab",
+  "source": "lowered/norm.cu",
+  "binary": "lowered/norm.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/norm.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}

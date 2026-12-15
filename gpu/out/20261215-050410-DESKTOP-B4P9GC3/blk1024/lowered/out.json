@@ -1,0 +1,34 @@
+{
+  "tile": [
+    64,
+    64,
+    32
+  ],
+  "stages": 2,
+  "warps": [
+    2,
+    2
+  ],
+  "threads": 128,
+  "shared_bytes": 37888,
+  "group": "out",
+  "backend": "cuda",
+  "kernel": "out",
+  "module": "nomad_out_c66768ee2abd",
+  "source": "lowered/out.cu",
+  "binary": "lowered/out.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/out.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}

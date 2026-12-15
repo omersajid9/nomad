@@ -1,0 +1,30 @@
+{
+  "tile": [
+    64,
+    1,
+    64
+  ],
+  "workers": 1,
+  "threads": 32,
+  "shared_bytes": 9216,
+  "group": "split",
+  "backend": "cuda",
+  "kernel": "split",
+  "module": "nomad_split_393029cd40d3",
+  "source": "lowered/split.cu",
+  "binary": "lowered/split.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/split.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}

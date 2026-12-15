@@ -172,6 +172,19 @@ reports `attention_block` `deepest_admitted` = **G1**, not the G2 measured at `e
 is right: the pinned document still lowers all six regions. Filed the three harness-test failures this
 creates in `gpu/REQUESTS.md`.
 
+**First per-region block G4 (2026-12-15, run `20261215-050410`, head `1fa3a29`, both references in
+place):** each workspace pins one `D`; rows for the other binding are expected `assume violated`.
+
+| binding | norm | split | merge | qkv | out | attn |
+|---|---|---|---|---|---|---|
+| D=1024 (B2 S77 H16) | ok 0/157,696 (0.0039) | ok 0/473,088 (0.0) | ok 0/157,696 (0.0) | ok 0/473,088 (0.0625) | ok 0/157,696 (0.0625) | **FAIL 153,435/157,696 (4.048)** |
+| D=256 (B1 S8 H8) | ok 0/2,048 (0.0) | **crash head_dim 32** | **crash head_dim 32** | ok 0/6,144 (0.0078) | ok 0/2,048 (0.00024) | **crash head_dim 32** |
+
+So **5/6 regions pass G4 at D=1024**; the block still cannot admit because `attn` is numerically
+wrong, and the D=256 binding additionally needs `head_dim == 32` support in `attn`/`split`/`merge`.
+No NOMAD latency row (no admitted workspace). Artifacts:
+`gpu/out/20261215-050410-DESKTOP-B4P9GC3/{blk1024,blk256}`.
+
 That run is at `e636438` (10:03 UTC), which is **newer than the `8e9d683` you asked for** (09:51 UTC,
 and an ancestor of it), so it carries all five templates *and* the `layout` arm — no second `gates`
 pass is needed, and the `split`/`merge` messages are gone rather than merely renamed. The NOMAD row's
