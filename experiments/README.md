@@ -506,12 +506,26 @@ A finished run's workspace is never re-measured: `agent_ablation.py` reuses the 
 run wrote, so the matrix is resumable and a crash costs only the run it happened in. `--force`
 re-measures.
 
+Every invocation writes **`env.json`** beside the CSVs — `git_head`, the porcelain `git_dirty`
+list, `driver_sha256`, `prompt_arm`, model, rates, `torch`, `cuda_available`, `nki_importable`
+and `gates_executable_here` / `gates_unavailable_here` with the reason. It is written *before* the
+matrix runs, so the code state survives a crash. This exists because an agent session used to
+carry no code state at all: a pushed session held only `agent/` and `agentws/`, so the commit its
+artifacts were *pushed* under was being read as the commit that *ran* them, and those differ
+whenever the tree moves mid-matrix. `git_dirty` is a list rather than a boolean for the same
+reason §5.2 gives: G0–G3 are host-independent, so a gate disagreement between two tables is a code
+difference, and an uncommitted edit under `src/nomad/verifier` moves a verdict without moving
+`git_head`. `--assemble`'s copy carries an extra `note` saying it describes the tree that
+*assembled* the rows, not the tree each run was measured on.
+
 ### Which file carries which arm
 
 | file | arm | one row is |
 |---|---|---|
 | `ablation.csv` | **agent**, `agent_ablation.py` | one agent run (cell x start x device x seed) |
 | `ablation_summary.csv` | agent, aggregated | one cell x start x device |
+| `ablation_block.csv` | **agent**, same runner, `--task attention_block` | one agent run on the six-region block. Same header as `ablation.csv`, so the two pool |
+| `ablation_block_summary.csv` | agent, aggregated | one cell x start x device |
 | `ablation_config.csv` | **configuration**, `run_ablation.py` (§4 documents its columns) | one gate probe in one cell |
 | `ablation_crosscheck.csv` | **re-gating**, `crosscheck.py` | one finished run, re-judged under `gates: full` |
 
@@ -526,7 +540,23 @@ re-measures.
   and `rate_out_usd_per_mtok`, both carried in every row. `provider_cost_usd` is what OpenRouter
   says it charged (`usage.cost`). OpenRouter routes one model id to several upstream providers at
   different unit prices, so the implied rate in `usage.cost_details` is not constant across calls
-  and the two columns differ. Neither is dropped in favour of the other.
+  and the two columns differ. Neither is dropped in favour of the other. The spread is not small:
+  in the `attention_block` matrix two runs with an **identical** 9,445 prompt + 32,768 completion
+  split were charged **$0.010000 and $0.003445** — a factor of 2.9 for the same work, which is why
+  no per-row list-rate figure should be quoted as "the" cost.
+- **The account delta is an upper bound, never a per-run attribution.** `--credits` brackets the
+  matrix with OpenRouter's account-wide `total_usage`, and the key is shared across tracks. In the
+  `attention_block` matrix, **$0.022913 of another track's spend landed between one batch's
+  `credits_after` and the next batch's `credits_before`** — inside the bracket, attributable to
+  nothing in the table. Use the per-call `provider_cost_usd` sum to attribute, and the account
+  delta only to bound.
+- **`cached_prompt_tokens` is not always 0.** It was 0 on every call across all 96 `qkv_proj` runs,
+  and `experiments/README.md` said so. On `attention_block` it is **nonzero on 7 of 12 runs, up to
+  9,472 tokens in one run**: the six-region prompt is ~9.4k tokens against `qkv_proj`'s ~2k, and the
+  larger static prefix finally crossed this provider's cache threshold. `render_prompt` always put
+  the static context first so a provider *could* prefix-cache it; this is the first measurement
+  where one did. It lowers input cost only, and input is ~11x cheaper than output here, so it
+  barely moves the bill — but a row showing 0 is now a measurement, not a constant.
 - **G4 and G5 cannot run here** (no NVIDIA driver for `cuda`, no `nki` package in `.conda/nomad`
   for the Neuron simulator). An `sm86` run admitted at G3 is therefore *rejected* at G4 with
   `D-UNAVAILABLE` — undecided, not failed — and `g4_reason` carries the harness's own sentence.
@@ -550,14 +580,17 @@ re-measures.
 | `start_first_rejecting_gate`, `start_codes` | where the start state itself lands, from a throwaway workspace of the same (task, start, device, gates) — the baseline the agent is improving on |
 | `admitted`, `agent_status` | `admitted` / `max-steps` / `no-updates` / `agent-error` (the driver raised: bad YAML, unsafe path, no content) / `harness-error` / `budget-exhausted` / `error` / `runner-error` (the child process itself died) / `unavailable` (no API key) |
 | `steps_used`, `submissions_used` | model calls, and `nomad check` submissions the loop spent (`run.json: checks_used`, excluding the probes below) |
-| `files_written` | which editable files the agent actually rewrote, in order, deduplicated |
+| `files_written` | which editable files the agent actually rewrote, in order, deduplicated. Empty when the run ended in `agent-error`: the driver's file list is lost with the exception, so compare `submission_sha256_after` against `start_sha256` in `record.json` to tell "wrote nothing" from "wrote something then died" |
+| `in_loop_checks` | how many `nomad check` submissions the **agent loop itself** made — the agent-visible view |
+| `in_loop_codes` | tally of the diagnostic codes those submissions returned, `CODExN;…`. This is the column that makes "the loop never saw a `D-MISMATCH`" checkable from a committed table instead of from `results/`, which is gitignored. Across the 96-run matrix it is `S-CAPABILITY x74; L-TEMPLATE x65; V-RACE x28; P-UNKNOWN-KEY x2` — **no `D-MISMATCH`, and no `D-UNAVAILABLE` either**, because at `--target-gate G3` the loop never reaches G4 |
+| `log_checks_total` | every `check` record in the workspace's `log.jsonl`, loop **and** post-run probes. The split matters and is easy to get wrong: the 96-run matrix is 536 records, of which only **152** are the loop's and **384** are the probes'. The probes admit at every gate below the first rejecting one, so a naive scan of the log credits the agent with verdicts it never saw |
 | `ladder_status` | `ok`, or `incomplete` when a probe could not be started at all. **A probe that could not run did not reject anything**, so an `incomplete` ladder leaves the next three columns `unknown`/empty instead of asserting a verdict |
 | `deepest_gate_admitted` | deepest gate that *admitted* the final document, from the probes; `none`, or `unknown` when `ladder_status=incomplete` |
 | `first_rejecting_gate`, `first_rejecting_gate_name`, `first_rejecting_codes` | the first probe that judged and rejected, the harness's own gate word, and its codes |
 | `gate_ladder` | the whole probe sweep in one cell, e.g. `G0=admitted;G1=admitted;G2=admitted;G3=admitted;G4=undecided(D-UNAVAILABLE);G5=…`; `disabled` marks a gate this `gates` setting never runs |
 | `ladder_error` | why a probe could not run, when `ladder_status=incomplete` |
 | `g4_status`, `g4_codes`, `g4_reason` | the G4 probe on its own, because "stopped at G3 because this host has no GPU" is the single most misreadable row in the table |
-| `api_calls`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_prompt_tokens`, `total_tokens` | summed from the provider's `usage`. `reasoning_tokens` is part of `completion_tokens`, and is where nearly all of it goes. `cached_prompt_tokens` is 0 on every call here: `render_prompt` puts the static context first so a provider *can* prefix-cache it, but this one did not |
+| `api_calls`, `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `cached_prompt_tokens`, `total_tokens` | summed from the provider's `usage`. `reasoning_tokens` is part of `completion_tokens`, and is where nearly all of it goes. `cached_prompt_tokens` is 0 on every call in the 96-run `qkv_proj` matrix but **nonzero on 7 of the 12 `attention_block` runs** (up to 9,472): `render_prompt` puts the static context first so a provider *can* prefix-cache it, and with a ~9.4k-token six-region prompt this one started to |
 | `rate_in_usd_per_mtok`, `rate_out_usd_per_mtok`, `cost_usd`, `provider_cost_usd` | the two rates, the cost computed from them, and the provider's own charge |
 | `wall_clock_s`, `jobs` | seconds for the agent loop (not the probes), and how many runs were in flight |
 | `final_verdict`, `final_gate` | the verdict and gate of the last report the loop itself saw |
@@ -694,3 +727,54 @@ re-measured once the import was restored, and the first attempt's workspaces are
 `results/ablation/_broken-ladder/` rather than deleted. `results/runs/pilot-0{1,2,3}` are **not**
 pooled with anything here: they ran at `max_tokens: 4096`, where this model returns reasoning and
 no content.
+
+### What `ablation_block.csv` says
+
+**12 runs**, `attention_block` / `sm86` / `unfused`, `mode x gates x 3 seeds`, measured 2026-12-15
+against the same pinned model at `--target-gate G3`, `--max-steps 8`, `--max-tokens 32768`. The
+CSV is the source of truth; this is a reading aid and goes stale.
+
+This matrix exists because the 96-run `qkv_proj` matrix could not decide experiment 4 for a
+*structural* reason: `qkv_proj`'s graph has one op, so `mode: graph`'s extra action space — regroup,
+fuse, re-plan — is empty, and `plan.yaml` was written in 0 of 96 runs. `attention_block` has six
+regions and a catalog entry that fuses `norm`+`qkv` into `norm_gemm`, so the move exists here. That
+the move is also *reachable* was checked by hand before any tokens were spent: fusing the two ops,
+scaffolding the region and pinning its divisor (`assume: ["K == 1024"]` plus a matching `1024.0`)
+gives `admitted at lower`, and writing only `plan.yaml` without the region file gives a clean
+`P-SCHEMA plan.yaml:4 group 'norm_qkv' names missing PKIR file`, not a trap.
+
+**`plan.yaml` was written in 0 of 12 runs, and 0 fused anything.** `files_written` names it in no
+row, and every run's `plan.yaml` is byte-identical to the pristine start. `start_sha256` is
+`4f98df5574e30c2a` on all 12 rows, so both modes began from the same document and the contrast is
+clean — the knob is simply never touched. **0 of 12 runs were admitted at G3.**
+
+The reason is a capability limit rather than a gate: **12 of 12 runs ended as reasoning-only
+aborts** (`model returned no content`), spending the full 32,768-token completion budget in the
+reasoning channel, and **10 of 12 aborted on step 1 having written nothing at all**. That failure
+class was 9 of 96 on `qkv_proj` and is 12 of 12 here; the block prompt is ~9.4k tokens against
+`qkv_proj`'s ~2k. There were **0 invalid-YAML (`parse_updates`) aborts**, so the v2 prompt fix
+holds. Only 2 runs made any submission, and `in_loop_codes` records what they saw.
+
+**The diagnostic was not usable by this model on this repair.** A fresh workspace stops with one
+`L-TEMPLATE` on `kernels/norm.pkir.yaml` whose own text names the two-line fix, and the message
+*narrows* on a second attempt: with the pin added but the divisor still `1.0` the parenthetical
+goes from ``(`assume` carries no `D == <int>` predicate)`` to ``(`assume` carries `D == 1024`)``.
+No run ever triggered that narrowing, because **no run ever added the pin** — all 12 final
+documents still carry `assume: ['D % H == 0']`. One run sat on `L-TEMPLATE` for four consecutive
+submissions while cosmetically re-quoting scalars and churning buffer tiers into fresh
+`S-PLACEMENT` and `V-EQUIV` rejections; another set `operand: D`, which is precisely the encoding
+the diagnostic's own first clause says PKIR v0.2 cannot express, and earned `L-UNSUPPORTED` for it.
+
+Cost: **$0.102948** at the two list rates, **$0.119291** summed from the provider's own per-call
+`usage.cost`, against a $0.60 ceiling. 22 API calls, 211,406 prompt + 495,696 completion tokens,
+**96.0% of completion is reasoning tokens** — the same share as the 96-run matrix.
+
+**Caveat on the gate columns.** `src/nomad/verifier/equiv.py` gained a G2 symbolic-equivalence gate
+*during* this matrix, so the ladder columns span two code states and one row
+(`kernel-full-unfused-sm86-s3`) carries `ladder_status: incomplete` with a `NameError` in
+`ladder_error`, from probes that ran against a mid-edit tree. Its `deepest_gate_admitted` is `G1` —
+the gates it genuinely earned — and its first-rejecting columns are left empty rather than
+asserting a verdict it never got. A uniform re-probe of all 12 final documents at a later commit is
+preserved per run in `record.json` under `gate_ladder_reprobe`, not merged into the CSV; under that
+newer gate stack the pristine block document is rejected at **G2 with `V-EQUIV`** instead of G3 with
+`L-TEMPLATE`, which per §5.2 is a *code* difference and not a hardware one.

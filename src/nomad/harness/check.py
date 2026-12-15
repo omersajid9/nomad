@@ -634,7 +634,13 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             g4,
             checks_left=checks_left,
             tokens_used=tokens_used,
-            metrics={**lower_metrics, "difftest": difftest_metrics},
+            # The oracle belongs on the *reject* path more than on the admit path. A rejection is
+            # precisely when a reader needs to know whether the verdict came from real silicon, the
+            # NKI simulator, or a CPU stand-in -- and it was missing here, exactly and only here, so
+            # every `D-MISMATCH` the project has recorded carried no execution provenance in its own
+            # artifact. The attribution was still recoverable from the admitted records plus the
+            # session `env.json`, but a reviewer should not have to leave the artifact to get it.
+            metrics={**lower_metrics, "difftest": difftest_metrics, "oracle": oracle_meta},
         )
     if not any(difftest_metrics.values()):
         return _reject(

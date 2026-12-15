@@ -81,14 +81,18 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
 | E4 open | E4 **null, for a structural reason** | 0 of 96 runs wrote `plan.yaml`; `qkv_proj` has one op, so graph mode's extra action space is empty on this task. |
 | one `deepest_gate_admitted: none` row contradicting its own `admitted` flag | **0 inconsistencies in 96 rows** | `ladder_status`/`ladder_error` make "the ladder could not run" statable. |
-| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | **all 6 regions lower** (`admitted at lower`), and **G4 then rejects the block** | G1 was answering G3's question; then `sdpa.py`, split/merge and `rmsnorm` landed. The count went 4 → 3 → 1 → **0** *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
+| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | **as scaffolded, rejected at G2 by `V-EQUIV` with zero regions lowered**; with two pinning edits all 6 lower and **G4 then rejects the block** | G1 was answering G3's question; then `sdpa.py`, split/merge and `rmsnorm` landed. The count went 4 → 3 → 1 → **0** *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
 | "no block kernel has executed" | **the block's G4 executed and rejected**: `qkv` and `out` pass, `attn` is wrong in 153,435 of 157,696 elements, 3 regions have no reference | `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/`. The limit is a measured failure, not an unrun gate. §6 said the wrong thing and now says this. |
-| the agent loop had never seen a hardware mismatch (0 in 536 in-loop checks) | **5 agent-visible `D-MISMATCH`, and it repaired 0 of them** | `gpu/out/20261215-034029-.../agentws/*/log.jsonl`. 8 mismatch checks, 3 are the post-run probe. 5 of 6 real-binding trajectories ended *worse*. |
-| (new) gates vs tests-only with a real G4 in the loop | **3/3 vs 0/3, Fisher p = 0.100 at n = 6** | Directionally as predicted, **not significant**. Stated with its `n` in every sentence; confounded with reasoning-token spend (15,457 vs 6,264 per call). Not the headline. |
+| the agent loop had never seen a hardware mismatch (0 in 536 in-loop checks) | **7 agent-visible `D-MISMATCH`, and it repaired 0 of them**; 8 of 10 real-binding trajectories ended worse | `gpu/out/20261215-041620-.../agentws/*/log.jsonl`. 12 mismatch checks, 5 are the post-run probe. Read the logs, not the summary CSV: a per-code reading of the CSV suggests a repair that per-binding never happened. |
+| (new) gates vs tests-only with a real G4 in the loop | **5/6 vs 0/6, Fisher p = 0.015 at n = 12** (5/5 vs 0/5, p = 0.008 excluding the one no-document run per arm) | Session `041620` supersedes and *contains* `034029`. Clears 0.05; the **mechanism** stays confounded with reasoning-token spend (15,499 vs 7,729 per call) at any affordable n. |
 | (new) a defect no static gate can see | `examples/sdpa.pkir.yaml`'s `pad: zero` on the **key** axis: 202 of 616 valid-row elements wrong at `S=77`, denominator inflated 1.23× | In extent, correctly synchronized, legal footprint — so `V-OOB`, `V-RACE` and G1 are all satisfied. Only a G4 at a ragged shape catches it. §6's counterexample to static admission. |
-| cost quoted at list rate | list **$0.051558**, provider **$0.078337**, **account delta $0.094070 (1.82×)** for the 6-run session | The list column is a floor. §5.5 says so and the checker pins all three. |
+| cost quoted at list rate | list **$0.086272**, provider **$0.126954**, **account delta $0.137735 (1.60×)** for the 12-run session | The list column is a floor. §5.5 says so and the checker pins all three. |
 | G4 `atol = 2e-2` everywhere | **derived per shape binding** for the fused pattern | `docs/tolerances.md`; floor 0.34662 measured against ≈0.344 predicted. |
-| 25 diagnostic codes | **26** | `L-*` is 6, not 5. |
+| 25 diagnostic codes | **27** | `L-*` is 7 and `V-EQUIV` is now implemented, not reserved. |
+| `V-EQUIV` is unimplemented; G2 checks slot discipline only | **implemented**: 1,648 lines in `src/nomad/verifier/equiv.py`, wired into G2 in `check.py`, 42 passing tests | Falsified that claim in the abstract, §3 and §6. Sound reports, complete for nothing: one shape, no dtype/rounding, skips terms with two opaque factors. |
+| `m11` caught at G4, `m09` at G3 | **both caught at G2 by `V-EQUIV`**; delta tally now **9 earlier / 3 only-with-gates / 1 same** | Four rows have migrated earlier (`m07`/`m08` G3 → G1, `m09` G3 → G2, `m11` G4 → G2) plus the scaffolded block G3 → G2. **13-vs-10 is unchanged** — both arms still catch `m11`; what changed is *why* they agree. Any framing that cited `m11` as proof difftest catches what the static stack misses is now wrong about `m11`; three mutants still make that case. `m11` went from needing three executed GPU bindings to 0.03 s on a GPU-less host. |
+| `torch.compile` a flat 0.44× of eager | per shape **0.448 / 1.000 / 0.453**, geomean **0.59×** | Ours and wrong: 0.44× is the figure at one shape, and at `M1000-K1000-N3000` compile and eager are *the same call*, so averaging it in overstated our own favourable comparison. |
+| `admitted ≠ good` was prose only | committed: `experiments/latency/on-gpu/agent_g5.csv`, 15 rows, all `g4_ok`/`mismatched=0`/`oracle_execution=device`, G5 spanning 0.591–1.088 | Now machine-checked, with an explicit `author` column. |
 
 ## Known re-stamps pending
 1. **Two tables diverge between `experiments/` and `results/`.**
@@ -129,7 +133,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **119** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **126** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.
@@ -145,14 +149,14 @@ restatement of a cell:
 - `_gpu_parity_is_bimodal()` asserts that the `128x1024x3072` speedup straddles 1.0 *and* that
   every `torch_ms` draw falls outside a gap in the middle. If the baseline stops being bimodal,
   the reason §5.4 reports parity instead of a ratio has evaporated and the check fires.
-- `_t8_visible_mismatches()` splits the session's 8 `D-MISMATCH` checks into **3 post-run ladder
-  probes and 5 the agent actually saw**. Reading the summary CSV's code counts instead inflates
+- `_g4loop_visible_mismatches()` splits the session's 12 `D-MISMATCH` checks into **5 post-run ladder
+  probes and 7 the agent actually saw**. Reading the summary CSV's code counts instead inflates
   this and suggests a repair that per-binding did not happen; the check exists to keep that reading
   out of the paper. It reads each run's raw `log.jsonl`, not the summary.
-- `_t8_repairs()` asserts that **5 of 6 real-binding trajectories ended worse than they began** and
+- `_g4loop_repairs()` asserts that **8 of 10 real-binding trajectories ended worse than they began** and
   that the only binding ever brought to `ok` is the 64-element toy. If an expansion shows a genuine
   repair, this fires, and §5.5's strongest sentence has to be rewritten — which is the point.
-- `_t8_arms_comparable()` asserts the two arms differ in `gates` and in **nothing else** that could
+- `_g4loop_arms_comparable()` asserts the two arms differ in `gates` and in **nothing else** that could
   explain the split (model, prompt arm, `max_steps`, `max_tokens`, `target_gate`, `driver_sha256`,
   `start_sha256`). Pool a run that differs in any of those and the check fails before the claim
   does.

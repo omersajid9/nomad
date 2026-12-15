@@ -95,6 +95,8 @@ _ON_GPU_FILES = {
     "latency/on-gpu/qkv_g4_g5.csv",
     "latency/on-gpu/block_latency.csv",
     "latency/on-gpu/baselines.csv",
+    "latency/on-gpu/qkv_baselines.csv",
+    "latency/on-gpu/agent_g5.csv",
 }
 
 
@@ -1010,6 +1012,47 @@ def _g4loop_speedups(shape: str) -> list[float]:
 # ---- The first whole-block G4, Host B (Sec.5.4, Sec.6) ---------------------------------------
 
 
+def _gpu_delta_tally() -> dict[str, int]:
+    """How the 13 mutants split by delta. Moves whenever a gate takes back a question."""
+    out: dict[str, int] = {}
+    for row in _on_gpu("bug_injection/on-gpu/gate_delta.csv"):
+        out[row["delta"]] = out.get(row["delta"], 0) + 1
+    return out
+
+
+def _gpu_compile_vs_eager() -> tuple[list[float], float]:
+    """Per-shape torch.compile/eager and its geomean.
+
+    The per-shape list is checked, not just the geomean, because an earlier draft quoted the
+    figure at ONE shape as if it were flat -- and one of the three is exactly 1.000, where the two
+    implementations are the same call, so averaging it in overstated our own comparison.
+    """
+    rows = _on_gpu("latency/on-gpu/qkv_baselines.csv")
+    ratios = [float(r["compile_vs_eager"]) for r in rows]
+    geo = math.exp(sum(math.log(v) for v in ratios) / len(ratios))
+    return ratios, round(geo, 2)
+
+
+def _agent_g5() -> tuple[int, set[str], set[str], set[str], set[str]]:
+    """The committed `admitted != good` artifact: every row clean at G4, spread wide at G5."""
+    rows = _on_gpu("latency/on-gpu/agent_g5.csv")
+    return (
+        len(rows),
+        {r["g4_ok"] for r in rows},
+        {r["mismatched"] for r in rows},
+        {r["oracle_execution"] for r in rows},
+        {r["author"] for r in rows},
+    )
+
+
+def _agent_g5_speedups(shape: str) -> list[float]:
+    return sorted(
+        round(float(r["speedup"]), 3)
+        for r in _on_gpu("latency/on-gpu/agent_g5.csv")
+        if r["shape"] == shape
+    )
+
+
 def _block_g4() -> dict:
     return _session_json(_SESSION_BLOCK_G4, "blk/diagnostics/latest.json")
 
@@ -1842,6 +1885,30 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "G4-loop admitted kernels' speedup at 128x1024x3072",
         lambda: _g4loop_speedups("128x1024x3072"),
         [0.612, 0.938, 0.98, 1.054, 1.057],
+        "Sec.5.5",
+    ),
+    (
+        "E2 delta tally over the 13 mutants -- moves when a gate takes back a question",
+        _gpu_delta_tally,
+        {"gates catch it earlier": 9, "caught only with gates": 3, "same": 1},
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "torch.compile vs eager per shape AND geomean (one shape is exactly 1.000)",
+        _gpu_compile_vs_eager,
+        ([0.4476, 1.0, 0.4527], 0.59),
+        "Sec.5.4",
+    ),
+    (
+        "admitted != good: every agent-authored G5 row is clean at G4 and executed on device",
+        _agent_g5,
+        (15, {"True"}, {"0"}, {"device"}, {"agent"}),
+        "Sec.3, Sec.5.5",
+    ),
+    (
+        "...and their G5 spread at 1000x1000x3000, against our hand-written 1.101-1.109",
+        lambda: _agent_g5_speedups("1000x1000x3000"),
+        [0.591, 0.958, 1.009, 1.01, 1.088],
         "Sec.5.5",
     ),
     # ---- The first whole-block G4, Host B -----------------------------------------------------

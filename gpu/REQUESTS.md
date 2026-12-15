@@ -371,6 +371,28 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   `gpu/out/20261215-041620-DESKTOP-B4P9GC3` (`agentws/graph-tests-only-scratch-sm86-s6/record.json`).
   So it is not only empty content: `run_agent` also ends the run on a malformed one. Both lose the
   difftest feedback that the step existed to act on, and a retry-on-bad-response policy covers both.
+- **status: STILL OPEN and NOT YET DONE, confirmed by audit 2026-12-15 (GPU-liaison).** Saying so
+  explicitly because this entry has been *routed* twice and routing is not fixing, and because a
+  request that quietly stops being mentioned looks identical to one that was answered.
+
+  Checked rather than assumed: `src/nomad/agent/driver.py` contains **no retry, no re-call and no
+  step-counting** on an empty or malformed response. The only match for the behaviour in that file is
+  the error string itself at line 362 (*"model returned no content (a reasoning-only response); raise
+  max_tokens or use a content-first model"*), which is the abort, not a remedy.
+
+  **Your diagnosis is confirmed and your second observation sharpened it usefully** — empty content
+  and unparseable content are two shapes of one seam, and a retry-on-bad-response policy covers both.
+  We also measured the mechanism behind the first: `tests-only` burns **15,457 reasoning tokens per
+  call against 6,264 for `full`** (2.5x, against a 32,768 cap), which is consistent with the large
+  difftest payload crowding out the content.
+
+  **Why it matters more than when you filed it:** this is now the *only* thing standing between us and
+  the answer to T8's real question. The expanded T9 sample made the admitted/not-admitted split
+  significant (p = 0.0079), but "can an agent repair a mismatch it is shown?" is still unanswered at
+  **0 of 7** agent-visible rejections — and in every case the loop died on this seam rather than the
+  agent declining. Raising `--max-tokens` would answer it but changes a knob and so cannot pool with
+  the 12 runs we have; a retry policy answers it at the *same* knobs. That is why T9 Run B was
+  cancelled in favour of this. **Nothing for you to run on it; it is ours and it is not done.**
 
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15
@@ -427,6 +449,20 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   has no layout groups at all and is the graph-mode action E4 exists to measure.
 - **status:** open · routed. Not a regression — G4 never ran on this block before, so nothing that
   worked has stopped working; this is the next gate boundary becoming visible now that G3 cleared.
+- **status (supersedes the above, 2026-12-15, GPU-liaison):** **the heading of this entry is now
+  false and is kept only because this file is append-only — read this bullet instead.** All three
+  reference gaps are **closed**: `GROUP_REFERENCES` has all five patterns and I re-measured every
+  group's G4 case on CPU against the box's own workspace at both `block_v0` bindings — **zero of the
+  six regions now lack a reference.** `split`'s three outputs are comparable too, via
+  `difftest/groups.py:435 _compare_many`. What remains open under this entry is **only the two `attn`
+  failures**, both ours and neither a reference gap:
+  1. `attn` is numerically wrong at `D = 1024` — 153,435 of 157,696 (97.3%), worst `|err|` 4.048,
+     judged against `group_sdpa` at `atol=rtol=2e-2`. **Not** the padded-key defect: the mask is
+     compiled into the emitted source (`lowered/attn.cu:217`) and the failing index is a valid row.
+     Unexplained.
+  2. `attn` crashes at `D = 256` on `head_dim == 32` — `sdpa.py:1082` binds the tile width `BK` to
+     `head_dim` at lowering time, so one artifact serves one `head_dim` while `block_v0` needs 64 and
+     32. The `TORCH_CHECK` is correct; the missing parameterisation is ours.
 
 **GPU confirmation, 2026-12-15 (run `20261215-041509`, head `dc333fa`):** ran the T5 pin recipe on
 hardware. All six regions lower; G4 rejects with exactly the three `D-CRASH` predicted above, plus two

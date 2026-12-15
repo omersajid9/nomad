@@ -3,7 +3,7 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% report/check_numbers.py re-derives every CSV-derived figure below (119 of them) and fails on
+% report/check_numbers.py re-derives every CSV-derived figure below (126 of them) and fails on
 % drift; the 22 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
@@ -364,7 +364,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{119 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{126 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -476,7 +476,7 @@ Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on
 \code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
 \code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
 \code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
-\code{m09-no-transpose}      & semantic   & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & same & \code{absent} \\
+\code{m09-no-transpose}      & semantic   & \textbf{G2} \code{V-EQUIV}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & \textbf{gates catch it earlier} & \code{absent} \\
 \code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
 \code{m11-skipped-k-tile}    & semantic   & \textbf{G2} \code{V-EQUIV} (A: \code{D-UNAVAILABLE}) & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & \textbf{gates catch it earlier} & \code{differs} \\
 \code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
@@ -564,18 +564,31 @@ met, so these two rows moved from ``caught later than predicted'' to \code{match
 direction a pre-registered prediction is supposed to be allowed to move, and the reason we keep the
 predictions unedited.
 
-\code{m11} has now done the same thing, one gate further down, and it is the third instance of the
-pattern rather than a coincidence. A skipped K-tile makes the region compute a different polynomial
-from its reference, and that is precisely what the newly landed \code{V-EQUIV}
-(\S\ref{sec:gates}) decides: on \code{sm86} the full stack now rejects \code{m11} at \textbf{G2}
-rather than at G4, so its delta moves from ``same'' to \textbf{gates catch it earlier}, while a
-tests-only loop still needs three executed shape bindings to reach the same verdict. The 13-vs-10
-pair is unchanged --- \code{m11} was caught either way, and only the gate moved --- but three
-separate rows have now migrated earlier as the stack tightened (\code{m07} and \code{m08} G3
-$\rightarrow$ G1, \code{m11} G4 $\rightarrow$ G2), and \S\ref{sec:e1}'s scaffolded block migrated
-with them (G3 $\rightarrow$ G2). None of those migrations was predicted by us; each is a gate
-taking back a question it had been letting a later one answer, which is the ordering argument of
-this paper happening to us rather than being asserted by us.
+\code{m11} and \code{m09} have now done the same thing, further down the stack, and the pattern is
+not a coincidence. A skipped K-tile and a missing transpose both make the region compute a different
+\emph{function} from its reference, which is exactly what the newly landed \code{V-EQUIV}
+(\S\ref{sec:gates}) decides. Both now reject at \textbf{G2} --- \code{m11} down from G4 and
+\code{m09} from G3 --- so the delta tally over the thirteen mutants moves to \textbf{9 ``gates catch
+it earlier'', 3 ``caught only with gates'' and 1 ``same''}. The diagnostics are the gate-versus-test
+distinction made concrete, because each names the \emph{repair}: \code{m11} reports ``\emph{the
+region accumulates 32 of the reference's 64 products and omits 32: a trip or a tile of the contracted
+axis is never accumulated}'', and \code{m09} ``\emph{declare \code{transpose\_b: true} here, or stage
+\code{B[kt]} in [n, k] order}''. \code{m11} is the one worth dwelling on: it previously needed
+\emph{three executed shape bindings on a GPU} and is now decided in 0.03\,s on a host with no GPU at
+all.
+
+\textbf{What this does and does not change must be said precisely, because it cuts against something
+we wrote.} The 13-vs-10 pair is \emph{unchanged}: both arms still catch \code{m11}, and the headline
+E2 result stands exactly as reported. What changed is \emph{why} the two arms agree on it --- from
+``both catch it, one of them by running it'' to ``the static stack catches it first and cheaper'' ---
+so any earlier framing of ours that cited \code{m11} as evidence that \emph{difftest catches what the
+static stack misses} is now wrong about \code{m11}, and we say so rather than quietly dropping the
+example. Three mutants still make that case and \code{m11} is no longer one of them. Counting the
+migrations, four separate rows have moved earlier as the stack tightened --- \code{m07} and
+\code{m08} G3 $\rightarrow$ G1, \code{m09} G3 $\rightarrow$ G2, \code{m11} G4 $\rightarrow$ G2 ---
+and \S\ref{sec:e1}'s scaffolded block moved with them, G3 $\rightarrow$ G2. Not one of those was
+predicted by us. Each is a gate taking back a question it had been letting a later one answer, which
+is the ordering argument of this paper happening to us rather than being asserted by us.
 
 \subsection{E3: portability}
 \label{sec:portability}
@@ -835,9 +848,13 @@ be read differently:
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
-GEMM: on the same shape, \code{torch.compile} measures \emph{slower} than eager
-(\code{qkv\_baselines.csv}, 0.44$\times$) --- though we note that that particular CSV cannot be
-traced to a logged command and is the one GPU artifact we treat as uncorroborated.
+GEMM: \code{torch.compile} measures \emph{slower} than eager on this region, at a geomean of
+\textbf{0.59$\times$} over the three bindings --- and the per-shape figures are the interesting part,
+because they are 0.448, 0.453 and \textbf{exactly 1.000} at
+$1000\times1000\times3000$, where compile and eager are the same call. An earlier draft of ours
+quoted a flat 0.44$\times$; that is the figure at one shape, and averaging it across a binding where
+the two implementations are identical overstated our own favourable comparison. We quote the geomean
+and name the shape where there is nothing to compare.
 
 What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
 For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
@@ -1064,16 +1081,21 @@ Three provenance gaps on the hardware attribution, stated rather than left for a
 and all three reporting gaps rather than measurement ones. The three seeds carried forward from the
 earlier session record \code{atol: null} on every \code{ShapeResult} where the three new ones record
 \code{atol: 0.02}, so the older half's pass is corroborated by its error magnitudes being the
-familiar fp16 ulp rather than by the artifact naming its tolerance. A \emph{rejecting} G4 record
-carries no \code{oracle} block at all, because the harness assembles that dict only on the admit
+familiar fp16 ulp rather than by the artifact naming its tolerance. A \emph{rejecting} G4 record in these sessions
+carries no \code{oracle} block at all, because the harness assembled that dict only on the admit
 path --- so while an admitting record states \code{execution: device, simulated: false} outright,
-the claim that the \code{D-MISMATCH}es came from device execution rests on the admitting records
-plus the session's host. And the agent runner writes no \code{env.json}, so an agent session's code
-state is not recoverable from its own artifacts. All three are filed as of this writing.
+the claim that \emph{these} \code{D-MISMATCH}es came from device execution rests on the admitting
+records plus the session's host. That path is now fixed, so later runs carry it and these do not.
+And the agent runner writes no \code{env.json}, so an agent session's code state is not recoverable
+from its own artifacts --- which is why the session table in our notes marks both agent sessions'
+commit as unrecorded rather than guessing.
 
 \paragraph{The most useful thing in the session is one nobody asked for: G4 admits a kernel G5 shows
 is slow.} The \code{full} arm reached G5 and was timed on hardware, and its five admitted kernels
-are not alike. At $1000\times1000\times3000$ their speedups span \textbf{0.591} to 1.088 (0.591,
+are not alike. This is now a committed table of its own
+(\code{experiments/latency/on-gpu/agent\_g5.csv}, 15 rows with an explicit \code{author} column):
+every row is \code{g4\_ok} with \code{mismatched: 0} and \code{oracle\_execution: device}, so the
+spread below is a spread among kernels that all passed correctness on hardware. At $1000\times1000\times3000$ their speedups span \textbf{0.591} to 1.088 (0.591,
 0.958, 1.009, 1.010, 1.088); at $128\times1024\times3072$, \textbf{0.612} to 1.057. \textbf{One
 agent-authored kernel passed G4 with 0 mismatched at all three bindings and is
 1.6--1.7$\times$ \emph{slower} than eager}, and two more land below parity. G4 said correct; only G5

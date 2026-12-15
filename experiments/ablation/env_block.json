@@ -1,0 +1,33 @@
+{
+  "generated": "2026-12-15T10:53:45.793180+00:00",
+  "python": "3.11.18",
+  "platform": "Linux-6.17.0-1019-aws-x86_64-with-glibc2.39",
+  "host": "compute1-st-queue2-4",
+  "git_head": "eebd4d4a177fb711f238ae3cd881a8ae0d69a460",
+  "git_dirty": [
+    "M experiments/ablation/ablation.csv",
+    " M src/nomad/verifier/equiv.py"
+  ],
+  "driver_sha256": "a913070cbb60e2fa",
+  "prompt_arm": "v2-measured",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "rates_usd_per_mtok": {
+    "input": 0.018,
+    "output": 0.2
+  },
+  "torch": "2.15.0+cpu",
+  "cuda_available": false,
+  "nki_importable": false,
+  "gates_executable_here": [
+    "G0",
+    "G1",
+    "G2",
+    "G3"
+  ],
+  "gates_unavailable_here": [
+    "G4",
+    "G5"
+  ],
+  "unavailable_reason": "G4 difftest and G5 timing need a backend oracle this process could not see: torch.cuda.is_available()=False for the `cuda` backend and the `nki` package is not importable for the Neuron simulator. An sm86 run admitted at G3 is therefore undecided at G4 (D-UNAVAILABLE), not failed.",
+  "note": "written by --assemble: describes the tree that ASSEMBLED these rows, which is not necessarily the tree each run was measured on. Per-run code state is in each run's record.json (driver_sha256) and in the row's own driver_sha256 column."
+}

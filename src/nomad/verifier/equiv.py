@@ -675,6 +675,10 @@ class _Rect:
         return tuple(out)
 
 
+#: `(buffer, stage, index)` -- the identity of one element, for the pad-provenance flags.
+_Place = tuple[str, "int | None", tuple[int, ...]]
+
+
 def _rank2(rect: _Rect, what: str) -> tuple[int, int]:
     shape = rect.squeezed
     if len(shape) != 2:
@@ -705,6 +709,22 @@ class _Interpreter:
         self.buffers: dict[tuple[str, int | None], dict[tuple[int, ...], Expr]] = {}
         #: output tensor -> index -> (value, pointer path of the step that wrote it)
         self.stores: dict[str, dict[tuple[int, ...], tuple[Expr, tuple[Any, ...]]]] = {}
+        #: Elements that are the IMAGE OF A SOURCE POSITION THAT DOES NOT EXIST -- a lane a
+        #: `pad: zero` read filled from outside a tensor's extent, and everything the index map
+        #: carries that lane into. A property of the map, not of the value: a padded lane whose
+        #: value happens to be zero is still a lane the reference never sums over.
+        self.tainted: set[_Place] = set()
+        #: Elements whose value ADDITIVELY ABSORBED a padded lane that was not zero there, mapped
+        #: to their entry in `evidence`. This is the violation; taint on its own never is.
+        self.dirty: dict[_Place, int] = {}
+        #: Output tensor elements that inherited a contamination, same mapping.
+        self.store_dirty: dict[tuple[str, tuple[int, ...]], int] = {}
+        self.evidence: list[dict[str, Any]] = []
+        #: Whether the last `read` fell outside its extent and was excused by `pad: zero`.
+        self._pad_hit = False
+        #: Set the first time that happens. Until then no element can be tainted, so every flag
+        #: operation is a no-op and a region with no live padding pays nothing for this.
+        self._tracking = False
 
     # -- environment -------------------------------------------------------------------------
 
@@ -808,7 +828,11 @@ class _Interpreter:
                 value < 0 or value >= size for value, size in zip(globally, rect.bound, strict=True)
             ):
                 if pad:
-                    return ZERO_EXPR  # `pad: zero`: out-of-extent elements read as zero
+                    # `pad: zero`: out-of-extent elements read as zero -- and the destination lane
+                    # becomes the image of a source position that does not exist, which is what
+                    # `_do_copy` records. The value is honestly zero; the lane is honestly absent.
+                    self._pad_hit = self._tracking = True
+                    return ZERO_EXPR
                 raise Skip(
                     f"{what} reads {rect.name}{list(globally)} outside its extent "
                     f"{list(rect.bound)} and the step declares no `pad: zero`"
@@ -857,6 +881,81 @@ class _Interpreter:
         for stage in rect.stages:
             self.buffers.setdefault((rect.name, stage), {})[globally] = value
 
+    # -- pad provenance ----------------------------------------------------------------------
+    #
+    # `pad: zero` is sound exactly while the padded lane is STILL ZERO where it is additively
+    # accumulated. Reducing `0` into a sum adds nothing, and multiplying by it contributes nothing,
+    # so zero-padding a contracted axis is correct -- which is why `examples/qkv_proj.pkir.yaml`
+    # and the RMSNorm pass may pad a ragged `K` and be right. It stops being sound the moment a
+    # function with `f(0) != 0` comes between the pad and the sum: `exp(0 - m)` is a LARGE term,
+    # and a padded key carrying it into a softmax denominator corrupts every query row, including
+    # the rows a store's `mask: true` keeps. That is one real defect found in
+    # `examples/sdpa.pkir.yaml` by a G4 difftest at a ragged shape, which G1 and G2 both passed.
+    #
+    # Two rules keep the report sound rather than merely suggestive:
+    #
+    # * only ADDITIVE mixing is checked. A row `max` over padded zeros is contaminated too, but
+    #   softmax is invariant to the constant it subtracts, so reporting that would be a false
+    #   positive -- and it is the same reason `max` is excluded from `_compare`.
+    # * contamination is PROPAGATED to the output and reported only if it is still there, so a
+    #   region that cancels it downstream is not accused of anything.
+
+    def flags_of(self, rect: _Rect, index: tuple[int, ...]) -> tuple[bool, int | None]:
+        """`(tainted, contamination)` for one element, in constant time and usually for free."""
+
+        if not self._tracking or rect.owner != "buffer":
+            return (False, None)
+        place = self._place(rect, index, rect.stages[0] if len(rect.stages) == 1 else None)
+        return (place in self.tainted, self.dirty.get(place))
+
+    def _place(self, rect: _Rect, index: tuple[int, ...], stage: int | None) -> _Place:
+        globally = (
+            index
+            if rect.direct
+            else tuple(start + offset for start, offset in zip(rect.start, index, strict=True))
+        )
+        return (rect.name, stage, globally)
+
+    def set_flags(
+        self, rect: _Rect, index: tuple[int, ...], tainted: bool, contamination: int | None
+    ) -> None:
+        """Record -- or *clear* -- the provenance of an element a step has just written.
+
+        Clearing matters as much as setting: a `fill` or a `mask` writing a constant over a padded
+        lane launders it, and that is precisely how a region excuses a ragged edge. The fix to
+        `examples/sdpa.pkir.yaml` is one `mask` on the key edge, and this is the line that makes
+        the check recognize it rather than keep complaining.
+        """
+
+        if not self._tracking or rect.owner != "buffer":
+            return
+        for stage in rect.stages:
+            place = self._place(rect, index, stage)
+            if tainted:
+                self.tainted.add(place)
+            else:
+                self.tainted.discard(place)
+            if contamination is None:
+                self.dirty.pop(place, None)
+            else:
+                self.dirty[place] = contamination
+
+    def contaminate(
+        self, lane: str, value: Expr, where: str, path: tuple[Any, ...], extra: str = ""
+    ) -> int:
+        """Record that a padded lane reached an additive accumulation carrying `value != 0`."""
+
+        self.evidence.append(
+            {
+                "lane": lane,
+                "value": self.alg.render(value, 44),
+                "step": loc_pointer(path),
+                "where": where,
+                "extra": extra,
+            }
+        )
+        return len(self.evidence) - 1
+
     def _zip(self, rects: list[_Rect], what: str):
         """Pair the rectangles element by element, unit axes squeezed out (an index map)."""
 
@@ -903,15 +1002,13 @@ class _Interpreter:
             handler(inner, env, here)
 
     def _do_fill(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
-        value = float(body.value)
-        if not math.isfinite(value):
-            raise Skip(f"a `fill` of the non-finite value {body.value!r} has no exact expression")
+        expr = self._sentinel(body.value, "a `fill`")
         rect = self.resolve(body.dst, env, "fill dst")
         if rect.owner != "buffer":
             raise Skip("a `fill` of a tensor is outside the class this check interprets")
-        expr = self.alg.const(Fraction(value))
         for (index,) in self._zip([rect], "fill"):
             self.write(rect, index, expr, masked=False, what="fill", path=path + ("dst",))
+            self.set_flags(rect, index, False, None)  # a constant everywhere: nothing is padded
 
     def _do_copy(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         src = self.resolve(body.src, env, "copy src")
@@ -920,8 +1017,11 @@ class _Interpreter:
         masked = bool(body.mask)
         for s_index, d_index in self._zip([src, dst], "copy"):
             # `cast` rounds; rounding is not modelled here (see the module docstring).
+            self._pad_hit = False
             value = self.read(src, s_index, pad=pad, what="copy src")
+            tainted, contamination = self.flags_of(src, s_index)
             self.write(dst, d_index, value, masked=masked, what="copy dst", path=path + ("dst",))
+            self.set_flags(dst, d_index, self._pad_hit or tainted, contamination)
 
     def _do_for(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         trips = self._int(body.trips, env, "for trips")
@@ -972,44 +1072,87 @@ class _Interpreter:
         if a_rows != rows:
             raise Skip(f"matmul a has {a_rows} rows against acc's {rows}")
         self.alg.visit(rows * cols)
-        a_terms: list[list[tuple[int, Expr]]] = []
+        # Zero products are pruned, but their PROVENANCE is not: a padded lane whose product is
+        # zero contributes nothing to the sum (which is why padding a contracted axis is sound)
+        # yet still marks the result as the image of an absent position when the whole row or
+        # column is padded. The two are tracked separately for exactly that reason.
+        a_terms: list[dict[int, Expr]] = []
+        a_taint: list[set[int]] = []
+        a_dirt: list[dict[int, int]] = []
         for i in range(rows):
-            row: list[tuple[int, Expr]] = []
+            row: dict[int, Expr] = {}
+            marks: set[int] = set()
+            dirt: dict[int, int] = {}
             for k in range(depth):
-                value = self.read(a, a.expand((i, k)), pad=False, what="matmul a")
+                point = a.expand((i, k))
+                value = self.read(a, point, pad=False, what="matmul a")
                 if value:
-                    row.append((k, value))
+                    row[k] = value
+                tainted, contamination = self.flags_of(a, point)
+                if tainted:
+                    marks.add(k)
+                if contamination is not None:
+                    dirt[k] = contamination
             a_terms.append(row)
+            a_taint.append(marks)
+            a_dirt.append(dirt)
         b_terms: list[dict[int, Expr]] = []
+        b_taint: list[set[int]] = []
+        b_dirt: list[dict[int, int]] = []
         for j in range(cols):
             column: dict[int, Expr] = {}
+            marks = set()
+            dirt = {}
             for k in range(depth):
-                point = (j, k) if body.transpose_b else (k, j)
-                value = self.read(b, b.expand(point), pad=False, what="matmul b")
+                point = b.expand((j, k) if body.transpose_b else (k, j))
+                value = self.read(b, point, pad=False, what="matmul b")
                 if value:
                     column[k] = value
+                tainted, contamination = self.flags_of(b, point)
+                if tainted:
+                    marks.add(k)
+                if contamination is not None:
+                    dirt[k] = contamination
             b_terms.append(column)
+            b_taint.append(marks)
+            b_dirt.append(dirt)
         for i in range(rows):
-            if not a_terms[i]:
-                continue  # every product of this row is zero: nothing to accumulate
+            whole_row = len(a_taint[i]) == depth
             for j in range(cols):
                 column = b_terms[j]
-                if not column:
-                    continue
                 index = acc.expand((i, j))
-                parts = [self.read(acc, index, pad=False, what="matmul acc")]
-                for k, left in a_terms[i]:
-                    right = column.get(k)
-                    if right is not None:
-                        parts.append(self.alg.mul(left, right))
-                self.write(
-                    acc,
-                    index,
-                    self.alg.total(parts),
-                    masked=False,
-                    what="matmul acc",
-                    path=path + ("acc",),
-                )
+                was_tainted, contamination = self.flags_of(acc, index)
+                # The result lane is the image of an absent position when the ENTIRE row of `a` or
+                # column of `b` is: a ragged contracted axis taints only some `k`, and the lane it
+                # accumulates into is a real one.
+                tainted = was_tainted or whole_row or len(b_taint[j]) == depth
+                if self._tracking:
+                    shared = a_terms[i].keys() & column.keys()
+                    for k in sorted((a_taint[i] | b_taint[j]) & shared):
+                        # A padded lane with a NON-ZERO product: the contraction sums a term the
+                        # reference has no operand for. (Zero products are not in `shared`.)
+                        contamination = self.contaminate(
+                            f"{a.name}[{i}, {k}] x {b.name}[{j}, {k}]",
+                            self.alg.mul(a_terms[i][k], column[k]),
+                            "a matmul contraction",
+                            path,
+                        )
+                    for k in sorted(set(a_dirt[i]) | set(b_dirt[j])):
+                        if k in shared:
+                            contamination = a_dirt[i].get(k, b_dirt[j].get(k))
+                if a_terms[i] and column:
+                    parts = [self.read(acc, index, pad=False, what="matmul acc")]
+                    for k in a_terms[i].keys() & column.keys():
+                        parts.append(self.alg.mul(a_terms[i][k], column[k]))
+                    self.write(
+                        acc,
+                        index,
+                        self.alg.total(parts),
+                        masked=False,
+                        what="matmul acc",
+                        path=path + ("acc",),
+                    )
+                self.set_flags(acc, index, tainted, contamination)
 
     def _do_reduce(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         src = self.resolve(body.src, env, "reduce src")
@@ -1020,9 +1163,7 @@ class _Interpreter:
         if length != outer:
             raise Skip(f"reduce dst has {length} lanes against {outer} on axis {body.axis!r}")
         self.alg.visit(rows * cols)
-        start = None if body.init is None else self.alg.const(Fraction(float(body.init)))
-        if body.init is not None and not math.isfinite(float(body.init)):
-            raise Skip("a `reduce` whose `init` is non-finite has no exact expression")
+        start = None if body.init is None else self._sentinel(body.init, "a `reduce` init")
         for position in range(outer):
             lanes = []
             for other in range(inner):
@@ -1166,18 +1307,13 @@ class _Interpreter:
             raise Skip(f"mask predicate {where!r} cannot be evaluated: {exc}") from exc
 
     def _do_mask(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
-        value = float(body.value)
-        if not math.isfinite(value):
-            raise Skip(
-                f"a `mask` writing the non-finite value {body.value!r} has no exact expression"
-            )
+        masked = self._sentinel(body.value, "a `mask`")
         dst = self.resolve(body.dst, env, "mask dst")
         src = self.resolve(body.src, env, "mask src") if body.src else dst
         if len(body.index) != len(dst.extent):
             raise Skip("mask `index` does not name one name per axis of its dst")
         if src.extent != dst.extent:
             raise Skip("mask src and dst do not name the same rectangle at this instance")
-        masked = self.alg.const(Fraction(value))
         self.alg.visit(math.prod(dst.extent) if dst.extent else 1)
         for point in itertools.product(*(range(size) for size in dst.extent)):
             local = dict(zip((str(name) for name in body.index), point, strict=True))
