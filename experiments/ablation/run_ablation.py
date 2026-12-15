@@ -233,9 +233,7 @@ def run_agent(
     }
 
 
-def build_cell(
-    run_dir: Path, task: str, mode: str, gates: str, start: str
-) -> None:
+def build_cell(run_dir: Path, task: str, mode: str, gates: str, start: str) -> None:
     from nomad.harness.workspace import init_run
 
     init_run(task, run_dir, mode=mode, start=start)
@@ -330,8 +328,11 @@ def main(argv: list[str] | None = None) -> int:
         default="G0,G1,G2,G3,G4",
         help="gates to probe per cell, each in a fresh process (default: G0..G4)",
     )
-    parser.add_argument("--agent", action="store_true", help="also drive `nomad agent` (spends "
-                        "tokens; needs OPENROUTER_API_KEY)")
+    parser.add_argument(
+        "--agent",
+        action="store_true",
+        help="also drive `nomad agent` (spends tokens; needs OPENROUTER_API_KEY)",
+    )
     parser.add_argument("--agent-upto", default="G1")
     parser.add_argument("--agent-steps", type=int, default=8)
     parser.add_argument(
@@ -347,8 +348,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sweep = [gate.strip() for gate in args.sweep.split(",") if gate.strip()]
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    workdir = Path(args.workdir) if args.workdir else (
-        REPO_ROOT / "results" / "ablation" / f"ws-{stamp}"
+    workdir = (
+        Path(args.workdir) if args.workdir else (REPO_ROOT / "results" / "ablation" / f"ws-{stamp}")
     )
     workdir.mkdir(parents=True, exist_ok=True)
 

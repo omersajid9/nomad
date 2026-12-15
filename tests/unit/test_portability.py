@@ -605,6 +605,61 @@ def test_unknown_role_in_a_v02_step_is_reported(tmp_path):
     assert any("unknown role 'nope'" in d.message for d in diags)
 
 
+# ------------------------------------------- realization strategy is not an admission gate
+#
+# `pkir-spec` §10 defines `copy_engines.zero_fill_on_guard_false` as "whether `pad: zero` is *the
+# engine's own behavior*", and §8 obliges every lowering to realize a capability the target lacks
+# anyway. Both flags are therefore realization-strategy facts, and a backend that cannot realize
+# one says so at G3 with `L-TEMPLATE` -- never at G1.
+
+
+@pytest.mark.parametrize("flag", ["zero_fill_on_guard_false", "async"])
+def test_a_copy_engine_gap_is_not_a_g1_rejection(tmp_path, flag):
+    """§8: `pad: zero` stays a zero fill and `async: true` degrades to a synchronous copy."""
+
+    run = qkv_run(tmp_path)
+    device = device_yaml(tmp_path, lambda data: data["copy_engines"].update({flag: False}))
+    assert device.copy_engines.model_dump(by_alias=True)[flag] is False
+    doc = kernel_doc(run)
+    assert doc["body"][1]["for"]["body"][0]["copy"]["pad"] == "zero"
+    assert doc["body"][1]["for"]["body"][0]["copy"]["async"] is True
+    assert g1(run, doc, device) == []
+
+
+@pytest.mark.skipif(
+    not (DEVICES / "trn2.yaml").is_file(),
+    reason="devices/trn2.yaml is the TRN2 track's deliverable",
+)
+def test_one_document_passes_g1_on_both_devices(tmp_path):
+    """The headline: files changed to retarget = 1 (`devicespec.yaml`), PKIR edits = 0."""
+
+    run = qkv_run(tmp_path)
+    doc = portable_doc(run)
+    # A worker tile both devices' matmul shapes divide: sm86 [16,16,16], trn2 [32,1,32].
+    doc["placement"]["default"] = {
+        "workers": 1,
+        "specialize": False,
+        "worker_tile": {"unit": ["tile.m", "tile.n"]},
+    }
+    write_kernel(run, doc)
+    for name in ("sm86", "trn2"):
+        diags = g1(run, doc, load_device(name))
+        assert diags == [], [d.to_dict() for d in diags]
+
+
+@pytest.mark.skipif(
+    not (DEVICES / "trn2.yaml").is_file(),
+    reason="devices/trn2.yaml is the TRN2 track's deliverable",
+)
+def test_a_legacy_document_genuinely_does_not_retarget(tmp_path):
+    """The negative control: without the portable spelling, retargeting is not free."""
+
+    run = qkv_run(tmp_path)
+    diags = g1(run, kernel_doc(run), load_device("trn2"))
+    assert {d.code for d in diags} >= {"S-CAPABILITY", "S-PLACEMENT", "S-CAPACITY"}
+    assert any(d.pointer == "/buffers/A/tier" and "sbuf" in d.message for d in diags)
+
+
 # ------------------------------------------------- copy src/dst extent conformance (§9.4)
 #
 # Nothing before G3 compared a copy's source rectangle to its destination, so a 64-wide read into

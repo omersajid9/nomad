@@ -79,7 +79,8 @@ def rows_for(run_dir: Path, task: str) -> list[dict[str, Any]]:
                 "register_bytes": group.get("register_bytes", ""),
                 # null, not a guess, when the DeviceSpec omits the terms it needs
                 # (portability-contract §7).
-                "occupancy_hint": "" if group.get("occupancy_hint") is None
+                "occupancy_hint": ""
+                if group.get("occupancy_hint") is None
                 else group.get("occupancy_hint"),
                 "estimated": True,
                 "note": ""

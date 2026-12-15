@@ -412,7 +412,9 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "caught": counts["caught"],
                     "undecided": counts["undecided"],
                     "admitted": counts["admitted"],
-                    "error": len(subset) - counts["caught"] - counts["undecided"]
+                    "error": len(subset)
+                    - counts["caught"]
+                    - counts["undecided"]
                     - counts["admitted"],
                     "caught_pct": round(100.0 * counts["caught"] / len(subset), 1),
                 }
@@ -575,8 +577,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_control:
             row, control_digest = control_row(manifest, gates, upto, workdir, order)
             rows.append(row)
-            print(f"[{gates}] control -> {row['status']} lowered={control_digest or '-'}",
-                  file=sys.stderr)
+            print(
+                f"[{gates}] control -> {row['status']} lowered={control_digest or '-'}",
+                file=sys.stderr,
+            )
         for mutant in selected:
             row = run_one(
                 mutant,
@@ -637,8 +641,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n# wrote {out_dir}/mutants.csv, summary.csv, gate_delta.csv, host.json")
     print(f"# workspaces: {workdir}")
 
-    bad = [row for row in rows if row["status"] in {"admitted", "mutant_not_applied",
-                                                    "baseline_not_admitted", "harness_error"}]
+    bad = [
+        row
+        for row in rows
+        if row["status"]
+        in {"admitted", "mutant_not_applied", "baseline_not_admitted", "harness_error"}
+    ]
     return 1 if bad else 0
 
 

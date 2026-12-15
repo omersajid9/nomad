@@ -309,8 +309,13 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--device", default="cuda", choices=["cuda", "cpu"])
-    parser.add_argument("--dtype", default=None, choices=["f16", "f32"], help="default: f16 on "
-                        "cuda, f32 on cpu (fp16 eager on CPU is not representative of anything)")
+    parser.add_argument(
+        "--dtype",
+        default=None,
+        choices=["f16", "f32"],
+        help="default: f16 on "
+        "cuda, f32 on cpu (fp16 eager on CPU is not representative of anything)",
+    )
     parser.add_argument("--iters", type=int, default=100, help="timed calls per shape (§6 G5)")
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--smoke", action="store_true", help="tiny shapes, for a plumbing check")

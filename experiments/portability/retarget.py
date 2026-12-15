@@ -327,8 +327,7 @@ def run_arm(
     rows.append(
         {
             **base,
-            "phase": f"baseline-{from_device}"
-            + (f" ({'; '.join(prepared)})" if prepared else ""),
+            "phase": f"baseline-{from_device}" + (f" ({'; '.join(prepared)})" if prepared else ""),
             "gate": baseline_gate,
             "verdict": baseline.verdict,
             "codes": "|".join(baseline.codes),
@@ -498,8 +497,10 @@ def main(argv: list[str] | None = None) -> int:
     gates = [gate.strip() for gate in args.gates.split(",") if gate.strip()]
     arms = args.arm or ["as-scaffolded", "default-placement", "portable"]
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    workdir = Path(args.workdir) if args.workdir else (
-        REPO_ROOT / "results" / "portability" / f"ws-{stamp}"
+    workdir = (
+        Path(args.workdir)
+        if args.workdir
+        else (REPO_ROOT / "results" / "portability" / f"ws-{stamp}")
     )
     workdir.mkdir(parents=True, exist_ok=True)
 
