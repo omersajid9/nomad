@@ -410,19 +410,33 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **every committed session** on the same host (19 at the time of writing, and the sweep runs on a timer, so read the quantifier rather than the count):
+Across **every committed session** on the same host (24 at the time of writing, and the sweep runs on a timer, so read the quantifier rather than the count):
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
 | `M128-K1024-N3072` | all | 0.411 – **0.501** | compile is ~2.0–2.4x **slower**; spread **22%** |
 | `M1000-K1000-N3000` | all | 1.000 – 1.000 | **identical in every one of them** — see below |
-| `M1-K64-N64` | all | 0.355 – **0.514** | compile is ~1.9–2.8x slower; spread **45%**, the widest |
+| `M1-K64-N64` | all | 0.347 – **0.514** | compile is ~1.9–2.9x slower; spread **48%**, the widest |
 
 **The spreads doubled at session 17, and an earlier reading of this table is now falsified.** This
 section previously said 11% and 32% across 14 sessions. Session `20261215-064005` measured 0.5013
 and 0.5145 — above both published maxima — taking the GEMM from 11% to **22%** and the small shape
 from 32% to **45%**. One session, not a trend, and `062004` immediately before it was inside the old
 range; but it is a real measurement on the same host and the range has to hold it.
+
+**Refreshed 2026-12-15 at 24 sessions, and the small shape widened again — this is the third reading
+of this row to be falsified by a later sweep.** The table was five sessions stale (19 of 24;
+`071008`–`075008` were missing). Re-running the additive generator took it to 72 rows, and
+`M1-K64-N64`'s floor moved `0.355` → **`0.347`**, so its spread goes **45% → 48%**. The GEMM row did
+not move at all, and `M1000-K1000-N3000` is now identical in **24 of 24**.
+
+**The row that keeps moving and the row that never does are the finding, not the numbers.** Three
+successive refreshes have widened `M1-K64-N64` (32% → 45% → 48%) and left `M128-K1024-N3072`
+untouched since session 17, while the large shape has returned a bit-identical `1.000` in every
+session that has ever run. A spread that grows every time you look is not converging, and quoting
+its current value as "the" spread will be wrong at the next sweep too — **state it as a floor**. The
+quantifier in the header is doing real work here: it is the only part of this table that has
+survived every refresh.
 
 **A first draft of this paragraph recommended quoting "the ratio of volatilities (~2x)" instead,
 on the grounds that the comparison survives even when the magnitudes move. REPORT tested that against

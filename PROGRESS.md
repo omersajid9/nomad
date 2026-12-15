@@ -550,6 +550,20 @@ Kept here because every one of them cost us a real defect first, and none is che
   *narrower*. This is the mechanism behind the `deepest_admitted` G2→G1 inversion sitting unexamined
   for 19 sessions, and behind `attn` being quoted as `0.5574–0.6454` in two separate files by two
   separate tracks: three of four observations, max understated by 24%, **in our favour** both times.
+- **Any status table written by the thing whose status it reports will under-report exactly the
+  failures severe enough to stop the writer.** Session `20261215-061005` reports six stages, **all
+  `ok`**, and is four stages short of the sessions either side — `mutants`, `portability`, `cost`
+  and `sanitizer` have *no row at all*. A `set -u` abort inside `blk` killed the sweep before the
+  stage reached its own `record` call, so **the failure path that writes the status line is
+  downstream of the failure.** Every check we had asks `summary.csv` whether anything went wrong,
+  and for that session the honest answer is no: every row it contains is `ok`. **What is wrong is
+  the absence of a row, not the content of one.** The check that finds it is a *join* between the
+  directory and the table — a `<stage>.log` with no matching row — which across 27 sessions gives
+  one true positive and three whitelistable patterns. Now a standing check.
+  Countermeasure added here: **`gpu/run_gpu.sh` now records `runner_sha256`** beside `git_head`,
+  because a commit names a tree and does not say which stages the script ran, and `ALL_STAGES` has
+  changed size more than once. Reconciling a stage list against a commit was three-commit
+  archaeology; it is now a comparison. Verified `41da588276203352`, cross-checked with `sha256sum`.
 - **Counting restatements of one source as independent confirmations is a tally, not corroboration.**
   A diffstat and a commit timestamp both read git. The separable line was the box's recorded
   `git_head` paired with *observed* `split` behaviour, because the observation does not read the

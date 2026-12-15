@@ -17,6 +17,9 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve before the cd: BASH_SOURCE is relative to the invocation directory.
+NOMAD_RUNNER_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+export NOMAD_RUNNER_PATH
 cd "$ROOT" || exit 1
 export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
@@ -121,7 +124,7 @@ say "capturing environment -> $OUT/env.json"
 } > "$OUT/env.log" 2>&1
 
 run_py - > "$OUT/env.json" 2>"$OUT/env.err" <<'PYEOF'
-import json, platform, shutil, subprocess, sys
+import hashlib, json, os, platform, shutil, subprocess, sys
 
 info = {
     "python": sys.version.split()[0],
@@ -135,6 +138,19 @@ try:
     ).stdout.strip()
 except Exception as exc:  # noqa: BLE001
     info["git_head"] = f"unavailable: {exc}"
+
+# The runner's OWN digest, not just the commit. `git_head` names a tree; it does
+# not tell you which stages this script ran, and `ALL_STAGES` has changed size
+# more than once. Reconciling a session's stage list against its commit was
+# three-commit archaeology by hand -- this makes it a comparison. Same rule as
+# stamping main.tex's sha256 on a page count: a stage list without the digest of
+# the script that produced it is a list about an unknown runner. It also stays
+# honest when the box runs a dirty tree, where `git_head` silently does not.
+try:
+    with open(os.environ["NOMAD_RUNNER_PATH"], "rb") as fh:
+        info["runner_sha256"] = hashlib.sha256(fh.read()).hexdigest()[:16]
+except Exception as exc:  # noqa: BLE001
+    info["runner_sha256"] = f"unavailable: {exc}"
 
 try:
     import torch
