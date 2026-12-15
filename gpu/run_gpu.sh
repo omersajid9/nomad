@@ -22,11 +22,12 @@ export TMPDIR="$ROOT/tmp"
 mkdir -p "$TMPDIR"
 
 # ---------------------------------------------------------------- stages
-# `blk` runs BEFORE `latency` on purpose: it produces the admitted `attention_block` workspace that
-# `block_latency.py --run-dir` needs to fill experiment 1's NOMAD column. With the old order every
-# NOMAD row came back `unavailable: no --run-dir given: there is no admitted attention_block
-# workspace` -- a true statement that the next stage in the same session was about to falsify.
-ALL_STAGES="env tests gates qkvcompile blk latency mutants portability cost sanitizer"
+# `blk` runs early on purpose, but NOT for the reason an earlier version of this comment gave (it
+# claimed `latency --run-dir` needed it; that was wrong -- see the `latency` stage). The real reason
+# is cheaper and still good: `blk` carries the headline G4 result and costs ~35 s warm, while
+# `latency` and `mutants` are the long stages. Running it early means the result that matters most
+# is already on disk if a later stage dies -- which has happened, see 20261215-061005.
+ALL_STAGES="env tests gates qkvcompile blk blkall latency mutants portability cost sanitizer"
 ONLY=""
 ITERS=100
 WARMUP=20
@@ -213,15 +214,16 @@ fi
 
 if wants latency; then
   if [ "$HAS_CUDA" = "yes" ]; then
-    # Fill the NOMAD column if `blk` left an admitted workspace. Passed only when the directory is
-    # really there: an absent `--run-dir` yields an honest `unavailable` with a reason, whereas a
-    # path that does not exist would be a different and more confusing failure. `blk1024` is the
-    # binding the shape table is written over (D=1024, H=16).
-    BLOCK_WS=""
-    [ -d "$OUT/blk1024" ] && BLOCK_WS="--run-dir $OUT/blk1024"
-    # shellcheck disable=SC2086 -- deliberately word-split: empty must expand to no argument at all.
+    # Deliberately NO `--run-dir`. Passing one looks like it would fill experiment 1's NOMAD column
+    # and does not: `blk1024` is `rejected at difftest` (G4 is quantified over *all* bindings and
+    # each workspace holds one document per region, so twelve own-binding passes is not admission),
+    # nothing here runs `nomad submit` to write `result.json`, and even with one this runner says
+    # "cannot yet assemble a whole-block callable from per-group lowered regions" (line 267). The
+    # flag would only replace a reason that explains the whole blocker chain with one that says a
+    # file is missing. The whole-block time comes from a G5 check on an admitted block -- see the
+    # `blkall` stage -- not from here.
     stage latency block_latency.csv run_py experiments/latency/block_latency.py \
-      --device cuda --iters "$ITERS" --warmup "$WARMUP" $BLOCK_WS --out "$OUT/block_latency.csv"
+      --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/block_latency.csv"
     stage baselines baselines.csv run_py experiments/latency/baselines.py \
       --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/baselines.csv"
     if [ -f "$OUT/baselines.csv" ]; then
@@ -264,6 +266,22 @@ if wants blk; then
   else
     skip blk1024 "needs a GPU: the whole point is G4 against a real device oracle"
     skip blk256 "needs a GPU: the whole point is G4 against a real device oracle"
+  fi
+fi
+
+# The whole-block *timed* row, which is the one thing experiment 1's NOMAD column actually needs.
+# `blk1024`/`blk256` cannot supply it: each holds one document per region, so G4 -- which is
+# quantified over ALL bindings -- rejects at difftest and no `result.json` is ever written.
+# `--all-bindings` gives every region a document per declared binding and lists them in the plan, so
+# selection resolves D=1024 -> index 0 and D=256 -> index 1 with nothing ambiguous and nothing
+# unused; `qkv` and `out` dedup to one document each because they are byte-identical at both
+# bindings. That workspace can be admitted, and `--upto G5` is what produces `metrics.timing`.
+if wants blkall; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    stage blkall "$RUNID/blkall" run_py experiments/latency/block_g4.py \
+      --run-dir "$OUT/blkall" --all-bindings --upto G5 --out "$OUT/block_g5_all.json"
+  else
+    skip blkall "needs a GPU: G4 over every binding plus G5 timing is the point"
   fi
 fi
 

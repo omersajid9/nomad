@@ -461,6 +461,15 @@ claim about a host that cannot run G4}, and quoting it as a gate-stack advantage
 \code{sm86} silicon, \code{m05}, \code{m11} and \code{m13} are all caught by difftest alone. The
 honest pair is \textbf{13-vs-10}, and the advantage it describes is \textbf{3} mutants, not 5.
 
+\textbf{The count reproduces; the attribution under it does not.} Every committed \code{full}-arm
+sweep on \code{sm86} from session \code{030008} onward --- seventeen at the time of writing ---
+reports \textbf{13 of 13 caught with 0 undecided}; the three sweeps before it report 12 only because
+\code{m09} came back \code{harness\_error}, a fault in the harness rather than a mutant any gate
+missed. Inside those seventeen, though, the migration described above shows up as a split:
+\code{m09} is caught at G3 \code{L-TEMPLATE} and \code{m11} at G4 \code{D-MISMATCH} in five of them,
+and both at G2 \code{V-EQUIV} in the other twelve. A headline that holds still across seventeen runs
+is not evidence that the per-gate account beneath it holds still, and ours did not.
+
 \textbf{What replaces it is stronger, because it is a different kind of claim.} The three rows that
 do not resolve in tests-only's favour resolve against it entirely: \code{m04}, \code{m06} and
 \code{m12} reach G5 and \emph{exit~0}. A GPU-less table could only say they were undecided; the GPU

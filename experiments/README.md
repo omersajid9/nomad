@@ -410,12 +410,29 @@ and 0.5145 — above both published maxima — taking the GEMM from 11% to **22%
 from 32% to **45%**. One session, not a trend, and `062004` immediately before it was inside the old
 range; but it is a real measurement on the same host and the range has to hold it.
 
-What survives is the *comparison*, not the magnitudes: the small shape is still about twice as
-volatile as the GEMM (45% against 22%, previously 32% against 11%), which is what the
-launch-overhead reading rests on. **Quote the ratio of volatilities, not the absolute spread** — the
-absolute spread has now been revised upward twice and nothing suggests it has stopped.
-`M1000-K1000-N3000` at exactly 1.000 in all 17 is the only figure here that has never moved, and it
-is therefore the one worth pinning.
+**A first draft of this paragraph recommended quoting "the ratio of volatilities (~2x)" instead,
+on the grounds that the comparison survives even when the magnitudes move. REPORT tested that against
+the same history and it does not survive:**
+
+| | GEMM spread | small spread | ratio |
+|---|---:|---:|---:|
+| after 12 sessions | 6.3% | 31.8% | **5.05x** |
+| after 13 sessions | 11.3% | 31.8% | **2.81x** |
+| after 17 sessions | 22.1% | 45.1% | **2.04x** |
+
+The ratio has fallen monotonically and by more than half — it is a *less* stable quantity than the
+small shape's spread on its own. **So the replacement was the same error as the thing it replaced,
+one level up: a falsified claim swapped for an unexamined one that merely looked steadier.** The
+check that should have been run before proposing it is the one that had just falsified the original,
+against the same seventeen sessions. Nothing about "the comparison is more robust than the
+magnitudes" was ever measured; it was a plausible shape.
+
+What is actually defensible is narrower. **Every ratio has been below 1.0 in all 17 sessions** — so
+"`torch.compile` is slower at every binding we measured" holds, and that is the claim the
+launch-overhead reading needs. The spreads should be quoted as measured and called **lower bounds on
+the true spread**, because they have widened at every re-derivation (6%, 11%, 22%) and nothing
+suggests they have stopped. `M1000-K1000-N3000` at exactly 1.000, byte-identical in all 17, is the
+only figure here that has never moved and the only one worth pinning.
 
 **Re-run this whenever a session lands.** At twelve sessions the GEMM read 0.430–0.457, a 6% spread,
 which supported a clean contrast against the small shape's 32%. The thirteenth came in at **0.4107**
@@ -428,9 +445,11 @@ looked like the first evidence that these ranges were converging rather than sim
 0.5013 and 0.5145, above both maxima, doubling both spreads at once. So after three sessions inside
 the range I had started treating the range as settled — on three data points, against a quantity
 whose whole history in this file is of being revised. **"It has not moved for three sessions" is not
-evidence that it has stopped moving**, and the contrast is now a factor of two (45% against 22%)
-rather than three or five. The multiple has been revised three times; the direction of the contrast
-has never changed. Quote the direction.
+evidence that it has stopped moving**. The multiple relating the two shapes' spreads has now been
+revised three times and in one direction every time — 5.05x, 2.81x, 2.04x — so it is not a safer
+quantity to quote than the spreads themselves, which is the whole reason the table above states them
+as lower bounds and claims nothing about their ratio. What has never changed across 17 sessions is
+the *direction*: every ratio is below 1.0, on every shape, in every session. Quote that.
 
 Three things this settles that one session could not:
 

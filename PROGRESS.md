@@ -146,6 +146,45 @@ story. So a retry does have a mechanism: at ~1/3 per attempt, two retries should
 of kernel steps**. The revised pre-registration, still falsifiable by row 1: *retried attempts are
 not all at the cap; kernel cells should get materially more runs past step 1 than `ctrl0`.*
 
+**Update 5 — the mechanism, from per-call usage objects. This supersedes Updates 2 and 3.** Neither
+"deterministic ceiling" nor "stochastic re-roll" was right; the per-call data shows **two distinct
+failure modes**, and only one of them a retry can touch.
+
+```text
+ call step res  prompt  compl  reason  content     cost   implied $/Mtok
+    1    1 ok     9742  32768   30757     2011  0.013982   0.329
+    2    2 X      9948  32768   32768        0  0.014003   0.328
+    3    2 X      9948  32768   32768        0  0.014003   0.328   <- identical to 9 decimals
+    4    2 ok     9948  10662    9234     1428  0.004410   0.214
+   11    7 X      9895  32768   32768        0  0.004068   0.095
+   12    7 X      9895  32768   32768        0  0.030800   0.722   <- 7.6x spread
+   13    7 X      9895  32768   32768        0  0.003367   0.079
+```
+
+Three exact facts: **every failure is `completion == reasoning == 32768` with content exactly 0**;
+**every success emits a tiny, stable answer** (2011, 1428, 1132, 1189, 1168, 1189 content tokens — the
+task needs ~1.2k–2k); and **call 1 succeeded while also spending the full 32,768**. So hitting the cap
+is *not* the failure — reasoning consuming all of it before any content is.
+
+**Two modes, both real.** Step 2's failures are identical to nine decimal places (same upstream,
+deterministic repeat at `temperature: 0.0`) and recovered on attempt 3 when re-routing delivered a
+different one. Step 7 failed 3 for 3 at billed rates spanning **7.6x**. So a retry rescues the
+*re-routing* mode and cannot touch the *hard-step* mode. **Raising `MAX_RETRIES` would therefore buy
+little** — it spends more identical calls at a step that already exhausted the budget every time.
+
+**A caution on the step-7 reading:** "three *different* providers" is inferred from the cost spread,
+not observed. Routed back to be read out of the ledger directly, or downgraded to what the spread
+supports. Same shape as the `m12`/trn2 error above — a derived quantity standing in for a measurement.
+
+**Suggestive, underpowered, and stated as a prediction so the full table tests it:** per-step outcomes
+are `[clean 4, X. 0, XX. 2, XXX 1]` against `[3.23, 1.74, 0.94, 1.09]` expected under independence.
+**Every step either succeeds on the first call or fails at least twice — no step failed exactly once
+and recovered.** If the shape is real, the `X.` bucket stays near-empty across all six rows.
+
+**Identified-but-untested fixes**, both following from the evidence, neither pursued: a `max_tokens`
+of 65,536 (authorised, parked), and — the lever actually matched to the mechanism — *less reasoning*
+rather than more budget, if the provider exposes a reasoning-effort control.
+
 **Update 4 — both of Update 3's extras were then tested, and one of them died.**
 
 *Confirmed:* the stochastic reading. **Row 1 of stage 1 took 2 `empty-content` retries and went the
@@ -204,14 +243,14 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:58:33
+**Last watchdog poll:** 2026-12-15 13:04:21
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5466 |
+| REPORT | 5 | 5475 |
 | AGENT-EVAL | 11 | 2314 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
@@ -220,7 +259,7 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GPU-LIAISON | 39 | 5145 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 164.69s (0:02:44)`
+**CPU suite:** `556 passed, 92 deselected in 160.05s (0:02:40)`
 <!-- AUTO:END -->
 
 ---
@@ -352,15 +391,27 @@ generated summary against raw numbers they had read themselves.**
 One committed document, `examples/qkv_proj.pkir.yaml`, lowers on *both* backends. Delete `pad: zero`
 from its A-operand copy — which is exactly the committed mutant `m12-missing-pad` — and:
 
-- **trn2: every instruction is unchanged.** `mh, nh = min(BM, M - m0), min(BN, N - n0)` and
+- **trn2: the emitted *body* is unchanged** — `mh, nh = min(BM, M - m0), min(BN, N - n0)` and
   `kh = min(BK, K - k0)` are emitted *unconditionally*, so the clipping happens whether or not the
-  document asks for it. On Trainium the mutant is a **no-op**.
+  document asks for it. With G2 off, the executable body is AST-identical (1,347 chars, one
+  docstring line differing), though `lowered_vs_control` still reads `differs`.
 - **sm86: a literal out-of-bounds global load.**
 
-One key deleted: a no-op on one device, a memory fault on the other. Under contract §3 ("one document
-retargets with zero PKIR edits") that is a portability defect **in the IR**, not in the document or
-the checker. Pinned by `test_the_same_document_clips_on_trainium_and_reads_out_of_bounds_on_sm86` so
-neither half can flip quietly.
+**CORRECTION (2026-12-15).** An earlier version of this section said *"on Trainium the mutant is a
+no-op"*. **That is false.** Measured on trn2: `m12` is **caught at G2 by `V-OOB`, exit 1, with a
+witness byte-identical to sm86's**. The "no-op" claim was third-hand — it originated in a **comment
+the sm86 backend generates about the Trainium backend**, i.e. generated text reported as a
+measurement, and the orchestrator propagated it into this file and into the paper's input without
+asking for its source. REPORT refused to publish it unsourced, which is the only reason it did not
+ship. *Generated prose about another backend is not evidence about that backend.* Artifact:
+`experiments/bug_injection/m12_cross_device.csv`, with the stated caveat that its rows come from
+E3's `portable` arm — a plain `init --device trn2` fails at G1 for both arms and says nothing about
+the mutant.
+
+What survives, and it is still the portability point: **the same deleted key is a clipped read on one
+backend and an out-of-bounds load on the other**, so under contract §3 ("one document retargets with
+zero PKIR edits") it is a defect **in the IR**, not in the document or the checker. What does *not*
+survive is "and trn2 says nothing about it" — trn2's G2 catches it exactly as sm86's does.
 
 **And on sm86 that read ran and was admitted.** It did not fault, and whatever it read past the end
 of `x` left the result inside G4's tolerance: in the `tests-only` arm `m12` is **admitted at G5,
