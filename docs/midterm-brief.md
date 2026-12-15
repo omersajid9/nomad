@@ -73,7 +73,7 @@ The midterm status is short:
 | **Snapshot** | A copy of an admitted plan, kernels and artifacts. |
 | **Harness** | The code that owns the workspace, gates, lowering, diagnostics and result. |
 | **Agent** | The external model that edits `plan.yaml` and `kernels/*.pkir.yaml`. It never edits CUDA. |
-| **OpenRouter** | An API gateway for many models. The default agent model is `deepseek/deepseek-v4-flash`. |
+| **OpenRouter** | An API gateway for many models. The default agent model is `deepseek/deepseek-v4.1-flash`. |
 | **Analytic cost model** | A formula-based estimate of bytes, FLOPs and occupancy. It does not time hardware. |
 
 ---
@@ -586,7 +586,7 @@ returns no content.
 
 **Naive approach:** hard-code a local endpoint. This makes the agent unusable off the laptop.
 
-**Chosen approach:** default to OpenRouter and `deepseek/deepseek-v4-flash`, with
+**Chosen approach:** default to OpenRouter and `deepseek/deepseek-v4.1-flash`, with
 `OPENROUTER_API_KEY` in the environment. A local endpoint can still be selected explicitly.
 
 **Cost:** the provider is an external dependency. The supplied provisioning key cannot call

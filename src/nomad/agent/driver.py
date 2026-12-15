@@ -3,7 +3,7 @@
 The agent never writes Python, CUDA or NKI: it returns YAML patches for `plan.yaml` and
 `kernels/*.pkir.yaml`, and the harness runs the gate stack. This keeps the same driver usable with
 any OpenAI-compatible endpoint. `nomad agent` defaults to OpenRouter and
-`deepseek/deepseek-v4-flash`; a local endpoint can still be selected explicitly.
+`deepseek/deepseek-v4.1-flash`; a local endpoint can still be selected explicitly.
 
 Response format (one or more blocks):
 
@@ -41,7 +41,7 @@ _UPDATE = re.compile(
 _ALLOWED = re.compile(r"^(plan\.yaml|kernels/[A-Za-z_][A-Za-z0-9_.-]*\.pkir\.yaml)$")
 
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1"
-OPENROUTER_MODEL = "deepseek/deepseek-v4-flash"
+OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash"
 OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
 
 

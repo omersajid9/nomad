@@ -129,7 +129,7 @@ with the result.
 ## 7. Optional: run the agent loop
 
 The driver speaks the OpenAI-compatible chat protocol and only accepts edits to `plan.yaml` and
-`kernels/*.pkir.yaml`. Its defaults are OpenRouter and `deepseek/deepseek-v4-flash`; the key is
+`kernels/*.pkir.yaml`. Its defaults are OpenRouter and `deepseek/deepseek-v4.1-flash`; the key is
 read from `OPENROUTER_API_KEY` or a git-ignored `.env` and is never written to the workspace or a log.
 
 ```sh

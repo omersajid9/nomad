@@ -121,7 +121,7 @@ def test_openrouter_defaults(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     completer = OpenRouterCompleter()
     assert completer.url == "https://openrouter.ai/api/v1/chat/completions"
-    assert completer.model == "deepseek/deepseek-v4-flash"
+    assert completer.model == "deepseek/deepseek-v4.1-flash"
     assert completer.extra_headers["X-Title"] == "NOMAD"
 
 
