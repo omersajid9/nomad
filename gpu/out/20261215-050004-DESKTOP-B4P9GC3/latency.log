@@ -1,0 +1,57 @@
+# 2026-12-15T05:01:50-06:00
+# cmd: run_py experiments/latency/block_latency.py --device cuda --iters 100 --warmup 20 --out /home/hk/nomad/gpu/out/20261215-050004-DESKTOP-B4P9GC3/block_latency.csv
+
+{
+  "host": "DESKTOP-B4P9GC3",
+  "torch": "2.15.0+cu132",
+  "cuda_build": "13.2",
+  "cuda_runtime_available": true,
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "device": "cuda",
+  "dtype": "torch.float16",
+  "iters": 100,
+  "warmup": 20,
+  "shapes": [
+    "b1s128d1024h16",
+    "b4s256d1024h16",
+    "b4s1024d1024h16",
+    "b1s2048d2048h16",
+    "b2s77d1024h16",
+    "b2s256d1024h16c"
+  ]
+}
+/home/hk/nomad/.venv/lib/python3.11/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+# wrote /home/hk/nomad/gpu/out/20261215-050004-DESKTOP-B4P9GC3/block_latency.csv
+shape,batch,seq,d_model,n_heads,causal,impl,device,dtype,timer,ms_median,ms_loop_mean,ms_p10,ms_p90,speedup_vs_best_baseline,max_abs_err,correct,status,reason
+b1s128d1024h16,1,128,1024,16,False,eager,cuda,float16,cuda_event,0.44544,0.46428,0.41094,0.49171,,8.545e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,sdpa,cuda,float16,cuda_event,0.28349,0.2951,0.25293,0.30941,,7.935e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,compile,cuda,float16,cuda_event,0.25002,0.2772,0.22749,0.2825,,4.883e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,best-baseline,cuda,float16,cuda_event,0.25002,0.2772,0.22749,0.2825,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s128d1024h16,1,128,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+b4s256d1024h16,4,256,1024,16,False,eager,cuda,float16,cuda_event,0.60006,0.61024,0.59904,0.60314,,1.465e-03,True,ok,
+b4s256d1024h16,4,256,1024,16,False,sdpa,cuda,float16,cuda_event,0.41677,0.42305,0.41574,0.41779,,9.766e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,compile,cuda,float16,cuda_event,0.39526,0.40154,0.39424,0.39731,,4.883e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,best-baseline,cuda,float16,cuda_event,0.39526,0.40154,0.39424,0.39731,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b4s256d1024h16,4,256,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+b4s1024d1024h16,4,1024,1024,16,False,eager,cuda,float16,cuda_event,3.41709,3.45597,3.40787,3.70893,,7.324e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,sdpa,cuda,float16,cuda_event,1.54214,1.55813,1.53395,1.55034,,9.766e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,compile,cuda,float16,cuda_event,1.59334,1.61207,1.58413,1.60154,,2.441e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,best-baseline,cuda,float16,cuda_event,1.54214,1.55813,1.53395,1.55034,,9.766e-04,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b4s1024d1024h16,4,1024,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+b1s2048d2048h16,1,2048,2048,16,False,eager,cuda,float16,cuda_event,4.18765,4.22959,4.17178,4.50355,,3.052e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,sdpa,cuda,float16,cuda_event,2.74125,2.7713,2.7392,2.7433,,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,compile,cuda,float16,cuda_event,2.61939,2.64486,2.61734,2.62144,,1.221e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,best-baseline,cuda,float16,cuda_event,2.61939,2.64486,2.61734,2.62144,,1.221e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s2048d2048h16,1,2048,2048,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+b2s77d1024h16,2,77,1024,16,False,eager,cuda,float16,cuda_event,0.4503,0.46832,0.42394,0.48986,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,sdpa,cuda,float16,cuda_event,0.2735,0.30609,0.25395,0.31043,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,compile,cuda,float16,cuda_event,0.24664,0.26919,0.22237,0.28256,,4.883e-04,True,ok,
+b2s77d1024h16,2,77,1024,16,False,best-baseline,cuda,float16,cuda_event,0.24664,0.26919,0.22237,0.28256,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b2s77d1024h16,2,77,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+b2s256d1024h16c,2,256,1024,16,True,eager,cuda,float16,cuda_event,0.54221,0.54688,0.5079,0.57549,,2.930e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,sdpa,cuda,float16,cuda_event,0.28262,0.28389,0.25293,0.31027,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.27955,0.29223,0.27136,0.31232,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,best-baseline,cuda,float16,cuda_event,0.27955,0.29223,0.27136,0.31232,,1.953e-03,True,ok,"fastest of eager, sdpa, compile: compile"
+b2s256d1024h16c,2,256,1024,16,True,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
+GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no NOMAD measurement on any shape: no --run-dir given: there is no admitted attention_block workspace to time. As scaffolded the block is rejected over its RMSNorm mean divisor, which is a placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both 1024 and 256, so no literal is right for the task and declaring the pin is the agent's edit. With that one edit (`assume: [""D == 1024""]` and a matching 1024.0 divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this column is fillable on a host with a GPU; without it there is no implementation to time. The gate that reports the unpinned divisor has moved as the stack tightened (G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's docstring; the blocker has always been this one divisor."
