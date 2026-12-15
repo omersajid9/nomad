@@ -1567,8 +1567,12 @@ slot name of the cross-check paragraph: the agent writes a flat identifier where
 the required form. \textbf{So the defect class is not new --- it is the one the cross-check already
 reported at 15 of 33 --- but its rate here is 12 of 12, it is the \emph{same} defect in every run
 and seed of both arms, and this is the population where a real difftest was in the loop.} The
-contrast is therefore on one set of documents rather than across two experiments: \textbf{59
-\code{D-MISMATCH} diagnostics over twelve runs repaired it zero times, and G1 names it in five.}
+contrast is therefore on one set of documents rather than across two experiments: \textbf{59 in-loop
+\code{D-MISMATCH} rejections over twelve runs repaired it zero times, and G1 names it in five
+diagnostics per document.} (That 59 is the in-loop multiplicity, counted from the step ledger; the
+\textbf{23} above is the number of \code{D-MISMATCH} records still \emph{archived} in
+\code{diagnostics/} at the end of the session, every one of them at \code{/body}. Two different
+quantities, and they are not interchangeable --- the rolling report file keeps one per check.)
 
 That sharpens the previous paragraph and also narrows it. The alternation we documented is real,
 but it is an alternation over a \emph{symptom}: a malformed slot is not checked under

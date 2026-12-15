@@ -1462,10 +1462,28 @@ def _agent_diagnostic_locality() -> dict[str, object]:
             "ending at difftest": ends_at_difftest,
         }
 
+    # ARCHIVED diagnostic records, which are NOT the in-loop multiplicity and must never be quoted
+    # for it. `_ablation_t10` counts 59 D-MISMATCH and 23 L-TEMPLATE from the step ledger -- how
+    # many times the loop was told something -- while `diagnostics/latest.json` is a single rolling
+    # file per workspace, so what survives to the end of the session is 23 D-MISMATCH and 1
+    # L-TEMPLATE. Sec.5.5 quotes both and they sit four lines apart, and the in-loop L-TEMPLATE
+    # count is ALSO 23, which is a coincidence between two unrelated quantities and exactly the
+    # kind of collision that gets transcribed into the wrong sentence. Pinned here so it cannot.
+    archived: dict[str, int] = {}
+    for report in sorted((ROOT / _SESSION_T10).rglob("diagnostics/latest.json")):
+        try:
+            payload = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        for diag in payload.get("diagnostics") or []:
+            code = str(diag.get("code", ""))
+            archived[code] = archived.get(code, 0) + 1
+
     return {
         # The asymmetry. A set per code: D-MISMATCH must be {/body} and nothing else.
         "D-MISMATCH pointers": sorted(pointers.get("D-MISMATCH", set())),
         "L-TEMPLATE pointers": sorted(pointers.get("L-TEMPLATE", set())),
+        "archived diagnostic records by code (NOT the in-loop count)": archived,
         "T10 runs": len(t10),
         "final documents in the staged form L-TEMPLATE asks for": staged,
         "runs with a D-MISMATCH -> L-TEMPLATE regression": regressed,
@@ -4227,6 +4245,11 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _agent_diagnostic_locality,
         {
             "D-MISMATCH pointers": ["/body"],
+            "archived diagnostic records by code (NOT the in-loop count)": {
+                "L-UNSUPPORTED": 2,
+                "D-MISMATCH": 23,
+                "L-TEMPLATE": 1,
+            },
             "L-TEMPLATE pointers": ["/body/1/for/body/2/matmul/a"],
             "T10 runs": 12,
             "final documents in the staged form L-TEMPLATE asks for": 11,
