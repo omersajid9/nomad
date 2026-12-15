@@ -322,9 +322,14 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   --upto G5 : exit=1  D-UNAVAILABLE "G4 needs a CUDA runtime; the lowered source is available under lowered/"
   ```
 
-  **That is the project's first whole-block lowering**, and the only thing now standing between it
-  and the first whole-block G4/G5 numbers is a CUDA runtime. Moved to `gpu/TASKS.md` **T5** as an
-  actionable run rather than left here as a defect.
+  **That is the project's first whole-block lowering**, and ~~the only thing now standing between it
+  and the first whole-block G4/G5 numbers is a CUDA runtime~~ — **WRONG, struck 2026-12-15. Do not
+  act on that sentence.** It was our inference, not our measurement: G3 admitting says nothing about
+  whether G4 has a reference to compare against. **Do not expect a clean G4 on the pinned block.**
+  You ran it at `dc333fa` and G4 rejects; the correction, the measured per-binding detail and what is
+  actually left are in the entry *"a CUDA runtime is **not** the only thing left"* below, and in
+  `gpu/TASKS.md` T5 under **CORRECTION 2026-12-15**. Read those, not this paragraph. Moved to
+  `gpu/TASKS.md` **T5** as an actionable run rather than left here as a defect.
 
   One honest limit carried with it: `D == 1024` pins the document to the **first** `block_v0` binding
   only. The `D == 256` binding needs its own pin, so one document cannot serve both and a full

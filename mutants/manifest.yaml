@@ -61,10 +61,17 @@
 version: 1
 
 baseline:
-  # The only task that lowers end to end today. `attention_block` now passes G1 and G2 for all six
-  # regions (PKIR v0.3 can express them), but four of them stop at G3 with `L-TEMPLATE` because no
-  # backend covers them yet -- so a mutation study over it would measure template coverage, not
-  # gate recall. Revisit once the attention and layout templates land.
+  # The only task that lowers end to end today. Template coverage is no longer why: as of
+  # 2026-12-15 a CUDA template covers all six `attention_block` regions (`attn` via
+  # lowering/cuda/sdpa.py, `split`/`merge` via split_merge.py, `norm` via rmsnorm.py, `qkv`/`out`
+  # via tiled_gemm.py), and with the RMSNorm mean divisor pinned the whole block is admitted at G3
+  # with every region emitting CUDA. Two things still stop a mutation study over it, and neither is
+  # a missing template: as scaffolded it carries a DELIBERATE placeholder divisor (harness/
+  # templates.py declines to guess a literal, because `block_v0` binds `D` to both 1024 and 256),
+  # so the study would be mutating a document that is already incomplete on purpose; and this study
+  # runs `upto: G5`, which the block cannot reach, because reference/block.py::GROUP_REFERENCES has
+  # no entry for `('rmsnorm',)` or `('layout',)` and `norm`/`split`/`merge` therefore raise
+  # `GroupCaseError` at G4. Revisit once those group references exist.
   task: qkv_proj
   start: unfused
   upto: G5
