@@ -15,32 +15,55 @@ it came from, and a claim this track could not verify says so.
 | host | `DESKTOP-B4P9GC3`, WSL2 (`Linux-6.18.58.1-microsoft-standard-WSL2`) |
 | GPU | NVIDIA GeForce RTX 3070, compute capability 8.6, 46 SMs, 8.59 GB |
 | matches `src/nomad/devices/sm86.yaml` | `true` (the runner checks and records this) |
-| toolchain | `torch 2.15.0+cu132`, `nvcc 13.2`, Python 3.11.18 |
-| sessions so far | `20261215-023650`, `20261215-024012`, `20261215-025134` (all at commit `7d5fb4a`) |
+| toolchain | `torch 2.15.0+cu132`, `nvcc 13.2`, Python 3.11.18, driver 610.88 |
+| device nodes | `/dev/dxg` only — **no** `/dev/nvidia0`, no `/dev/nvidiactl`. This is why §6's sanitizer gap is a host limit |
+
+Five sessions so far, each at a different commit — always check `env.json: git_head` before reading
+an `on-gpu/` row as a hardware result rather than a code difference:
+
+| session | commit | notable |
+|---|---|---|
+| `20261215-023650` | `1245896` | first `sm_86` session; `qkv_proj` admitted G5 |
+| `20261215-024012` | `595c074` | — |
+| `20261215-025134` | `7d5fb4a` | pre-dates the `m09` fix; `full` reads 12/13 + 1 error |
+| `20261215-030008` | `2a5b35e` | first `full` **13/13**; `attention_block` reaches **G2** |
+| `20261215-031003` | `c245979` | current curated source for `experiments/*/on-gpu/` |
 
 ---
 
 ## 1. `qkv_proj` is admitted through G5 on silicon
 
-The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 9 rows = 3 shape
-bindings x 3 sessions.
+The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 15 rows = 3 shape
+bindings x 5 sessions.
 
-**G4 difftest passes at every binding, every session.** `mismatched: 0` of 393,216 / 3,000,000 / 64
-elements; `max_abs_err` 0.0625 / 0.0625 / 0.0 against the tolerance in effect at `7d5fb4a`,
-`ATOL = RTOL = 2e-2`. This is the first time the project's correctness gate has judged anything by
-execution rather than by argument.
+**G4 difftest passes at every binding, in all five sessions.** `mismatched: 0` of 393,216 /
+3,000,000 / 64 elements; `max_abs_err` 0.0625 / 0.0625 / 0.0, identical in every session. The plain
+`single` linear pattern takes no `GROUP_ATOL` floor (§7 of `docs/tolerances.md`), so these pass on
+`ATOL = RTOL = 2e-2` both before and after the tolerance work. This is the first time the project's
+correctness gate has judged anything by execution rather than by argument.
 
-**G5 timing, against the group's eager fp16 baseline:**
+**G5 timing, against the group's eager fp16 baseline, over 5 sessions:**
 
-| shape | speedup, 3 sessions | reading |
-|---|---|---|
-| `128x1024x3072` | 0.963 / 1.034 / 0.963 | **parity**, straddling 1.0 |
-| `1000x1000x3000` | 1.101 / 1.102 / 1.102 | 1.10x, tight |
-| `1x64x64` | 1.933 / 2.050 / 1.952 | ~1.95x, but event overhead dominates at 64 elements |
+| shape | median | geomean | range | below 1.0 | reading |
+|---|---:|---:|---|---:|---|
+| `128x1024x3072` | 0.966 | 0.967 | 0.909 – 1.034 | 4 of 5 | a few percent **slower** than eager |
+| `1000x1000x3000` | 1.102 | 1.102 | 1.101 – 1.103 | 0 of 5 | **1.10x**, and reproducible to ±0.1% |
+| `1x64x64` | 1.933 | 1.925 | 1.782 – 2.050 | 0 of 5 | not quotable — see below |
 
-The `0.966` figure quoted elsewhere in the repo is session `20261215-023650` alone. Across three
-identical sessions that shape is **at parity**, not 3.4% slower: quoting any single session makes a
-measurement error look like a result. This is why `gpu_gates.py` takes `--session` repeatedly.
+The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. It is the only
+binding whose five draws agree to better than a percent, and it is the only one long enough
+(0.22 ms) to swamp the measurement floor.
+
+The other two need saying plainly:
+
+- `128x1024x3072` runs in ~0.046 ms, close to the per-launch floor, and its five draws spread 13%.
+  Four of five land below 1.0, so the kernel is probably slightly slower than eager here, but **no
+  single session's number is the result.** The `0.966` quoted elsewhere in the repo was session
+  `20261215-023650` alone; session `-024012` would have supported "3.4% faster" and `-031003` "9.1%
+  slower" equally well. This is why `gpu_gates.py` takes `--session` repeatedly.
+- `1x64x64` is 64 elements. The ~1.9x is launch and event overhead, not arithmetic, and the GPU
+  box's own `qkv_baselines.md` says the same ("for the tiny shape read the ratio, not the absolute
+  value"). It is in the table because it was measured; it is not evidence of a fast kernel.
 
 Two things about the G5 method, both verified in `src/` (read-only) rather than assumed:
 
@@ -65,11 +88,14 @@ The result this project exists to produce, and it could not be produced here.
 | `gates` | host | caught | undecided | **admitted** | error |
 |---|---|---:|---:|---:|---:|
 | `full` | no GPU | 12/13 | 1 | 0 | 0 |
-| `full` | sm86 | 12/13 | 0 | 0 | 1 (stale, see §5) |
+| `full` | sm86 | **13/13** | 0 | 0 | 0 |
 | `tests-only` | no GPU | 7/13 | 6 | 0 | 0 |
 | `tests-only` | sm86 | **10/13** | 0 | **3** | 0 |
 
-Counts re-derived from `on-gpu/mutants.csv` by this track, not copied from `summary.csv`.
+Counts re-derived from `on-gpu/mutants.csv` by this track, not copied from `summary.csv`. The
+`full` 13/13 is measured, in both of the sessions that postdate the `m09` fix (`20261215-030008` at
+`2a5b35e` and `-031003` at `c245979`); the `tests-only` 10/13 + 3 admitted is identical in all five
+sessions, across five different commits.
 
 **The gap narrows, and we report the narrower number.** 12-vs-7 was never a claim about the gate
 stack; it was a claim about a host that cannot run G4. With G4 live, `m05-dropped-barrier`,

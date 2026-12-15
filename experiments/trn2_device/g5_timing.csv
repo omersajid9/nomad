@@ -1,2 +1,4 @@
-group,shape,kernel_ms,measured,source,reason
-,,,False,cost-model,no timed execution path for backend 'nki' on this host
+group,shape,kernel_ms,kernel_ms_min,kernel_ms_max,kernel_ms_std,iterations,warmup,mac_count,achieved_flops,torch_ms,speedup,error,measured,source
+qkv_proj,128x1024x3072,9.0935921,9.090788,9.095632,0.001241612536180292,20,5,402653184,88557564397.4618,,,,True,nrtpy-device-benchmark
+qkv_proj,1000x1000x3000,73.2606113,73.25478,73.267018,0.003496311715222721,20,5,3000000000,81899398510.75198,,,,True,nrtpy-device-benchmark
+qkv_proj,1x64x64,0.02431415,0.023697,0.025153,0.0003660276321536392,20,5,4096,336923149.68855584,,,,True,nrtpy-device-benchmark

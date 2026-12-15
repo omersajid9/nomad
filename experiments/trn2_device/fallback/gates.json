@@ -1,0 +1,547 @@
+{
+  "run_dir": "results/runs/trn2-simulator-qkv",
+  "task": "qkv_proj",
+  "device": "trn2",
+  "pkir_edits": [
+    "kernels/qkv_proj.pkir.yaml: placement.trn2 -> placement.default",
+    "kernels/qkv_proj.pkir.yaml: buffers.A.tier shared -> scratch",
+    "kernels/qkv_proj.pkir.yaml: buffers.B.tier shared -> scratch",
+    "kernels/qkv_proj.pkir.yaml: buffers.acc.tier register -> accumulator",
+    "kernels/qkv_proj.pkir.yaml: buffers.C.tier shared -> scratch"
+  ],
+  "environment": "experiments/trn2_device/fallback/environment.json",
+  "gates": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "parse",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {},
+      "execution": null,
+      "timing_source": {},
+      "metrics": {},
+      "stderr_tail": []
+    },
+    {
+      "gate": "G1",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "static",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {},
+      "execution": null,
+      "timing_source": {},
+      "metrics": {},
+      "stderr_tail": []
+    },
+    {
+      "gate": "G2",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "verify",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {},
+      "execution": null,
+      "timing_source": {},
+      "metrics": {},
+      "stderr_tail": []
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "lower",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {},
+      "execution": null,
+      "timing_source": {},
+      "metrics": {
+        "lowered": {
+          "qkv_proj": {
+            "backend": "nki",
+            "source": "lowered/qkv_proj.py",
+            "binary": "lowered/qkv_proj.neff",
+            "compiled": false,
+            "compile_error": null,
+            "binary_error": null
+          }
+        }
+      },
+      "stderr_tail": [
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn("
+      ]
+    },
+    {
+      "gate": "G4",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "difftest",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {
+        "backend": "nki",
+        "runner": "nki.simulate",
+        "execution": "cpu-simulator",
+        "simulated": true,
+        "device": {
+          "available": false,
+          "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+          "detail": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "device_nodes": [
+              "/dev/neuron0",
+              "/dev/neuron1",
+              "/dev/neuron10",
+              "/dev/neuron11",
+              "/dev/neuron12",
+              "/dev/neuron13",
+              "/dev/neuron14",
+              "/dev/neuron15",
+              "/dev/neuron2",
+              "/dev/neuron3",
+              "/dev/neuron4",
+              "/dev/neuron5",
+              "/dev/neuron6",
+              "/dev/neuron7",
+              "/dev/neuron8",
+              "/dev/neuron9"
+            ],
+            "ld_library_path": "",
+            "nki": "0.8.0+44686950052.g5b291982",
+            "nrtpy": "2.36.8+bc66b3e0",
+            "neuronx_cc": "2.29.16866.0+afdc7c06",
+            "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+            "NEURON_LOGICAL_NC_CONFIG": "1",
+            "NKI_SIMULATOR": null
+          }
+        }
+      },
+      "execution": "cpu-simulator",
+      "timing_source": {},
+      "metrics": {
+        "lowered": {
+          "qkv_proj": {
+            "backend": "nki",
+            "source": "lowered/qkv_proj.py",
+            "binary": "lowered/qkv_proj.neff",
+            "compiled": false,
+            "compile_error": null,
+            "binary_error": null
+          }
+        },
+        "difftest": {
+          "qkv_proj": [
+            {
+              "shape": "128x1024x3072",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.0625,
+              "mismatched": 0,
+              "numel": 393216,
+              "worst_index": [
+                70,
+                853
+              ]
+            },
+            {
+              "shape": "1000x1000x3000",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.0625,
+              "mismatched": 0,
+              "numel": 3000000,
+              "worst_index": [
+                117,
+                2083
+              ]
+            },
+            {
+              "shape": "1x64x64",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.000244140625,
+              "mismatched": 0,
+              "numel": 64,
+              "worst_index": [
+                0,
+                2
+              ]
+            }
+          ]
+        },
+        "oracle": {
+          "backend": "nki",
+          "runner": "nki.simulate",
+          "execution": "cpu-simulator",
+          "simulated": true,
+          "device": {
+            "available": false,
+            "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+            "detail": {
+              "system": "Linux",
+              "machine": "x86_64",
+              "device_nodes": [
+                "/dev/neuron0",
+                "/dev/neuron1",
+                "/dev/neuron10",
+                "/dev/neuron11",
+                "/dev/neuron12",
+                "/dev/neuron13",
+                "/dev/neuron14",
+                "/dev/neuron15",
+                "/dev/neuron2",
+                "/dev/neuron3",
+                "/dev/neuron4",
+                "/dev/neuron5",
+                "/dev/neuron6",
+                "/dev/neuron7",
+                "/dev/neuron8",
+                "/dev/neuron9"
+              ],
+              "ld_library_path": "",
+              "nki": "0.8.0+44686950052.g5b291982",
+              "nrtpy": "2.36.8+bc66b3e0",
+              "neuronx_cc": "2.29.16866.0+afdc7c06",
+              "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+              "NEURON_LOGICAL_NC_CONFIG": "1",
+              "NKI_SIMULATOR": null
+            }
+          }
+        }
+      },
+      "stderr_tail": [
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn("
+      ]
+    },
+    {
+      "gate": "G5",
+      "exit": 0,
+      "verdict": "admitted",
+      "stopped_at": "timing",
+      "codes": [],
+      "diagnostics": [],
+      "oracle": {
+        "backend": "nki",
+        "runner": "nki.simulate",
+        "execution": "cpu-simulator",
+        "simulated": true,
+        "device": {
+          "available": false,
+          "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+          "detail": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "device_nodes": [
+              "/dev/neuron0",
+              "/dev/neuron1",
+              "/dev/neuron10",
+              "/dev/neuron11",
+              "/dev/neuron12",
+              "/dev/neuron13",
+              "/dev/neuron14",
+              "/dev/neuron15",
+              "/dev/neuron2",
+              "/dev/neuron3",
+              "/dev/neuron4",
+              "/dev/neuron5",
+              "/dev/neuron6",
+              "/dev/neuron7",
+              "/dev/neuron8",
+              "/dev/neuron9"
+            ],
+            "ld_library_path": "",
+            "nki": "0.8.0+44686950052.g5b291982",
+            "nrtpy": "2.36.8+bc66b3e0",
+            "neuronx_cc": "2.29.16866.0+afdc7c06",
+            "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+            "NEURON_LOGICAL_NC_CONFIG": "1",
+            "NKI_SIMULATOR": null
+          }
+        }
+      },
+      "execution": "cpu-simulator",
+      "timing_source": {
+        "estimated": true,
+        "measured": false,
+        "source": "cost-model",
+        "reason": "no timed execution path for backend 'nki' on this host",
+        "device": {
+          "available": false,
+          "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+          "detail": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "device_nodes": [
+              "/dev/neuron0",
+              "/dev/neuron1",
+              "/dev/neuron10",
+              "/dev/neuron11",
+              "/dev/neuron12",
+              "/dev/neuron13",
+              "/dev/neuron14",
+              "/dev/neuron15",
+              "/dev/neuron2",
+              "/dev/neuron3",
+              "/dev/neuron4",
+              "/dev/neuron5",
+              "/dev/neuron6",
+              "/dev/neuron7",
+              "/dev/neuron8",
+              "/dev/neuron9"
+            ],
+            "ld_library_path": "",
+            "nki": "0.8.0+44686950052.g5b291982",
+            "nrtpy": "2.36.8+bc66b3e0",
+            "neuronx_cc": "2.29.16866.0+afdc7c06",
+            "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+            "NEURON_LOGICAL_NC_CONFIG": "1",
+            "NKI_SIMULATOR": null
+          }
+        }
+      },
+      "metrics": {
+        "lowered": {
+          "qkv_proj": {
+            "backend": "nki",
+            "source": "lowered/qkv_proj.py",
+            "binary": "lowered/qkv_proj.neff",
+            "compiled": false,
+            "compile_error": null,
+            "binary_error": null
+          }
+        },
+        "difftest": {
+          "qkv_proj": [
+            {
+              "shape": "128x1024x3072",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.0625,
+              "mismatched": 0,
+              "numel": 393216,
+              "worst_index": [
+                70,
+                853
+              ]
+            },
+            {
+              "shape": "1000x1000x3000",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.0625,
+              "mismatched": 0,
+              "numel": 3000000,
+              "worst_index": [
+                117,
+                2083
+              ]
+            },
+            {
+              "shape": "1x64x64",
+              "ok": true,
+              "error": null,
+              "max_abs_err": 0.000244140625,
+              "mismatched": 0,
+              "numel": 64,
+              "worst_index": [
+                0,
+                2
+              ]
+            }
+          ]
+        },
+        "oracle": {
+          "backend": "nki",
+          "runner": "nki.simulate",
+          "execution": "cpu-simulator",
+          "simulated": true,
+          "device": {
+            "available": false,
+            "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+            "detail": {
+              "system": "Linux",
+              "machine": "x86_64",
+              "device_nodes": [
+                "/dev/neuron0",
+                "/dev/neuron1",
+                "/dev/neuron10",
+                "/dev/neuron11",
+                "/dev/neuron12",
+                "/dev/neuron13",
+                "/dev/neuron14",
+                "/dev/neuron15",
+                "/dev/neuron2",
+                "/dev/neuron3",
+                "/dev/neuron4",
+                "/dev/neuron5",
+                "/dev/neuron6",
+                "/dev/neuron7",
+                "/dev/neuron8",
+                "/dev/neuron9"
+              ],
+              "ld_library_path": "",
+              "nki": "0.8.0+44686950052.g5b291982",
+              "nrtpy": "2.36.8+bc66b3e0",
+              "neuronx_cc": "2.29.16866.0+afdc7c06",
+              "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+              "NEURON_LOGICAL_NC_CONFIG": "1",
+              "NKI_SIMULATOR": null
+            }
+          }
+        },
+        "timing": {
+          "estimated": true,
+          "cost": {
+            "device": "trn2",
+            "model": "trainium2",
+            "shapes": "qkv_v0",
+            "bindings": {
+              "M": 128,
+              "K": 1024,
+              "N": 3072
+            },
+            "groups": [
+              {
+                "group": "qkv_proj",
+                "status": "ok",
+                "kernel": "qkv_proj",
+                "shape": {
+                  "M": 128,
+                  "N": 3072,
+                  "K": 1024
+                },
+                "tile": {
+                  "m": 64,
+                  "n": 64,
+                  "k": 32
+                },
+                "flops": 805306368,
+                "bytes_per_block": 270336,
+                "tier_bytes": {
+                  "sbuf": 37888,
+                  "psum": 16384
+                },
+                "shared_bytes": 37888,
+                "register_bytes": 0,
+                "occupancy_hint": null,
+                "blocks": 96,
+                "constructs": {
+                  "copy": {
+                    "steps": 4,
+                    "executions": 6336,
+                    "elements": 13369344,
+                    "flops": {},
+                    "global_bytes": 25952256,
+                    "on_chip_bytes": 29884416,
+                    "seconds": null,
+                    "seconds_costed": 0.0,
+                    "rates": {},
+                    "missing": [
+                      "cost.bandwidth_bytes_s is not declared",
+                      "no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only"
+                    ]
+                  },
+                  "fill": {
+                    "steps": 1,
+                    "executions": 96,
+                    "elements": 393216,
+                    "flops": {},
+                    "global_bytes": 0,
+                    "on_chip_bytes": 1572864,
+                    "seconds": null,
+                    "seconds_costed": 0.0,
+                    "rates": {},
+                    "missing": [
+                      "no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only"
+                    ]
+                  },
+                  "matmul": {
+                    "steps": 1,
+                    "executions": 3072,
+                    "elements": 12582912,
+                    "flops": {
+                      "f16": 805306368
+                    },
+                    "global_bytes": 0,
+                    "on_chip_bytes": 125829120,
+                    "seconds": null,
+                    "seconds_costed": 0.0,
+                    "rates": {},
+                    "missing": [
+                      "cost.peak_flops.f16 is not declared"
+                    ]
+                  }
+                },
+                "estimate": {
+                  "seconds": null,
+                  "seconds_costed": 0.0,
+                  "complete": false,
+                  "missing": [
+                    "copy: cost.bandwidth_bytes_s is not declared",
+                    "copy: no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only",
+                    "fill: no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only",
+                    "matmul: cost.peak_flops.f16 is not declared"
+                  ]
+                },
+                "estimated": true
+              }
+            ],
+            "estimated": true
+          }
+        },
+        "timing_source": {
+          "estimated": true,
+          "measured": false,
+          "source": "cost-model",
+          "reason": "no timed execution path for backend 'nki' on this host",
+          "device": {
+            "available": false,
+            "reason": "nki.runtime (the Neuron Runtime binding) is not importable (nki.runtime is not available on this platform. The Neuron Runtime (libnrt) is only shipped for amd64 Linux. Compile NKI kernels on any platform, but execute them on an amd64 Linux host with a Neuron accelerator attached.); install the `nrtpy` wheel and put libnrt.so.1 on LD_LIBRARY_PATH",
+            "detail": {
+              "system": "Linux",
+              "machine": "x86_64",
+              "device_nodes": [
+                "/dev/neuron0",
+                "/dev/neuron1",
+                "/dev/neuron10",
+                "/dev/neuron11",
+                "/dev/neuron12",
+                "/dev/neuron13",
+                "/dev/neuron14",
+                "/dev/neuron15",
+                "/dev/neuron2",
+                "/dev/neuron3",
+                "/dev/neuron4",
+                "/dev/neuron5",
+                "/dev/neuron6",
+                "/dev/neuron7",
+                "/dev/neuron8",
+                "/dev/neuron9"
+              ],
+              "ld_library_path": "",
+              "nki": "0.8.0+44686950052.g5b291982",
+              "nrtpy": "2.36.8+bc66b3e0",
+              "neuronx_cc": "2.29.16866.0+afdc7c06",
+              "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
+              "NEURON_LOGICAL_NC_CONFIG": "1",
+              "NKI_SIMULATOR": null
+            }
+          }
+        },
+        "geomean_speedup": null
+      },
+      "stderr_tail": [
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn("
+      ]
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 gates,class,mutants,caught,undecided,admitted,error,caught_pct
 full,structural,6,6,0,0,0,100.0
-full,semantic,7,6,0,0,1,85.7
-full,all,13,12,0,0,1,92.3
+full,semantic,7,7,0,0,0,100.0
+full,all,13,13,0,0,0,100.0
 tests-only,structural,6,5,0,1,0,83.3
 tests-only,semantic,7,5,0,2,0,71.4
 tests-only,all,13,10,0,3,0,76.9

@@ -86,12 +86,12 @@
       "diagnostics": [],
       "oracle": {
         "backend": "nki",
-        "runner": "nki.simulate",
-        "execution": "cpu-simulator",
-        "simulated": true,
+        "runner": "nrtpy on an attached NeuronCore",
+        "execution": "device",
+        "simulated": false,
         "device": {
-          "available": false,
-          "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+          "available": true,
+          "reason": null,
           "detail": {
             "system": "Linux",
             "machine": "x86_64",
@@ -120,12 +120,12 @@
             "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
             "NEURON_LOGICAL_NC_CONFIG": "1",
             "NKI_SIMULATOR": null,
-            "selfcheck_neff_bytes": 26379,
-            "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+            "selfcheck_neff_bytes": 26369,
+            "selfcheck_max_abs_err": 2.0265579223632812e-06
           }
         }
       },
-      "execution": "cpu-simulator",
+      "execution": "device",
       "timing_source": {},
       "metrics": {
         "lowered": {
@@ -180,12 +180,12 @@
         },
         "oracle": {
           "backend": "nki",
-          "runner": "nki.simulate",
-          "execution": "cpu-simulator",
-          "simulated": true,
+          "runner": "nrtpy on an attached NeuronCore",
+          "execution": "device",
+          "simulated": false,
           "device": {
-            "available": false,
-            "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+            "available": true,
+            "reason": null,
             "detail": {
               "system": "Linux",
               "machine": "x86_64",
@@ -214,19 +214,17 @@
               "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
               "NEURON_LOGICAL_NC_CONFIG": "1",
               "NKI_SIMULATOR": null,
-              "selfcheck_neff_bytes": 26379,
-              "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+              "selfcheck_neff_bytes": 26369,
+              "selfcheck_max_abs_err": 2.0265579223632812e-06
             }
           }
         }
       },
       "stderr_tail": [
-        "",
-        "2026-Dec-15 09:12:01.502040 3210850:3210850 ERROR   NRT:nrt_infodump                            Failure: NRT_FAILURE in nrt_init()",
-        "2026-Dec-15 09:12:01.503769 3210850:3210850 ERROR   NRT:nrt_infodump                            Visible cores: 0",
-        "2026-Dec-15 09:12:01.505221 3210850:3210850 ERROR   NRT:nrt_infodump                            Environment:",
-        "2026-Dec-15 09:12:01.506536 3210850:3210850 ERROR   NRT:nrt_infodump                                NEURON_LOGICAL_NC_CONFIG=1",
-        "2026-Dec-15 09:12:01.508163 3210850:3210850 ERROR   NRT:nrt_infodump                            -------------8<-----------[ cut to here ]-----------8<------------"
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn(",
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn("
       ]
     },
     {
@@ -238,12 +236,12 @@
       "diagnostics": [],
       "oracle": {
         "backend": "nki",
-        "runner": "nki.simulate",
-        "execution": "cpu-simulator",
-        "simulated": true,
+        "runner": "nrtpy on an attached NeuronCore",
+        "execution": "device",
+        "simulated": false,
         "device": {
-          "available": false,
-          "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+          "available": true,
+          "reason": null,
           "detail": {
             "system": "Linux",
             "machine": "x86_64",
@@ -272,20 +270,19 @@
             "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
             "NEURON_LOGICAL_NC_CONFIG": "1",
             "NKI_SIMULATOR": null,
-            "selfcheck_neff_bytes": 26364,
-            "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+            "selfcheck_neff_bytes": 26375,
+            "selfcheck_max_abs_err": 2.0265579223632812e-06
           }
         }
       },
-      "execution": "cpu-simulator",
+      "execution": "device",
       "timing_source": {
-        "estimated": true,
-        "measured": false,
-        "source": "cost-model",
-        "reason": "no timed execution path for backend 'nki' on this host",
+        "estimated": false,
+        "measured": true,
+        "source": "nrtpy-device-benchmark",
         "device": {
-          "available": false,
-          "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+          "available": true,
+          "reason": null,
           "detail": {
             "system": "Linux",
             "machine": "x86_64",
@@ -314,8 +311,8 @@
             "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
             "NEURON_LOGICAL_NC_CONFIG": "1",
             "NKI_SIMULATOR": null,
-            "selfcheck_neff_bytes": 26364,
-            "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+            "selfcheck_neff_bytes": 26375,
+            "selfcheck_max_abs_err": 2.0265579223632812e-06
           }
         }
       },
@@ -372,12 +369,12 @@
         },
         "oracle": {
           "backend": "nki",
-          "runner": "nki.simulate",
-          "execution": "cpu-simulator",
-          "simulated": true,
+          "runner": "nrtpy on an attached NeuronCore",
+          "execution": "device",
+          "simulated": false,
           "device": {
-            "available": false,
-            "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+            "available": true,
+            "reason": null,
             "detail": {
               "system": "Linux",
               "machine": "x86_64",
@@ -406,119 +403,61 @@
               "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
               "NEURON_LOGICAL_NC_CONFIG": "1",
               "NKI_SIMULATOR": null,
-              "selfcheck_neff_bytes": 26364,
-              "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+              "selfcheck_neff_bytes": 26375,
+              "selfcheck_max_abs_err": 2.0265579223632812e-06
             }
           }
         },
         "timing": {
-          "estimated": true,
-          "cost": {
-            "device": "trn2",
-            "model": "trainium2",
-            "shapes": "qkv_v0",
-            "bindings": {
-              "M": 128,
-              "K": 1024,
-              "N": 3072
+          "qkv_proj": [
+            {
+              "shape": "128x1024x3072",
+              "kernel_ms": 9.0935921,
+              "iterations": 20,
+              "warmup": 5,
+              "kernel_ms_min": 9.090788,
+              "kernel_ms_max": 9.095632,
+              "kernel_ms_std": 0.001241612536180292,
+              "mac_count": 402653184,
+              "achieved_flops": 88557564397.4618,
+              "torch_ms": null,
+              "speedup": null
             },
-            "groups": [
-              {
-                "group": "qkv_proj",
-                "status": "ok",
-                "kernel": "qkv_proj",
-                "shape": {
-                  "M": 128,
-                  "N": 3072,
-                  "K": 1024
-                },
-                "tile": {
-                  "m": 64,
-                  "n": 64,
-                  "k": 32
-                },
-                "flops": 805306368,
-                "bytes_per_block": 270336,
-                "tier_bytes": {
-                  "sbuf": 37888,
-                  "psum": 16384
-                },
-                "shared_bytes": 37888,
-                "register_bytes": 0,
-                "occupancy_hint": null,
-                "blocks": 96,
-                "constructs": {
-                  "copy": {
-                    "steps": 4,
-                    "executions": 6336,
-                    "elements": 13369344,
-                    "flops": {},
-                    "global_bytes": 25952256,
-                    "on_chip_bytes": 29884416,
-                    "seconds": null,
-                    "seconds_costed": 0.0,
-                    "rates": {},
-                    "missing": [
-                      "cost.bandwidth_bytes_s is not declared",
-                      "no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only"
-                    ]
-                  },
-                  "fill": {
-                    "steps": 1,
-                    "executions": 96,
-                    "elements": 393216,
-                    "flops": {},
-                    "global_bytes": 0,
-                    "on_chip_bytes": 1572864,
-                    "seconds": null,
-                    "seconds_costed": 0.0,
-                    "rates": {},
-                    "missing": [
-                      "no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only"
-                    ]
-                  },
-                  "matmul": {
-                    "steps": 1,
-                    "executions": 3072,
-                    "elements": 12582912,
-                    "flops": {
-                      "f16": 805306368
-                    },
-                    "global_bytes": 0,
-                    "on_chip_bytes": 125829120,
-                    "seconds": null,
-                    "seconds_costed": 0.0,
-                    "rates": {},
-                    "missing": [
-                      "cost.peak_flops.f16 is not declared"
-                    ]
-                  }
-                },
-                "estimate": {
-                  "seconds": null,
-                  "seconds_costed": 0.0,
-                  "complete": false,
-                  "missing": [
-                    "copy: cost.bandwidth_bytes_s is not declared",
-                    "copy: no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only",
-                    "fill: no DeviceSpec key carries an on-chip movement rate: `cost` declares peak_flops and bandwidth_bytes_s (off-chip) only",
-                    "matmul: cost.peak_flops.f16 is not declared"
-                  ]
-                },
-                "estimated": true
-              }
-            ],
-            "estimated": true
-          }
+            {
+              "shape": "1000x1000x3000",
+              "kernel_ms": 73.2606113,
+              "iterations": 20,
+              "warmup": 5,
+              "kernel_ms_min": 73.25478,
+              "kernel_ms_max": 73.267018,
+              "kernel_ms_std": 0.003496311715222721,
+              "mac_count": 3000000000,
+              "achieved_flops": 81899398510.75198,
+              "torch_ms": null,
+              "speedup": null
+            },
+            {
+              "shape": "1x64x64",
+              "kernel_ms": 0.02431415,
+              "iterations": 20,
+              "warmup": 5,
+              "kernel_ms_min": 0.023697,
+              "kernel_ms_max": 0.025153,
+              "kernel_ms_std": 0.0003660276321536392,
+              "mac_count": 4096,
+              "achieved_flops": 336923149.68855584,
+              "torch_ms": null,
+              "speedup": null
+            }
+          ]
         },
         "timing_source": {
-          "estimated": true,
-          "measured": false,
-          "source": "cost-model",
-          "reason": "no timed execution path for backend 'nki' on this host",
+          "estimated": false,
+          "measured": true,
+          "source": "nrtpy-device-benchmark",
           "device": {
-            "available": false,
-            "reason": "a NKI kernel could not be executed on this host's NeuronDevice: LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime",
+            "available": true,
+            "reason": null,
             "detail": {
               "system": "Linux",
               "machine": "x86_64",
@@ -547,20 +486,18 @@
               "neuronx_cc_path": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/bin/neuronx-cc",
               "NEURON_LOGICAL_NC_CONFIG": "1",
               "NKI_SIMULATOR": null,
-              "selfcheck_neff_bytes": 26364,
-              "selfcheck_error": "LoweringError: L-DEVICE at /: the Neuron Runtime refused the NEFF: NRT Error NRT_FAILURE(1): Failed to initialize NRT runtime"
+              "selfcheck_neff_bytes": 26375,
+              "selfcheck_max_abs_err": 2.0265579223632812e-06
             }
           }
         },
         "geomean_speedup": null
       },
       "stderr_tail": [
-        "",
-        "2026-Dec-15 09:12:22.539466 3212857:3212857 ERROR   NRT:nrt_infodump                            Failure: NRT_FAILURE in nrt_init()",
-        "2026-Dec-15 09:12:22.541136 3212857:3212857 ERROR   NRT:nrt_infodump                            Visible cores: 0",
-        "2026-Dec-15 09:12:22.542615 3212857:3212857 ERROR   NRT:nrt_infodump                            Environment:",
-        "2026-Dec-15 09:12:22.543932 3212857:3212857 ERROR   NRT:nrt_infodump                                NEURON_LOGICAL_NC_CONFIG=1",
-        "2026-Dec-15 09:12:22.545540 3212857:3212857 ERROR   NRT:nrt_infodump                            -------------8<-----------[ cut to here ]-----------8<------------"
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn(",
+        "/fsx/mosajid/projects/nomad/.conda/nomad-trn-dev/lib/python3.11/site-packages/nki/compiler/ncc_driver.py:1377: FutureWarning: Tensors allocated with shared_hbm are currently demoted to private_hbm when the Logical NeuronCore (LNC) degree is 1. In a future release they will stay shared by default. Set the NKI_LNC1_SHARED_HBM environment variable to 1 to adopt the new behavior now, or to 0 to keep the current demotion (equivalent to allocating with private_hbm); either value silences this warning.",
+        "  warnings.warn("
       ]
     }
   ]

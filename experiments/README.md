@@ -495,3 +495,108 @@ gates claim decidable on a GPU-less host: it needs no G4.
 | `delta` | the disagreement in words, e.g. `admitted at G3 by tests-only, rejected at G1 by the full stack` |
 | `reason` | the full stack's first diagnostic message |
 | `workspace` | the re-gated copy, under `results/ablation/_crosscheck/<run_id>/` |
+
+### What the committed agent tables say
+
+Snapshot of the three CSVs in this directory, measured 2026-12-15 on `compute1-st-queue2-4`
+(`trn2.48xlarge`, no NVIDIA GPU) against `deepseek/deepseek-v4.1-flash-1214`. **96 runs**,
+577,665 prompt + 2,510,780 completion tokens, `max_steps: 8`, `max_tokens: 32768`, target gate G3.
+The CSVs are the source of truth; this is a reading aid and goes stale.
+
+**Cost, three ways, for the same work.** $0.5126 computed from the two list rates; $0.6511 summed
+from the provider's own per-call `usage.cost` (1.28x the list-rate figure, because OpenRouter
+routes one model id to several upstream providers at different unit prices); and, for the 48-run
+arm that bracketed itself with `--credits`, an account `total_usage` delta of $0.4026 against
+$0.3374 of per-call charges for those runs. The account delta is account-wide and is therefore an
+upper bound on this matrix, not an attribution. **96% of completion tokens are reasoning tokens**,
+and output is ~11x input here, so reasoning is essentially the entire bill.
+
+**Two prompt arms.** The driver's PKIR cheat-sheet showed affine slices unquoted until
+2026-12-15T08:42:24Z. A slice contains `: `, which YAML reads as a mapping key, so an unquoted
+slice is a parse error in `parse_updates` before any gate runs — and `run_agent` has no recovery
+path, so one malformed block ends the run. `prompt_versions.json` records both file digests and
+the edit's mtime; rows are labelled `v1-inferred` / `v2-inferred` (run created before/after that
+mtime) or `v1-measured` / `v2-measured` (observed in-process).
+
+| prompt arm | start | runs | admitted at G3 | invalid-YAML aborts | reasoning-only aborts |
+|---|---|---:|---:|---:|---:|
+| v1 (unquoted slices) | `scratch` | 22 | 12 (55%) | **6** | 4 |
+| v1 | `unfused` | 18 | 11 (61%) | **0** | 7 |
+| v2 (quoting rule stated) | `scratch` | 26 | 17 (65%) | **0** | 9 |
+| v2 | `unfused` | 30 | 24 (80%) | **0** | 6 |
+
+The failure class is start-state-specific and the fix removes it: `scratch` 6/22 vs `unfused` 0/18
+under v1 (Fisher two-tailed p = 0.024), and `scratch` 6/22 under v1 vs 0/26 under v2 (p = 0.006).
+It does **not** follow that the loop got better: admission on `scratch` went 12/22 to 17/26
+(p = 0.557), because the remaining failure mode absorbed the difference — a reasoning-only
+response that spends all 32,768 completion tokens and returns no content, which raising
+`max_tokens` does not fix (it is already at the cap when it happens).
+
+**Experiment 4, kernel-only vs graph-level (v2 arm, 56 runs, one prompt version).**
+
+| contrast | admitted at G3 | Fisher two-tailed p |
+|---|---|---|
+| `mode: graph` vs `mode: kernel` | 18/24 (75%) vs 23/32 (72%) | 1.000 |
+| `gates: full` vs `gates: tests-only` | 19/24 (79%) vs 22/32 (69%) | 0.544 |
+| `device: sm86` vs `trn2` | 24/27 (89%) vs 17/29 (59%) | **0.015** |
+| `start: scratch` vs `unfused` | 17/26 (65%) vs 24/30 (80%) | 0.243 |
+
+**There is no measurable kernel-vs-graph difference on this task, and the reason is structural
+rather than statistical.** `qkv_proj`'s graph has exactly one op, so the only legal plan is one
+`single` group: graph mode's extra action space contains no alternative partition, and no rewrite
+in catalog v0 applies to it. The tables show the agent never used the extra action at all: of the
+64 runs that wrote anything, `files_written` is `kernels/qkv_proj.pkir.yaml` in **all 64, and
+`plan.yaml` in 0** — in either mode (the other 32 runs aborted before applying an edit). No
+`kernel`-mode run ever tripped the `plan.yaml` hash pin, because none ever tried to write it.
+The `start_sha256` column confirms both arms began from byte-identical documents
+in all four (start, device) combinations, so the comparison is clean; it is the knob that is
+inert. Steps to admission are 2.39 (graph) vs 1.70 (kernel), a 0.69-step gap at permutation
+p = 0.088 over 200k shuffles, and the kernel arm is weighted slightly toward the easier `unfused`
+start — within each (start, device, gates) stratum the two modes differ by under one step, in both
+directions. **Deciding experiment 4 needs `attention_block`, where a plan has six ops and real
+fusion choices; on this host that task cannot be admitted at all** (G1 rejects every `single`
+group over `rmsnorm`/`sdpa`/`layout` with `S-UNSUPPORTED`, per PKIR v0.1's scope).
+
+**Experiment 2, the agent half (`ablation_crosscheck.csv`).** Admission *rate* barely moves
+between `gates: full` and `gates: tests-only` (above), which on its own would read as "the gates
+cost nothing and buy nothing". Re-gating each tests-only run's final document says otherwise: of
+the **33** documents a tests-only loop admitted at G3 — i.e. lowered to CUDA or NKI source and
+ready to hand to a difftest loop — **15 (45%) are rejected by the full stack at G1**, under both
+prompt arms (7/16 v1, 8/17 v2) and both devices (9/21 `sm86`, 6/12 `trn2`). The codes are
+`S-CAPABILITY` x12 (malformed slot names such as `wait: [free]` or `[A_free]` instead of
+`<buffer>.<full|free>`), `S-CAPACITY` x2 (a 16 KB register footprint against `trn2`'s 256 B
+register tier) and `S-PLACEMENT` x1. The other 18 are admitted through G0-G2 as well.
+
+**Portability, as agent cost.** The `unfused` scaffold is *not* admitted on `trn2`: G1 rejects it
+with `S-CAPACITY` + 4x `S-CAPABILITY` (`shared` is not a `trn2` tier; a matmul accumulator in
+`register` violates `capabilities.matmul.accumulate_in`). In `graph/full` the agent repaired all
+five and was admitted through G3 in **1 step** in 2 of 3 v1 runs (at $0.0029 and $0.0022) and in
+2 of 3 v2 runs, the third taking 3 steps — a measured retarget cost in agent steps and dollars to
+put beside `portability/retarget.csv`'s file counts.
+Authoring for `trn2` from `scratch` is the harder arm and is where the only significant contrast
+in the matrix sits (89% vs 59%).
+
+**What the agent writes.** Across the **29** documents admitted from the empty `scratch` skeleton,
+every buffer tier is one of the **portable roles the cheat-sheet recommends** (`scratch` x67,
+`accumulator` x29, `global` x3 — *no* use of the device-specific `shared` or `register`), and all
+29 use `placement.worker_tile.unit` rather than `warp_tile.mma`. `nomad scaffold` still emits the
+device-specific spelling, so the agent's documents are, by the `portability-contract` definition,
+more portable than the harness's own template. 20 of the 29 use the merged 3-step epilogue and 9
+the staged 4-step one. They also omit the scaffold's `stride: [tile.k + 8, 1]` bank-conflict
+padding, which no gate below G5 can object to and G5 cannot measure here.
+
+**G4 and G5 did not run, and nothing pretends otherwise.** 44 rows carry `D-UNAVAILABLE` /
+"G4 needs a CUDA runtime" and 27 carry "G4 needs the nki package for the CPU simulator", each the
+harness's own sentence from the run's own report. On `trn2`, G3 emits NKI source with
+`compiled: false`: `neuronx-cc` is not on `PATH` in `.conda/nomad`. No row interpolates what G4
+would have said, and `loop_admissions` shows **0 runs** where the loop admitted a snapshot and then
+regressed, so no row depends on agent-contract §8's "best admitted snapshot, not the last state".
+
+**Caveats.** 3 seeds per (cell, start, device) is enough to see a 6-vs-0 failure class and not
+enough to resolve a 0.69-step difference; several cells pool 3 v1 and 3 v2 runs and say so in
+`prompt_arm`. Twelve `kernel`-mode `sm86` runs were measured twice: the first attempt's gate
+probes hit an unrelated `ImportError` from a concurrent edit elsewhere in the tree, so they were
+re-measured once the import was restored, and the first attempt's workspaces are kept under
+`results/ablation/_broken-ladder/` rather than deleted. `results/runs/pilot-0{1,2,3}` are **not**
+pooled with anything here: they ran at `max_tokens: 4096`, where this model returns reasoning and
+no content.

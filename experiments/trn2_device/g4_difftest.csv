@@ -1,4 +1,4 @@
 group,shape,ok,numel,mismatched,max_abs_err,error,oracle_runner,execution,simulated
-qkv_proj,128x1024x3072,True,393216,0,0.0625,,nki.simulate,cpu-simulator,True
-qkv_proj,1000x1000x3000,True,3000000,0,0.0625,,nki.simulate,cpu-simulator,True
-qkv_proj,1x64x64,True,64,0,0.000244140625,,nki.simulate,cpu-simulator,True
+qkv_proj,128x1024x3072,True,393216,0,0.0625,,nrtpy on an attached NeuronCore,device,False
+qkv_proj,1000x1000x3000,True,3000000,0,0.0625,,nrtpy on an attached NeuronCore,device,False
+qkv_proj,1x64x64,True,64,0,0.000244140625,,nrtpy on an attached NeuronCore,device,False

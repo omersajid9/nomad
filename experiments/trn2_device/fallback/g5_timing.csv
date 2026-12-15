@@ -1,0 +1,2 @@
+group,shape,kernel_ms,measured,source,reason
+,,,False,cost-model,no timed execution path for backend 'nki' on this host
