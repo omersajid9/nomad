@@ -110,11 +110,12 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
-**Status:** **`gates` half OPEN — pull `8e9d683` (not `b537da9`) and run it** · `latency` half still
-`blocked on us`, but now on **exactly one** document defect rather than three missing templates
-· **Why it matters:** experiment 1 is the proposal's headline, and its NOMAD column is **empty at
-every shape** in your `block_latency.csv` — your baselines are real and we have nothing to put beside
-them.
+**Status:** blocked on us · **`gates` half done** — measured 2026-12-15 at `e636438`, which already
+contains `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and
+`--upto G3` exits 2 with **exactly one** `L-TEMPLATE`, `norm`. `latency` half still blocked on the one
+document defect below · **Why it matters:** experiment 1 is the proposal's headline, and its NOMAD
+column is **empty at every shape** in your `block_latency.csv` — your baselines are real and we have
+nothing to put beside them.
 
 ### Flipped again 2026-12-15 — all five templates and the `L-UNSUPPORTED` arm have landed
 
@@ -147,6 +148,12 @@ PKIR v0.2 cannot name D as an operand, so that literal is only sound while `assu
 G4/G5 are still not reached, so `block_latency.csv`'s NOMAD column is still correctly empty with the
 corrected reason (no admitted workspace). `qkv_proj` still admits G5 in the same session. Artifacts:
 `gpu/out/20261215-040353-DESKTOP-B4P9GC3/{gates.csv,block_latency.csv,latency.log}`.
+
+That run is at `e636438` (10:03 UTC), which is **newer than the `8e9d683` you asked for** (09:51 UTC,
+and an ancestor of it), so it carries all five templates *and* the `layout` arm — no second `gates`
+pass is needed, and the `split`/`merge` messages are gone rather than merely renamed. The NOMAD row's
+reason string in that `block_latency.csv` is the corrected wording ("rejected at G3 with L-TEMPLATE"),
+not the stale `S-UNSUPPORTED` sentence.
 
 **The one that remains is not a dispatch artifact, and this is the interesting part.** It is a real,
 correctly-routed complaint about the generated document:
