@@ -1,0 +1,33 @@
+[
+  {
+    "gate": "G0",
+    "exit": 0,
+    "verdict": "admitted",
+    "report_gate": "parse",
+    "codes": [],
+    "reason": "",
+    "status": "admitted"
+  },
+  {
+    "gate": "G3",
+    "exit": 1,
+    "verdict": "rejected",
+    "report_gate": "lower",
+    "codes": [
+      "L-UNSUPPORTED"
+    ],
+    "reason": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)",
+    "status": "rejected"
+  },
+  {
+    "gate": "G4",
+    "exit": 1,
+    "verdict": "rejected",
+    "report_gate": "lower",
+    "codes": [
+      "L-UNSUPPORTED"
+    ],
+    "reason": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)",
+    "status": "rejected"
+  }
+]

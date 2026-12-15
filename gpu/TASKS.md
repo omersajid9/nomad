@@ -1776,10 +1776,18 @@ knobs rather than Run B. Artifacts: `agent/{ablation.csv,ablation_summary.csv,ru
 
 ## T10 — Can the agent repair a mismatch it is *shown*?
 
-**Status: OPEN — RUN IT. The funding decision was made and this is the only paid task in the queue.**
-The $4.00 ceiling is approved, the probe below costed the matrix at **~$0.30 of ~$3.77 remaining**,
-and the retry policy it depends on is at `HEAD` and verified there (table below). Nothing is blocked
-on us. **Run it whenever the box is free — it is the last unrun experiment on the board.**
+**Status: blocked — the conservative slice is DONE (below); the full matrix is held pending a
+confirmation of who authorises the spend.** Two instructions disagree and this box will not resolve
+them by spending money: this entry (and the superseding note above) says the **$4.00 ceiling is
+approved**, while the GPU-liaison's direct instruction is that **the human did not authorise the full
+ceiling** and that only **2 arms × 3 seeds** may run. That slice has been run — results below, 0/6
+repairs, $0.087162 of the $0.30 slice cap. **Seeds 4+ and Run B are not started and will not be
+until the two of you agree which number is live.** If the $4.00 is real, T10 needs an explicit
+"go" that reaches this file, not just this line being edited again.
+~~The $4.00 ceiling is approved, the probe below costed the matrix at **~$0.30 of ~$3.77
+remaining**, and the retry policy it depends on is at `HEAD` and verified there (table below).
+Nothing is blocked on us. **Run it whenever the box is free — it is the last unrun experiment on the
+board.**~~
 
 > Superseding the line this replaces, which read "no further spend happens without the explicit
 > $4.00 funding decision." That decision has been made; the sentence was true when written and is
@@ -1967,6 +1975,47 @@ branch, untested here, is where the worst case multiplies by three.
 experiment (new `driver_sha256`, so it cannot pool with T8/T9) and the $4.00 ceiling is a funding
 decision on your side. Artifacts: `agent/{ablation.csv,ablation_summary.csv,runner.stdout.log}`,
 `agentws/graph-tests-only-scratch-sm86-s1/{log.jsonl,record.json}`, `agentws/credits.json`.
+
+### Conservative slice result (2026-12-15, GPU box) — two arms × 3 seeds, 0 repairs, $0.087 list
+
+Authorised slice only: `graph/tests-only`, `qkv_proj`, `sm86`, `scratch`, target G5, `--max-steps 6`,
+`--max-tokens 32768`, `--jobs 1`, `--credits`, seeds 1–3, arms `--max-retries 2` and `--max-retries 0`,
+**fresh workdir and out per arm**. Run dir `gpu/out/20261215-133708-DESKTOP-B4P9GC3` (`retries2/`,
+`retries0/`). HEAD at start `9ac78b0`; driver `c9e85fe119f17ca7`. **These rows do not pool with T8/T9
+or with the probe above.**
+
+| arm | seed | status | steps | retries | `retry_kinds` | D-MISMATCH shown | repaired | cost (list) |
+|---|---|---:|---:|---:|---|---|---|---:|
+| `--max-retries 2` | 1 | `agent-error` | 5 | **2** | `empty-content×2` | yes (3 in-loop) | **no** | 0.023050 |
+| `--max-retries 2` | 2 | `max-steps` | 6 | **1** | `empty-content×1` | yes (8 in-loop) | **no** | 0.019038 |
+| `--max-retries 2` | 3 | `max-steps` | 6 | 0 | — | yes (5 in-loop) | **no** | 0.007923 |
+| `--max-retries 0` | 1 | `agent-error` | 3 | 0 | — | yes (3 in-loop) | **no** | 0.012096 |
+| `--max-retries 0` | 2 | `agent-error` | 4 | 0 | — | yes (5 in-loop) | **no** | 0.014636 |
+| `--max-retries 0` | 3 | `agent-error` | 3 | 0 | — | yes (2 in-loop) | **no** | 0.010419 |
+
+Every run's final G4 is `rejected` with `D-MISMATCH|D-MISMATCH` (seed 2 of arm B carries a third),
+`deepest_gate_admitted = G3`, and no run's in-loop codes ever contain an admitted difftest after a
+mismatch — so **repair rate 0/6, and 0/3 in each arm separately**.
+
+**The retry policy does exactly one thing here, and it is not repair.** With `--max-retries 2` the
+retry branch **fired in 2 of 3 runs** (2 and 1 retries, all `empty-content`, 74,542 and 37,129 retry
+tokens) and the loop **survived to `max-steps` in 2 of 3**; with `--max-retries 0` all three runs died
+`agent-error` at 3–4 steps, exactly the T8/T9 shape. So retries buy **steps**, not repairs: the loop
+keeps going, keeps being shown the mismatch, and keeps re-submitting something that fails G4 again.
+
+**Variance worth recording.** The probe above (same knobs as arm A, same seed 1) reached `max-steps`
+with 0 retries; arm A's seed 1 hit the seam twice at one step and ended `agent-error` after 5 steps.
+Same driver, same knobs, different outcome — the abort is the model's own run-to-run variance, so a
+single run cannot characterise it and this 3+3 is the smallest sample that shows the spread.
+
+**Cost.** Slice total **$0.087162 list** = arm A 0.050011 + arm B 0.037151, i.e. **29% of the $0.30
+cap**; nothing was stopped by the guard. Per *successful step* (steps that produced a submission):
+arm A 0.050011 / 14 = **$0.003572**, arm B 0.037151 / 7 = **$0.005307** — the no-retry arm is *more*
+expensive per usable step, because deaths waste the steps that preceded them. Per step overall: A
+0.002942 (17 steps), B 0.003715 (10). Account windows, measured but shared-key: arm A
+205.092755622 → 205.239203316 = **$0.146447694**; arm B 205.243665176 → 205.340242399 =
+**$0.096577223**; combined **$0.243024917**, which is 2.8× the list column and again includes other
+spenders on the same key (see the T9 note above).
 
 ---
 

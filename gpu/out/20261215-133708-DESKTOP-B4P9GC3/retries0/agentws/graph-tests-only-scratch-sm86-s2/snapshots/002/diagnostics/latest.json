@@ -1,0 +1,62 @@
+{
+  "contract": 0,
+  "submission": 5,
+  "verdict": "admitted",
+  "gate": "lower",
+  "diagnostics": [],
+  "metrics": {
+    "lowered": {
+      "qkv_proj": {
+        "document": "kernels/qkv_proj.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/qkv_proj.cu",
+        "binary": "lowered/qkv_proj.ptx",
+        "ptx": "lowered/qkv_proj.ptx",
+        "compiled": false,
+        "shared_bytes": 20480,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "verify": {},
+    "selection": {
+      "qkv_proj": {
+        "documents": [
+          "kernels/qkv_proj.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "M": 128,
+              "K": 1024,
+              "N": 3072
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "M": 1000,
+              "K": 1000,
+              "N": 3000
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "M": 1,
+              "K": 64,
+              "N": 64
+            },
+            "document_index": 0
+          }
+        ]
+      }
+    }
+  },
+  "budget": {
+    "checks_left": 35,
+    "tokens_used": null
+  }
+}

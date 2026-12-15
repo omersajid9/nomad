@@ -1,0 +1,325 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s2",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 2,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 2,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/graph-tests-only-scratch-sm86-s2",
+    "reason": "",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "max-steps",
+    "steps_used": 6,
+    "submissions_used": 6,
+    "loop_admissions": 0,
+    "files_written": "kernels/qkv_proj.pkir.yaml",
+    "final_verdict": "rejected",
+    "final_gate": "",
+    "wall_clock_s": 262.9,
+    "cost_usd": 0.019038,
+    "api_calls": 7,
+    "prompt_tokens": 26562,
+    "completion_tokens": 92797,
+    "total_tokens": 119359,
+    "reasoning_tokens": 89593,
+    "cached_prompt_tokens": 6656,
+    "provider_cost_usd": 0.010912,
+    "attempts": 7,
+    "retries": 1,
+    "retry_kinds": "empty-contentx1",
+    "retry_tokens": 37129,
+    "steps_ledger": 6,
+    "in_loop_checks": 6,
+    "in_loop_codes": "D-MISMATCHx8;L-TEMPLATEx3",
+    "log_checks_total": 9,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 316071 of 393216 elements differ; worst |err| inf at (0, 369)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 26836,
+      "total_tokens": 29694,
+      "cost": 0.0027228,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0027228,
+        "upstream_inference_prompt_cost": 3.92e-05,
+        "upstream_inference_completions_cost": 0.0026836
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 26384,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363796-D6Lf1Ot8dwBX3NYT5l9h"
+    },
+    {
+      "prompt_tokens": 3461,
+      "completion_tokens": 7780,
+      "total_tokens": 11241,
+      "cost": 0.00105488,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00105488,
+        "upstream_inference_prompt_cost": 0.00027688,
+        "upstream_inference_completions_cost": 0.000778
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 7151,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363879-tUgXIJNQX2lB7ryhActy"
+    },
+    {
+      "prompt_tokens": 4361,
+      "completion_tokens": 32768,
+      "total_tokens": 37129,
+      "cost": 0.00362568,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00362568,
+        "upstream_inference_prompt_cost": 0.00034888,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363906-bmxiqNt97wMrb1WDYFIq"
+    },
+    {
+      "prompt_tokens": 4361,
+      "completion_tokens": 13370,
+      "total_tokens": 17731,
+      "cost": 0.001382776,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 4096,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.001382776,
+        "upstream_inference_prompt_cost": 4.5776e-05,
+        "upstream_inference_completions_cost": 0.001337
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 12852,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363992-OYwBdEz1955mv38BhC0U"
+    },
+    {
+      "prompt_tokens": 3513,
+      "completion_tokens": 1340,
+      "total_tokens": 4853,
+      "cost": 0.00041504,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00041504,
+        "upstream_inference_prompt_cost": 0.00028104,
+        "upstream_inference_completions_cost": 0.000134
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 794,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364036-qj2dxvi4T3oH3dkq0Gn0"
+    },
+    {
+      "prompt_tokens": 4483,
+      "completion_tokens": 8327,
+      "total_tokens": 12810,
+      "cost": 0.00119134,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00119134,
+        "upstream_inference_prompt_cost": 0.00035864,
+        "upstream_inference_completions_cost": 0.0008327
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 7805,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364041-ATjod6IMvAZO7G3m4v8f"
+    },
+    {
+      "prompt_tokens": 3525,
+      "completion_tokens": 2376,
+      "total_tokens": 5901,
+      "cost": 0.0005196,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0005196,
+        "upstream_inference_prompt_cost": 0.000282,
+        "upstream_inference_completions_cost": 0.0002376
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 1839,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364069-xB0VMuIUXXs6D2efVVxn"
+    }
+  ],
+  "driver_total_tokens": 119359,
+  "agent_report": {
+    "verdict": "rejected",
+    "diagnostics": [
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "128x1024x3072: 393007 of 393216 elements differ; worst |err| inf at (0, 85)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "128x1024x3072",
+          "index": [
+            0,
+            85
+          ]
+        }
+      },
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "1000x1000x3000: 2940671 of 3000000 elements differ; worst |err| inf at (0, 1)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "1000x1000x3000",
+          "index": [
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "code": "D-MISMATCH",
+        "file": "kernels/qkv_proj.pkir.yaml",
+        "line": 1,
+        "pointer": "/body",
+        "message": "1x64x64: 5 of 64 elements differ; worst |err| 8.502 at (0, 2)",
+        "group": "qkv_proj",
+        "where": {
+          "shape": "1x64x64",
+          "index": [
+            0,
+            2
+          ]
+        }
+      }
+    ],
+    "checks_used": 6
+  },
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 316071 of 393216 elements differ; worst |err| inf at (0, 369)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "c695c9f9e80cf0d9"
+}

@@ -1,0 +1,225 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s1",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 1,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 2,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/graph-tests-only-scratch-sm86-s1",
+    "reason": "model returned no content (a reasoning-only response); raise max_tokens or use a content-first model",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 5,
+    "submissions_used": 2,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 329.8,
+    "cost_usd": 0.02305,
+    "api_calls": 5,
+    "prompt_tokens": 19844,
+    "completion_tokens": 113465,
+    "total_tokens": 133309,
+    "reasoning_tokens": 108879,
+    "cached_prompt_tokens": 0,
+    "provider_cost_usd": 0.034557,
+    "attempts": 5,
+    "retries": 2,
+    "retry_kinds": "empty-contentx2",
+    "retry_tokens": 74542,
+    "steps_ledger": 3,
+    "in_loop_checks": 2,
+    "in_loop_codes": "D-MISMATCHx3;L-TEMPLATEx1",
+    "log_checks_total": 5,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 313887 of 393216 elements differ; worst |err| inf at (0, 497)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 10290,
+      "total_tokens": 13148,
+      "cost": 0.00125764,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00125764,
+        "upstream_inference_prompt_cost": 0.00022864,
+        "upstream_inference_completions_cost": 0.001029
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 9770,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363436-X3Kxmd3mj2z7ZBKkgy3Q"
+    },
+    {
+      "prompt_tokens": 3477,
+      "completion_tokens": 4871,
+      "total_tokens": 8348,
+      "cost": 0.002313613,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.002313613,
+        "upstream_inference_prompt_cost": 0.000170373,
+        "upstream_inference_completions_cost": 0.00214324
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 4219,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Inferact vLLM",
+      "id": "gen-1797363468-u2CnlrjTXjRbRBuFb22y"
+    },
+    {
+      "prompt_tokens": 4503,
+      "completion_tokens": 32768,
+      "total_tokens": 37271,
+      "cost": 0.00363704,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00363704,
+        "upstream_inference_prompt_cost": 0.00036024,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797363486-3pZUUzznRIaCqOjvAr4l"
+    },
+    {
+      "prompt_tokens": 4503,
+      "completion_tokens": 32768,
+      "total_tokens": 37271,
+      "cost": 0.014638567,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.014638567,
+        "upstream_inference_prompt_cost": 0.000220647,
+        "upstream_inference_completions_cost": 0.01441792
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Inferact vLLM",
+      "id": "gen-1797363573-3yNbOblTwVkWFkur0Eda"
+    },
+    {
+      "prompt_tokens": 4503,
+      "completion_tokens": 32768,
+      "total_tokens": 37271,
+      "cost": 0.01271015625,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.01271015625,
+        "upstream_inference_prompt_cost": 0.00042215625,
+        "upstream_inference_completions_cost": 0.012288
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 29354,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Fireworks",
+      "id": "gen-1797363672-yUZt2rvMIjcZnvqRfwVL"
+    }
+  ],
+  "driver_total_tokens": 133309,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 313887 of 393216 elements differ; worst |err| inf at (0, 497)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "698c5b7264790035"
+}

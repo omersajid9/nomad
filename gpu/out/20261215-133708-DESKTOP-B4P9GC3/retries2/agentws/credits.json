@@ -1,0 +1,27 @@
+{
+  "started": "2026-12-15T19:37:13.504235+00:00",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "rates_usd_per_mtok": {
+    "input": 0.018,
+    "output": 0.2
+  },
+  "runs": [
+    "graph-tests-only-scratch-sm86-s1",
+    "graph-tests-only-scratch-sm86-s2",
+    "graph-tests-only-scratch-sm86-s3"
+  ],
+  "credits_before": {
+    "status": "ok",
+    "total_credits": 240,
+    "total_usage": 205.092755622
+  },
+  "credits_after": {
+    "status": "ok",
+    "total_credits": 240,
+    "total_usage": 205.239203316
+  },
+  "finished": "2026-12-15T19:51:30.058836+00:00",
+  "cost_usd_total": 0.050011,
+  "prompt_tokens_total": 67848,
+  "completion_tokens_total": 243947
+}

@@ -1,0 +1,201 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s2",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 2,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "c9e85fe119f17ca7",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "max_retries": 0,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries0/agentws/graph-tests-only-scratch-sm86-s2",
+    "reason": "model returned no content (a reasoning-only response); raise max_tokens or use a content-first model",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-UNSUPPORTED",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 4,
+    "submissions_used": 3,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 192.4,
+    "cost_usd": 0.014636,
+    "api_calls": 4,
+    "prompt_tokens": 15254,
+    "completion_tokens": 71808,
+    "total_tokens": 87062,
+    "reasoning_tokens": 70109,
+    "cached_prompt_tokens": 7168,
+    "provider_cost_usd": 0.007871,
+    "attempts": 4,
+    "retries": 0,
+    "retry_kinds": "",
+    "retry_tokens": 0,
+    "steps_ledger": 4,
+    "in_loop_checks": 3,
+    "in_loop_codes": "D-MISMATCHx5;L-TEMPLATEx1",
+    "log_checks_total": 6,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 305806 of 393216 elements differ; worst |err| inf at (0, 177)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2858,
+      "completion_tokens": 15230,
+      "total_tokens": 18088,
+      "cost": 0.0015622,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0015622,
+        "upstream_inference_prompt_cost": 3.92e-05,
+        "upstream_inference_completions_cost": 0.001523
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 14713,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364498-Jb0VjW98u9MnljkfrIXY"
+    },
+    {
+      "prompt_tokens": 4362,
+      "completion_tokens": 22669,
+      "total_tokens": 27031,
+      "cost": 0.002445364,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.002445364,
+        "upstream_inference_prompt_cost": 0.000178464,
+        "upstream_inference_completions_cost": 0.0022669
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 22098,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364546-z8Xv3YoTo9SICm17KbpB"
+    },
+    {
+      "prompt_tokens": 3550,
+      "completion_tokens": 1141,
+      "total_tokens": 4691,
+      "cost": 0.0003981,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.0003981,
+        "upstream_inference_prompt_cost": 0.000284,
+        "upstream_inference_completions_cost": 0.0001141
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 530,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364618-lVoSYOY9Tajj7gR4iH3R"
+    },
+    {
+      "prompt_tokens": 4484,
+      "completion_tokens": 32768,
+      "total_tokens": 37252,
+      "cost": 0.003465024,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2304,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.003465024,
+        "upstream_inference_prompt_cost": 0.000188224,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      },
+      "provider": "Relace",
+      "id": "gen-1797364622-wwrXl5CLAas44NdFKuY3"
+    }
+  ],
+  "driver_total_tokens": 87062,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 305806 of 393216 elements differ; worst |err| inf at (0, 177)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "1f4ad9ffc78bbc90"
+}

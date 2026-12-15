@@ -1,0 +1,160 @@
+{
+  "contract": 0,
+  "submission": 6,
+  "verdict": "rejected",
+  "gate": "difftest",
+  "diagnostics": [
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "128x1024x3072: 305806 of 393216 elements differ; worst |err| inf at (0, 177)",
+      "group": "qkv_proj",
+      "where": {
+        "shape": "128x1024x3072",
+        "index": [
+          0,
+          177
+        ]
+      }
+    },
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "1000x1000x3000: 2846642 of 3000000 elements differ; worst |err| inf at (256, 2301)",
+      "group": "qkv_proj",
+      "where": {
+        "shape": "1000x1000x3000",
+        "index": [
+          256,
+          2301
+        ]
+      }
+    },
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "1x64x64: 1 of 64 elements differ; worst |err| 4.266 at (0, 6)",
+      "group": "qkv_proj",
+      "where": {
+        "shape": "1x64x64",
+        "index": [
+          0,
+          6
+        ]
+      }
+    }
+  ],
+  "metrics": {
+    "lowered": {
+      "qkv_proj": {
+        "document": "kernels/qkv_proj.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/qkv_proj.cu",
+        "binary": "lowered/qkv_proj.ptx",
+        "ptx": "lowered/qkv_proj.ptx",
+        "compiled": false,
+        "shared_bytes": 20480,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "verify": {},
+    "selection": {
+      "qkv_proj": {
+        "documents": [
+          "kernels/qkv_proj.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "M": 128,
+              "K": 1024,
+              "N": 3072
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "M": 1000,
+              "K": 1000,
+              "N": 3000
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "M": 1,
+              "K": 64,
+              "N": 64
+            },
+            "document_index": 0
+          }
+        ]
+      }
+    },
+    "difftest": {
+      "qkv_proj": [
+        {
+          "shape": "128x1024x3072",
+          "ok": false,
+          "error": null,
+          "max_abs_err": Infinity,
+          "mismatched": 305806,
+          "numel": 393216,
+          "worst_index": [
+            0,
+            177
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "1000x1000x3000",
+          "ok": false,
+          "error": null,
+          "max_abs_err": Infinity,
+          "mismatched": 2846642,
+          "numel": 3000000,
+          "worst_index": [
+            256,
+            2301
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "1x64x64",
+          "ok": false,
+          "error": null,
+          "max_abs_err": 4.265625,
+          "mismatched": 1,
+          "numel": 64,
+          "worst_index": [
+            0,
+            6
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        }
+      ]
+    },
+    "oracle": {
+      "backend": "cuda",
+      "runner": "lowered CUDA extension",
+      "execution": "device",
+      "simulated": false
+    }
+  },
+  "budget": {
+    "checks_left": 34,
+    "tokens_used": null
+  }
+}

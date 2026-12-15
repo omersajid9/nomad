@@ -1,0 +1,20 @@
+{
+  "run_id": "graph-tests-only-scratch-sm86-s3",
+  "tag": "",
+  "cell": "graph/tests-only",
+  "mode": "graph",
+  "gates": "tests-only",
+  "task": "qkv_proj",
+  "start": "scratch",
+  "device": "sm86",
+  "seed": 3,
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "target_gate": "G5",
+  "max_steps": 6,
+  "max_tokens": 32768,
+  "max_retries": 2,
+  "timeout": 600.0,
+  "jobs": 1,
+  "force": false,
+  "pin_start": "2eed05060129f35e"
+}

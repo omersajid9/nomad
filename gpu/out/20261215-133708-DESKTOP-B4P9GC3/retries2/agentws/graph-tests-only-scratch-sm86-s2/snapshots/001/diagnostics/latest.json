@@ -1,0 +1,12 @@
+{
+  "contract": 0,
+  "submission": 7,
+  "verdict": "admitted",
+  "gate": "parse",
+  "diagnostics": [],
+  "metrics": null,
+  "budget": {
+    "checks_left": 33,
+    "tokens_used": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "run_id": "graph-tests-only-scratch-sm86-s3",
+  "task": "qkv_proj",
+  "mode": "graph",
+  "start": "scratch",
+  "created": "2026-12-15T19:48:06.884692+00:00",
+  "closed": false,
+  "submission": 9,
+  "checks_used": 9,
+  "tokens_used": null,
+  "admitted_snapshots": [
+    "001",
+    "002"
+  ],
+  "hashes": {
+    "task.yaml": "db74f9e180d706f806bc8bb1b5c40c636094cd06534e6c7dd66cf778d84bf5b0",
+    "devicespec.yaml": "0f0c923c45b9c3045d33822d79adacf953f872d4ad72066f4359095eef06c9e9",
+    "graph.yaml": "1bb429c264f642bce64b0e322730bbac07d00d73e80de6b953ff51c79ac827bc",
+    "catalog.yaml": "d9cbe20fd9b1f16eed7f55039f3d9955ceba3ab43b57a2eae372dc1268fd2ee9"
+  }
+}
