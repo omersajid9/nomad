@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 from nomad.cost.model import estimate
 from nomad.devicespec.spec import load_device_from_path
 from nomad.diagnostics import Diagnostic, Report, write_report
-from nomad.difftest.groups import run_group, run_group_nki, time_group
+from nomad.difftest.groups import group_case, run_group, run_group_nki, shape_bindings, time_group
 from nomad.graph.catalog import load_catalog
 from nomad.graph.plan import PlanDoc
 from nomad.graph.schema import GraphDoc
@@ -192,8 +193,10 @@ def _cuda_available() -> bool:
 def _nki_available() -> bool:
     """True when the `nki` package is importable, i.e. the CPU simulator can run (G4's NKI oracle).
 
-    On-device execution is a separate, stricter condition this host does not meet; G4 only needs
-    `nki.simulate`.
+    This is the *floor* for G4 on `nki`, not the whole story: on-device execution is a separate,
+    stricter condition (`lowering/nki/runtime.selfcheck`) which, when met, supplies a better oracle.
+    `nki.simulate` remains the only one a host with no NeuronDevice can have, so it decides whether
+    G4 can run at all.
     """
     try:
         return importlib.util.find_spec("nki") is not None
@@ -207,6 +210,44 @@ _ORACLE = {
     "cuda": {"runner": "lowered CUDA extension", "execution": "device", "simulated": False},
     "nki": {"runner": "nki.simulate", "execution": "cpu-simulator", "simulated": True},
 }
+
+#: The `nki` backend has a *second* oracle: the same generated source compiled to a NEFF and run on
+#: an attached NeuronCore (`lowering/nki/runtime.py`). It is preferred over `nki.simulate` when, and
+#: only when, `selfcheck()` has actually executed a kernel on this host's silicon -- so a host with
+#: no device, or one whose runtime cannot load what its compiler emits, keeps the simulator oracle.
+_NKI_DEVICE_ORACLE = {
+    "runner": "nrtpy on an attached NeuronCore",
+    "execution": "device",
+    "simulated": False,
+}
+
+
+def _nki_oracle() -> tuple[Any, dict[str, Any]]:
+    """`(DeviceStatus, oracle metadata)` for the `nki` backend's G4 oracle on this host.
+
+    Imported lazily: `nomad.lowering.nki.runtime` must not be on the import path of a CPU-only run.
+    The status -- including the reason the device was *not* used -- is recorded either way, so a
+    reader of the report can always tell which of the two oracles produced the verdict.
+    """
+    from nomad.lowering.nki.runtime import selfcheck
+
+    status = selfcheck()
+    oracle = dict(_NKI_DEVICE_ORACLE if status.available else _ORACLE["nki"])
+    return status, {"backend": "nki", **oracle, "device": status.as_dict()}
+
+
+def _record_execution(artifacts: dict[str, Any], execution: str) -> None:
+    """Rewrite `lowered/GROUP.json`'s `provenance.execution` once G4 has shown what actually ran.
+
+    G3 writes the backend's default (`cpu-simulator` on `nki`) because at that point nothing has
+    executed. `device` is written here and only here: after a kernel ran on silicon.
+    """
+    for artifact in artifacts.values():
+        provenance = artifact.meta.setdefault("provenance", {})
+        if provenance.get("execution") == execution:
+            continue
+        provenance["execution"] = execution
+        artifact.meta_path.write_text(json.dumps(artifact.meta, indent=2) + "\n", encoding="utf-8")
 
 
 def _oracle_unavailable(backend: str) -> Diagnostic | None:
@@ -251,9 +292,11 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     G0 parse -> G1 static -> G2 verify -> G3 lower -> G4 difftest -> G5 timing. G3 dispatches on the
     DeviceSpec's backend and writes the generated source even without a toolchain. G4 needs that
     backend's oracle — a CUDA runtime on `cuda`, the `nki` package on `nki` — so a host without one
-    stops at G3 with a `D-UNAVAILABLE` diagnostic rather than pretending a kernel ran. G5 is a
-    measurement on `cuda` and the cost-model estimate, marked `estimated`, on everything else; it
-    never rejects.
+    stops at G3 with a `D-UNAVAILABLE` diagnostic rather than pretending a kernel ran. On `nki` the
+    oracle is the attached NeuronCore when one is proven usable and `nki.simulate` otherwise, and
+    the artifact's `provenance.execution` records which. G5 is a measurement on `cuda` and on a
+    usable NeuronCore, and the cost-model estimate, marked `estimated`, everywhere else; it never
+    rejects.
     """
     run_dir = Path(run_dir)
     if upto not in GATES:
@@ -459,7 +502,17 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         )
 
     # G4: run each lowered region against its reference over the task's shape bindings. On `cuda`
-    # the candidate is the built extension; on `nki` it is the kernel under `nki.simulate`.
+    # the candidate is the built extension; on `nki` it is the kernel on a NeuronCore when one is
+    # usable, and the kernel under `nki.simulate` when it is not.
+    oracle_meta: dict[str, Any] = {"backend": backend, **_ORACLE.get(backend, {})}
+    device_status: Any = None
+    nki_candidates: dict[str, Any] = {}
+    if backend == "nki":
+        device_status, oracle_meta = _nki_oracle()
+        if device_status.available:
+            from nomad.lowering.nki.runtime import DeviceOracle
+
+            nki_candidates = {name: DeviceOracle(art.kernel) for name, art in artifacts.items()}
     built: dict[str, Any] = {}
     g4: list[Diagnostic] = []
     if backend == "cuda":
@@ -504,7 +557,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 )
             else:
                 results = run_group_nki(
-                    artifact.kernel,
+                    nki_candidates.get(group, artifact.kernel),
                     graph,
                     plan,
                     plan.group(group),
@@ -580,10 +633,13 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             metrics=lower_metrics,
         )
 
+    if nki_candidates:
+        # Something ran on silicon; say so in the artifact, not only in the report.
+        _record_execution(artifacts, _NKI_DEVICE_ORACLE["execution"])
     g4_metrics = {
         **lower_metrics,
         "difftest": difftest_metrics,
-        "oracle": {"backend": backend, **_ORACLE.get(backend, {})},
+        "oracle": oracle_meta,
     }
     if upto == "G4":
         return _admit(
@@ -595,6 +651,42 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             metrics=g4_metrics,
         )
 
+    if nki_candidates:
+        # G5 measured on silicon: `nrtpy` times the loaded NEFF on the device across repeats. There
+        # is no *device* baseline to divide by -- `torch-neuronx` is not installed and a host-side
+        # eager baseline would not be a Trainium number -- so `speedup` stays null rather than
+        # becoming a ratio against something that never ran here.
+        device_timing: dict[str, Any] = {}
+        for group in artifacts:
+            rows: list[dict[str, Any]] = []
+            for binding in shape_bindings(task):
+                try:
+                    case = group_case(graph, plan, plan.group(group), binding, device="cpu")
+                    measured = nki_candidates[group].benchmark(*case.inputs)
+                except Exception as exc:
+                    rows.append({"shape": str(binding), "error": f"{type(exc).__name__}: {exc}"})
+                    continue
+                rows.append({"shape": case.shape_id, **measured, "torch_ms": None, "speedup": None})
+            device_timing[group] = rows
+        return _admit(
+            run_dir,
+            state,
+            "timing",
+            checks_left=checks_left,
+            tokens_used=tokens_used,
+            metrics={
+                **g4_metrics,
+                "timing": device_timing,
+                "timing_source": {
+                    "estimated": False,
+                    "measured": True,
+                    "source": "nrtpy-device-benchmark",
+                    "device": device_status.as_dict(),
+                },
+                "geomean_speedup": None,
+            },
+        )
+
     if backend != "cuda":
         # G5 without hardware in the loop (agent-contract §6: `trn2` reports the cost-model
         # estimate, marked `estimated`). Nothing here is a measurement, so nothing is reported as
@@ -603,6 +695,14 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             cost: dict[str, Any] = estimate(run_dir)
         except Exception as exc:  # the cost model is feedback, never a gate
             cost = {"error": f"{type(exc).__name__}: {exc}"[:300], "estimated": True}
+        timing_source: dict[str, Any] = {
+            "estimated": True,
+            "measured": False,
+            "source": "cost-model",
+            "reason": f"no timed execution path for backend {backend!r} on this host",
+        }
+        if device_status is not None:  # why the NeuronCore was not used, in its own words
+            timing_source["device"] = device_status.as_dict()
         return _admit(
             run_dir,
             state,
@@ -612,12 +712,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             metrics={
                 **g4_metrics,
                 "timing": {"estimated": True, "cost": cost},
-                "timing_source": {
-                    "estimated": True,
-                    "measured": False,
-                    "source": "cost-model",
-                    "reason": f"no timed execution path for backend {backend!r} on this host",
-                },
+                "timing_source": timing_source,
                 "geomean_speedup": None,
             },
         )

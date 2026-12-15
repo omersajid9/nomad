@@ -61,8 +61,10 @@
 version: 1
 
 baseline:
-  # The only task PKIR v0.1 can carry through G3; `attention_block` is rejected at G1 with
-  # S-UNSUPPORTED for four of its six regions, so a mutation study over it would measure nothing.
+  # The only task that lowers end to end today. `attention_block` now passes G1 and G2 for all six
+  # regions (PKIR v0.3 can express them), but four of them stop at G3 with `L-TEMPLATE` because no
+  # backend covers them yet -- so a mutation study over it would measure template coverage, not
+  # gate recall. Revisit once the attention and layout templates land.
   task: qkv_proj
   start: unfused
   upto: G5

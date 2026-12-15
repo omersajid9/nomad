@@ -109,6 +109,21 @@ code and the session continues, so a single bad stage never costs you the whole 
 
 ---
 
+## The two-way channel
+
+Everything between the two boxes travels through git. There is nobody watching a terminal on the
+other side, so these two files are the whole conversation:
+
+| File | Direction | What goes in it |
+|---|---|---|
+| **`gpu/TASKS.md`** | **us → you** | What we need run, in priority order. **Read it after every `git pull`** and work it top-down. |
+| **`gpu/REQUESTS.md`** | **you → us** | Issues you hit. We read it on every poll (every ~3 min) and answer in-place. |
+
+Append results and status changes to the existing entry rather than deleting it — the record of what
+hardware established is part of the evidence. When we resolve one of your requests we mark it
+`RESOLVED` in place with the reasoning, so you can see *why* the fix is right, not just that it
+happened.
+
 ## Asking for a code change
 
 Append to `gpu/REQUESTS.md` — do not fix it yourself. Use this shape:
@@ -131,9 +146,9 @@ round-trip to ask for it costs a whole poll cycle.
 ## Current stage of the project
 
 <!-- GPU:AUTO:BEGIN -->
-**Refreshed:** 2026-12-15 08:58:54 · **commit:** `e51ea6a`
+**Refreshed:** 2026-12-15 09:06:10 · **commit:** `a4804e5`
 
-**Test suite on the Trainium box** (GPU tests deselected there): `318 passed, 82 deselected in 35.93s`
+**Test suite on the Trainium box** (GPU tests deselected there): `318 passed, 82 deselected in 36.02s`
 
 **Where we are:** the gate stack G0-G5 runs end to end. On the Trainium box a check
 reaches G3 and stops at G4 with `D-UNAVAILABLE`, because there is no NVIDIA driver there.
