@@ -70,6 +70,30 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## CI has been RED on every commit for days — one test, and it was never about the changes
+
+Checked CI status instead of assuming, and found `conclusion: failure` on **every** recent commit —
+mine *and* the collaborator's pure-data GPU-session pushes. That pattern was the clue: a commit that
+touches nothing but CSVs cannot break code.
+
+**One test**: `test_portability_overhang.py::test_a_compound_extent_is_declined_here...` calls
+`tempfile.mkdtemp(dir=ROOT / "tmp")`. **`tmp/` is gitignored, so a fresh checkout does not have it**
+and `mkdtemp` raises `FileNotFoundError`. It passes on any machine where the directory happens to
+exist — which is every machine we actually work on — and fails on every CI runner. 550 passed,
+1 failed, in all of them.
+
+- Fixed by creating the directory (`mkdir(parents=True, exist_ok=True)`) rather than switching to
+  pytest's `tmp_path`, so repo scratch stays in the repo as the rest of the tooling expects
+  (`report/build_pdf.sh` does the same with `mkdir -p`).
+- **Verified against a real fresh checkout, not by reasoning**: cloned the repo to `tmp/freshclone`
+  (no `tmp/`, exactly CI's state), reproduced the identical `FileNotFoundError`, copied the fixed
+  file in, and the test passed. Before and after on the same clone.
+- **Known, not fixed:** five experiment runners do `env.setdefault("TMPDIR", str(REPO_ROOT / "tmp"))`
+  without creating it (`run_device_gates.py:121`, `run_study.py:156`, `retarget.py:135`,
+  `run_ablation.py:85`, `agent_ablation.py:370`). Same defect, but it cannot fire today — they never
+  run in CI and `tmp/` exists on both working machines. Left alone deliberately: they are
+  GPU/model-bound, so a change there could not be verified end-to-end before the deadline.
+
 ## T10 re-gated: 12 of 12 rejected at G1, and two tools that read absence as a result
 
 Re-gated T10's 12 final documents through the full static stack (token-free, $0). **Unanimous: all

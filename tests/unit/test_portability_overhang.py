@@ -332,7 +332,14 @@ def test_a_compound_extent_is_declined_here_and_decided_by_the_gate_above() -> N
 
     assert rmsnorm.match(doc, SM86).unguarded == ()  # the compound axis: declined at G3 ...
 
-    scratch = Path(tempfile.mkdtemp(dir=ROOT / "tmp")) / "norm.pkir.yaml"
+    # `tmp/` is gitignored, so a fresh checkout does not have it and `mkdtemp(dir=...)` raises
+    # FileNotFoundError. That is why this test failed in CI on every commit -- including commits
+    # that touched nothing but data -- while passing on any machine where the directory happens to
+    # exist. Created here rather than switching to pytest's `tmp_path` so repo scratch stays inside
+    # the repo, which is the convention the rest of the tooling follows (report/build_pdf.sh).
+    scratch_root = ROOT / "tmp"
+    scratch_root.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(dir=scratch_root)) / "norm.pkir.yaml"
     scratch.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
     parsed, errors = parse_pkir(scratch, display="norm.pkir.yaml")
     assert parsed is not None and not errors
