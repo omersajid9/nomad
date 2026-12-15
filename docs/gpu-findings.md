@@ -377,3 +377,54 @@ the diagnostic code and message, not to the exit code; changing the exit code wo
 - **No independent check of the Compute Sanitizer conclusion.** §6 rests entirely on the GPU box's
   transcript. It is internally consistent and the `/dev/dxg`-only observation is hard to fake by
   accident, but nothing here can confirm it.
+
+## 9. The baseline T8 is measured against: the agent loop has never seen a mismatch
+
+Before T8 lands there is a number worth pinning down, because T8 is only interesting relative to it.
+`report/main.tex:875` states that "G4 and G5 did not execute for any of the 96 runs: 71 reach G4 and
+stop at `D-UNAVAILABLE`". That claim is read off `ablation.csv`'s `g4_*` columns, which describe the
+*final* probe ladder — the state after the loop finished. It says nothing about what the loop saw
+while it was running, and the loop is what the experiment is about.
+
+Checked directly, against every `nomad check` record in all 96 workspaces' `log.jsonl` rather than
+against the summary:
+
+| Quantity | Value |
+|---|---|
+| agent runs | 96 |
+| `nomad check` calls across all runs | **536** |
+| in-loop checks returning `D-MISMATCH` | **0** |
+| in-loop checks returning `D-UNAVAILABLE` | 71 |
+| final `g4_codes` = `D-UNAVAILABLE` | 71 |
+| final `g4_codes` = `L-TEMPLATE` | 20 |
+| final `g4_codes` = `S-CAPABILITY`/`S-CAPACITY` variants | 5 |
+
+The paper's claim **verifies**, and the log-level number is the stronger statement: it is not merely
+that the closing G4 probe was skipped, it is that across 536 opportunities **the agent was never once
+told that its kernel computed the wrong numbers.** Every rejection it ever learned from was static —
+a parse, a contract, a capability or a missing template. The 25 runs that never reached G4 at all
+(20 `L-TEMPLATE`, 5 static) could not have received such feedback even in principle.
+
+This is not a defect in the experiment and it is not hidden — §875 says G4 did not run. It does bound
+what the agent-loop results can be read to mean. "A tests-only loop admits documents the static gates
+reject" (§5.3) is unaffected, because that claim is about static re-gating and needs no GPU. But any
+reading along the lines of *the agent could not repair the defect* is unsupported in either
+direction: the loop was never given the signal. T8 exists to produce exactly one instance of that
+signal and see what the next submission does with it.
+
+Two consequences for reading T8 when it arrives:
+
+- **A single `D-MISMATCH`-then-repair event is a qualitative first, not a statistic.** Against a
+  baseline of 0 in 536, one event changes the kind of claim available, and six runs cannot support a
+  rate. If T8 yields zero events that is still a result and gets reported as one.
+- **The cost ceiling needs the provider column, not the list column.** Across the 96 runs the
+  provider/list ratio has median 0.997 but aggregate **1.270**, and one run billed **4.49×** list.
+  So list-rate spend can understate the bill materially. Extrapolating from the 24 committed `sm86`
+  `kernel` runs ($0.004946/run provider cost), T8's six runs should land near **$0.03**, worst case
+  **$0.06** — both far under the $0.25 ceiling. A T8 total near the ceiling would be a 4–8× anomaly
+  and should be questioned rather than accepted for being technically under budget.
+
+Verified with `tmp/gpu-liaison/verify_t8.py` (scratch, not committed), which reads `log.jsonl` per
+run, keys the event on a `cmd: check` record whose `codes` contain `D-MISMATCH` and reports the next
+check for the same run, checks spend against both the ceiling and the expected range, and scans every
+artifact for an API-key-shaped string. The key scan over all 96 existing runs is clean.

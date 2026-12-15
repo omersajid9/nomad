@@ -67,7 +67,17 @@ EXPLAIN: dict[str, str] = {
         "signals `full`, never the reverse."
     ),
     "V-EQUIV": (
-        "Verifier: symbolic equivalence is reserved; G4 currently supplies the oracle check."
+        "Verifier: the region provably computes a different function from its group's reference. "
+        "The region is instantiated at one small admissible shape and its body interpreted "
+        "exactly -- every buffer element is a symbolic expression over symbolic input elements, "
+        "not a float -- then compared with the reference over the same inputs. There is no "
+        "tolerance: sums are canonicalized as multisets of products, so reassociating or "
+        "recommuting an accumulation is never a difference, and dtype rounding is not modelled at "
+        "all (that is G4's). `exp` and `rsqrt` are compared as opaque injective functions, so "
+        "`rsqrt(mean + eps)` and `rsqrt(mean) + eps` differ while nothing is claimed about their "
+        "numerics. Agreement is decided for the probed shape only and is NOT a proof for every "
+        "shape; a region outside the covered class (attention and softmax, `layout` split/merge, "
+        "a non-finite fill, an uninterpretable instance) is skipped, and a skip is not a pass."
     ),
     "L-TARGET": (
         "Lowering: no backend or template exists for the target DeviceSpec. The backend comes from "

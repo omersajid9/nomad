@@ -553,3 +553,36 @@ manifest already predicts, and both carry a `hint` naming the repair.
    The first rule is applied only to a buffer that *declares* a stride, because `stride` is by
    definition the padding a lowering must preserve (spec §3); an implied row width of a rank-1
    statistic vector is not a copy granule and is not checked against one.
+
+### 10.6 The vector steps carry no slot fields, and what that costs
+
+`reduce`, `broadcast`, `elementwise`, `rescale` and `mask` take no `wait`/`signal`. That was a
+deliberate simplification in v0.2 — vector steps were read as operating inside one worker's own
+tile, which needs no cross-worker handshake — and `examples/sdpa.pkir.yaml` consequently declares
+no slot on any of its fifteen vector steps.
+
+**The sm86 attention lowering falsifies the premise.** sm86 has no row-addressable accumulator
+tier, so a `reduce` over a `register`-role score tile has to pass through shared memory, and the
+producer/consumer handoff needs a fence. Four barriers per K-trip are therefore emitted
+*unconditionally*, as a property of the realization rather than of the document. They are commented
+`realization fence` in the emitted source and are never attributed to a document edge, which is the
+honest treatment available — but it has a measurable consequence worth stating rather than filing
+as an implementation detail:
+
+> **The mutation study has no slot-mutation sensitivity on the vector steps.** Mutants `m05` and
+> `m06` work by deleting a declared `wait`, and the test that a realization emits *only* what the
+> document declares is checked per slot edge. Neither instrument can reach a barrier that no slot
+> declares. So "G2 `V-RACE` catches dropped synchronization" is demonstrated for the slots the
+> document carries, and is **untested** for these four fences.
+
+This is a real gap in coverage, not a gap in soundness: the fences are emitted unconditionally, so
+they cannot be *dropped* by a document edit either. The region is safe; the claim about why it is
+safe is narrower than it reads.
+
+**Decision: v0.3 stays frozen, and this stays a stated limitation.** Adding optional slots to the
+vector steps is the right v0.4 change — it would let a document say where a fence is required and
+let the mutation study reach it — but it widens the schema every backend matches against, three
+CUDA templates and the NKI templates all match on exact step sequences today, and the deadline does
+not have room to re-verify that surface. Recording the reasoning so the next person does not have
+to rediscover why the steps look asymmetric: it is not that vector steps are inherently
+slot-free, it is that v0.2 assumed a tier that sm86 does not have.

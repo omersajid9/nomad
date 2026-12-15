@@ -929,18 +929,35 @@ def _sdpa_doc(
             }
         }
     ]
-    if causal:
-        score_steps.append(
-            {
-                "mask": {
-                    "role": "vec",
-                    "dst": "Sc",
-                    "index": ["q_idx", "k_idx"],
-                    "where": "bm*tile.m + q_idx >= kt*tile.n + k_idx",
-                    "value": float("-inf"),
-                }
+    # Both forms mask the score tile; they differ in the predicate, not in whether one is needed.
+    #
+    # Causal: the diagonal predicate. It also covers the ragged key edge for free, because a key
+    # index past `seq` is above every valid query index and is therefore already excluded.
+    #
+    # Non-causal: the ragged KEY edge must be masked explicitly. `pad: zero` makes a key past `seq`
+    # read as zeros, so it scores exactly 0.0 -- and `exp(0 - m)` is a large contribution to the
+    # softmax denominator of EVERY query row, valid rows included. The store's `mask: true` is on
+    # the query axis and cannot undo it: it zeroes padded output ROWS, while the contamination
+    # arrives along the reduction axis. Measured on the unmasked form at seq=77, tile.n=32:
+    # 202 of 616 valid-row elements outside tolerance, row-0 denominator inflated 1.23x.
+    #
+    # This scaffold is what the AGENT receives, so omitting the step here would hand every agent
+    # run a document that is wrong at any sequence length the tile does not divide.
+    score_steps.append(
+        {
+            "mask": {
+                "role": "vec",
+                "dst": "Sc",
+                "index": ["q_idx", "k_idx"],
+                "where": (
+                    "bm*tile.m + q_idx >= kt*tile.n + k_idx"
+                    if causal
+                    else f"kt*tile.n + k_idx < {space.seq}"
+                ),
+                "value": float("-inf"),
             }
-        )
+        }
+    )
     return {
         "pkir": 0,
         "kernel": kernel,

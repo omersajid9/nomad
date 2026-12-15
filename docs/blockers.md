@@ -13,12 +13,12 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B1b | trn2 G5 is an estimate, not a measurement | fixing | TRN-DEVICE | Falls out of B1: with the runtime bound, `measured: false` becomes a real timing. |
 | B2 | No NVIDIA GPU on this node | external | GPU box | `gpu/run_gpu.sh` is shipped; the GPU agent runs it. Not fixable here. |
 | B3 | Compute Sanitizer arm of E2 unrun | **external** | GPU box | Unavailable on WSL2 (WDDM): "Device not supported", measured 2026-12-15, `gpu/out/20261215-031003-*/sanitizer-t1.log`. Report the arm as unavailable **with the reason**. |
-| B4 | `V-EQUIV` symbolic equivalence unimplemented | open | — | Largest gap vs the proposal. Fallback (static + differential) is what exists. |
+| B4 | `V-EQUIV` symbolic equivalence unimplemented | fixing | V-EQUIV | Largest gap vs the proposal. Fallback (static + differential) is what exists. The same track already closed a **false-clean** in the witness generator — see §B4 below. |
 | B5 | trn2 `occupancy_hint: 774` is fabricated | routed | FUSED-G4 | Must emit `null` when the DeviceSpec omits `workers_per_unit_max`. |
 | B6 | 8 of 24 agent-ablation runs are `runner-error` | routed | AGENT-EVAL | Caused by a transient `GROUP_BASELINES` import break; re-run those cells. |
 | B12 | **Agent submissions thrown out as invalid YAML** | **fixed** | ORCH | The prompt showed slices unquoted; a slice contains `: `, so YAML read it as a mapping. 4 of 6 agent failures. Prompt now requires quoted slices; re-run queued. |
 | B7 | 4 of 6 attention-block regions `S-UNSUPPORTED` | fixing | GRAPH-OPEN | G1 wrongly answers "is there a template"; that is a G3 question. |
-| B8 | The **fused** region is not portable | fixing | PORTABLE-FUSED | `examples/norm_qkv.pkir.yaml` still keys `placement` by `sm86`; small fix, materially strengthens E3. |
+| B8 | The **fused** region is not portable | **partly resolved** | PORTABLE-FUSED | Placement is portable now (1 file changed, 0 PKIR edits, `S-PLACEMENT` gone). It still stops at G1 `S-CAPACITY` on trn2, and that part is **not** a portability leak — see §B8. |
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
 | B10 | The paper has never been typeset | external | — | No LaTeX toolchain on this node. Do not claim "5 pages" until it builds. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
@@ -127,3 +127,59 @@ oversells the kernel as an attempt at performance.
 So: state the measured GFLOP/s, state the vendor peak and where it came from, and let a reader do
 the division if they want it. Do not do the division for them in a headline, and do not omit the
 peak to avoid the comparison.
+
+## B4 — the false-clean the V-EQUIV track found on the way in
+
+Worth separating from `V-EQUIV` itself, because it was the more urgent of the two.
+
+`_witnesses()` generated only shapes **two tiles wide**. A region whose `assume` pinned a parameter
+outside that set got an **empty witness set**, so the credit checks had nothing to instantiate and
+the region came back **clean because the verifier went blind** — not because it was safe. Measured
+on `examples/norm_qkv.pkir.yaml`, which pins `K == 1024`:
+
+```text
+as committed, K == 1024   ->  CLEAN         (0 witnesses generated)
+re-pinned     K == 128    ->  V-DEADLOCK    (same region, same bug, now visible)
+unpinned                  ->  V-DEADLOCK
+```
+
+The underlying defect was real: a `broadcast` consuming an unstaged `Gs` waited on `Gs.full` and
+never signalled `Gs.free`, so the second `kt` trip would block forever. Fixed in the example and in
+`harness/templates.py`; emitted CUDA byte-identical before and after (`513864c30326524e`).
+
+**An unimplemented check is honest about covering nothing; a check that reports clean because it
+could not run is not.** That is why this was taken ahead of `V-EQUIV` proper. The generator now
+honours `assume`, and the fix was confirmed from outside: another track using the same deadlock as a
+test fixture watched it change under them mid-run, from clean-at-`K == 1024` to *"the 1 initial
+credit of `Gs` covers only 1 of 32 acquisitions"* at every pin.
+
+## B8 — the fused region's trn2 rejection is real, and we did not paper over it
+
+The portability half is done: `placement` uses the reserved `default` key, the retarget costs
+**1 file changed (`devicespec.yaml`), 0 PKIR edits, 0 plan edits**, and `S-PLACEMENT` has dropped
+out of the rejection set entirely. Proven stronger than a hash match —
+`lower(legacy).source == lower(portable).source` as whole strings, so the portable spelling is
+provably a renaming.
+
+What remains is **not** a portability leak and must not be reported as one. The fused region
+declares five `register`-role buffers (`sqt`, `Xsq`, `rs`, `gt`, `st`) totalling **33,024 B**, and
+trn2's `register` role is **256 B of engine-sequencer scalars** — "no PKIR tile buffer can live
+here", per `devices/trn2.yaml`. Three orders of magnitude. The plain GEMM dodges this because its
+only `register` buffer is the matmul accumulator, which maps onto trn2's `accumulator` (PSUM) role.
+
+The repair ladder was measured rather than asserted:
+
+| repair | cost | result on trn2 |
+|---|---|---|
+| `tier-roles` | 0 edits | **no-op** — the tiers are already roles |
+| `register`→`scratch` | 1 PKIR edit, 2 files | G1 ✓, G2 ✓, then G3 `L-TEMPLATE`: no NKI fused template |
+
+**And that repair is a fork, not a retarget.** With `register`→`scratch`, *sm86 stops admitting the
+region* (G3 `L-TEMPLATE` at `/buffers/sqt`, because the CUDA fused template requires those buffers
+to resolve to the `register` role). One workspace cannot serve both devices here. Re-tiering would
+have produced a much better headline by declaring a shared footprint the sm86 kernel does not have,
+and it was correctly refused.
+
+So the claim for the paper is: **the fused region retargets for one file and zero PKIR edits, and is
+admitted to G0 on trn2.** Two things stand in the way and neither is a spelling problem — a tier
+role whose capacity genuinely differs by 1000×, and a missing NKI fused template.

@@ -76,11 +76,29 @@ def loop_body(doc: dict) -> list:
     return doc["body"][4]["for"]["body"]
 
 
+def step_at(body: list, kind: str, **fields) -> int:
+    """The index of the one step of `kind` whose fields match -- located by what the step *is*.
+
+    Hard-coded step indices are a liability in this file. The normative region gained a `mask` on
+    the ragged key edge after these tests were written and every index below it shifted by one, so
+    a mutation test aimed at `body[17]` silently started mutating the `layout`. Locating a step by
+    its kind and a discriminating field survives the next insertion too.
+    """
+    hits = [
+        i
+        for i, step in enumerate(body)
+        if list(step) == [kind] and all(step[kind].get(k) == v for k, v in fields.items())
+    ]
+    assert len(hits) == 1, f"expected exactly one `{kind}` step with {fields}, found {hits}"
+    return hits[0]
+
+
 def with_scale(doc: dict, operand: float = 0.125) -> dict:
     """The region plus the `elementwise` score scale the reference applies before the softmax."""
     doc = copy.deepcopy(doc)
-    loop_body(doc).insert(
-        4,
+    body = loop_body(doc)
+    body.insert(
+        step_at(body, "matmul", acc="Sc") + 1,
         {
             "elementwise": {
                 "role": "vec",
@@ -91,6 +109,14 @@ def with_scale(doc: dict, operand: float = 0.125) -> dict:
             }
         },
     )
+    return doc
+
+
+def without_mask(doc: dict) -> dict:
+    """The region with its score `mask` step dropped -- the mutant the realization must follow."""
+    doc = copy.deepcopy(doc)
+    body = loop_body(doc)
+    body.pop(step_at(body, "mask", dst="Sc"))
     return doc
 
 
@@ -152,21 +178,32 @@ def test_the_normative_region_matches(doc, target):
     assert region.threads == 128
     assert region.form == "head"
     assert region.params == ("B", "S", "D", "H")
-    assert region.mask is None
+    # the ragged-key-edge mask, in GLOBAL key coordinates against the `S` param
+    assert region.mask == ("(((kt * BN) + c) < S)", "-INFINITY")
     assert region.scale is None
     assert region.pad == (True, True, True)
     assert region.async_copy == (True, True, True)
     assert region.store_mask is True
 
 
-def test_the_causal_variant_differs_only_by_the_mask_and_the_trip_count(doc, causal_doc, target):
+def test_the_causal_variant_differs_by_the_predicate_and_the_trip_count(doc, causal_doc, target):
+    """Both regions mask; causality is in the *predicate* and the trip count, not in the step.
+
+    An earlier version of this test asserted "the causal variant is the non-causal one plus a
+    `mask`". That was a coincidence of a defective document, not a property of causality: the
+    non-causal region needs a `mask` of its own on the ragged key edge, because a zero-padded key
+    scores 0.0 and `exp(0 - m)` lands in the softmax denominator of every query row.
+
+    The causal region needs no *separate* key-edge predicate, and the reason is the non-obvious
+    part: a key index at or past `S` is greater than every valid query index (queries are also
+    bounded by `S`), so `q_idx >= k_idx` already excludes it. One predicate does both jobs.
+    """
     plain, causal = (match(view(d), target) for d in (doc, causal_doc))
-    assert plain.mask is None
-    assert causal.mask is not None
-    predicate, value = causal.mask
-    # the predicate is in GLOBAL coordinates, with `index` bound to the tile-local row/column
-    assert predicate == "(((bm * BM) + r) >= ((kt * BN) + c))"
-    assert value == "-INFINITY"
+    assert plain.mask is not None and causal.mask is not None
+    # both predicates are in GLOBAL coordinates, with `index` bound to the tile-local row/column
+    assert plain.mask[0] == "(((kt * BN) + c) < S)"
+    assert causal.mask[0] == "(((bm * BM) + r) >= ((kt * BN) + c))"
+    assert plain.mask[1] == causal.mask[1] == "-INFINITY"  # -inf before the softmax, not 0 after
     assert plain.trips == "((S + BN - 1) / BN)"
     assert causal.trips == "(((bm * BM) + BM) / BN)"  # truncated at the diagonal (contract §10.3)
 
@@ -257,17 +294,22 @@ def test_the_two_index_map_forms_emit_their_own_host_entry(doc, target):
 
 
 @needs_nvcc
-@pytest.mark.parametrize("path", [EXAMPLE, CAUSAL])
-def test_the_emitted_device_source_compiles_for_sm86(path, target, tmp_path):
-    kernel = lower(view(with_scale(read(path))), target)
-    ptx = compile_ptx(kernel, tmp_path / f"{path.stem}.ptx")
+@pytest.mark.parametrize(
+    ("path", "masked"), [(EXAMPLE, True), (CAUSAL, True), (EXAMPLE, False)], ids=["key", "cau", "no"]
+)
+def test_the_emitted_device_source_compiles_for_sm86(path, masked, target, tmp_path):
+    doc = with_scale(read(path))
+    kernel = lower(view(doc if masked else without_mask(doc)), target)
+    ptx = compile_ptx(kernel, tmp_path / f"{path.stem}-{masked}.ptx")
     text = ptx.read_text(encoding="utf-8")
     assert "wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32" in text  # fp32 tensor-core accumulate
     assert "ex2.approx.f32" in text  # the `elementwise exp` realization
     assert "cvt.rn.f16.f32" in text  # the two roundings, nearest-even
     assert "div.rn.f32" in text  # the epilogue `rescale op: div`
     assert "cp.async.cg.shared.global" in text  # the declared `async: true` staging
-    assert ("selp.f32" in text) == (path is CAUSAL)  # the `mask` step's predicated select
+    # the `mask` step is the only source of a predicated select, in either predicate's spelling:
+    # both normative documents declare one, and dropping it takes the `selp` out of the PTX
+    assert ("selp.f32" in text) == masked
 
 
 @needs_nvcc
@@ -282,7 +324,8 @@ def test_the_attention_region_compiles_for_sm86(target, tmp_path):
 def test_dropping_a_declared_wait_removes_exactly_that_barrier(doc, target):
     before = lower(view(doc), target).source
     mutant = copy.deepcopy(doc)
-    loop_body(mutant)[17]["matmul"].pop("wait")  # the output matmul's Ph.full / Vt.full
+    body = loop_body(mutant)
+    body[step_at(body, "matmul", acc="acc")]["matmul"].pop("wait")  # the output matmul's Ph/Vt full
     after = lower(view(mutant), target).source
     assert "operand `full`: Ph and Vt are published" in before
     assert "operand `full`: Ph and Vt are published" not in after
@@ -293,7 +336,8 @@ def test_dropping_a_declared_wait_removes_exactly_that_barrier(doc, target):
 def test_dropping_a_declared_pad_removes_exactly_that_guard(doc, target):
     before = lower(view(doc), target).source
     mutant = copy.deepcopy(doc)
-    loop_body(mutant)[0]["copy"].pop("pad")  # the key tile's `pad: zero`
+    body = loop_body(mutant)
+    body[step_at(body, "copy", dst="Ks[kt]")]["copy"].pop("pad")  # the key tile's `pad: zero`
     after = lower(view(mutant), target).source
     assert before.count("// pad: zero") == 3
     assert after.count("// pad: zero") == 2
@@ -301,17 +345,19 @@ def test_dropping_a_declared_pad_removes_exactly_that_guard(doc, target):
 
 
 def test_dropping_the_stores_mask_removes_the_bounds_check(doc, target):
+    """`mask: true` on the store is the QUERY-axis guard -- a different axis from the score mask."""
     mutant = copy.deepcopy(doc)
-    mutant["body"][7]["copy"].pop("mask")
+    mutant["body"][step_at(mutant["body"], "copy", mask=True)]["copy"].pop("mask")
     assert "if (m0 + r < S) Og[" not in lower(view(mutant), target).source
     assert "if (m0 + r < S) Og[" in lower(view(doc), target).source
 
 
-def test_dropping_the_mask_step_removes_the_predicate(causal_doc, target):
-    before = lower(view(causal_doc), target).source
-    mutant = copy.deepcopy(causal_doc)
-    mutant["body"][4]["for"]["body"].pop(4)
-    after = lower(view(mutant), target).source
+@pytest.mark.parametrize("name", ["doc", "causal_doc"])
+def test_dropping_the_mask_step_removes_the_predicate(name, target, request):
+    """Both normative documents declare a score `mask`, so both must lose its guard when it goes."""
+    source = request.getfixturevalue(name)
+    before = lower(view(source), target).source
+    after = lower(view(without_mask(source)), target).source
     assert "// mask: `value` where FALSE" in before
     assert "mask" not in after[after.index("sdpa_kernel(") :].replace("Og[", "")
 
@@ -358,7 +404,8 @@ def test_a_carried_buffer_may_not_also_be_staged(doc, target):
 
 def test_a_wrong_step_kind_is_refused_at_its_own_index(doc, target):
     mutant = copy.deepcopy(doc)
-    loop_body(mutant)[12] = {"copy": {"role": "vec", "src": "rsum", "dst": "l"}}
+    body = loop_body(mutant)
+    body[step_at(body, "rescale", dst="l")] = {"copy": {"role": "vec", "src": "rsum", "dst": "l"}}
     with pytest.raises(LoweringError) as exc:
         lower(view(mutant), target)
     code, pointer = located(exc)
@@ -377,7 +424,8 @@ def test_an_extra_step_is_refused_with_the_expected_sequence(doc, target):
 
 def test_a_where_predicate_over_an_unknown_name_names_what_is_in_scope(causal_doc, target):
     mutant = copy.deepcopy(causal_doc)
-    loop_body(mutant)[4]["mask"]["where"] = "bm*tile.m + q_idx >= nonsense"
+    body = loop_body(mutant)
+    body[step_at(body, "mask", dst="Sc")]["mask"]["where"] = "bm*tile.m + q_idx >= nonsense"
     with pytest.raises(LoweringError) as exc:
         lower(view(mutant), target)
     code, pointer = located(exc)
@@ -388,7 +436,8 @@ def test_a_where_predicate_over_an_unknown_name_names_what_is_in_scope(causal_do
 
 def test_a_where_that_is_not_a_predicate_is_refused(causal_doc, target):
     mutant = copy.deepcopy(causal_doc)
-    loop_body(mutant)[4]["mask"]["where"] = "bm*tile.m + q_idx"
+    body = loop_body(mutant)
+    body[step_at(body, "mask", dst="Sc")]["mask"]["where"] = "bm*tile.m + q_idx"
     with pytest.raises(LoweringError) as exc:
         lower(view(mutant), target)
     assert located(exc)[0] == "L-TEMPLATE"
@@ -396,9 +445,14 @@ def test_a_where_that_is_not_a_predicate_is_refused(causal_doc, target):
 
 
 def test_a_where_may_name_a_param_and_combine_comparisons(causal_doc, target):
-    """The ragged-key-edge repair: a conjunction over a `param`, which §10.3 allows."""
+    """A conjunction over a `param`, which §10.3 allows: causality AND the key edge together.
+
+    The causal region does not *need* the second clause -- a key past `S` is above every valid
+    query index -- but spelling it is legal, and the printer must handle `&&` and a `param`.
+    """
     mutant = copy.deepcopy(causal_doc)
-    mutant["body"][4]["for"]["body"][4]["mask"]["where"] = (
+    body = loop_body(mutant)
+    body[step_at(body, "mask", dst="Sc")]["mask"]["where"] = (
         "bm*tile.m + q_idx >= kt*tile.n + k_idx && kt*tile.n + k_idx < S"
     )
     region = match(view(mutant), target)
@@ -484,19 +538,19 @@ def test_difftest_against_the_group_reference(capsys):
     block's own shape bindings and compares against `GROUP_REFERENCES[("sdpa",)]` at
     `max(ATOL, sdpa_atol_floor(...))` -- derived per case, never a constant picked to pass.
 
-    Two expectations are stated here rather than hidden, because they are properties of the
-    *document*, not of the kernel, and a failure should be read as such:
+    Two things are stated here rather than hidden, because they are properties of the *document*,
+    not of the kernel, and a failure should be read as such:
 
     * without the `elementwise` score scale the region computes an unscaled softmax and misses the
       reference by O(1) -- which is why `with_scale` is applied. The other sound spelling is the
       catalog's `fold_attn_scale` rewrite, which scales the q rows of `w_qkv` upstream instead;
-    * the non-causal region visits `ceil_div(S, tile.n)` key tiles, so when `tile.n` does not
-      divide `S` the zero-padded keys of the last tile each contribute `exp(0 - m)` to the softmax
-      denominator of every query row -- the store's `mask: true` only drops padded query *rows*.
-      `S = 77` with `tile.n = 32` is exactly that case, and it is excluded here rather than
-      silently expected to pass. The repair is one more predicate on the score tile
-      (`mask: {where: "kt*tile.n + k_idx < S"}`); causal regions do not need it, because
-      `q_idx >= k_idx` already excludes every key past the query index.
+    * `S = 77` with `tile.n = 32` is the RAGGED KEY EDGE, and it is a deliberate positive case: it
+      is the only binding here that exercises the document's score `mask`. The last key tile holds
+      19 padded columns, each reading as zero under `pad: zero` and therefore scoring exactly 0.0;
+      `exp(0 - m)` would land in the softmax denominator of every query row, valid rows included,
+      and the store's `mask: true` is on the query axis and cannot undo it. Without the mask this
+      binding fails by max|err| 0.073 with the row-0 denominator inflated 1.23x. If it fails *with*
+      the mask, the realization of the predicate is wrong, not the document.
 
     The margin of every binding is printed, because §7.5 asks for the margin to be published
     alongside the verdict.
@@ -511,13 +565,16 @@ def test_difftest_against_the_group_reference(capsys):
         pytest.skip("requires an NVIDIA GPU")
     doc = with_scale(read(EXAMPLE))
     head_dim = doc["tile"]["k"]
-    tile_n = doc["tile"]["n"]
-    doc["body"][4]["for"]["body"][4]["elementwise"]["operand"] = 1.0 / math.sqrt(head_dim)
+    body = loop_body(doc)
+    body[step_at(body, "elementwise", op="scale")]["elementwise"]["operand"] = 1.0 / math.sqrt(
+        head_dim
+    )
     module = lower(view(doc), target_for(load_device("sm86"))).build()
     failures, rows = [], []
-    for batch, seq, model, heads in ((1, 64, 512, 8), (2, 128, 256, 4), (1, 1024, 512, 8)):
+    # 77 is the block's own sequence length and the ragged-key-edge case; the rest divide tile.n
+    shapes = ((1, 64, 512, 8), (2, 77, 256, 4), (2, 128, 256, 4), (1, 1024, 512, 8))
+    for batch, seq, model, heads in shapes:
         assert model // heads == head_dim, "the document's tile.k pins the head dimension"
-        assert seq % tile_n == 0, "a ragged key edge is a document defect, not a kernel one"
         generator = torch.Generator(device="cuda").manual_seed(0)
         q, k, v = (
             torch.randn(

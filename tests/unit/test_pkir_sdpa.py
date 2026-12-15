@@ -183,16 +183,37 @@ def test_the_online_softmax_region_is_also_g2_clean(path: Path) -> None:
     assert diags == [], [d.to_dict() for d in diags]
 
 
-def test_the_causal_variant_is_the_non_causal_one_plus_a_mask() -> None:
-    """§10.3's claim that the causal form is a two-line diff, kept true by this assertion."""
+def test_the_causal_variant_differs_by_its_predicate_and_its_trip_count() -> None:
+    """§10.3's two-line diff, stated as what it actually is: the same steps, a different `where`.
+
+    This test used to assert "the causal variant is the non-causal one PLUS a `mask`". That was
+    never a property of causality -- it was a property of a defective non-causal document, which
+    scored zero-padded keys at 0.0 and let `exp(0 - m)` into the softmax denominator of every
+    query row (the store's `mask: true` is on the query axis and cannot undo it). The non-causal
+    region now carries a `mask` of its own on the ragged key edge, so **both** documents mask and
+    the diff is in the predicate.
+
+    The causal region needs no separate key-edge clause, and that is the non-obvious part worth
+    writing down: queries are bounded by `S` too, so a key index at or past `S` is above every
+    valid query index and `q_idx >= k_idx` already excludes it. One predicate does both jobs.
+    """
 
     plain, causal = sdpa_doc(SDPA), sdpa_doc(SDPA_CAUSAL)
-    plain_loop, causal_loop = loop_body(plain), loop_body(causal)
-    masks = [step for step in causal_loop if "mask" in step]
-    assert len(masks) == 1
-    assert masks[0]["mask"]["where"] == "bm*tile.m + q_idx >= kt*tile.n + k_idx"
-    assert masks[0]["mask"]["index"] == ["q_idx", "k_idx"]
-    assert [step for step in causal_loop if "mask" not in step] == plain_loop
+    masks = {}
+    for name, data in (("plain", plain), ("causal", causal)):
+        found = [step for step in loop_body(data) if "mask" in step]
+        assert len(found) == 1, f"the {name} region declares exactly one score mask"
+        masks[name] = found[0]["mask"]
+        # both bind the same tile-local axis names and write -inf BEFORE the softmax, not 0 after
+        assert masks[name]["index"] == ["q_idx", "k_idx"]
+        assert masks[name]["dst"] == "Sc"
+        assert masks[name]["value"] == float("-inf")
+    assert masks["plain"]["where"] == "kt*tile.n + k_idx < S"
+    assert masks["causal"]["where"] == "bm*tile.m + q_idx >= kt*tile.n + k_idx"
+    # the step SEQUENCE is identical: drop each region's mask and the two bodies coincide
+    assert [step for step in loop_body(causal) if "mask" not in step] == [
+        step for step in loop_body(plain) if "mask" not in step
+    ]
     # The only other edit: the loop stops at the diagonal, so no trip sees an all-masked row.
     plain_for = next(step["for"] for step in plain["body"] if "for" in step)
     causal_for = next(step["for"] for step in causal["body"] if "for" in step)
@@ -227,9 +248,12 @@ def test_the_region_reaches_the_lowering_and_is_now_covered(path: Path) -> None:
     # `rescale`: a read-modify-write by a per-row vector, on both carried targets
     assert "lrun[r] = lrun[r] * alpha[r];" in source
     assert "Cs[r][c] = Cs[r][c] * alpha[r];" in source
-    # `mask`: realized only by the causal document, and in global coordinates
-    predicated = "if (!(((bm * BM) + r) >= ((kt * BN) + c)))" in source
-    assert predicated == (path is SDPA_CAUSAL)
+    # `mask`: both documents mask, in global coordinates; the CAUSAL predicate only the causal one
+    assert "// mask: `value` where FALSE" in source
+    causal_predicate = "if (!(((bm * BM) + r) >= ((kt * BN) + c)))" in source
+    key_edge_predicate = "if (!(((kt * BN) + c) < S))" in source
+    assert causal_predicate == (path is SDPA_CAUSAL)
+    assert key_edge_predicate == (path is SDPA)
     # fp32 accumulators, and f16 exactly twice: P into the mma operand tile, and the store
     assert source.count("wmma::fragment<wmma::accumulator, MMA_M, MMA_N, MMA_K, float>") == 2
     assert source.count("__float2half") == 2

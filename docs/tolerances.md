@@ -225,6 +225,18 @@ now prints an `evidence` dict carrying the derived floor, the verdict, `max_abs_
 elements that still miss `2e-2` are the near-zero ones this derivation predicts. One run confirms or
 refutes the whole analysis.
 
-Also unverified, and worth fixing: `ShapeResult` records no tolerance, so a G4 pass in
-`diagnostics/latest.json` does not say what it was compared at. With a derived per-case tolerance
-that matters more than it did with a constant, and `difftest/harness.py` is not this track's file.
+**Both of those are now closed by measurement.**
+
+The confirming run came back from the RTX 3070 and the derivation holds: predicted floor ≈ 0.344,
+**measured `atol_floor` 0.34662**; `max_abs_err` **0.125** at a `|ref|` of **0.282** while
+`max|ref|` is **154.875** — the cancellation signature the analysis predicts, not the largest
+element. The prediction was falsifiable and stated as such beforehand ("if `max_abs_err` comes back
+near 0.34 the CPU model is wrong and this must be reopened"); it did not. The kernel sits at 0.36 of
+its own bound, where a tolerance fitted to the observed failure would have landed just above 0.125.
+
+`ShapeResult` now carries the `atol` and `rtol` a verdict was reached at, `None` meaning *nothing
+was compared* rather than "the default". Because `_run_case` compares at `max(atol, atol_floor)`,
+the **derived** floor is what gets recorded. Measured on CPU for the fused group over `qkv_v0`:
+`0.34430 / 0.33149 / 0.02035` — three different per-binding floors, all three above the standing
+`ATOL = 2e-2`, while an unfused `single` `linear` group records a plain `2e-2`. That difference was
+previously invisible in the artifact.

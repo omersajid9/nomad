@@ -20,6 +20,13 @@ than only a name. The canonical body is:
 5  for kt       stage x and the gain again, broadcast both over the tile, multiply, store
 ```
 
+Two spellings of pass two are covered, because the IR has two: the **gain** form that
+`harness/templates.py` scaffolds for a graph `rmsnorm` op (`copy x, copy g, broadcast, broadcast,
+elementwise, elementwise, copy`, seven steps, host entry `f(x, g)`), and the **gain-free** form of
+`examples/rmsnorm.pkir.yaml`, the proposal's named fallback region (`copy, broadcast, elementwise,
+copy`, four steps, host entry `f(x)`). They are the same region with and without `g`, so they share
+a template rather than a diagnostic.
+
 Numerics (pkir-spec §5's equivalence obligation), and the tolerance they imply:
 
 * the row sum of squares accumulates in **fp32** (`float`), never in f16;
@@ -67,7 +74,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from string import Template
-from typing import Any, ClassVar
+from typing import Any
 
 from nomad.lowering.common import LoweringError, const_int, to_cpp
 from nomad.lowering.cuda.fused_norm_gemm import _float, _pinned_extent, _staged
@@ -109,6 +116,7 @@ class RmsNormRegion:
     stages: int
     ldx: int
     workers: int  # `placement.*.workers`, counted in warps as everywhere else
+    gained: bool  # pass two applies a declared gain (the seven-step spelling)
     fill_stat: float  # `fill` of the row-statistic accumulator
     reduce_init: float  # `reduce.init`, or the identity of `add`
     mean_op: str  # "div" | "scale"
@@ -137,7 +145,7 @@ class RmsNormRegion:
         bm, _, bk = self.tile
         return (
             2 * self.stages * bm * self.ldx,  # Xs: the staged activation tile
-            2 * bk,  # Gs: the gain slice
+            *((2 * bk,) if self.gained else ()),  # Gs: the gain slice, when one is declared
             4 * bm,  # sq: the row sum of squares
             4 * bm,  # inv: the row scale
         )
@@ -191,17 +199,21 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
 
     norm = norm_loop["body"]
     _expect(
-        len(norm) == 7,
+        len(norm) in (4, 7),
         _NORM,
-        "expected copy, copy, broadcast, broadcast, elementwise, elementwise, copy",
+        "expected `copy, copy, broadcast, broadcast, elementwise, elementwise, copy` (pass two "
+        "with the gain the graph's rmsnorm op applies) or `copy, broadcast, elementwise, copy` "
+        f"(the gain-free examples/rmsnorm.pkir.yaml); this loop has {len(norm)} steps",
     )
+    gained = len(norm) == 7
     load_x = _step(norm, 0, "copy", _NORM)
-    load_g = _step(norm, 1, "copy", _NORM)
-    row_scale = _step(norm, 2, "broadcast", _NORM)
-    gain = _step(norm, 3, "broadcast", _NORM)
-    combine = _step(norm, 4, "elementwise", _NORM)
-    normalize = _step(norm, 5, "elementwise", _NORM)
-    store = _step(norm, 6, "copy", _NORM)
+    load_g = _step(norm, 1, "copy", _NORM) if gained else None
+    row_scale = _step(norm, 2 if gained else 1, "broadcast", _NORM)
+    gain = _step(norm, 3, "broadcast", _NORM) if gained else None
+    combine = _step(norm, 4, "elementwise", _NORM) if gained else None
+    normalize = _step(norm, 5 if gained else 2, "elementwise", _NORM)
+    store = _step(norm, 6 if gained else 3, "copy", _NORM)
+    store_at = f"{_NORM}/{6 if gained else 3}/copy"
     kt = norm_loop["var"]
 
     # Buffers are identified from the steps that name them, so the document chooses the names.
@@ -211,14 +223,14 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         f"{_STAT}/0/copy/dst",
         f"both passes must stage the activation through {xs_buf}",
     )
-    gs_buf = _flat(load_g["dst"])
+    gs_buf = _flat(load_g["dst"]) if load_g else ""
     xsq_buf = _flat(square["dst"])
     sqt_buf = _flat(rows["dst"])
     sq_buf = _flat(fill_stat["dst"])
     inv_buf = _flat(rsqrt["dst"])
     rs_buf = _flat(row_scale["dst"])
-    gt_buf = _flat(gain["dst"])
-    st_buf = _flat(combine["dst"])
+    gt_buf = _flat(gain["dst"]) if gain else ""
+    st_buf = _flat(combine["dst"]) if combine else ""
     h_buf = _flat(normalize["dst"])
 
     # The RMSNorm chain: square -> row sum -> accumulate -> mean -> + eps -> rsqrt -> broadcast ->
@@ -236,10 +248,34 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         (mean, "/body/2/elementwise", {"src": sq_buf, "dst": sq_buf}),
         (eps_step, "/body/3/elementwise", {"src": sq_buf, "dst": sq_buf, "op": "add"}),
         (rsqrt, "/body/4/elementwise", {"src": sq_buf, "op": "rsqrt"}),
-        (row_scale, f"{_NORM}/2/broadcast", {"src": inv_buf, "axis": "row"}),
-        (gain, f"{_NORM}/3/broadcast", {"src": gs_buf, "axis": "col"}),
-        (combine, f"{_NORM}/4/elementwise", {"src": gt_buf, "op": "mul", "operand": rs_buf}),
-        (normalize, f"{_NORM}/5/elementwise", {"src": norm_stage, "op": "mul", "operand": st_buf}),
+        (
+            row_scale,
+            f"{_NORM}/{2 if gained else 1}/broadcast",
+            {"src": inv_buf, "axis": "row"},
+        ),
+        *(
+            (
+                (gain, f"{_NORM}/3/broadcast", {"src": gs_buf, "axis": "col"}),
+                (
+                    combine,
+                    f"{_NORM}/4/elementwise",
+                    {"src": gt_buf, "op": "mul", "operand": rs_buf},
+                ),
+                (
+                    normalize,
+                    f"{_NORM}/5/elementwise",
+                    {"src": norm_stage, "op": "mul", "operand": st_buf},
+                ),
+            )
+            if gained
+            else (
+                (
+                    normalize,
+                    f"{_NORM}/2/elementwise",
+                    {"src": norm_stage, "op": "mul", "operand": rs_buf},
+                ),
+            )
+        ),
     )
     for step, pointer, wanted in chain:
         for key, value in wanted.items():
@@ -263,23 +299,24 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         "the row accumulator starts at add's identity",
         "L-RESOURCE",
     )
-    _expect(_flat(store["src"]) == h_buf, f"{_NORM}/6/copy/src", f"expected {h_buf}")
-    _expect(store.get("cast") == "f16", f"{_NORM}/6/copy/cast", "expected f16")
+    _expect(_flat(store["src"]) == h_buf, f"{store_at}/src", f"expected {h_buf}")
+    _expect(store.get("cast") == "f16", f"{store_at}/cast", "expected f16")
 
-    # Tensors: X[M, K] and the rank-1 gain G[K] in, H[M, K] out, all f16.
+    # Tensors: X[M, K] and, when declared, the rank-1 gain G[K] in; H[M, K] out, all f16.
     x_name = _flat(stat_copy["src"]).split("[")[0]
-    g_name = _flat(load_g["src"]).split("[")[0]
+    g_name = _flat(load_g["src"]).split("[")[0] if load_g else ""
     h_name = _flat(store["dst"]).split("[")[0]
     tensors = doc["tensors"]
-    for name in (x_name, g_name, h_name):
+    for name in (x_name, h_name, *((g_name,) if gained else ())):
         _expect(tensors.get(name, {}).get("dtype") == "f16", f"/tensors/{name}", "expected f16")
     _expect(tensors[h_name].get("out") is True, f"/tensors/{h_name}/out", "the store target")
     m, k = (str(d) for d in tensors[x_name]["shape"])
-    _expect(
-        [str(d) for d in tensors[g_name]["shape"]] == [k],
-        f"/tensors/{g_name}/shape",
-        f"the RMSNorm gain must be the rank-1 tensor [{k}]",
-    )
+    if gained:
+        _expect(
+            [str(d) for d in tensors[g_name]["shape"]] == [k],
+            f"/tensors/{g_name}/shape",
+            f"the RMSNorm gain must be the rank-1 tensor [{k}]",
+        )
     _expect(
         [str(d) for d in tensors[h_name]["shape"]] == [m, k],
         f"/tensors/{h_name}/shape",
@@ -298,9 +335,11 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
     canon = {
         f"{_STAT}/0/copy/src": (stat_copy["src"], rows_of(x_name, ks)),
         f"{_NORM}/0/copy/src": (load_x["src"], rows_of(x_name, kt)),
-        f"{_NORM}/1/copy/src": (load_g["src"], f"{g_name}[{kt}*tile.k:{kt}*tile.k+tile.k]"),
-        f"{_NORM}/6/copy/dst": (store["dst"], rows_of(h_name, kt)),
+        f"{store_at}/dst": (store["dst"], rows_of(h_name, kt)),
     }
+    if load_g:
+        slice_g = f"{g_name}[{kt}*tile.k:{kt}*tile.k+tile.k]"
+        canon[f"{_NORM}/1/copy/src"] = (load_g["src"], slice_g)
     for pointer, (written, want) in canon.items():
         _expect(_flat(written) == want, pointer, f"expected {want}")
 
@@ -325,11 +364,12 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         return buf
 
     xs = buffer(xs_buf, (_SHARED,), "f16", (bm, bk))
-    buffer(gs_buf, (_SHARED,), "f16", (bk,))
+    if gained:
+        buffer(gs_buf, (_SHARED,), "f16", (bk,))
     buffer(sq_buf, (_SHARED,), "f32", (bm,))
     buffer(inv_buf, (_SHARED,), "f32", (bm,))
     buffer(sqt_buf, _LIFTABLE, "f32", (bm,))
-    for name in (xsq_buf, rs_buf, gt_buf, st_buf, h_buf):
+    for name in (xsq_buf, rs_buf, h_buf, *((gt_buf, st_buf) if gained else ())):
         buffer(name, _LIFTABLE, "f32", (bm, bk))
     stages = const_int(xs.get("stages", 1), tile, f"/buffers/{xs_buf}/stages")
     _expect(stages >= 1, f"/buffers/{xs_buf}/stages", "at least one stage")
@@ -417,6 +457,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         stages=stages,
         ldx=ldx,
         workers=int(workers),
+        gained=gained,
         fill_stat=float(fill_stat.get("value", 0.0)),
         reduce_init=float(rows.get("init") or 0.0),
         mean_op=str(mean["op"]),
@@ -426,7 +467,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         async_copy=load_x.get("async") is True and stat_copy.get("async") is True,
         pad=(
             load_x.get("pad") == "zero" and stat_copy.get("pad") == "zero",
-            load_g.get("pad") == "zero",
+            load_g is not None and load_g.get("pad") == "zero",
         ),
         mask=store.get("mask") is True,
         stat_full_edge=f"{xs_buf}.full" in _slots(square, "wait") | _slots(rows, "wait"),
@@ -434,10 +475,10 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
         scale_edge=f"{inv_buf}.full" in _slots(row_scale, "wait")
         or f"{xs_buf}.free" in _slots(load_x, "wait"),
         norm_full_edge=f"{xs_buf}.full" in _slots(normalize, "wait")
-        or f"{gs_buf}.full" in _slots(gain, "wait"),
+        or (gain is not None and f"{gs_buf}.full" in _slots(gain, "wait")),
         free_edge=bool(
             _slots(load_x, "wait") & {f"{xs_buf}.free"}
-            or _slots(load_g, "wait") & {f"{gs_buf}.free"}
+            or (load_g is not None and _slots(load_g, "wait") & {f"{gs_buf}.free"})
             or _slots(store, "signal") & {f"{xs_buf}.free"}
         ),
         assume=tuple(checked),
@@ -462,11 +503,23 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> RmsNormRegion:
 
 @dataclass(frozen=True)
 class LoweredRmsNormKernel(LoweredKernel):
-    """A `LoweredKernel` whose host entry takes the activation and the RMSNorm gain."""
+    """A `LoweredKernel` whose host entry takes the activation and, if declared, the gain."""
 
-    inputs: ClassVar[tuple[str, ...]] = ("x", "g")
     #: Region facts worth recording in `lowered/GROUP.json` (contract §6-§7: never defaulted).
     meta: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def inputs(self) -> tuple[str, ...]:  # type: ignore[override]
+        """The host entry's positional arguments (`difftest.groups.INPUTS_ATTR`)."""
+        region = self.region
+        assert isinstance(region, RmsNormRegion)
+        return ("x", "g") if region.gained else ("x",)
+
+    @property
+    def prototype(self) -> str:
+        """The host entry's C++ declaration, which `build()` hands to `load_inline`."""
+        args = ", ".join(f"torch::Tensor {name}" for name in self.inputs)
+        return f"torch::Tensor {self.function}({args});"
 
     def build(self):
         """Compile with nvcc and import; needs a CUDA toolchain, so tests call it on the GPU box."""
@@ -474,7 +527,7 @@ class LoweredRmsNormKernel(LoweredKernel):
 
         return load_inline(
             name=self.name,
-            cpp_sources=[f"torch::Tensor {self.function}(torch::Tensor x, torch::Tensor g);"],
+            cpp_sources=[self.prototype],
             cuda_sources=[self.source],
             functions=[self.function],
             extra_cuda_cflags=list(self.cuda_cflags),
@@ -488,6 +541,7 @@ def region_meta(r: RmsNormRegion) -> dict[str, Any]:
         "template": TEMPLATE,
         "passes": 2,
         "online_state": False,
+        "gain": r.gained,
         "mean_divisor": r.mean_operand,
         "mean_op": r.mean_op,
         "pinned_axis": r.pinned_k,
@@ -516,6 +570,14 @@ def lower(doc: Mapping, target: CudaTarget = SM86) -> LoweredRmsNormKernel:
     )
 
 
+#: Host checks the gain adds: it is the rank-1 `[K]` tensor the document declares.
+_GAIN_CHECKS = """  TORCH_CHECK(g.is_cuda() && g.scalar_type() == torch::kHalf,
+              "g must be a float16 CUDA tensor");
+  TORCH_CHECK(g.dim() == 1 && g.size(0) == x.size(1), "expected the RMSNorm gain g[K]");
+  g = g.contiguous();
+"""
+
+
 def _gain(pad: bool) -> str:
     """One element of the per-K-tile gain copy, zero-filled past the tensor extent under `pad`."""
     if pad:
@@ -539,11 +601,13 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         for text in r.unchecked_assume
     )
     dynamic = r.shared_bytes_aligned > target.static_shared_bytes
-    decls: list[SmemDecl] = [
-        ("half", "Xs", "[STAGES][BM][LDX]", r.smem_parts[0], 128),
-        ("half", "Gs", "[BK]", r.smem_parts[1], 16),
-        ("float", "sq", "[BM]", r.smem_parts[2], 16),
-        ("float", "inv", "[BM]", r.smem_parts[3], 16),
+    parts = iter(r.smem_parts)
+    decls: list[SmemDecl] = [("half", "Xs", "[STAGES][BM][LDX]", next(parts), 128)]
+    if r.gained:
+        decls.append(("half", "Gs", "[BK]", next(parts), 16))
+    decls += [
+        ("float", "sq", "[BM]", next(parts), 16),
+        ("float", "inv", "[BM]", next(parts), 16),
     ]
     setup, smem_arg = smem_setup("rmsnorm_kernel", r.shared_bytes_aligned, dynamic)
     lifted = (
@@ -567,7 +631,21 @@ def emit(r: RmsNormRegion, target: CudaTarget = SM86) -> str:
         chunk=target.chunk_bytes // 2,
         eps=f"{r.eps!r}f",
         load_x=_load("Xs_st", "LDX", "X", "M", "m0", r.async_copy, r.pad[0]),
-        load_g=_gain(r.pad[1]),
+        gain_param=", const half* __restrict__ G" if r.gained else "",
+        gain_arg="\n      reinterpret_cast<const half*>(g.data_ptr<at::Half>()),"
+        if r.gained
+        else "",
+        gain_entry=", torch::Tensor g" if r.gained else "",
+        gain_checks=_GAIN_CHECKS if r.gained else "",
+        load_g=f"""    for (int c = tid; c < BK; c += THREADS) {{
+      {_gain(r.pad[1])}
+    }}
+"""
+        if r.gained
+        else "    // no gain is declared: pass two applies the row scale alone\n",
+        scale="__half2float(Gs[c]) * inv[r];  // broadcast col x broadcast row"
+        if r.gained
+        else "inv[r];  // the broadcast row scale; this region declares no gain",
         fill_stat=f"{r.fill_stat!r}f",
         reduce_init=f"{r.reduce_init!r}f",
         mean=r.mean_cpp,
@@ -645,7 +723,7 @@ __device__ __forceinline__ void load_x(half* Xs_st, const half* __restrict__ X, 
 }
 
 __global__ void __launch_bounds__(THREADS)
-rmsnorm_kernel(const half* __restrict__ X, const half* __restrict__ G, half* __restrict__ y,
+rmsnorm_kernel(const half* __restrict__ X$gain_param, half* __restrict__ y,
                int M, int K) {
 $smem
 
@@ -700,16 +778,13 @@ $smem
     const int kn = kt + STAGES - 1;
     if (kn < k_tiles) load_x(&Xs[kn % STAGES][0][0], X, M, K, m0, kn * BK, tid);
     $commit
-    for (int c = tid; c < BK; c += THREADS) {
-      $load_g
-    }
-    $norm_full_wait
+$load_g    $norm_full_wait
 
     for (int i = tid; i < BM * BK; i += THREADS) {
       const int r = i / BK, c = i % BK;
-      // The broadcast gain and row scale combined, then applied to the staged activation: one
-      // fp32 product, rounded to f16 exactly once by the store's `cast: f16`.
-      const float scale = __half2float(Gs[c]) * inv[r];  // broadcast col x broadcast row
+      // The broadcast scale applied to the staged activation: one fp32 product, rounded to f16
+      // exactly once by the store's `cast: f16`.
+      const float scale = $scale
       const float h = __half2float(Xs[s][r][c]) * scale;
       $store
     }
@@ -719,23 +794,18 @@ $smem
 
 }  // namespace
 
-torch::Tensor $kernel(torch::Tensor x, torch::Tensor g) {
-  TORCH_CHECK(x.is_cuda() && g.is_cuda(), "x and g must be CUDA tensors");
-  TORCH_CHECK(x.scalar_type() == torch::kHalf && g.scalar_type() == torch::kHalf,
-              "x and g must be float16");
+torch::Tensor $kernel(torch::Tensor x$gain_entry) {
+  TORCH_CHECK(x.is_cuda() && x.scalar_type() == torch::kHalf, "x must be a float16 CUDA tensor");
   TORCH_CHECK(x.dim() == 2, "expected x[M, K]");
-  TORCH_CHECK(g.dim() == 1 && g.size(0) == x.size(1), "expected the RMSNorm gain g[K]");
   x = x.contiguous();
-  g = g.contiguous();
-  const int64_t M = x.size(0), K = x.size(1);
+$gain_checks  const int64_t M = x.size(0), K = x.size(1);
 $assume_checks  TORCH_CHECK(M <= INT_MAX && K <= INT_MAX, "sizes exceed int32");
   TORCH_CHECK(reinterpret_cast<uintptr_t>(x.data_ptr()) % 16 == 0, "x must be 16-byte aligned");
   auto y = torch::empty({M, K}, x.options());
   if (M == 0 || K == 0) return y;
 $smem_setup  const dim3 grid(1u, static_cast<unsigned>((M + BM - 1) / BM));
   rmsnorm_kernel<<<grid, THREADS, $smem_arg, at::cuda::getCurrentCUDAStream()>>>(
-      reinterpret_cast<const half*>(x.data_ptr<at::Half>()),
-      reinterpret_cast<const half*>(g.data_ptr<at::Half>()),
+      reinterpret_cast<const half*>(x.data_ptr<at::Half>()),$gain_arg
       reinterpret_cast<half*>(y.data_ptr<at::Half>()), static_cast<int>(M), static_cast<int>(K));
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   return y;
