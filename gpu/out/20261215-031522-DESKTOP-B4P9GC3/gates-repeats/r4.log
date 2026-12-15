@@ -1,0 +1,3 @@
+wrote gpu/out/20261215-031522-DESKTOP-B4P9GC3/gates-repeats/r4.csv (7 rows)
+  qkv_proj: scaffolded=1 deepest_admitted=G5
+  attention_block: scaffolded=6 deepest_admitted=G2

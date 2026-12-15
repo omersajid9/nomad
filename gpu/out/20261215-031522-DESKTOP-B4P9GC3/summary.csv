@@ -1,0 +1,4 @@
+stage,status,exit,seconds,artifact,note
+env,ok,0,0,env.json,"cuda_available=yes sm=sm_86"
+gates,ok,0,23,20261215-031522-DESKTOP-B4P9GC3/gates,"  attention_block: scaffolded=6 deepest_admitted=G2"
+mutants,ok,1,102,mutants/,"full 13/13 caught, 0 error, 100.0% (study exit 1)"

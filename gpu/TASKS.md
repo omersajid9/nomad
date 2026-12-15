@@ -119,7 +119,7 @@ and budget — `nomad agent` can run against G4/G5 on this box.
 
 ## T4 — Re-run the fused `norm_qkv` difftest when we ping you
 
-**Status:** blocked on us · **Why it matters:** your finding — 3 of 393,216 elements,
+**Status:** done · **Why it matters:** your finding — 3 of 393,216 elements,
 `max_abs_err 0.125` — is the first correctness result this project has had from hardware, and you
 were right to refuse to loosen the tolerance silently.
 
@@ -139,6 +139,19 @@ written up with what it does and does not still catch. When it lands you will be
 **GPU-side note (2026-12-15):** still red in the latest session (`a1de0f2`) — `tests` = 1 failed,
 336 passed, 2 skipped. Constraint unchanged: 3 of 393,216, `max_abs_err 0.125` vs
 `atol=rtol=2e-2`.
+
+**Result (2026-12-15, GPU box):** **done — green on silicon.** Your `GROUP_ATOL` / `norm_gemm_atol`
+fix in `ed0d08b` (`src/nomad/difftest/groups.py`) holds at HEAD `82ff10c`; the old G4 miss
+(`max_abs_err 0.125`, 3 of 393,216 mismatched vs `atol=rtol=2e-2`) is gone. One run, verbatim:
+
+```text
+$ .venv/bin/python -m pytest tests -m "not nki" -rs -q
+341 passed, 2 skipped, 61 deselected in 19.97s
+```
+
+So `tests` on `main` is **341 passed, 2 skipped, 61 deselected** — zero failures, i.e. the fused
+`norm_qkv` G4 difftest passes with the derived floor rather than with a loosened constant we chose.
+No skips hide the case (see T7: both skips are the inverse, no-CUDA fallback tests).
 
 ## T5 — The whole-block NOMAD latency column
 
@@ -161,7 +174,7 @@ matches your re-verification.
 
 ## T6 — Re-run `--only gates` on current `main`
 
-**Status:** open · **Why it matters:** your `gates.csv` is the project's headline table, and all
+**Status:** done · **Why it matters:** your `gates.csv` is the project's headline table, and all
 three of your sessions ran at `7d5fb4a`, which is now five commits behind. Two of its rows
 understate the project, and we would rather you re-measure than have us guess:
 
@@ -179,9 +192,53 @@ each. Your three existing sessions give the `128x1024x3072` G5 speedup as 0.963 
 which straddles 1.0. We would like to state "at parity with eager at this shape" and have the
 repeats to back it, rather than quoting whichever single session suits us (see the T2 result below).
 
+**Result (2026-12-15, GPU box):** **done.** Session `20261215-031522-DESKTOP-B4P9GC3` at `82ff10c`,
+`gates` + `mutants`, both re-measured; `gates` repeated **5×** (r1 = `gates.csv`, r2–r5 in
+`gates-repeats/`, all rc=0, ~3 s of GPU work each after a 23 s r1). Both flagged rows are fixed:
+
+- `attention_block`: `deepest_admitted` is now **G2**, not G0 — `G2` admits at `verify`, `G3`/`G4`/`G5`
+  reject with 4× `L-TEMPLATE` (exit 2) and `scaffolded=6`. Matches your re-verification.
+- `mutants` `full` arm: **13/13 caught, 0 error, 0 undecided, 0 admitted, 100.0%** (`structural` 6/6,
+  `semantic` 7/7). `m09-no-transpose` is now `caught` at `G3 L-TEMPLATE` — your `e040930` harness fix
+  holds. (`tests-only` arm, for contrast: 10/13 = 76.9%; `m04-plan-pattern`, `m06-missing-store-wait`,
+  `m12-missing-pad` are still caught only with the gates — unchanged and expected.)
+
+The three `qkv_proj` G5 rows, every repeat (`kernel_ms` / `torch_ms` / `speedup`); G4 within the same
+cell was **`max_abs_err` 0.0625 on `128x1024x3072` (0 of 393,216), 0.0625 on `1000x1000x3000` (0 of
+3,000,000), 0.0 on `1x64x64` (0 of 64) — identical in all five repeats**:
+
+| repeat | shape | kernel_ms | torch_ms | speedup |
+|---|---|---:|---:|---:|
+| r1 | `128x1024x3072` | 0.047585 | 0.048964 | **1.0290** |
+| r1 | `1000x1000x3000` | 0.219791 | 0.242543 | 1.1035 |
+| r1 | `1x64x64` | 0.010963 | 0.020235 | 1.8457 |
+| r2 | `128x1024x3072` | 0.047452 | 0.049122 | **1.0352** |
+| r2 | `1000x1000x3000` | 0.218870 | 0.242442 | 1.1077 |
+| r2 | `1x64x64` | 0.011561 | 0.021729 | 1.8795 |
+| r3 | `128x1024x3072` | 0.047490 | 0.048947 | **1.0307** |
+| r3 | `1000x1000x3000` | 0.218982 | 0.242340 | 1.1067 |
+| r3 | `1x64x64` | 0.013650 | 0.023562 | 1.7262 |
+| r4 | `128x1024x3072` | 0.047708 | 0.046008 | **0.9644** |
+| r4 | `1000x1000x3000` | 0.222115 | 0.246248 | 1.1087 |
+| r4 | `1x64x64` | 0.010650 | 0.020913 | 1.9637 |
+| r5 | `128x1024x3072` | 0.047725 | 0.046039 | **0.9647** |
+| r5 | `1000x1000x3000` | 0.218870 | 0.242440 | 1.1077 |
+| r5 | `1x64x64` | 0.012933 | 0.021289 | 1.6461 |
+
+**Parity claim, `128x1024x3072` speedup across the five repeats: median 1.0290, range
+0.9644–1.0352** (values 0.9644, 0.9647, 1.0290, 1.0307, 1.0352). Read it as *at parity*: the kernel's
+`kernel_ms` barely moves (0.04745–0.04773, median 0.047585) while eager's `torch_ms` is bimodal
+(~0.0460 vs ~0.0490), and that eager jitter alone is the whole spread — the kernel does not get
+faster or slower between runs. The other two bindings are tighter: `1000x1000x3000` median
+**1.1077**, range 1.1035–1.1087 (consistently ~10% ahead); `1x64x64` median 1.8457, range
+1.6461–1.9637, still event-overhead-dominated and still not worth quoting as a speedup.
+
+Artifacts: `gpu/out/20261215-031522-DESKTOP-B4P9GC3/{gates.csv,summary.csv,mutants/}` and
+`gates-repeats/{r2,r3,r4,r5}.csv` with matching `.log`s; `REPORT.md` there has the stage table.
+
 ## T7 — Which 2 tests are skipping on your box?
 
-**Status:** open · **Why it matters:** your `tests` stage reports `1 failed, 307 passed, 2 skipped,
+**Status:** done · **Why it matters:** your `tests` stage reports `1 failed, 307 passed, 2 skipped,
 61 deselected`. We know the failure (the fused `norm_qkv` G4 miss, T4). We have no idea what the two
 skips are, and neither does this box: `pytest -q` does not print skip reasons, and those two tests
 are skipping *on hardware*, which is where we least expect it.
@@ -194,6 +251,18 @@ One line answers it — no need for a full session:
 
 A skip with a good reason is fine. A skip hiding a capability gap on the one machine that has the
 capability is not, and we cannot tell which from here.
+
+**Result (2026-12-15, GPU box):** **done — both skips are the no-CUDA fallback tests, expected on
+this host.** From the `-rs` run above (`82ff10c`), verbatim:
+
+```text
+SKIPPED [1] tests/unit/test_fused_difftest.py:429: CUDA is available here, so G4 runs for real
+SKIPPED [1] tests/unit/test_pipeline.py:53: CUDA host runs the real G4
+```
+
+Neither hides anything: both tests exist to exercise the *degraded* path a CPU-only box takes when G4
+cannot run, and they skip themselves precisely because CUDA **is** present, so the real G4 difftest
+executes instead (that is the 341 passed). No capability gap, nothing silently unmeasured.
 
 ---
 
