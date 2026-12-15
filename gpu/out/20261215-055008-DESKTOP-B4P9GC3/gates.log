@@ -1,0 +1,6 @@
+# 2026-12-15T05:51:44-06:00
+# cmd: run_py gpu/_gates.py --out /home/hk/nomad/gpu/out/20261215-055008-DESKTOP-B4P9GC3/gates.csv --device sm86
+
+wrote /home/hk/nomad/gpu/out/20261215-055008-DESKTOP-B4P9GC3/gates.csv (8 rows)
+  qkv_proj: scaffolded=1 deepest_admitted=G5
+  attention_block: scaffolded=6 deepest_admitted=G1
