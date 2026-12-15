@@ -76,7 +76,10 @@ ENTRY_INPUTS = {
     "attn": ("q", "k", "v"),
     "merge": ("o",),
     "norm": ("x", "g"),
-    "split": ("qkv", "batch", "heads"),
+    # `split` is the one entry with trailing arguments that are not tensors: `[B*S, 3*D]` carries
+    # neither B nor H. They are declared by the graph's own param names, so `difftest.groups`
+    # resolves them against a shape binding by exact name rather than positionally.
+    "split": ("qkv", "B", "H"),
 }
 
 #: The one covered region whose *scaffold* is deliberately incomplete. PKIR v0.2 cannot name a

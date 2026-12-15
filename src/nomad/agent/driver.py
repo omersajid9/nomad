@@ -14,8 +14,19 @@ Response format (one or more blocks):
     ```
 
 `render_prompt` is deterministic and bounded: graph, catalog, plan, kernels and the latest
-diagnostics. A missing response, an unsafe path or a non-YAML block is an agent error, never a
-silent edit.
+diagnostics. An unsafe path is an agent error, never a silent edit. A reply that cannot be turned
+into an update at all (empty content, a non-JSON body, unparseable YAML, no file block) costs a
+**retry** rather than ending the run; see `run_agent` and `MAX_RETRIES`.
+
+Comparability, because this file's digest is a recorded experiment variable
+---------------------------------------------------------------------------
+`experiments/ablation/agent_ablation.py` stamps every row with `driver_sha256`, the first 16 hex
+digits of this file's SHA-256, precisely so two arms can be checked for comparability. Every T8/T9
+agent run was measured at `a913070cbb60e2fa`, which is this file **without** the retry policy
+below. Any edit here - including that one - changes the digest, so runs made with a different
+digest **cannot be pooled with T8/T9**: a retried run makes more model calls per step than those
+rows did, which moves `api_calls`, every token column and both cost columns. Report any experiment
+that uses a new digest as a new experiment, and do not re-stamp or re-interpret a committed CSV.
 """
 
 from __future__ import annotations
@@ -32,7 +43,7 @@ from pathlib import Path
 import yaml
 
 from nomad.harness.check import run_check
-from nomad.harness.workspace import read_state
+from nomad.harness.workspace import log_event, read_state
 from nomad.pkir.models import STEP_KINDS
 
 _UPDATE = re.compile(
@@ -44,6 +55,21 @@ _ALLOWED = re.compile(r"^(plan\.yaml|kernels/[A-Za-z_][A-Za-z0-9_.-]*\.pkir\.yam
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1"
 OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
+
+#: Default bound on *extra* model calls per repair step when a reply cannot be used at all.
+#:
+#: Two, so a step costs at most three calls and a whole run at most `max_steps * (1 + max_retries)`
+#: - a worst case of 3x the calls, and so ~3x the bill, of the same run with no retries. Small on
+#: purpose: the failure this absorbs is per-call and roughly independent (it struck on the first
+#: call of 10 of the 12 `attention_block` runs, and on 38 of the 206 `qkv_proj` calls), so the
+#: first two retries buy nearly all of the available recovery and each further one only multiplies
+#: the ceiling. It is a parameter rather than a constant because the right value depends on the
+#: per-call failure rate of the model being driven, which is a measurement, not a default.
+MAX_RETRIES = 2
+
+#: What a reply with content but no `### FILE:` block is recorded as. Kept as `run_agent`'s own
+#: `no-updates` terminal status once the retries are spent, rather than promoted to an exception.
+NO_UPDATES_REASON = "the reply contained no `### FILE:` block"
 
 
 def _load_local_env() -> None:
@@ -69,6 +95,35 @@ class AgentError(RuntimeError):
     """The model did not produce a usable, safe update."""
 
 
+class UnusableCompletion(AgentError):
+    """A reply that could not be turned into an update, in a way another call might fix.
+
+    Split out of `AgentError` so `run_agent` can re-call on exactly this class while everything
+    else still ends the run on the first occurrence. Deliberately **not** in it: a request-level
+    failure (no API key, HTTP 401/402/429, a socket timeout), because a re-call spends money or
+    wall clock without changing the answer and a rate limit needs backoff rather than a retry; and
+    a path outside the workspace, because that is a safety refusal and must stay loud.
+
+    `kind` is the short machine-readable shape, written to `log.jsonl` so a reader can tell why
+    each retry fired:
+
+      * ``empty-content``     - `choices[0].message.content` is empty: the reasoning-only abort
+        that ended every T8/T9 agent run (38 of 206 `qkv_proj` calls, 12 of 12 block runs).
+      * ``malformed-body``    - the HTTP body was not JSON at all. This is what T9 `tests-only` s6
+        actually hit (`Expecting value: line 5 column 1`), before any content existed.
+      * ``malformed-choices`` - JSON, but without the `choices[0].message` the API promises.
+      * ``invalid-yaml``      - content present, but a file block YAML cannot parse.
+      * ``no-updates``        - content present, but no `### FILE:` block in it.
+    """
+
+    def __init__(self, message: str, kind: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+        #: Retry records that preceded this failure, attached by `run_agent` before it re-raises
+        #: so the history is not lost with the exception. The same records are in `log.jsonl`.
+        self.retries: tuple[dict[str, object], ...] = ()
+
+
 @dataclass(frozen=True)
 class Update:
     path: str
@@ -82,6 +137,13 @@ class AgentRun:
     tokens: int | None
     report: dict | None
     files: tuple[str, ...]
+    #: Extra model calls spent on unusable replies, and the `kind` of each in the order they
+    #: fired. `retries == 0` is a run that got a usable reply on every first attempt, which is
+    #: what distinguishes it from one that needed three attempts. The per-attempt detail (step,
+    #: attempt number, reason text) is in the workspace's `log.jsonl` as `agent-attempt` records,
+    #: which are written as they happen and so survive a run that dies on the last attempt.
+    retries: int = 0
+    retry_kinds: tuple[str, ...] = ()
 
 
 def _read(path: Path, *, limit: int = 120_000) -> str:
@@ -204,7 +266,12 @@ the first one.{budget}
 
 
 def parse_updates(text: str) -> list[Update]:
-    """Parse and validate file blocks. Unsafe or non-YAML updates raise `AgentError`."""
+    """Parse and validate file blocks.
+
+    An unsafe path raises `AgentError` and ends the run. A non-YAML block raises the retryable
+    `UnusableCompletion` subclass instead: both are still agent errors and both still refuse the
+    edit, but one of them is worth asking again for.
+    """
     updates: list[Update] = []
     for match in _UPDATE.finditer(text):
         path = match.group("path").strip()
@@ -214,7 +281,9 @@ def parse_updates(text: str) -> list[Update]:
         try:
             yaml.safe_load(body)
         except yaml.YAMLError as exc:
-            raise AgentError(f"agent returned invalid YAML for {path}: {exc}") from exc
+            raise UnusableCompletion(
+                f"agent returned invalid YAML for {path}: {exc}", "invalid-yaml"
+            ) from exc
         updates.append(Update(path, body if body.endswith("\n") else body + "\n"))
     return updates
 
@@ -233,51 +302,145 @@ def apply_updates(run_dir: str | Path, updates: Iterable[Update]) -> tuple[str, 
     return tuple(written)
 
 
+def _attempt(
+    complete: Callable[[str], str], prompt: str
+) -> tuple[list[Update], UnusableCompletion | None]:
+    """One model call, classified. A usable reply returns its updates and no error.
+
+    "No file block" is returned as an error object rather than as an empty list so the retry loop
+    has one predicate - "this call produced zero usable updates" - instead of two.
+    """
+    try:
+        updates = parse_updates(complete(prompt))
+    except UnusableCompletion as exc:
+        return [], exc
+    if not updates:
+        return [], UnusableCompletion(NO_UPDATES_REASON, "no-updates")
+    return updates, None
+
+
+def _updates_with_retries(
+    run_dir: Path,
+    complete: Callable[[str], str],
+    prompt: str,
+    *,
+    step: int,
+    max_retries: int,
+) -> tuple[list[Update], list[dict[str, object]]]:
+    """One repair step's model call, re-called up to `max_retries` times on an unusable reply.
+
+    The retry re-sends the **identical** prompt. Nothing was written, so nothing about the
+    workspace changed, and appending a "you returned nothing, try again" nudge would introduce a
+    second prompt variant that is confounded with the retry itself - the whole point of this change
+    is to move exactly one variable.
+
+    Returns the step's updates and one record per retry that fired. On exhaustion the terminal
+    behaviour is exactly what it was before this policy existed: the last failure is re-raised,
+    except `no-updates`, which stays `run_agent`'s own `no-updates` status. `max_retries=0`
+    therefore reproduces the pre-retry loop call-for-call.
+    """
+    retries: list[dict[str, object]] = []
+    while True:
+        updates, error = _attempt(complete, prompt)
+        if error is None:
+            return updates, retries
+        exhausted = len(retries) >= max_retries
+        record: dict[str, object] = {
+            "step": step,
+            "attempt": len(retries) + 1,
+            "kind": error.kind,
+            "reason": str(error)[:300],
+            "retrying": not exhausted,
+        }
+        # Appended before the retry and before any re-raise, so the history is on disk even when
+        # the run dies right here - which is how every T8/T9 agent run ended. `cmd` is new, so
+        # existing readers (which select `cmd == "check"`) are unaffected by these records.
+        log_event(run_dir, {"cmd": "agent-attempt", "exit": 1, **record})
+        if exhausted:
+            if error.kind == "no-updates":
+                return [], retries
+            error.retries = tuple(retries)
+            raise error
+        retries.append(record)
+
+
 def run_agent(
     run_dir: str | Path,
     complete: Callable[[str], str],
     *,
     upto: str = "G1",
     max_steps: int = 8,
+    max_retries: int = MAX_RETRIES,
     token_counter: Callable[[], int | None] | None = None,
 ) -> AgentRun:
-    """Prompt, apply, gate, repeat. The run ends at admission or `max_steps`."""
+    """Prompt, apply, gate, repeat. The run ends at admission or `max_steps`.
+
+    A reply that cannot be turned into an update (`UnusableCompletion`: empty content, a non-JSON
+    body, unparseable YAML, no file block) costs a **retry**, not a step. The same prompt is
+    re-sent up to `max_retries` times before the step is given up on, so `max_steps` keeps meaning
+    "repair steps the agent got" and a retry can never silently consume one; `AgentRun.steps` is
+    unchanged in meaning, and a run's model calls are bounded by `max_steps * (1 + max_retries)`.
+
+    No retry is silent. Each one is appended to the workspace's `log.jsonl` as an `agent-attempt`
+    record carrying the step, the attempt number, the `kind` and the reason, and the tally is on
+    `AgentRun.retries` / `AgentRun.retry_kinds`; when the retries are spent and the failure is
+    re-raised, the same history is attached to the exception.
+
+    A retry is not a free call. `token_counter` reads the completer's own running total, and
+    `OpenAICompleter` adds each response's `usage` to it *before* it inspects the content, so a
+    retried empty reply's tokens are counted rather than dropped. The one call this cannot bill is
+    `malformed-body`, where the response carried no parseable `usage` object to read - the tokens
+    are missing from the provider's answer, not discarded here.
+    """
+    if max_retries < 0:
+        raise ValueError(f"max_retries must be >= 0, got {max_retries}")
     run_dir = Path(run_dir)
     files: list[str] = []
+    retries: list[dict[str, object]] = []
     last: dict | None = None
+
+    def finish(status: str, steps: int, report: dict | None) -> AgentRun:
+        return AgentRun(
+            status,
+            steps,
+            token_counter() if token_counter else None,
+            report,
+            tuple(files),
+            len(retries),
+            tuple(str(record["kind"]) for record in retries),
+        )
+
     for step in range(1, max_steps + 1):
-        text = complete(render_prompt(run_dir, gate=upto, steps_left=max_steps - step + 1))
-        updates = parse_updates(text)
-        if not updates:
-            return AgentRun(
-                "no-updates",
-                step,
-                token_counter() if token_counter else None,
-                last,
-                tuple(files),
+        try:
+            updates, step_retries = _updates_with_retries(
+                run_dir,
+                complete,
+                render_prompt(run_dir, gate=upto, steps_left=max_steps - step + 1),
+                step=step,
+                max_retries=max_retries,
             )
+        except UnusableCompletion as exc:
+            # Earlier steps' retries belong to this run too, so the exception carries the whole
+            # history rather than only the step that died.
+            exc.retries = (*retries, *exc.retries)
+            raise
+        retries.extend(step_retries)
+        if not updates:
+            return finish("no-updates", step, last)
         files.extend(apply_updates(run_dir, updates))
         code, report = run_check(run_dir, upto=upto)
         last = report.to_dict()
         if code == 0:
-            return AgentRun(
-                "admitted",
-                step,
-                token_counter() if token_counter else None,
-                last,
-                tuple(files),
-            )
+            return finish("admitted", step, last)
     state = read_state(run_dir)
-    return AgentRun(
+    return finish(
         "max-steps",
         max_steps,
-        token_counter() if token_counter else None,
         {
             "verdict": "rejected",
             "diagnostics": (last or {}).get("diagnostics", []),
             "checks_used": state.get("checks_used", 0),
         },
-        tuple(files),
     )
 
 
@@ -349,18 +512,30 @@ class OpenAICompleter:
                     "OPENROUTER_API_KEY."
                 )
             raise AgentError(f"model request failed ({exc.code}): {detail[:300]}{hint}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
+            # The request succeeded and the body is not JSON: a proxy error page, a truncated
+            # read, or OpenRouter's keep-alive padding. Retryable, and separated from the network
+            # failures below because those are not a reply at all.
+            raise UnusableCompletion(
+                f"model returned a non-JSON response body: {exc}", "malformed-body"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
             raise AgentError(f"model request failed: {exc}") from exc
+        # Counted before the content is inspected, on purpose: an empty or malformed-shape reply
+        # was still generated and still billed, and a retry must not drop it from the tally.
         usage = body.get("usage") or {}
         self.tokens_used += int(usage.get("total_tokens") or 0)
         try:
             content = body["choices"][0]["message"].get("content")
         except (KeyError, IndexError, TypeError) as exc:
-            raise AgentError(f"unexpected model response: {body}") from exc
+            raise UnusableCompletion(
+                f"unexpected model response: {body}", "malformed-choices"
+            ) from exc
         if not content:
-            raise AgentError(
+            raise UnusableCompletion(
                 "model returned no content (a reasoning-only response); raise max_tokens or "
-                "use a content-first model"
+                "use a content-first model",
+                "empty-content",
             )
         return str(content)
 

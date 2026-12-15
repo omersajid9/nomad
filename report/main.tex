@@ -3,8 +3,8 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% report/check_numbers.py re-derives every CSV-derived figure below (126 of them) and fails on
-% drift; the 22 that come from running a tool, or from raw runner output that .gitignore excludes,
+% report/check_numbers.py re-derives every CSV-derived figure below (128 of them) and fails on
+% drift; the 20 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
@@ -75,11 +75,13 @@ fusion plan whose generated CUDA is byte-identical to a correct kernel's, a drop
 that executes, differs from the control, and passes both G4 and G5, and a missing zero-pad we had
 \emph{predicted} G4 would catch. Over 96 agent runs, an off-the-shelf coding agent authored a PKIR
 region admitted through G3 in 64; 45\% of the documents a tests-only loop admitted at G3 are
-rejected at G1 by the full stack. In a further twelve runs --- the only ones in which a hardware
-difftest ever ran \emph{inside} the loop --- the full stack yielded kernels that executed correctly
-on an RTX 3070 in 5 of 6, against 0 of 6 for a tests-only loop whose every document reached
-execution and computed the wrong numbers ($p = 0.015$). The loop was shown seven hardware
-mismatches over those runs and repaired none of them. The negatives are stated as such: the kernel-versus-graph
+rejected at G1 by the full stack. A twelve-run session on a GPU --- the only runs here in which a
+hardware difftest ran \emph{inside} the loop --- yields the paper's sharpest comparison, and it
+needs no statistics: counting the diagnostics each loop was actually handed, \textbf{a numeric
+mismatch corrects the agent 17 times on a host where G4 can run in the loop and 0 times on a host
+where it cannot}, while the static codes do their work on both. In the same session the full stack
+produced kernels that executed correctly in 5 of 6 runs against 0 of 6 for a tests-only loop
+($p = 0.015$), and the agent repaired none of the seven mismatches it was shown. The negatives are stated as such: the kernel-versus-graph
 ablation is a \textbf{null result} for a structural reason we name, the only defensible speedup is
 $1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
 binding and is 1.6$\times$ \emph{slower} than eager, the attention block lowers only once two
@@ -364,7 +366,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{126 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{128 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -373,7 +375,7 @@ table and the log disagree about what the loop saw and only the log answers the 
 asks. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
 agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
-further 22 figures come from running a tool, or from raw runner output
+further 20 figures come from running a tool, or from raw runner output
 that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
 the command that reproduces each, and are a review step rather than an automated one.
 
@@ -799,9 +801,14 @@ and of 2{,}048). \textbf{One is numerically wrong:} \code{attn} differs in \text
 157{,}696} elements at worst $|\mathrm{err}|$ 4.048 --- not a tolerance question, and \emph{not} the
 padded-key defect of \S\ref{sec:limits}, which was fixed in an ancestor of this session's commit. The
 cause is unexplained and we will not guess at it in print. \code{attn} also raises a \code{D-CRASH}
-at the second binding (``\code{lowered for head\_dim == 64, got 32}''), the \emph{same} two-binding
-assumption the \code{norm} divisor had one level deeper, since \code{block\_v0} gives $D/H$ of both
-64 and 32. \textbf{Three have nothing to compare against:} \code{norm}, \code{split} and \code{merge}
+at the second binding (``\code{lowered for head\_dim == 64, got 32}''), which is the \emph{same}
+limitation as the \code{norm} divisor reached by a second route: \textbf{a PKIR document is pinned to
+one shape binding}, whether by a literal operand or by \code{tile.k}, which \emph{is} the head
+dimension. \code{block\_v0} binds $D/H$ to both 64 and 32, so no single document serves both and four
+of the six region documents are per-binding. Deriving \code{tile.k} is ill-posed rather than
+unimplemented --- the generator already derives it wherever one value exists, and with two bindings
+there is none, so the second surfaces as one failing G4 row per binding carrying
+\code{TORCH\_CHECK(DH == BK, ...)}: a result, not a crash. See \code{docs/blockers.md} B13. \textbf{Three have nothing to compare against:} \code{norm}, \code{split} and \code{merge}
 each \code{D-CRASH} with ``\code{no group reference in nomad.reference.block}'' --- a gap in our own
 oracle, not in the generated code, so G4 covers fewer region kinds than G3's templates do. The block
 therefore has \textbf{no G5 row and no passing G4}; what it does not have is an \emph{unexecuted}
@@ -1044,13 +1051,20 @@ at six seeds per arm because the budget did, not because the curve flattened: cu
 both sessions is \$0.2318 against a \$0.25 ceiling.
 
 \paragraph{The loop received the feedback and did not act on it. This is the part that is new, and
-it does not need statistics.} The baseline is worth stating exactly, because it is what makes one
-session interesting: across the 96 runs there are \textbf{536} \code{nomad check} calls in the
-workspaces' logs and \textbf{0} of them returned \code{D-MISMATCH}. Every rejection the agent ever
-learned from in that matrix was static --- a parse, a contract, a capability, a missing template. In
+it does not need statistics.} The runner tallies what each loop was actually told, and that tally is
+the cleanest result in this section because it needs no sample size, no seed count and no cost
+bracket. Of the 536 \code{nomad check} calls over the 96 runs, \textbf{152} happened \emph{inside} a
+loop --- the other 384 are the post-run probe sweep --- and those 152 returned
+\code{S-CAPABILITY}$\times$74, \code{L-TEMPLATE}$\times$65, \code{V-RACE}$\times$28,
+\code{P-UNKNOWN-KEY}$\times$2, and \textbf{\code{D-MISMATCH}$\times$0}. On the GPU box the same tally
+returns \textbf{17}. \textbf{A numeric mismatch corrects the loop 17 times where G4 can run inside
+it and 0 times where it cannot, while the static codes do their work on both.} The zero is \emph{not}
+an agent ignoring mismatches it was shown: at \code{-{}-target-gate G3} that loop never reaches G4,
+which is why \code{D-UNAVAILABLE} is 0 in-loop too and all 71 come from the probe sweep. In
 this session there are 12 \code{D-MISMATCH} checks, of which \textbf{5 are the harness's own post-run
-ladder probe} that fires after the loop has ended; \textbf{7 were visible to the agent}. It repaired
-\textbf{0 of 7}. Per shape binding, \textbf{8 of the 10} real-binding trajectories end worse than they
+ladder probe} that fires after the loop has ended; \textbf{7 were visible to the agent} --- those 7
+occasions carrying the 17 per-binding codes counted above, which is the same fact in two units and we
+name which is which. It repaired \textbf{0 of 7}. Per shape binding, \textbf{8 of the 10} real-binding trajectories end worse than they
 began, and the best of the other two improves from 326{,}104 to 302{,}506 of 393{,}216 --- still 77\%
 of elements wrong. One run degraded across three consecutive difftest observations, 305{,}838 to
 391{,}625 to \textbf{393{,}017 of 393{,}216}, before its final document returned to roughly its
@@ -1106,12 +1120,11 @@ speedup in context: our hand-written \code{qkv\_proj} holds 1.101--1.109 at that
 draws, while the five agent-authored kernels that clear G4 span \textbf{0.591--1.088} and three of
 the five are at or below parity. The agent clears correctness and lands anywhere on performance.
 
-\paragraph{And the bill was 1.6$\times$ the list rate.} Three figures for these twelve runs:
-\$0.086272 at list rates, \$0.126954 summed from the provider's \code{usage.cost}, and
-\$0.137735 from the account's own \code{total\_usage} delta across a bracket containing only these
-runs. Unlike the 96-run matrix's bracket, these are tight enough to be worth reading, and what they
-say is that the figure we compute from token counts understates the real charge by 60\% here and by
-82\% in the earlier session.
+\paragraph{And the bill was 1.6$\times$ the list rate.} These twelve runs cost \$0.086272 at list
+rates, \$0.126954 by the provider's own \code{usage.cost}, and \$0.137735 by the account's
+\code{total\_usage} delta over a bracket containing only them --- so the figure recomputed from token
+counts, which is the one every row carries and the one we quote, understates the real charge by 60\%
+here and 82\% in the earlier session. It is a floor, not an estimate.
 Where a cost appears in this paper we give the list rate because it is the one every row carries and
 the one a reader can recompute; this session is the evidence that it is a floor.
 
@@ -1287,7 +1300,9 @@ computing the wrong numbers. At $n = 12$ that is $p = 0.015$, and we report the 
 the same contrast read $p = 0.100$ on the first six runs. The durable finding from it needs no test
 at all: across the preceding 536 in-loop checks the agent had never once been told its kernel ran and
 was wrong, and when seven such rejections finally reached it, it repaired none and 8 of its 10 shape
-trajectories got worse. Execution feedback arriving late is not a substitute for a
+trajectories got worse. The tally behind that is the single cleanest number we have: a numeric
+mismatch corrects the loop \textbf{17 times} on the host where G4 can run inside it and
+\textbf{0 times} on the host where it cannot, while the static codes do their work on both. Execution feedback arriving late is not a substitute for a
 diagnostic arriving early, and that is the thing this architecture is for.
 
 The matching negative is equally the result, and three parts of it are corrections to numbers this

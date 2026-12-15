@@ -210,7 +210,12 @@ def test_the_split_region_matches_and_states_its_geometry() -> None:
     assert region.space == ("B", "H", "S", "D / H")
     assert region.pad == (True, True, True) and region.mask == (True, True, True)
     # `[B*S, 3*D]` carries neither B nor H, so the entry is told them; merge needs no such thing.
-    assert kernel.inputs == ("qkv", "batch", "heads")
+    # They are declared by the DOCUMENT's own names for those extents -- `region.space[:2]`, i.e.
+    # the declared shape of `q` -- so `difftest.groups` resolves them against a shape binding by
+    # exact param name rather than by a convention about argument order. The C++ parameters keep
+    # their descriptive spelling, because a param name need not be a C++ identifier.
+    assert kernel.inputs == ("qkv", *region.space[:2]) == ("qkv", "B", "H")
+    assert "int64_t batch, int64_t heads" in kernel.prototype
     assert kernel.prototype.startswith("std::vector<torch::Tensor> split(")
 
 

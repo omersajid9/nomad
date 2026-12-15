@@ -55,6 +55,33 @@ clause rather than a plausible-sounding one. The symbolic residual stays in the 
 evidence, shortened by `_fit` until the repair fits beside it, and `Algebra.render`'s `(n terms)`
 marker keeps a shortened residual honest about how much it elided.
 
+**Pad neutrality, which needs no reference.** `V-EQUIV` reports a second, narrower fact that is
+decided without comparing anything to a group reference: *a valid output element must not depend on
+a source position the caller never supplied.* `pad: zero` is sound exactly while the padded lane is
+**still zero where it is additively accumulated** -- reducing `0` into a sum adds nothing and
+multiplying by it contributes nothing, which is why padding a ragged contracted axis is correct and
+common. It stops being sound the moment a function with `f(0) != 0` comes between the pad and the
+sum: `exp(0 - m)` is a large term, and a padded key carrying it into a softmax denominator corrupts
+every query row, including the rows a store's `mask: true` keeps -- no store mask can undo a
+contamination that arrives *along* the reduction axis rather than beside it. That is a real defect
+found in `examples/sdpa.pkir.yaml` by a G4 difftest at a ragged shape, which G1 and G2 both passed.
+
+This is why it matters: it needs no reference, so it reaches **attention**, the class equivalence
+proper declines. Provenance is tracked as a property of the region's own index maps -- which lanes
+are the image of an absent position -- and two rules keep the report sound rather than suggestive:
+
+* only **additive** mixing is checked. A row `max` over padded zeros is contaminated in the same
+  sense, but softmax is invariant to the constant it subtracts, so reporting it would be a false
+  positive. (Same conclusion as `_compare`'s, by a different route: `max` is not injective.)
+* contamination is **propagated to the output** and reported only if it is still reachable there,
+  so a region that cancels it downstream is not accused of anything.
+
+A `mask`, or a predicate that already excludes the edge, *launders* a padded lane: the document
+chose that lane's value, so it is no longer the image of anything. That is how a region excuses a
+ragged edge, and recognizing it is what makes the check verify the `sdpa` fix instead of nagging
+about it. `EquivalenceResult.pad_neutral` records the shape at which neutrality was shown, and is
+`None` when the instance never read outside an extent -- never-padded is not known-sound.
+
 Covered today:
 
 * **patterns** `("linear",)`, `("rmsnorm",)` and `("rmsnorm", "linear")`, i.e. the tiled GEMM, the
@@ -1207,7 +1234,7 @@ class _Interpreter:
                             if body.axis == "row"
                             else f"{src.name}[{other}, {position}]",
                             value,
-                            f"a `reduce` with `op: add` over axis {body.axis!r}",
+                            f"a `reduce op: add` over {body.axis}s",
                             path,
                         )
             self.write(dst, index, total, masked=False, what="reduce dst", path=path)
@@ -1796,15 +1823,14 @@ def _report_contamination(block: _Interpreter, instance: dict[str, int]) -> None
         return
     (name, index), slot = min(block.store_dirty.items())
     found = block.evidence[slot]
-    repair = (
-        "`mask` the ragged edge before the step that makes it non-zero, or drop `pad: zero` and "
-        "shorten the rectangle"
-    )
+    repair = "`mask` the ragged edge before the step that makes it non-zero"
     raise Mismatch(
-        f"{name}{list(index)} at shape {_spell(instance)} is a valid output element, but it "
-        f"depends on {found['lane']}, which `pad: zero` read from outside its tensor and which "
-        f"reaches {found['where']} carrying {found['value']} rather than 0, so data the caller "
-        f"never supplied is summed into it; {repair}",
+        _fit(
+            f"{name}{list(index)} is valid at {_spell(instance)} but depends on {found['lane']}, "
+            f"padded from outside its tensor, reaching {found['where']} with ",
+            lambda limit: f"{found['value'][:limit]}, not 0",
+            repair,
+        ),
         tuple(found["step_path"]),
         {
             "tensor": name,
@@ -1992,10 +2018,14 @@ def _pad_neutrality_only(
                         exc.path,
                         exc.message,
                         exc.where,
-                        (f"{exc.repair}. " if exc.repair else "")
+                        (
+                            f"{exc.repair}, or narrow the rectangle so `pad: zero` is not needed. "
+                            if exc.repair
+                            else ""
+                        )
                         + "`pad: zero` is sound only while the padded lane is still zero where it "
-                        "is summed; this one is not, and no store mask can undo a contamination "
-                        "that arrives along the reduction axis",
+                        "is summed; no store `mask: true` can undo a contamination that arrives "
+                        "along the reduction axis rather than beside it",
                     )
                 ],
                 declined=tuple(declined),

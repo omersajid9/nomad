@@ -36,7 +36,8 @@ two `Table~\ref{tab:agent}a` references in §5.5.
 |---|---:|
 | start of this draft | 8,925 |
 | after the day's new results | 12,263 |
-| **after the authorised cut** | **12,282** |
+| after the authorised cut | 12,282 |
+| **after the in-loop tally + m09/m11 correction** | **12,810** |
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
@@ -85,6 +86,8 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | "no block kernel has executed" | **the block's G4 executed and rejected**: `qkv` and `out` pass, `attn` is wrong in 153,435 of 157,696 elements, 3 regions have no reference | `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/`. The limit is a measured failure, not an unrun gate. §6 said the wrong thing and now says this. |
 | the agent loop had never seen a hardware mismatch (0 in 536 in-loop checks) | **7 agent-visible `D-MISMATCH`, and it repaired 0 of them**; 8 of 10 real-binding trajectories ended worse | `gpu/out/20261215-041620-.../agentws/*/log.jsonl`. 12 mismatch checks, 5 are the post-run probe. Read the logs, not the summary CSV: a per-code reading of the CSV suggests a repair that per-binding never happened. |
 | (new) gates vs tests-only with a real G4 in the loop | **5/6 vs 0/6, Fisher p = 0.015 at n = 12** (5/5 vs 0/5, p = 0.008 excluding the one no-document run per arm) | Session `041620` supersedes and *contains* `034029`. Clears 0.05; the **mechanism** stays confounded with reasoning-token spend (15,499 vs 7,729 per call) at any affordable n. |
+| "0 `D-MISMATCH` in 536 in-loop checks" readable only from gitignored logs | **pinned by committed columns**: `in_loop_checks`, `in_loop_codes`, `log_checks_total` sum to 152 / 536 and reproduce the earlier grep exactly | Retired from `UNCHECKABLE`; it was the highest-value artifact ask and it is done. The number came out identical and was not restated. |
+| (new) the cleanest result in the paper, and it needs no statistics | **a numeric mismatch corrects the agent loop 17 times where G4 can run in the loop and 0 times where it cannot** | In-loop code tallies on both hosts. Independent of every contested number — not an n=6 claim, not a cost bracket. The GPU-less 0 is because `--target-gate G3` never reaches G4, not because the agent ignored anything; the paper says so. |
 | (new) a defect no static gate can see | `examples/sdpa.pkir.yaml`'s `pad: zero` on the **key** axis: 202 of 616 valid-row elements wrong at `S=77`, denominator inflated 1.23× | In extent, correctly synchronized, legal footprint — so `V-OOB`, `V-RACE` and G1 are all satisfied. Only a G4 at a ragged shape catches it. §6's counterexample to static admission. |
 | cost quoted at list rate | list **$0.086272**, provider **$0.126954**, **account delta $0.137735 (1.60×)** for the 12-run session | The list column is a floor. §5.5 says so and the checker pins all three. |
 | G4 `atol = 2e-2` everywhere | **derived per shape binding** for the fused pattern | `docs/tolerances.md`; floor 0.34662 measured against ≈0.344 predicted. |
@@ -133,12 +136,12 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **126** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **128** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.
 
-Six checks are worth knowing about, because each is the form a *claim* takes rather than a
+Seven checks are worth knowing about, because each is the form a *claim* takes rather than a
 restatement of a cell:
 
 - `_schedule_rejections()` asserts that **zero** agent failures are attributable to the proposed
@@ -156,6 +159,10 @@ restatement of a cell:
 - `_g4loop_repairs()` asserts that **8 of 10 real-binding trajectories ended worse than they began** and
   that the only binding ever brought to `ok` is the 64-element toy. If an expansion shows a genuine
   repair, this fires, and §5.5's strongest sentence has to be rewritten — which is the point.
+- `_in_loop_tally()` and `_g4loop_in_loop_mismatch_codes()` are the 17-versus-0 result. They
+  count **codes**, not records, because that is the unit the matrix's `in_loop_codes` column uses
+  and the contrast has to compare like with like; `_g4loop_visible_mismatches()` is the record count
+  (7 — the number of times the loop was *told* something) and the paper names which is which.
 - `_g4loop_arms_comparable()` asserts the two arms differ in `gates` and in **nothing else** that could
   explain the split (model, prompt arm, `max_steps`, `max_tokens`, `target_gate`, `driver_sha256`,
   `start_sha256`). Pool a run that differs in any of those and the check fails before the claim
@@ -165,7 +172,7 @@ The Fisher exact *p*-values in Table 6 are **recomputed** by the checker (`_fish
 enumeration, stdlib `math.comb`) rather than restated, so they cannot drift from the counts beside
 them.
 
-**Twenty-two** further numbers come from running a tool, or from raw runner output that
+**Twenty** further numbers come from running a tool, or from raw runner output that
 `.gitignore` excludes; `check_numbers.py` prints each with the command that reproduces it. Re-run
 them and re-stamp if the tree has moved.
 

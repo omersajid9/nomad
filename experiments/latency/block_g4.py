@@ -79,8 +79,14 @@ def check(run_dir: Path, upto: str) -> tuple[int, dict]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", required=True, help="an `init attention_block` workspace")
+    parser.add_argument("--out", help="copy the G4 report JSON here, for curation off the host")
     parser.add_argument("--d", type=int, default=1024, choices=sorted(BINDINGS), help="which D")
-    parser.add_argument("--upto", default="G4", help="deepest gate to run (default G4)")
+    parser.add_argument(
+        "--upto",
+        default="G4",
+        choices=["G0", "G1", "G2", "G3", "G4", "G5"],
+        help="deepest gate to run (default G4)",
+    )
     args = parser.parse_args(argv)
 
     run_dir = Path(args.run_dir)
@@ -90,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     code, data = check(run_dir, args.upto)
-    print(f"\n# nomad check --upto {args.upto}: exit {code}, {data.get('verdict')} at {data.get('gate')}")
+    verdict, gate = data.get("verdict"), data.get("gate")
+    print(f"\n# nomad check --upto {args.upto}: exit {code}, {verdict} at {gate}")
 
     emitted = sorted(
         p.name for p in (run_dir / "lowered").glob("*.cu") if not p.name.endswith(".ptx.cu")
@@ -103,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"\n# {len(diags)} diagnostic(s), per region:")
         for d in diags:
-            print(f"  {d.get('code'):<12} {(d.get('message') or '')[:160]}")
+            # `group` is the field that makes this per-region rather than per-block; print it.
+            group = d.get("group") or "-"
+            print(f"  [{group:<6}] {d.get('code'):<13} {(d.get('message') or '')[:150]}")
 
     # The per-region difftest numbers, which the diagnostics summarise but do not carry in full.
     difftest = (data.get("metrics") or {}).get("difftest") or {}
@@ -111,18 +120,32 @@ def main(argv: list[str] | None = None) -> int:
         print("\n# G4 per region and binding:")
         for group, rows in sorted(difftest.items()):
             for row in rows:
-                verdict = "ok" if row.get("ok") else "FAIL"
+                status = "ok" if row.get("ok") else "FAIL"
                 detail = (
                     f"{row['mismatched']}/{row['numel']} differ, max_abs_err {row['max_abs_err']}"
                     if row.get("error") is None
                     else str(row["error"])[:90]
                 )
                 print(
-                    f"  {group:<7} {row.get('shape','?'):<18} {verdict:<4} {detail}"
+                    f"  {group:<7} {row.get('shape', '?'):<18} {status:<4} {detail}"
                     f"  [atol={row.get('atol')} rtol={row.get('rtol')}]"
                 )
+    # `oracle` is only built once G4 has an oracle to describe (`check.py:529`), and the
+    # `D-UNAVAILABLE` return above it (`check.py:514`) carries only `lower_metrics`. So on a host
+    # with no CUDA runtime its absence is the correct answer, not a reporting gap.
     oracle = (data.get("metrics") or {}).get("oracle")
-    print(f"\n# oracle: {oracle if oracle else 'ABSENT (pre-fix reject path, or G4 did not run)'}")
+    if oracle:
+        print(f"\n# oracle: {oracle}")
+    else:
+        print("\n# oracle: none recorded -- G4 did not reach an oracle on this host")
+
+    if args.out:
+        # The report verbatim, plus which binding produced it -- `latest.json` does not say, and a
+        # D=1024 report and a D=256 report are otherwise indistinguishable once off the host.
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"d": args.d, "report": data}, indent=2), encoding="utf-8")
+        print(f"# wrote {out}")
     return 0
 
 

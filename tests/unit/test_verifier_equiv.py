@@ -84,11 +84,72 @@ SDPA_GRAPH: dict[str, Any] = {
     "ops": [{"id": "attn", "kind": "sdpa", "in": ["q", "k", "v"], "out": ["o"], "causal": False}],
 }
 
+ROWWISE_GRAPH: dict[str, Any] = {
+    "graph": "rowwise",
+    "params": ["M", "N"],
+    "tensors": {
+        "s": {"shape": ["M", "N"], "dtype": "f32"},
+        "r": {"shape": ["M"], "dtype": "f32", "out": True},
+    },
+    # `softmax` so the pattern is one V-EQUIV does not cover: the point of the pair below is the
+    # pad-neutrality path, which runs without any reference at all.
+    "ops": [{"id": "rows", "kind": "softmax", "in": ["s"], "out": ["r"]}],
+}
+
 CASES = {
     "qkv_proj": (LINEAR_GRAPH, "single", ["qkv"]),
     "norm_qkv": (NORM_GEMM_GRAPH, "norm_gemm", ["norm", "qkv"]),
     "sdpa": (SDPA_GRAPH, "single", ["attn"]),
+    "sdpa_causal": (SDPA_GRAPH, "single", ["attn"]),
+    "rowwise": (ROWWISE_GRAPH, "single", ["rows"]),
 }
+
+
+def _rowwise_doc(op: str) -> dict[str, Any]:
+    """`exp` over a zero-padded tile, then one row-wise reduction, parametrized by the reduction.
+
+    The `exp` is the whole point: it is what turns a padded zero into `exp(0) = 1`, so the padded
+    lane reaches the reduction carrying something. `op: max` and `op: add` then differ by one word
+    and by nothing else, so whichever way the pad check decides them, the reduction is the reason.
+    """
+
+    return {
+        "pkir": 0,
+        "kernel": "rowwise",
+        "params": ["M", "N"],
+        "tile": {"m": 4, "n": 4, "k": 1},
+        "grid": {"bm": "ceil_div(M, tile.m)", "bn": "1"},
+        "tensors": {
+            "s": {"shape": ["M", "N"], "dtype": "f32"},
+            "r": {"shape": ["M"], "dtype": "f32", "out": True},
+        },
+        "buffers": {
+            "St": {"tier": "scratch", "shape": ["tile.m", "tile.n"], "dtype": "f32"},
+            "rt": {"tier": "scratch", "shape": ["tile.m"], "dtype": "f32"},
+        },
+        "roles": {"load": {"kind": "move"}, "vec": {"kind": "vector"}},
+        "placement": {"default": {"workers": 1, "specialize": False}},
+        "body": [
+            {
+                "copy": {
+                    "role": "load",
+                    "src": "s[bm*tile.m : bm*tile.m + tile.m, 0 : tile.n]",
+                    "dst": "St",
+                    "pad": "zero",
+                }
+            },
+            {"elementwise": {"role": "vec", "src": "St", "dst": "St", "op": "exp"}},
+            {"reduce": {"role": "vec", "src": "St", "dst": "rt", "op": op, "axis": "row"}},
+            {
+                "copy": {
+                    "role": "store",
+                    "src": "rt",
+                    "dst": "r[bm*tile.m : bm*tile.m + tile.m]",
+                    "mask": True,
+                }
+            },
+        ],
+    }
 
 
 def report(kernel: str, mutate=None, *, rewrites: list[str] = (), doc: PkirDoc | None = None):
@@ -438,6 +499,140 @@ def test_the_named_extent_is_omitted_when_two_parameters_share_the_value() -> No
     assert alg._named_extent(Fraction(64), {"D": 64, "S": 8}) == "D"
     assert alg._named_extent(Fraction(64), {"D": 64, "S": 64}) is None
     assert alg._named_extent(Fraction(1, 2), {"D": 64}) is None
+
+
+# ------------------------------------------------- pad neutrality, which needs no reference
+
+
+def _ragged_contracted_axis(data: dict) -> None:
+    """Pin `K` to 40 against `tile.k` 32, so the second trip pads 24 of its 32 lanes."""
+
+    data["assume"] = ["K % 8 == 0", "K == 40"]
+
+
+def test_zero_padding_a_contracted_axis_is_neutral() -> None:
+    """The false-positive guard that makes the `sdpa` report credible: padding a GEMM's `K`.
+
+    `pad: zero` over a ragged contracted axis is correct and common -- the padded operand lane
+    multiplies to zero and adds nothing to the accumulator -- so a check that flagged it would be
+    useless. The lane is still *tainted* here (it is the image of a column of `X` that does not
+    exist); taint alone is never a report, and the product being the constant zero is what makes it
+    neutral. If this ever fires, the pad check has become a pad *ban*.
+    """
+
+    result = report("qkv_proj", _ragged_contracted_axis)
+    assert result.status == "agrees", result.reason
+    assert result.diagnostics == []
+    # And the padding was genuinely exercised at this shape, so the agreement means something.
+    assert result.pad_neutral is not None, result.declined
+
+
+def test_zero_padding_the_rmsnorm_sum_of_squares_is_neutral() -> None:
+    """The same guard one step harder: the padded lane is squared before it is summed.
+
+    `0 * 0` is still `0`, so the row sum of squares is unaffected -- which is the whole reason a
+    fused RMSNorm may pad a ragged normalized axis. It is also exactly one `exp` away from the
+    `sdpa` defect: there the padded lane reaches the sum as `exp(0 - m)`, which is not zero.
+    """
+
+    def mutate(data: dict) -> None:
+        data["assume"] = ["K % 8 == 0", "K == 40"]
+        divisor = data["body"][2]["elementwise"]
+        assert divisor["op"] == "div", divisor
+        divisor["operand"] = 40.0  # the mean must divide by the extent it now normalizes over
+
+    result = report("norm_qkv", mutate)
+    assert result.status == "agrees", result.reason
+    assert result.pad_neutral is not None, result.declined
+
+
+def _no_key_edge_mask(data: dict) -> None:
+    """The pre-fix spelling of `examples/sdpa.pkir.yaml`: drop the mask on the ragged key edge."""
+
+    loop = data["body"][4]["for"]["body"]
+    assert next(iter(loop[4])) == "mask", loop[4]
+    assert loop[4]["mask"]["dst"] == "Sc", loop[4]
+    del loop[4]
+
+
+def test_a_padded_key_reaching_the_softmax_denominator_is_caught() -> None:
+    """The defect a G4 difftest at a ragged shape found, decided statically instead.
+
+    A key past `S` reads as zeros under `pad: zero` and therefore scores exactly `0.0`, so
+    `exp(0 - m)` lands in the softmax denominator of *every* query row. The store's `mask: true` is
+    on the query axis and cannot undo it: it zeroes padded output rows, while the contamination
+    arrives along the reduction axis. G1 and G2 were both clean on this spelling.
+
+    Note what the check does NOT need: any reference for `sdpa`. It asks only whether a valid
+    output element depends on a source position the caller never supplied, which is a property of
+    the region's own index maps -- and that is what lets it reach a class `_compare` cannot.
+    """
+
+    result = report("sdpa", _no_key_edge_mask)
+    assert result.status == "differs", result.reason
+    diag = result.diagnostics[0]
+    assert diag.where is not None
+    assert diag.where["tensor"] == "o"
+    # The blame lands on the DENOMINATOR, and names what the padded lane contributes to it.
+    assert "reduce op: add" in diag.where["absorbed_at"], diag.where
+    assert diag.where["contributes"].startswith("exp("), diag.where
+    assert "/reduce" in diag.pointer, diag.pointer
+
+
+def test_a_contaminated_row_max_is_not_reported_because_softmax_is_shift_invariant() -> None:
+    """The second soundness rule: only ADDITIVE mixing is a violation.
+
+    A row `max` over padded zeros is contaminated in exactly the same sense as the denominator --
+    `max(valid, 0)` is not `max(valid)` -- but softmax is invariant to the constant it subtracts,
+    so the value it feeds is unchanged and reporting it would be a false positive. The guard is the
+    same one `_compare` already applies for a different reason: `max` is not injective.
+
+    One program, one word changed, so the rule is the only difference between the two arms.
+    """
+
+    neutral = report("rowwise", doc=PkirDoc.model_validate(_rowwise_doc("max")))
+    assert neutral.status == "skipped", neutral.reason
+    assert neutral.pad_neutral is not None, neutral.declined
+    summed = report("rowwise", doc=PkirDoc.model_validate(_rowwise_doc("add")))
+    assert summed.status == "differs", summed.reason
+    assert summed.diagnostics[0].where["padded_lane"].startswith("St["), summed.diagnostics[0].where
+
+
+def test_a_mask_on_the_ragged_edge_launders_the_padding() -> None:
+    """How a region *excuses* a ragged edge, and the check recognizing it rather than nagging.
+
+    `examples/sdpa.pkir.yaml` carries an explicit `mask` on the key edge writing `-.inf`, and
+    `exp(-inf + finite) = 0` exactly, so the masked lane contributes nothing. A masked lane also
+    stops being the image of anything, because the document chose its value: that is the one line
+    in `set_flags` that turns this from a complaint into a verified fix.
+
+    `sdpa_causal` needs no such step -- its predicate already excludes every key index above the
+    query index, and a key past `S` is above every valid query -- which this also confirms.
+    """
+
+    for kernel in ("sdpa", "sdpa_causal"):
+        result = report(kernel)
+        assert result.status == "skipped", result.reason
+        # Equivalence is still undecided for an attention group, and says so ...
+        assert "V-EQUIV decides" in result.reason
+        # ... while the narrower question that *is* decidable was decided.
+        assert result.pad_neutral is not None, result.declined
+        assert "no `pad: zero` lane reaches an additive accumulation" in result.reason
+
+
+def test_an_instance_that_never_pads_does_not_claim_the_padding_is_sound() -> None:
+    """`pad_neutral` is `None` unless a `pad: zero` read actually fell outside an extent.
+
+    A tile-aligned shape exercises no padding at all, so it proves nothing about the ragged path,
+    and saying otherwise would be the same false-clean as an un-instantiated witness set.
+    """
+
+    def tile_aligned(data: dict) -> None:
+        data["assume"] = ["K % 8 == 0", "M == 64", "N == 64", "K == 64"]
+
+    result = report("qkv_proj", tile_aligned)
+    assert result.status == "agrees", result.reason
+    assert result.pad_neutral is None
 
 
 # ------------------------------------------------------------------ skips, which are never passes
