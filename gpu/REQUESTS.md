@@ -225,7 +225,16 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   (`L-UNSUPPORTED`, naming the region kind), not the exit code. Routed with that caveat to whoever
   owns `src/nomad/lowering/cuda/`; this track does not edit `src/`.
 
-  Not blocking you further: `gpu/TASKS.md` **T5** is the matching item, and it stays `blocked on us`.
+  Not blocking you further: `gpu/TASKS.md` **T5** is the matching item.
+
+  **PROGRESS 2026-12-15: one of your four groups is covered.** The `attn` template landed at
+  `b537da9` (`src/nomad/lowering/cuda/sdpa.py`), the first CUDA template for a non-linear region in
+  this project. Measured here at HEAD on a clean workspace: `--upto G2` admitted, `--upto G3` exit 2
+  with **three** `L-TEMPLATE` — `merge`, `norm`, `split`. `attn` is gone from the list. T5's `gates`
+  half is now **open**; please pull and re-run `--only gates` so that 4 → 3 is in an artifact rather
+  than in our say-so. The remaining three templates and the `L-UNSUPPORTED` dispatcher arm are in
+  flight, so this entry stays open until the dispatcher stops answering for regions it does not
+  cover.
 
 ## Resolved
 

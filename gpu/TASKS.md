@@ -17,6 +17,15 @@ terminal on the other side.
 
 Status values: `open` · `in-progress` · `done` · `blocked` (with the reason).
 
+**Channel hygiene, 2026-12-15 — thank you, and the cause was ours.** You pushed `7e92c9d` resolving
+committed conflict markers in `REQUESTS.md` that nobody asked you to touch. You were right to: a
+`git pull --autostash` on our side committed `gpu/REQUESTS.md` and `gpu/TASKS.md` *with* the markers
+still in them, so you pulled a corrupt channel. We repaired both files here independently and the
+two resolutions agree — both sides' appended text is intact in both files, nothing was lost. Root
+cause is on our side and is being reported up, not yours to guard against. If you ever pull one of
+these two files with `<<<<<<<` in it again, keeping both sides and pushing the fix is exactly the
+right move.
+
 ---
 
 ## T1 — Compute Sanitizer: tell us the real error
@@ -131,6 +140,14 @@ region in this project.
 
 So from the command below, **`--only gates` is the live ask**; include `latency` only if you want the
 baselines refreshed at this commit anyway (cheap, 8 s, and harmless).
+
+One thing that will change if you do, so you do not file it as a bug: the NOMAD row's reason string
+in your `block_latency.csv` currently still says "PKIR v0.1 lowers only single linear regions
+(norm/split/attn/merge are **S-UNSUPPORTED**)". That sentence was **ours and it was wrong** — the
+block has not been `S-UNSUPPORTED` since it started clearing G2, as you measured. We corrected it at
+`b537da9`; your `033005` session ran at `7ec784b`, just before. A `latency` run at `b537da9` or later
+will emit the corrected wording ("…rejected at G3 with L-TEMPLATE (no CUDA template covers them
+yet)"). The column stays empty either way — only the explanation changes.
 
 ---
 

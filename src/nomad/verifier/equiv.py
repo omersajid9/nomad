@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -216,6 +217,27 @@ class Algebra:
                 merged.pop(factors, None)
         return self._pack(merged)
 
+    def total(self, parts: Iterable[Expr]) -> Expr:
+        """Sum many expressions in one pass.
+
+        Folding `add` over a long sum costs its length *squared*, which is the whole cost of a
+        K = 1024 dot product; merging once is linear. It is also the operation the canonical form
+        exists for: a sum is a multiset of products, so accumulation order cannot be observed.
+        """
+
+        merged: dict[Factors, Fraction] = {}
+        spent = 0
+        for part in parts:
+            spent += len(part)
+            for factors, coeff in part:
+                running = merged.get(factors, _ZERO) + coeff
+                if running:
+                    merged[factors] = running
+                else:
+                    merged.pop(factors, None)
+        self.spend(spent)
+        return self._pack(merged)
+
     def neg(self, expr: Expr) -> Expr:
         return tuple((factors, -coeff) for factors, coeff in expr)
 
@@ -331,23 +353,52 @@ class _Rect:
 
     owner: str  # "tensor" | "buffer"
     name: str
-    stage: int | None  # None for an unstaged buffer, or a bare reference to a staged one
+    stages: tuple[int | None, ...]  # every stage a bare reference touches; one when indexed
     start: tuple[int, ...]
     extent: tuple[int, ...]
     bound: tuple[int, ...]  # the owner's own extents, which `extent` may exceed when ragged
     text: str
+    #: Derived once, because the hot loops ask for them per element.
+    squeezed: tuple[int, ...]
+    axes: tuple[int, ...]
+    flat: bool  # no unit axis to squeeze: the squeezed index *is* the rectangle index
+    direct: bool  # at the owner's origin and inside its extent: no offset, no bounds test
 
-    @property
-    def squeezed(self) -> tuple[int, ...]:
-        return tuple(size for size in self.extent if size != 1)
-
-    @property
-    def axes(self) -> tuple[int, ...]:
-        return tuple(axis for axis, size in enumerate(self.extent) if size != 1)
+    @classmethod
+    def make(
+        cls,
+        owner: str,
+        name: str,
+        stages: tuple[int | None, ...],
+        start: tuple[int, ...],
+        extent: tuple[int, ...],
+        bound: tuple[int, ...],
+        text: str,
+    ) -> _Rect:
+        axes = tuple(axis for axis, size in enumerate(extent) if size != 1)
+        inside = all(
+            low >= 0 and low + size <= limit
+            for low, size, limit in zip(start, extent, bound, strict=True)
+        )
+        return cls(
+            owner=owner,
+            name=name,
+            stages=stages,
+            start=start,
+            extent=extent,
+            bound=bound,
+            text=text,
+            squeezed=tuple(size for size in extent if size != 1),
+            axes=axes,
+            flat=axes == tuple(range(len(extent))),
+            direct=inside and not any(start),
+        )
 
     def expand(self, point: tuple[int, ...]) -> tuple[int, ...]:
         """A point of the squeezed index space, back in the rectangle's own rank."""
 
+        if self.flat:
+            return point
         out = [0] * len(self.extent)
         for axis, value in zip(self.axes, point, strict=True):
             out[axis] = value
@@ -621,12 +672,19 @@ class _Interpreter:
                 if not column:
                     continue
                 index = acc.expand((i, j))
-                total = self.read(acc, index, pad=False, what="matmul acc")
+                parts = [self.read(acc, index, pad=False, what="matmul acc")]
                 for k, left in a_terms[i]:
                     right = column.get(k)
                     if right is not None:
-                        total = self.alg.add(total, self.alg.mul(left, right))
-                self.write(acc, index, total, masked=False, what="matmul acc", path=path + ("acc",))
+                        parts.append(self.alg.mul(left, right))
+                self.write(
+                    acc,
+                    index,
+                    self.alg.total(parts),
+                    masked=False,
+                    what="matmul acc",
+                    path=path + ("acc",),
+                )
 
     def _do_reduce(self, body: Any, env: dict[str, int | float], path: tuple[Any, ...]) -> None:
         src = self.resolve(body.src, env, "reduce src")
@@ -641,16 +699,18 @@ class _Interpreter:
         if body.init is not None and not math.isfinite(float(body.init)):
             raise Skip("a `reduce` whose `init` is non-finite has no exact expression")
         for position in range(outer):
-            total = start if start is not None else (ZERO_EXPR if body.op == "add" else None)
+            lanes = []
             for other in range(inner):
                 point = (position, other) if body.axis == "row" else (other, position)
-                value = self.read(src, src.expand(point), pad=False, what="reduce src")
-                if body.op == "add":
-                    total = self.alg.add(total or ZERO_EXPR, value)
-                else:
-                    total = value if total is None else self.alg.maximum(total, value)
-            if total is None:
+                lanes.append(self.read(src, src.expand(point), pad=False, what="reduce src"))
+            if not lanes and start is None:
                 raise Skip("a `reduce` over an empty axis has no value")
+            if body.op == "add":
+                total = self.alg.total(lanes if start is None else [start, *lanes])
+            else:
+                total = start
+                for value in lanes:
+                    total = value if total is None else self.alg.maximum(total, value)
             self.write(
                 dst, dst.expand((position,)), total, masked=False, what="reduce dst", path=path
             )
@@ -879,10 +939,7 @@ def _reference_rmsnorm(
     out: dict[tuple[int, ...], Expr] = {}
     epsilon = alg.const(Fraction(eps))
     for i in range(rows):
-        total: Expr = ZERO_EXPR
-        for k in range(width):
-            element = x[(i, k)]
-            total = alg.add(total, alg.mul(element, element))
+        total = alg.total(alg.mul(x[(i, k)], x[(i, k)]) for k in range(width))
         inverse = alg.apply("rsqrt", alg.add(alg.divide(total, alg.const(width)), epsilon))
         for k in range(width):
             out[(i, k)] = alg.mul(alg.mul(x[(i, k)], inverse), gain[(k,)])
@@ -917,10 +974,7 @@ def _reference_linear(
     for i in range(rows):
         row = [x[(i, k)] for k in range(depth)]
         for j in range(cols):
-            total: Expr = ZERO_EXPR
-            for k in range(depth):
-                total = alg.add(total, alg.mul(row[k], w[(j, k)]))
-            out[(i, j)] = total
+            out[(i, j)] = alg.total(alg.mul(row[k], w[(j, k)]) for k in range(depth))
     values[op.out_[0]] = out
 
 
