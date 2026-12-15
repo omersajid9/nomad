@@ -823,6 +823,59 @@ def _ablation_block_steps() -> dict[str, object]:
     }
 
 
+def _on_gpu_provenance_coverage() -> dict[str, object]:
+    """Sec.5.2 Host B: how many curated sessions can actually be placed in the tree's history.
+
+    The body said "at least 29 sessions, EACH recording its own ``git_head``" and that "every
+    ``on-gpu/`` directory carries its session's ``git_head``". The session floor is exact -- the
+    union over every curated table that has a ``session`` column is 29 -- but both universals were
+    false, in the direction that flatters us, and in a way no existing check could see because
+    nothing here counted the provenance column.
+
+    Two separate overstatements, which is why this returns both numbers:
+
+    1. ``git_head`` appears as a per-row column in exactly ONE curated table,
+       ``compile_sessions.csv``, covering 24 sessions. Five of the 29 have no commit recorded
+       anywhere in ``experiments/`` -- so "each recording its own" overstates by five.
+    2. The three ``on-gpu/`` directories do each hold an ``env.json`` with a ``git_head``, so the
+       directory-level claim reads as true, but it is ONE value, byte-identical in all three, and
+       it is the commit the snapshot was CURATED at. It dates the curation, not any measuring
+       session. Three directories aggregating 29 sessions cannot carry 29 commits, and a
+       per-directory field is the wrong shape for a per-session claim: the check pins the
+       identical-across-three fact precisely so it is never re-read as per-session provenance.
+
+    There is also a trap in the obvious instrument, and it cost a wrong answer once: grepping the
+    column names for ``head`` matches ``n_heads`` in ``baselines.csv`` and ``block_latency.csv``,
+    so a name search reports provenance in tables that have none. Match ``git_head`` exactly.
+    """
+    sessions: set[str] = set()
+    for name in _ON_GPU_FILES:
+        rows = _read(ROOT / "experiments" / name)
+        if rows and "session" in rows[0]:
+            sessions |= {r["session"] for r in rows}
+    compile_rows = _on_gpu("latency/on-gpu/compile_sessions.csv")
+    with_head = {r["session"] for r in compile_rows if r.get("git_head", "").strip()}
+    # Exact column name, never a substring: `n_heads` contains "head".
+    carriers = sorted(
+        name
+        for name in _ON_GPU_FILES
+        if (rows := _read(ROOT / "experiments" / name)) and "git_head" in rows[0]
+    )
+    env_heads = {
+        json.loads((ROOT / "experiments" / d / "on-gpu/env.json").read_text())["git_head"]
+        for d in ("bug_injection", "latency", "portability")
+    }
+    return {
+        "curated sessions": len(sessions),
+        "of those, with a recorded commit": len(sessions & with_head),
+        "with none anywhere": sorted(s.split("-")[1] for s in sessions - with_head),
+        "and those commits are all distinct": len({r["git_head"] for r in compile_rows})
+        == len(with_head),
+        "only one curated table carries the column": carriers,
+        "the three env.json git_heads are ONE shared curation commit": len(env_heads) == 1,
+    }
+
+
 def _reasoning_per_call_matrix() -> dict[str, int]:
     """Reasoning tokens per API call by gate arm, over BOTH committed matrices.
 
@@ -3165,6 +3218,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _ablation_block_steps,
         {"died on step 1": 10, "total runs": 12, "no retry ever ran, so calls == steps": True},
         "Sec.5.5",
+    ),
+    (
+        "Host B provenance: 29 curated sessions, only 24 placeable in the tree's history",
+        _on_gpu_provenance_coverage,
+        {
+            "curated sessions": 29,
+            "of those, with a recorded commit": 24,
+            "with none anywhere": ["023650", "024012", "031522", "040353", "041620"],
+            "and those commits are all distinct": True,
+            "only one curated table carries the column": ["latency/on-gpu/compile_sessions.csv"],
+            "the three env.json git_heads are ONE shared curation commit": True,
+        },
+        "Sec.5.2",
     ),
     (
         "reasoning tokens per API call by arm over BOTH committed matrices (1.46x, 206 calls)",

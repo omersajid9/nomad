@@ -229,7 +229,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{152 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{153 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -769,14 +769,21 @@ distinguishable).
 \paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
 \code{torch 2.15.0+cu132}, under WSL2. The runner records
 \code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
-\code{sm86.yaml} describes --- and \emph{at least} 29 sessions, each recording its own
-\code{git\_head}, are curated into \code{experiments/*/on-gpu/}. We state that as a floor rather
+\code{sm86.yaml} describes --- and \emph{at least} 29 sessions are curated into
+\code{experiments/*/on-gpu/}. We state that as a floor rather
 than a tally because the
 sweep is still running: the count was 7 when this section was first written, and every figure here
 that depends on it carries its own $n$. G0--G3 are host-independent, so a disagreement between an
-\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one,
-and every \code{on-gpu/} directory carries its session's \code{git\_head} so a reader can tell
-which. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
+\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one.
+\textbf{Per-session provenance is partial, and we would rather say so than imply a tally we do not
+have:} \textbf{24 of the 29} record their commit, one row each, in
+\code{compile\_sessions.csv}, and those 24 are \textbf{24 distinct commits}; the remaining five
+(\code{023650}, \code{024012}, \code{031522}, \code{040353}, \code{041620}) carry no
+\code{git\_head} anywhere in the curated tree. The three \code{on-gpu/} directories do each hold an
+\code{env.json} with a \code{git\_head}, but it is one value, identical in all three, and it is the
+\emph{curation} commit rather than any measuring session's --- so it dates the snapshot, not the
+runs. A reader can therefore place 24 of these sessions in the tree's history and not the other
+five. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
 
 \paragraph{The G4 tolerance is derived, not chosen.}
 \label{sec:tolerance}

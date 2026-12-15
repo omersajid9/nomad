@@ -28,13 +28,23 @@ sixteen above, max 1.1268. **That interval is not the range; it is the range of 
 sessions, and the majority of our own evidence sits outside it.** We invite reviewers to regenerate
 the table from the artifact, so this is a correctness defect, not a precision preference.
 
-**The honest version is the stronger one.** Every one of 32 draws, from 28 sessions at 28 different
-commits spanning the whole day, is above 1.09 — and above 1.00. A median of **1.109 over 32 draws**
+**The honest version is the stronger one.** Every one of 32 draws, from 28 sessions spanning the
+whole day, is above 1.09 — and above 1.00. A median of **1.109 over 32 draws**
 beats 1.104 over 11, even at a 2.85% band instead of 0.69%, because **an invariant surviving many
 states of the tree is evidence about the quantity, whereas a tight band inside one cluster of
 week-old commits is partly evidence about the cluster.** G4 gains outright with nothing withdrawn:
 all 96 rows `g4_ok`, `mismatched: 0`, and `max_abs_err` takes **one distinct value per shape across
 all 28 sessions** — determinism goes 7 → 28 at an unchanged number.
+
+**Correction, same day: "28 sessions at 28 different commits" was mine and it was wrong.** Only
+`compile_sessions.csv` carries a per-row `git_head`, and it covers **24** sessions; five of the 29
+curated sessions (`023650`, `024012`, `031522`, `040353`, `041620`) have no commit recorded anywhere
+in `experiments/`. So it is **24 distinct commits over the 24 placeable sessions**, not 28 over 28. I
+asserted a commit per session by assuming the field was there — the standing "a provenance field is
+most tempting to trust where absent" rule, and I am the one who wrote it. The substance survives
+intact (24 distinct tree states is still the point), but the paper said the same thing in a stronger
+form and is now fixed with a guard behind it. **The directory-level `env.json` does not rescue it:
+all three carry one identical `git_head`, and it dates the curation, not any run.**
 
 **The headline moves upward, and "unchanged at 1.10×" was wrong.** Median 1.1035 → 1.1090 crosses
 the two-decimal boundary: 1.1090 is **1.11**, so `1.10×` understated our own result at the precision
