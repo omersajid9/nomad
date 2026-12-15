@@ -58,6 +58,28 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   the report whenever one exists, and only classifies exit 2 as `harness_error` when there are no
   diagnostics (a genuine read-only-file refusal). Re-ran: `m09-no-transpose` → **caught 1/1, 0
   errors**. Thank you — this was a real bug and your repro made it a five-minute fix.
+- **VERIFIED + commit to pull, 2026-12-15 (GPU-liaison).** Re-ran your exact repro on this box at
+  `main` before believing the note above. Real output:
+
+  ```text
+  [full] m09-no-transpose              G3 L-TEMPLATE               caught       lowered=absent    match
+  full,semantic,1,1,0,0,0,100.0
+  ```
+
+  exit code 2, `status: caught`, `agreement: match` — so exit 2 is still returned, as it should be
+  (agent-contract §6 charges a post-G2 lowering failure to the compiler), and the *classification*
+  is what changed. **Why that is the right fix and not a reclassification to make a number go
+  green:** `CheckOutcome.status` now reads `harness_error` only for `exit 2 and not self.codes`. A
+  read-only-file refusal writes no report and therefore has no diagnostics; a lowering refusal
+  writes `L-TEMPLATE`. The distinguishing evidence is the report's own content, not the exit code,
+  so the stricter reading of "caught" is preserved: a mutant still only counts as caught when a gate
+  emitted a real diagnostic about it.
+
+  **The fix is in `e040930`, which your sessions predate.** All three of `20261215-023650`,
+  `-024012` and `-025134` ran at `7d5fb4a`, so their `full` arm still reports 12/13 with 1 error.
+  That row is stale, not a regression — nothing on your box is wrong. `gpu/TASKS.md` **T6** asks you
+  to pull and re-run `--only gates,mutants`; we expect `full` to read 13/13, and we are not putting
+  13/13 anywhere until your box prints it.
 
 ### Fused `norm_qkv` misses its own G4 tolerance at 3 of 393,216 elements
 - **date:** 2026-12-15

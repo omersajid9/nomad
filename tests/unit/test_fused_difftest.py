@@ -27,10 +27,16 @@ import torch
 import yaml
 
 from nomad.difftest.groups import (
+    ATOL,
+    GROUP_ATOL,
+    RTOL,
+    U16,
+    U32,
     GroupCaseError,
     entry_inputs,
     group_case,
     kernel_inputs,
+    norm_gemm_atol,
     run_group,
     shape_bindings,
 )
@@ -43,6 +49,7 @@ from nomad.reference.block import (
     GROUP_REFERENCES,
     eager_norm_gemm,
     graph_norm_qkv,
+    graph_qkv_proj,
     group_norm_gemm,
     rmsnorm,
 )
@@ -231,6 +238,115 @@ def test_a_group_without_a_reference_is_named_not_guessed(tmp_path) -> None:
         group_case(graph, plan, group, {"M": 8, "N": 24, "K": 16}, device="cpu")
 
 
+# ------------------------------------------- the tolerance the realization needs (G4)
+#
+# The first execution of this region on sm86 missed `atol = rtol = 2e-2` at 3 of 393,216 elements
+# (gpu/REQUESTS.md). These pin why, and pin the shape of the answer: the fused region's realization
+# must round the normalized activation into an f16 MMA operand, which costs an absolute error
+# proportional to the *operands* and therefore surviving at a cancelled output, where
+# `atol + rtol|ref|` has nothing left. docs/tolerances.md carries the derivation.
+
+
+def test_the_absolute_floor_is_the_operand_quantization_bound() -> None:
+    """`norm_gemm_atol` is `(u16 + gamma_K(u32)) * max_ij sum_k |h_ik| |w_jk|`, nothing fitted."""
+    torch.manual_seed(0)
+    x = torch.randn(9, 128, dtype=torch.float16)
+    g = torch.randn(128, dtype=torch.float16)
+    w = torch.randn(32, 128, dtype=torch.float16)
+
+    h = rmsnorm(x.float(), g.float(), eps=1e-6)
+    gamma = 128 * U32 / (1 - 128 * U32)
+    expected = (U16 + gamma) * float((h.abs() @ w.float().abs().T).max())
+    assert norm_gemm_atol(x, g, w, eps=1e-6) == pytest.approx(expected, rel=1e-12)
+    # It is the *operands* that set it, so it grows with K at a fixed operand scale: eight times
+    # the operand sum, plus the ~11% by which gamma_K grows with the fp32 accumulation depth.
+    wide = norm_gemm_atol(x.repeat(1, 8), g.repeat(8), w.repeat(1, 8), eps=1e-6)
+    assert 8 * expected < wide < 9 * expected
+
+
+def test_the_floor_does_not_shrink_when_the_result_cancels() -> None:
+    """The crux. A dot product that cancels to zero still carries its operands' quantization.
+
+    `atol + rtol * |ref|` is at its smallest exactly where the fused region is least able to be
+    accurate, which is why the 3 failing elements were the near-zero ones and not the large ones.
+    """
+    k = 512
+    x = torch.full((1, k), 1.5, dtype=torch.float16)
+    g = torch.ones(k, dtype=torch.float16)
+    w = torch.ones(1, k, dtype=torch.float16)
+    w[0, ::2] = -1.0  # sum_k h_k w_k == 0 exactly, while sum_k |h_k| |w_k| == k * |h|
+
+    ref = group_norm_gemm(x, g, w, eps=1e-6)
+    cancelled = float(ref.abs().max())
+    assert cancelled < 1e-5  # the oracle cancels to (almost exactly) zero
+    assert ATOL + RTOL * cancelled == pytest.approx(ATOL)  # so the tolerance is just `ATOL`
+    # The floor, meanwhile, is `u16 * sum_k |h_k| |w_k|` = `u16 * 512 * 1.0` = 0.25, thirteen times
+    # the constant it replaces -- set by the operands, which cancellation does not touch.
+    assert norm_gemm_atol(x, g, w, eps=1e-6) > 12 * ATOL
+
+
+def test_the_floor_covers_the_f16_operand_rounding_and_nothing_more(tmp_path) -> None:
+    """A candidate that rounds `h` once passes; twice the floor's worth of error still fails.
+
+    The candidate is the emitted algorithm's one numerical choice -- round the normalized
+    activation into the f16 operand tile -- replayed on the CPU at the binding that failed on the
+    GPU. At `2e-2` it misses on some elements, as the hardware did; at the derived floor it passes,
+    and the floor is still small enough to reject a realization twice as inaccurate.
+    """
+    run = fused_run(tmp_path)
+    graph, plan, group, task = pieces(run)
+    task = {**task, "shape_sets": {"k1024": [{"M": 128, "N": 3072, "K": 1024}]}, "shapes": "k1024"}
+
+    def rounds_h_once(x, g, w):
+        h = rmsnorm(x.float(), g.float(), eps=1.0e-6).half()  # the one rounding the MMA forces
+        return (h.float() @ w.float().T).half()
+
+    case = group_case(graph, plan, group, {"M": 128, "N": 3072, "K": 1024}, device="cpu")
+    assert case.atol_floor > ATOL
+    strict = run_group(
+        stand_in(rounds_h_once), "norm_qkv", graph, plan, group, task, device="cpu", atol=0.0
+    )
+    assert [result.ok for result in strict] == [True]  # a floor: `atol=0` cannot lower it
+    assert float(strict[0].max_abs_err) <= case.atol_floor  # the bound is not exceeded
+    assert strict[0].mismatched == 0
+
+    # The same candidate against the old constant: this is the failure gpu/REQUESTS.md filed.
+    ref = case.reference.float()
+    y = rounds_h_once(*case.inputs).float()
+    missed = ~torch.isclose(y, ref, atol=ATOL, rtol=RTOL)
+    assert int(missed.sum()) > 0, "the 2e-2 constant was not the thing that failed"
+    # ... and it misses at the cancelled elements, not the large ones (the GPU's worst element, at
+    # `max_abs_err`, was not among its 3 mismatches either).
+    assert float(ref[missed].abs().max()) < float(ref.abs().max()) / 50
+
+    # The floor is a bound, not a blanket: at a cancelled element it still rejects twice as much.
+    flat = ref.abs().argmin()
+    worst = y.clone().flatten()
+    worst[flat] = ref.flatten()[flat] + 2 * (case.atol_floor + RTOL * float(ref.flatten()[flat]))
+    assert not torch.isclose(worst.view_as(ref), ref, atol=case.atol_floor, rtol=RTOL).all(), (
+        "the floor admits an element twice as far out as it bounds"
+    )
+
+
+def test_only_a_region_that_must_round_an_intermediate_gets_a_floor(tmp_path) -> None:
+    """The unfused GEMM's operands arrive from memory already in f16, so its G4 is unchanged.
+
+    Scoping the floor by fusion pattern is the whole reason this does not invalidate the difftests
+    that already pass: a pattern with no operand-quantization term keeps `ATOL` alone.
+    """
+    assert set(GROUP_ATOL) == {("rmsnorm", "linear")}
+    assert set(GROUP_ATOL) < set(GROUP_REFERENCES)
+
+    graph_path = tmp_path / "graph.yaml"
+    graph_path.write_text(yaml.safe_dump(graph_qkv_proj(), sort_keys=False), encoding="utf-8")
+    run = init_run("qkv_proj", tmp_path / "linear", graph_path=graph_path, device="sm86")
+    graph, _ = load_graph(run / "graph.yaml")
+    plan, _ = load_plan(run / "plan.yaml")
+    case = group_case(graph, plan, plan.groups[0], {"M": 64, "N": 192, "K": 128}, device="cpu")
+    assert case.names == ("x", "w")
+    assert case.atol_floor == 0.0
+
+
 # ------------------------------------------------- the arity comes from the artifact
 
 
@@ -369,6 +485,12 @@ def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
     Only the `K == 1024` binding is exercised: the region pins the normalized extent with an
     `assume` (PKIR v0.2 cannot name `K` as an `elementwise` operand), so its host entry rejects any
     other `K` by design. That restriction is the region's, not this test's.
+
+    The tolerance is `max(ATOL, GROUP_ATOL[("rmsnorm", "linear")])`: the constant `2e-2` cannot
+    bound the f16 operand quantization a tensor-core realization of this region is obliged to
+    commit (docs/tolerances.md). The `evidence` dict prints the whole analysis from one run -- the
+    derived floor, the verdict, and whether the elements that still miss the old constant are the
+    near-zero ones the derivation predicts. Paste it into gpu/REQUESTS.md.
     """
     from nomad.harness.lower import lower_workspace
 
@@ -378,7 +500,9 @@ def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
     module = artifacts["norm_qkv"].kernel.build()
 
     graph, plan, group, task = pieces(run)
-    task = {**task, "shape_sets": {"k1024": [{"M": 128, "N": 3072, "K": 1024}]}, "shapes": "k1024"}
+    binding = {"M": 128, "N": 3072, "K": 1024}
+    task = {**task, "shape_sets": {"k1024": [binding]}, "shapes": "k1024"}
+    case = group_case(graph, plan, group, binding)
     results = run_group(
         module,
         "norm_qkv",
@@ -388,4 +512,24 @@ def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
         task,
         lowered=artifacts["norm_qkv"].kernel,
     )
-    assert [result.ok for result in results] == [True], [r.__dict__ for r in results]
+
+    y = module.norm_qkv(*case.inputs)
+    torch.cuda.synchronize()
+    ref32, y32 = case.reference.float(), y.float()
+    missed = ~torch.isclose(y32, ref32, atol=ATOL, rtol=RTOL)
+    evidence = {
+        "atol_floor": case.atol_floor,
+        "atol_used": max(ATOL, case.atol_floor),
+        "rtol": RTOL,
+        "max_abs_err": float((y32 - ref32).abs().max()),
+        "rms_abs_ref": float(ref32.pow(2).mean().sqrt()),
+        "max_abs_ref": float(ref32.abs().max()),
+        "mismatched_at_the_old_2e-2_constant": int(missed.sum()),
+        "max_abs_ref_among_those": float(ref32[missed].abs().max()) if int(missed.sum()) else None,
+        "results": [result.__dict__ for result in results],
+    }
+    print(f"\nG4 fused norm_qkv evidence: {evidence}")
+    assert [result.ok for result in results] == [True], evidence
+    if evidence["mismatched_at_the_old_2e-2_constant"]:
+        # The derivation's central claim: the constant fails only where the dot product cancels.
+        assert evidence["max_abs_ref_among_those"] < evidence["max_abs_ref"] / 10, evidence

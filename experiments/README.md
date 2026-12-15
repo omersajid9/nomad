@@ -13,6 +13,10 @@ prompts, waits, or needs a human.
 | (3) portability: `sm86` → `trn2` retarget cost | `portability/retarget.py` | `portability/retarget{,_summary}.csv` |
 | (2, 4) `mode` × `gates` ablation | `ablation/run_ablation.py` | `ablation/ablation.csv` |
 
+The same runners, run on the GPU box, fill the three `on-gpu/` tables: `bug_injection/on-gpu/`,
+`latency/on-gpu/` and `portability/on-gpu/`. `latency/on-gpu/qkv_g4_g5.csv` has no runner of its own
+— it is flattened out of the GPU session's `gates.csv` by `latency/gpu_gates.py` (§5.1).
+
 ```sh
 export TMPDIR=/fsx/mosajid/projects/nomad/tmp     # stay inside the repo (AGENT_RULES §2)
 cd /fsx/mosajid/projects/nomad
@@ -21,6 +25,13 @@ cd /fsx/mosajid/projects/nomad
 Raw output goes under `results/` (git-ignored, one timestamped workspace tree per run). The CSVs
 committed next to each runner are curated copies of a real run; `bug_injection/host.json` records
 which gates the host that produced them could actually execute.
+
+**`bug_injection/`, `latency/` and `portability/` each hold tables from two different hosts, and the
+two are never merged.** The CSVs directly under those directories were produced on *this* box, a
+`trn2.48xlarge` with no NVIDIA GPU. The CSVs in each one's `on-gpu/` subdirectory were produced on
+the RTX 3070 (`sm_86`) box by `gpu/run_gpu.sh`. §5.1 states the rule; the short version is that a
+measured number and an `unavailable` reason string never share a column, and every `on-gpu/`
+directory carries the GPU session's own `env.json` so a row's provenance travels with it.
 
 ---
 
@@ -46,6 +57,30 @@ This box is a `trn2.48xlarge`: 16 Neuron devices, **no NVIDIA GPU**. `nvcc` exis
   `G4 / D-UNAVAILABLE`, which means *undecided*, never *caught*.
 - **Compute Sanitizer cannot run**, so an out-of-bounds store cannot be localized here.
 - **Block latency cannot be measured.** `latency/block_latency.csv` is all `unavailable` rows.
+
+### What the GPU box can do, and what changes when it does
+
+The RTX 3070 box runs the same runners with G4 and G5 live. Its tables are in `on-gpu/`, and three
+of our claims read differently there. They are kept side by side, not replaced:
+
+- **The gate-vs-tests-only gap narrows.** `bug_injection/summary.csv` (no GPU) reads `full` 12/13
+  caught against `tests-only` 7/13, with 6 `undecided`. `bug_injection/on-gpu/summary.csv` reads
+  `full` 12/13 against `tests-only` **10/13**, with 0 undecided. Execution decides all six rows the
+  GPU-less host could not, and it decides three of them (`m05`, `m11`, `m13`) *in favour of
+  tests-only*. The honest headline is the narrower gap: 12-vs-10, not 12-vs-7.
+- **…but the undecided rows resolve to `admitted`, not to `caught`.** On silicon `tests-only`
+  **admits** `m04`, `m06` and `m12` — three known-broken kernels through G5, exit 0. The GPU-less
+  table cannot say that: `undecided` is not evidence of a miss. This is the stronger half of the
+  same result and it only exists because G4 ran.
+- **A whole gate becomes decidable.** `m11-skipped-k-tile` is the one mutant the GPU-less host
+  cannot judge even under `full` (`G4 / D-UNAVAILABLE`). On the GPU it is a clean catch:
+  `G4 / D-MISMATCH`, 363,626 of 393,216 elements differing.
+
+`latency/on-gpu/block_latency.csv` is the same table as `latency/block_latency.csv` with real eager
+/ SDPA / `torch.compile` medians instead of 31 `unavailable` rows — **and the same empty NOMAD
+column**, for a different reason: not "no CUDA runtime" but "no admitted whole-block workspace to
+time". Both reasons are carried in the row. Do not read the GPU table's empty NOMAD cells as a
+measurement of zero or as a regression.
 
 ---
 
@@ -291,9 +326,68 @@ cp results/ablation/ablation.csv experiments/ablation/
 usable result (a mutant was admitted, or no latency row could be measured), so they are safe to run
 in CI as a smoke test.
 
-The committed tables were produced on a host with **no CUDA runtime** — see
-`bug_injection/host.json`. Re-run them on the GPU box to fill the `G4`/`G5` rows; nothing in any
-runner needs to change to do that.
+The tables listed above were produced on a host with **no CUDA runtime** — see
+`bug_injection/host.json`. Nothing in any runner needs to change to run them on a GPU; §5.1 is where
+the output of that run goes.
+
+### 5.1 Curating a GPU session
+
+The GPU box runs the same runners through `gpu/run_gpu.sh` and pushes raw output to
+`gpu/out/<timestamp>-<host>/` (it may push `gpu/` and nothing else — `gpu/README.md`). Curating a
+session is a copy into an `on-gpu/` subdirectory, never over the GPU-less table:
+
+```sh
+RUN=gpu/out/20261215-025134-DESKTOP-B4P9GC3          # or: tail -3 gpu/out/LATEST.md
+mkdir -p experiments/{bug_injection,latency,portability}/on-gpu
+cp $RUN/mutants/{mutants,summary,gate_delta}.csv $RUN/mutants/host.json \
+   experiments/bug_injection/on-gpu/
+cp $RUN/{block_latency,baselines,qkv_baselines}.csv experiments/latency/on-gpu/
+cp $RUN/portability/retarget{,_summary}.csv          experiments/portability/on-gpu/
+for d in bug_injection latency portability; do cp $RUN/env.json experiments/$d/on-gpu/; done
+uv run python experiments/latency/gpu_gates.py --session $RUN \
+   --out experiments/latency/on-gpu/qkv_g4_g5.csv
+```
+
+`gpu_gates.py` accepts `--session` more than once, which is how `qkv_g4_g5.csv` currently carries
+three repeats of the same three shapes: the G5 speedup at `128x1024x3072` is 0.963 / 1.034 / 0.963
+across them, so one session alone would have made parity look like a 3.4% win or a 3.7% loss
+depending on which one you quoted.
+
+**Four rules, and they are the point of the subdirectory.**
+
+1. **Never overwrite a GPU-less table with a GPU one, or the reverse.** They answer the same
+   question on different hardware and the disagreement is a result. `report/check_numbers.py` pins
+   the GPU-less copies against the paper, so overwriting one silently rewrites the paper's evidence.
+2. **Every `on-gpu/` directory carries that session's own `env.json`** — driver, `torch` build,
+   `gpu_name`, `compute_capability`, `matches_sm86_devicespec`, `git_head`. A reader holding one CSV
+   can always answer "what ran this, and at which commit". `bug_injection/on-gpu/host.json` adds
+   `gates_executable_here: [G0..G5]` with `gates_unavailable_here: []`, against the GPU-less
+   `bug_injection/host.json`, which lists `G4`, `G5` as unavailable **with the reason**.
+3. **Preserve `unavailable` / `skipped` reason strings verbatim.** A stage the GPU session could not
+   run keeps the sentence the session wrote. It is never blanked, zeroed, or interpolated, and it is
+   never replaced by this host's reason for the same gap: `block_latency.csv`'s NOMAD column is empty
+   on both hosts for two *different* reasons, and both strings are carried.
+4. **Copy; do not recompute.** Only `gpu_gates.py` derives anything, and it derives nothing: it
+   flattens two JSON cells out of `gates.csv` and copies the provenance columns from `env.json`
+   beside it. Any aggregate (a geomean, a range) goes in prose in `docs/gpu-findings.md`, where it
+   can name the sessions it came from.
+
+`docs/gpu-findings.md` is the running log of what the GPU box has established, which of our claims
+it strengthened and which it weakened, and what is queued for it in `gpu/TASKS.md`.
+
+### 5.2 What a GPU session does *not* refresh
+
+A GPU session is pinned to whatever commit the box had pulled, which is recorded in
+`env.json: git_head` and in the session's `REPORT.md`. Two kinds of row therefore go stale, and
+neither is a measurement problem:
+
+- **Gate attribution.** G0–G3 are host-independent, so a disagreement between an `on-gpu/` table and
+  the GPU-less one at those gates is a *code* difference, not a hardware one. Check `git_head` before
+  reading it as anything else.
+- **Rows for regions that were still unsupported.** `gpu/out/<run>/gates.csv` is not curated into
+  `experiments/` at all for this reason — its `attention_block` rows describe the gate stack as it
+  was at that commit. Only `qkv_proj`'s G4/G5 numbers, which no later commit can have changed, are
+  lifted out of it.
 
 ---
 

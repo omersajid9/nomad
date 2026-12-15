@@ -17,6 +17,13 @@ wrong number of tensors.
 The shape bindings come from `task.yaml` (`shape_sets`), not from the lowering, so a wider tile or a
 different schedule is tested over the same block shapes.
 
+**The tolerance is per-pattern and derived, not a constant.** `ATOL + RTOL * |ref|` only works when
+every error term is proportional to the result. For a region whose realization must round an fp32
+intermediate into a lower-precision MMA operand -- which the fused `norm_gemm` must and the unfused
+GEMM need not -- one term is proportional to the *operands* instead, and survives cancellation in
+the result. `GROUP_ATOL` carries that floor per fusion pattern, computed from the case's own
+operands; `docs/tolerances.md` derives it and shows what it does and does not still catch.
+
 Both backends compare against the **same** reference; only the way the candidate is run differs:
 `run_group` calls the built CUDA extension on the GPU, `run_group_nki` calls
 `LoweredNkiKernel.simulate()` on the CPU (portability contract §6). A result from the simulator is
@@ -38,9 +45,19 @@ from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import group_inputs, group_kinds
 from nomad.pkir.expr import try_eval
-from nomad.reference.block import DEFAULT_EPS, GROUP_BASELINES, GROUP_REFERENCES
+from nomad.reference.block import DEFAULT_EPS, GROUP_BASELINES, GROUP_REFERENCES, rmsnorm
 
+#: The closeness rule of docs/pkir-spec.md §8, `|y - ref| <= ATOL + RTOL * |ref|`. `RTOL` bounds
+#: every error term that is *proportional to the result*: the declared `rsqrt` accuracy
+#: (`capabilities.transcendental.max_rel_error`, 1e-3 on sm86 and trn2, applied coherently to a
+#: whole row) and the two f16 output roundings, the candidate's and the oracle's (2 * U16). That
+#: budget is 1.98e-3, so 2e-2 covers it ten times over. `ATOL` bounds what is left, and what is
+#: left is *not* proportional to the result -- see `GROUP_ATOL` and docs/tolerances.md.
 ATOL = RTOL = 2e-2
+
+#: Unit roundoff (half an ulp, relative) of the formats a region's realization computes in.
+U16 = 2.0**-11
+U32 = 2.0**-24
 
 #: Attribute a lowered artifact may carry to state its host entry's positional inputs, one name per
 #: argument (`("x", "w")` for the tiled GEMM, `("x", "g", "w")` for the fused RMSNorm -> GEMM). The
@@ -62,6 +79,7 @@ class GroupCase:
     inputs: tuple[torch.Tensor, ...]  # the candidate's positional arguments, in host-entry order
     reference: torch.Tensor  # the fp32 oracle, rounded to the activation dtype once
     baseline: Callable[..., torch.Tensor] | None  # eager fp16 latency baseline, options bound
+    atol_floor: float = 0.0  # `GROUP_ATOL`: the absolute error this realization cannot avoid
 
     @property
     def arity(self) -> int:
@@ -172,6 +190,60 @@ def _eps(graph: GraphDoc, group: Group) -> float:
     return DEFAULT_EPS
 
 
+def _gamma(n: int, u: float) -> float:
+    """Higham's `gamma_n = n*u / (1 - n*u)`: `n` chained roundings at unit roundoff `u`."""
+    return n * u / (1.0 - n * u) if n * u < 1.0 else float("inf")
+
+
+def norm_gemm_atol(
+    x: torch.Tensor, g: torch.Tensor, w: torch.Tensor, *, eps: float = DEFAULT_EPS
+) -> float:
+    """The absolute error a *correct* fused RMSNorm -> GEMM realization cannot avoid, bounded.
+
+    The oracle (`reference.block.group_norm_gemm`) keeps the normalized activation `h` in fp32 on
+    purpose: a fused region never materializes it, so rounding it in the oracle would hold the
+    kernel to an intermediate the fusion exists to avoid. Every realization that uses a tensor-core
+    MMA must round it anyway, because the MMA takes f16 operands -- a region declaring an f32
+    operand tile is a G1 `S-CAPABILITY` rejection, so this is not a choice the lowering makes. For
+    one output element the candidate therefore computes
+
+        sum_k fl16(h_ik) * w_jk    where the oracle computes    sum_k h_ik * w_jk
+
+    with `fl16(h) = h * (1 + d)`, `|d| <= U16`, one rounding per term, and sums the products in an
+    fp32 accumulator (at worst `gamma_K(U32)` over the chain of K adds). So for every element
+
+        |y_ij - ref_ij| <= (U16 + gamma_K(U32)) * sum_k |h_ik| |w_jk|  +  (terms RTOL covers)
+
+    -- Higham, *Accuracy and Stability of Numerical Algorithms* 2nd ed. Lemma 3.1, applied to an
+    operand rounded once *before* the dot product rather than during it.
+
+    The point is what the bound is proportional to. `sum_k |h_ik| |w_jk|` is a property of the
+    operands, not of the result: a dot product whose terms cancel still carries the full
+    quantization of its operands, so at K = 1024 with unit-variance operands this is ~0.35 while
+    `|ref_ij|` can be ~0. No constant `ATOL` can be right, because the term scales with the operand
+    magnitudes and with K. The unfused GEMM needs none of this: its operands arrive from memory
+    already in f16, so it has no operand-quantization term and its error really is relative.
+
+    `max` over the output tile is the right scalarization, because `compare` takes a scalar and it
+    must cover every element. Per-element would be tighter for data whose rows differ wildly in
+    scale; over these shape bindings it is within 25%. docs/tolerances.md carries the full
+    derivation, the measured evidence and the probabilistic alternative that was not taken.
+    """
+    h = rmsnorm(x.float(), g.float(), eps=eps)
+    worst = float((h.abs() @ w.float().abs().T).max())  # max_ij sum_k |h_ik| |w_jk|
+    return (U16 + _gamma(int(x.shape[-1]), U32)) * worst
+
+
+#: Fusion pattern -> the absolute floor *that pattern's realization* provably needs, derived from
+#: the case's own operands. Same keys and argument order as `GROUP_REFERENCES`. A pattern absent
+#: here has no operand-quantization term and keeps `ATOL` alone; a pattern present here is one
+#: whose realization must round an intermediate the oracle deliberately keeps in fp32, and the
+#: floor is how much that costs. The floor only ever *raises* a caller's `atol` (`max` in
+#: `_run_case`): it is what a correct realization cannot do better than, so asking for less is a
+#: false failure, not a stricter test.
+GROUP_ATOL: dict[tuple[str, ...], Callable[..., float]] = {("rmsnorm", "linear"): norm_gemm_atol}
+
+
 def group_case(
     graph: GraphDoc,
     plan: PlanDoc,
@@ -204,12 +276,14 @@ def group_case(
             f"{[tuple(t.shape) for t in inputs]}: {exc}"
         ) from exc
     eager = GROUP_BASELINES.get(kinds)
+    floor = GROUP_ATOL.get(kinds)
     return GroupCase(
         shape_id=_shape_id(inputs),
         names=names,
         inputs=inputs,
         reference=expected,
         baseline=partial(eager, **options) if eager is not None else None,
+        atol_floor=floor(*inputs, **options) if floor is not None else 0.0,
     )
 
 
@@ -266,7 +340,11 @@ def _run_case(
     rtol: float,
     normalize: Callable[[Any], torch.Tensor] | None = None,
 ) -> ShapeResult:
-    """Call one candidate with the case's inputs and compare; a crash is a result, not an error."""
+    """Call one candidate with the case's inputs and compare; a crash is a result, not an error.
+
+    The absolute tolerance is `max(atol, case.atol_floor)`: a caller may ask for more than the
+    region's realization provably needs, never for less (`GROUP_ATOL`).
+    """
     try:
         y = call(*case.inputs)
         if synchronize:
@@ -275,7 +353,7 @@ def _run_case(
         return ShapeResult(case.shape_id, ok=False, error=f"{type(exc).__name__}: {exc}")
     if normalize is not None:
         y = normalize(y)
-    return compare(y, case.reference, case.shape_id, atol=atol, rtol=rtol)
+    return compare(y, case.reference, case.shape_id, atol=max(atol, case.atol_floor), rtol=rtol)
 
 
 def _cases(
