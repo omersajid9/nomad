@@ -1,0 +1,19 @@
+{
+  "generated": "2026-12-15T13:35:01.680901+00:00",
+  "host": "DESKTOP-B4P9GC3",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.11.18",
+  "torch": "2.15.0+cu132",
+  "cuda_runtime_available": true,
+  "nvcc": "/usr/local/cuda-13.2/bin/nvcc",
+  "gates_executable_here": [
+    "G0",
+    "G1",
+    "G2",
+    "G3",
+    "G4",
+    "G5"
+  ],
+  "gates_unavailable_here": [],
+  "unavailable_reason": null
+}
