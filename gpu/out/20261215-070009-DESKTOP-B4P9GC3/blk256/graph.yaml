@@ -1,0 +1,126 @@
+graph: attention_block
+params:
+- B
+- S
+- D
+- H
+assume:
+- D % H == 0
+tensors:
+  x:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+  g:
+    shape:
+    - D
+    dtype: f16
+    weight: true
+  w_qkv:
+    shape:
+    - 3 * D
+    - D
+    dtype: f16
+    weight: true
+  w_o:
+    shape:
+    - D
+    - D
+    dtype: f16
+    weight: true
+  h:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+  qkv:
+    shape:
+    - B * S
+    - 3 * D
+    dtype: f16
+  q:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  k:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  v:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  o:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  o2:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+  y:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+    out: true
+ops:
+- id: norm
+  kind: rmsnorm
+  in:
+  - x
+  - g
+  out:
+  - h
+  eps: 1.0e-06
+- id: qkv
+  kind: linear
+  in:
+  - h
+  - w_qkv
+  out:
+  - qkv
+- id: split
+  kind: layout
+  in:
+  - qkv
+  out:
+  - q
+  - k
+  - v
+- id: attn
+  kind: sdpa
+  in:
+  - q
+  - k
+  - v
+  out:
+  - o
+  causal: false
+- id: merge
+  kind: layout
+  in:
+  - o
+  out:
+  - o2
+- id: out
+  kind: linear
+  in:
+  - o2
+  - w_o
+  out:
+  - y
