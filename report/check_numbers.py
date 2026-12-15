@@ -1226,6 +1226,47 @@ def _retry_policy_has_not_run() -> tuple[set[str], set[str]]:
     return digests, cells
 
 
+def _curated_tables_declared_but_unread() -> dict[str, object]:
+    """Two curated tables were DECLARED as artifacts and read by no check. This reads them.
+
+    ``_ON_GPU_FILES`` lists every curated GPU table so a reader auditing which tables the paper
+    depends on can see them all -- but declaring a file is not checking it, and two of them had no
+    accessor at all: ``block_g4.csv`` (312 rows, behind Sec.5.4 and Sec.6) and
+    ``qkv_baselines.csv``.
+    The paper's block-G4 figures ARE guarded, by ``_block_g4_by_region`` reading the ``gpu/out/``
+    session trees directly, so nothing was unchecked -- but the CURATED COPY could drift from the
+    sessions it was curated from and no check would notice. That is the same shape as the
+    ``--source results`` blindness fixed earlier today: a declaration that reads as coverage.
+
+    Provenance is pinned AS SETS, which is the mechanism rather than the decoration. A simulator
+    artifact copied over this one flips ``oracle_execution`` to ``cpu-simulator`` and
+    ``oracle_simulated`` to ``True``, and both singleton sets fail. Shaped durably: the curated
+    tables are frozen at the 150004 cutoff, so a new session cannot move these without a deliberate
+    re-curation, which is exactly when the paper should be re-read.
+    """
+    g4 = _on_gpu("latency/on-gpu/block_g4.csv")
+    qkv = _on_gpu("latency/on-gpu/qkv_baselines.csv")
+    return {
+        "block_g4 rows": len(g4),
+        "block_g4 sessions": len({r["session"] for r in g4}),
+        "block_g4 regions": sorted({r["region"] for r in g4}),
+        "every block_g4 row is a device oracle, not a simulator": (
+            {r["oracle_execution"] for r in g4},
+            {r["oracle_simulated"] for r in g4},
+        )
+        == ({"device"}, {"False"}),
+        "every block_g4 row reports zero mismatches": {r["mismatched"] for r in g4} == {"0"},
+        # The curated single-session snapshot. The 36-session population behind Sec.A.8's band is a
+        # DIFFERENT read (`_qkv_baselines_across_sessions` globs gpu/out/); this is the one copy a
+        # reader of experiments/ sees, and it is pinned so the two cannot silently disagree.
+        "qkv_baselines rows": len(qkv),
+        "qkv_baselines: compile is slower than eager at every shape": all(
+            float(r["compile_vs_eager"]) <= 1.0 for r in qkv
+        ),
+        "qkv_baselines is exact at every shape": {r["max_abs_err"] for r in qkv} == {"0.0"},
+    }
+
+
 def _admission_path_is_fail_closed() -> dict[str, object]:
     """Sec.3: the harness cannot write an admission it did not decide. A SOURCE fact, like the
     ``driver.py imports explain`` check -- it pins a property of the code, not a measurement.
@@ -4261,6 +4302,21 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _retry_policy_has_not_run,
         ({"", "a913070cbb60e2fa"}, {""}),
         "Sec.5.5",
+    ),
+    (
+        "the two curated tables that no check was reading: provenance pinned as sets",
+        _curated_tables_declared_but_unread,
+        {
+            "block_g4 rows": 312,
+            "block_g4 sessions": 9,
+            "block_g4 regions": ["attn", "merge", "norm", "out", "qkv", "split"],
+            "every block_g4 row is a device oracle, not a simulator": True,
+            "every block_g4 row reports zero mismatches": True,
+            "qkv_baselines rows": 3,
+            "qkv_baselines: compile is slower than eager at every shape": True,
+            "qkv_baselines is exact at every shape": True,
+        },
+        "Sec.5.4",
     ),
     (
         "the admission path is fail-closed by construction, with G5 the labelled exception",
