@@ -1132,3 +1132,84 @@ own `total_usage` delta, which is what was actually billed — 203.821740094 →
 So the only trustworthy figure is the account delta from `--credits`, and any budget set against
 `cost_usd` is understated by nearly half. Ceiling was $0.25 and was not approached on any of the
 three measures.
+
+## 11. The block is admitted and timed, and the headline needs three caveats to stay true
+
+Session `20261215-072005` produced the project's **first admitted whole-block workspace**. §3 of this
+file has said since it was written that experiment 1's NOMAD column is empty; §9b and §9c tracked the
+blocker moving four times. It has now stopped moving, and the result is worth stating precisely
+because it is easy to overstate by a factor of 1.6 in either direction.
+
+**What the artifact says.** `blkall/diagnostics/latest.json`: `verdict: admitted`, `gate: timing`,
+**0 diagnostics**, oracle `{"backend": "cuda", "runner": "lowered CUDA extension", "execution":
+"device", "simulated": false}`, and `timing_source: {"estimated": false, "measured": true, "source":
+"cuda-events"}`. Nothing here is estimated and nothing is simulated. `geomean_speedup` is
+**1.274626869131269**, which this track recomputed from the per-region rows and matched to the last
+digit. Curated as `experiments/latency/on-gpu/block_g5.csv`.
+
+**What makes it admit, after four sessions that did not.** `--all-bindings` gives each region a
+document *per binding*, so `group_selection` resolves every declared binding to a covering document
+and there is no uncovered shape left to refuse. The per-binding workspaces reached the same 12
+own-binding verdicts by pinning twice and declining 8 shapes; `blkall` reaches them in one run with
+**0 refusals**. Measured in the same session, which now carries all three workspaces:
+`blk1024` 6 own-pass + 2 off-pass + 4 refused, `blk256` the same, `blkall` **12 own-pass, 0 refused**.
+
+### The three caveats, each of which makes 1.27 smaller than it sounds
+
+**1. The geomean covers 8 of 12 rows, and the 4 it drops are not a random sample.** Both `norm` rows
+have `torch_ms: null`; both `split` rows carry a `TypeError`. `split` and `merge` are the two layout
+regions that do a full round trip through global memory — the rows most likely to be slow — and
+`split` is dropped while `merge` (1.80 and 1.63) is counted. **The exclusions are biased toward us.**
+
+**2. The headline is carried by the small binding.** D=1024 geomean **1.0057** against D=256
+**1.6155**. At D=1024, the binding the block's shape table is actually written over, `attn` is
+**0.6316** — about 1.6× *slower* than eager — and `qkv` is 0.8465. The gain at D=256 is where
+torch's own launch overhead dominates, which is the same launch-overhead argument the fused
+baselines use against us, pointed the other way.
+
+**3. It is not comparable to the whole-block baselines, and that cuts against a prediction of
+ours.** Every `speedup` is a region against *its own* torch equivalent; `metrics.timing` is keyed by
+region and the report carries **no whole-block aggregate at all**. The standing expectation on this
+track was that six launches plus two global round trips would come out *substantially slower* than
+the ~0.24 ms fused `sdpa`/`compile` figures, and that this would be published as measured with the
+launch-count explanation beside it. **That is not what the artifact shows — and it also does not
+refute the prediction, because the prediction was about a quantity this run does not measure.** Both
+statements stand, about different quantities. Summing the D=1024 regions that timed gives 0.2668 ms,
+and that number is **not** published as an end-to-end figure anywhere: it is missing `split`
+entirely and models no launch gaps and no fusion. This is the rarer direction of the standing rule —
+folding in real numbers usually weakens one of our claims, and here it weakened a *pessimistic* one,
+which is exactly as much of a correction and gets stated rather than enjoyed.
+
+### Two harness bugs this exposed, both routed, neither ours to patch
+
+Both are in `src/`, which this track does not own. The exact changes:
+
+**`split` is never timed, at either binding.** `src/nomad/difftest/groups.py::time_group` calls
+`_arity_error(case, declared, group)` — which is literally `_call_args(case, declared, group)[1]`,
+keeping the *error* and discarding the *arguments* — and then invokes the kernel as
+`time_ms(partial(fn, *case.inputs))`. `split` declares `("qkv", "B", "H")` against a group arity of
+1, so the two trailing shape params that `_call_args` resolves from the binding are built and thrown
+away, and the extension receives one tensor where its signature wants `(tensor, int, int)`. Hence
+`TypeError: split(): incompatible function arguments`. The fix is to take both halves of
+`_call_args` and call `fn` with the arguments it built.
+
+Two things make this a clean diagnosis rather than a guess. First, **G4 passes `split` 12/12 on the
+same documents in the same session** — the two difftest call sites (`groups.py:562` and `:605`)
+already use `_call_args` correctly, and a unit test exercises it with exactly `("qkv", "B", "H")`
+(`tests/unit/test_fused_difftest.py:764`). Only the timing path is wrong. Second, the `torch_ms`
+baseline must **keep** `case.inputs`: `case.baseline` takes the group's tensors, not the lowered
+entry's shape params, so the fix applies to the kernel call only and not to the line below it.
+`_arity_error` has exactly one caller, this one, and becomes dead once the fix lands.
+
+**`norm` has no eager baseline, so its null is structural rather than a failure.**
+`GROUP_BASELINES` in `src/nomad/reference/block.py:344` keys on op-kind tuples and holds
+`("linear",)`, `("rmsnorm", "linear")`, `("sdpa",)` and `("layout",)`. The block's `norm` region is
+a standalone `("rmsnorm",)`, which is absent, so `_cases` sets `baseline=None` and `time_group`
+writes `torch_ms: null`. **This is honest output, not a measurement failure**, and the gap is one
+line: `rmsnorm` is already imported into `groups.py`.
+
+**Both fixes would move the published geomean, and `split` is the row most likely to lower it.** So
+**1.27 is an upper bound on what a complete table would say** and is recorded as one in
+`experiments/README.md`. A reader who sees it rise after the fixes has learned something; a reader
+who sees it fall has learned that the two dropped rows were carrying the number, which is the more
+likely outcome and the reason the caveat is attached to the figure rather than kept in a footnote.

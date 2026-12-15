@@ -148,19 +148,25 @@ def rows_for(ws: Path, session: str) -> list[dict[str, Any]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("session", help="a gpu/out/<id> directory containing a blkall workspace")
+    parser.add_argument(
+        "session",
+        nargs="+",
+        help="one or more gpu/out/<id> directories containing a blkall workspace. Pass every "
+        "session you have: a timing number from a single session cannot be distinguished from a "
+        "property of that session, and these numbers do not reproduce (see the module docstring).",
+    )
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
 
-    session_dir = Path(args.session)
-    workspaces = sorted(p for p in session_dir.glob("blkall*") if p.is_dir())
-    if not workspaces:
-        sys.stderr.write(f"no blkall workspace under {session_dir}: G5 needs --all-bindings\n")
-        return 1
-
     rows: list[dict[str, Any]] = []
-    for ws in workspaces:
-        rows.extend(rows_for(ws, session_dir.name))
+    for name in args.session:
+        session_dir = Path(name)
+        workspaces = sorted(p for p in session_dir.glob("blkall*") if p.is_dir())
+        if not workspaces:
+            sys.stderr.write(f"no blkall workspace under {session_dir}: G5 needs --all-bindings\n")
+            return 1
+        for ws in workspaces:
+            rows.extend(rows_for(ws, session_dir.name))
     if not rows:
         sys.stderr.write("no G5 timing rows: refusing to write an empty table\n")
         return 1
@@ -172,16 +178,34 @@ def main(argv: list[str] | None = None) -> int:
 
     counted = [r for r in rows if r["contributes_to_geomean"] == "yes"]
     print(f"wrote {args.out} -- {len(rows)} rows, {len(counted)} contributing to the geomean")
-    for label in sorted({r["binding"] for r in rows if r["binding"]}):
-        sub = [r for r in counted if r["binding"] == label]
-        if sub:
-            product = 1.0
-            for r in sub:
-                product *= float(r["speedup"])
-            print(f"  {label}: n={len(sub)} geomean {product ** (1 / len(sub)):.4f}")
-    excluded = [r for r in rows if r["contributes_to_geomean"] == "no"]
-    for r in excluded:
-        print(f"  EXCLUDED {r['region']} {r['binding']}: {r['excluded_because']}")
+    sessions = sorted({r["session"] for r in rows})
+    for session in sessions:
+        for label in sorted({r["binding"] for r in rows if r["binding"]}):
+            sub = [r for r in counted if r["binding"] == label and r["session"] == session]
+            if sub:
+                product = 1.0
+                for r in sub:
+                    product *= float(r["speedup"])
+                print(f"  {session[9:15]} {label}: n={len(sub)} geomean {product ** (1 / len(sub)):.4f}")
+    for r in rows:
+        if r["contributes_to_geomean"] == "no":
+            print(f"  EXCLUDED {r['session'][9:15]} {r['region']} {r['binding']}: {r['excluded_because']}")
+    if len(sessions) > 1:
+        # The spread *is* the result. Printed, never written into the table, because the table
+        # carries measurements only -- a derived range belongs in prose that can state its n.
+        print(f"\n  per-region spread across {len(sessions)} sessions (min, max, max/min):")
+        for key in sorted({(r["region"], r["binding"]) for r in counted}):
+            vals = [
+                float(r["speedup"])
+                for r in counted
+                if (r["region"], r["binding"]) == key
+            ]
+            if len(vals) > 1:
+                flag = "  <-- BELOW 1.0 IN EVERY SESSION" if max(vals) < 1.0 else ""
+                print(
+                    f"    {key[0]:6} {key[1]:7} {min(vals):.4f} {max(vals):.4f} "
+                    f"{max(vals) / min(vals):.2f}x{flag}"
+                )
     return 0
 
 

@@ -224,6 +224,42 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > built *before* the defect it contained. Nothing in that session needs re-running except `blkall`
 > itself, which the next sweep handles.
 >
+> #### RESULT 2026-12-15, session `20261215-072005` — **`blkall` ran, the block is ADMITTED, and T5 is finished. Nothing further is needed from you on T5.**
+>
+> `blkall,ok,0,44s` and `block_g5_all.json` written. **This is the project's first admitted
+> whole-block workspace**: `verdict: admitted`, `gate: timing`, **0 diagnostics**, oracle
+> `{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated":
+> false}`, and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`.
+> Verified from `blkall/diagnostics/latest.json` directly, and `geomean_speedup` recomputed here
+> from the per-region rows: **1.274626869131269**, matching the harness to the last digit. Curated
+> as `experiments/latency/on-gpu/block_g5.csv`; your three workspaces together are now the committed
+> `on-gpu/block_g4.csv` as well (60 rows over two sessions, **36 own-binding, all pass, 0 mismatch**).
+>
+> **Your `blkall` is the cleanest of the three workspaces and it shows the design working:**
+> `blk1024` and `blk256` each give 6 own-binding passes plus 4 refusals; `blkall` gives **12
+> own-binding passes with 0 refusals**, because every binding resolved to a covering document and
+> there was no uncovered shape left to decline. Same verdicts, no refusals needed.
+>
+> **We asked you to send the `block_latency.csv` `nomad` reason string verbatim if it still read
+> `unavailable`, and it did. You do not need to send it — the cause is ours and is now understood:**
+> `latency` runs before `blk*` in the stage order, so it had no `--run-dir` to read, and more
+> fundamentally that column wants a *whole-block* latency while `metrics.timing` is keyed by region.
+> We are not filling it by summing regions. **Do not change the stage order on our account** — the
+> number lives in `block_g5_all.json` and is curated from there.
+>
+> **Two harness bugs your run exposed, both ours, neither blocking you.** Reported here so the next
+> sweep's output makes sense rather than looking like a regression:
+>
+> - **`split` is not timed at either binding** — `TypeError: split(): incompatible function
+>   arguments`. The timing path builds the kernel's trailing shape params and then throws them away.
+>   Note this is *only* the timing path: **your G4 passes `split` 12/12 in the same session**.
+> - **`norm` has `torch_ms: null` at both bindings** — there is no eager baseline registered for a
+>   standalone RMSNorm region. That null is correct output, not a failure.
+>
+> So the reported geomean covers **8 of its 12 rows**, and we have published it as an upper bound
+> with that stated. If a later sweep shows the number *falling* after we fix those two, that is the
+> fix working, not a regression — the two missing rows are the ones most likely to be slow.
+>
 > #### (superseded) `blkall` at `83ed6b8` was **NOT runnable** — kept for the record
 >
 > Held at the pushed-tree check, which is what that check is for. The stage runs `block_g4.py
