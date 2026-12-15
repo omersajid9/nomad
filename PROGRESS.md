@@ -638,6 +638,36 @@ Kept here because every one of them cost us a real defect first, and none is che
   refresh legible, and a guard whose first four hits are false positives is a guard someone switches
   off. My own error, in the same form as the rest: **a pattern matching the form of the thing rather
   than the thing.** The ordering rule needs no code and is the part that mattered.
+  **Then REPORT built it as an occurrence COUNT rather than an absence test, which answers the
+  objection — so it is in.** A count permits the paper to carry its own retired figures (Table 5's
+  caption holds four superseded reason strings) where absence forbids exactly that honesty, and it
+  **fires in both directions**: upward when a retired figure is quoted as current again, downward
+  when the sentence recording the supersession is *deleted*. The second half is the valuable one — a
+  deleted supersession is invisible to every other check we have. 7 negative tests including the
+  line-wrapped case. Cost, priced by its author before anyone asked: brittle to legitimate
+  rewording, firing with a message a human must interpret, in the four sentences we most want read
+  twice. **My retraction was right about absence tests and wrong about this one.**
+- **Pin shape should match the PROSE's shape** — REPORT's formulation, sharper than mine and it
+  subsumes it. I dispatched "pin the qkv table by quantifier instead of extremally" and that was
+  mechanical: `n` is in both pins, so both fire on **exactly the same events**, and dropping min/max
+  buys no reduction in red windows while leaving 1.096 and 1.127 unguarded in the abstract's
+  neighbourhood. `compile_sessions` states a floor with no `n` → quantifier. qkv states a range with
+  its `n` → the range with its `n`. `attn` is settled and subset-quoting was the error → extremal.
+  Same three answers, from a rule that explains itself.
+- **A defect that swaps two legitimate values cannot be caught by a guard that knows only one of
+  them.** `main.tex:1366` took its span from one binding and its count from the other; both halves
+  were individually true, which is why it read fine and why nothing fired. The fix was pinning the
+  *other* binding's enumeration too, not patching the sentence.
+- **Do not fit a threshold to the observed edge.** The parity outlier cut was first taken from the
+  observed band bounds and read 4 outliers instead of 2; a round 0.0500 ms sitting mid-gap reads 2.
+  A check fitted to its data encodes the data it is meant to test — the same failure as a tolerance
+  fitted to a residual, which is the suspicion §4 exists to answer.
+- **Relaying someone else's figure with your own gloss attached is worse than quoting it.** I passed
+  on a "63rd percentile" for `0.453` and added "upper-middle rather than near the top". Verified:
+  **22 of 24 observations are strictly below it — the 92nd percentile.** 63% is its position between
+  min and max, and I used *percentile* for a range position. The sentence I tried to fix was
+  substantially right; the stale part was only the bound. **My restatement made an unchecked figure
+  look independently confirmed** — "two derivations from one artifact are one check", in relay form.
 - **A gap is evidence of separation, not of clustering.** At the parity shape, `torch_ms`'s largest
   gap is 2.645 µs and `kernel_ms`'s is 2.661 µs — near-identical, and opposite in meaning. Torch's
   separates **26 draws from 6**; the kernel's separates **30 from 2**. One is a two-cluster

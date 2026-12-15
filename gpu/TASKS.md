@@ -556,6 +556,24 @@ could have derived — the figure was sitting in your own summary line the whole
 > {"no-baseline": ["norm/154x1024x1024", "norm/8x256x256"]}}`. Nothing is wrong and nothing needs
 > re-running — the next sweep picks up the `norm` half and should read 12.
 >
+> **Pre-registered 2026-12-15 15:30, before any 12-row session exists: the reported geomean will go
+> DOWN, and that is not a regression.** Saying "a geomean that *moves*" above was a hedge, and after
+> getting the direction wrong once we owe you a number instead. The two rows about to enter are
+> `norm`, whose `kernel_ms` is the slowest in your table (0.1429 ms at `154x1024x1024`, 3x the next
+> largest), and they enter a geomean currently standing at 1.7427 only because the two `split` rows
+> (4.7668, 4.4667) are in it. Holding your `075008` kernel timings fixed, a `norm` speedup of 1.0
+> gives a 12-row geomean of **1.5886**, 0.5 gives **1.4153**, and 0.25 gives **1.2609** — it takes a
+> `norm` speedup above roughly 2.1 to hold 1.7427, and nothing in the table suggests that.
+> **So: expect something in 1.26–1.59, i.e. our own headline whole-block figure getting smaller when
+> we finish measuring it.** The falsifier is a 12-row geomean at or above 1.7427; if you see that,
+> `norm` is beating eager by more than 2x and *that* is the finding, not the coverage fix.
+>
+> The reason this is safe to pre-register is the same reason the 1.7427 was never comparable: over a
+> **fixed** four-region set `075008` reads 1.0319 at D=1024, unremarkable against 1.0057 / 0.8682 /
+> 0.9751 before it. Coverage moved the headline; the kernels did not move. Pooling all rows that
+> have a baseline at a given moment makes the headline a function of our own patch schedule, which
+> is why this file reports per-binding geomeans over a fixed region set underneath it.
+>
 > **And we got the direction wrong, which is worth telling you because we told you the wrong thing
 > above.** We said the geomean would probably move *downward* once `split` was timed. **`split` came
 > back at 4.77x and 4.47x — the two fastest rows in the whole table** — and the reported geomean rose
