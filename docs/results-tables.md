@@ -346,10 +346,13 @@ written.
 
 ---
 
-## 8. E4 — ablation (paper §5.5)
+## 8. E4 — ablation and the agent (paper §5.5, Table 6)
 
-Source: `results/ablation/ablation.csv`. The action-space difference is **read back** from each
-workspace's own read-only hash set, not asserted.
+### 8a. Action space, measured not asserted
+
+Source: **`experiments/ablation/ablation.csv`** (the older schema; `results/` was replaced at
+08:16Z by the agent matrix below and no longer carries these columns). The editable set is **read
+back** from each workspace's own read-only hash set.
 
 | cell | `agent_editable` | `agent_read_only` | G1 | G2 | G4 |
 |---|---|---|---|---|---|
@@ -359,32 +362,86 @@ workspace's own read-only hash set, not asserted.
 | `kernel/tests-only` | `kernels/qkv_proj.pkir.yaml` | + `plan.yaml` | `not-applicable` | `not-applicable` | `D-UNAVAILABLE` |
 
 `not-applicable` reason, verbatim: *"G1 does not run under gates: tests-only (enabled: G0, G3, G4,
-G5)"* — which is different from the gate passing.
+G5)"* — which is different from the gate passing. A `kernel`-mode agent therefore provably cannot
+introduce an `m04`-class plan defect, and equally cannot choose a fusion.
 
-`agent_status`, `agent_steps`, `agent_tokens` are **empty in every row**: the agent half needs
-`--agent` and a working inference key.
+### 8b. The agent matrix — REAL, RECENT, AND INCOMPLETE
 
-### 8a. The agent — what the artifacts actually show
+> **This landed at 2026-12-15T08:16–08:25Z, while this report was being written.** An
+> `OPENROUTER_API_KEY` became available and `run_ablation.py` drove a real matrix. It supersedes
+> the "no agent result" state recorded in `PROGRESS.md`. **It is not finished**: 8 of 24 runs are
+> `runner-error` from a transient `ImportError` in a module another track was editing, so two of
+> the eight cells have no data. **Re-run and re-stamp paper Table 6 and §5.5 once the tree is
+> green.**
 
-| Claim | Evidence |
-|---|---|
-| 3 pilot runs attempted | `tmp/pilot01.log`, `tmp/pilot02.log`, `tmp/pilot03.log` |
-| all three failed the same way | each file is one line: *"nomad: model returned no content (a reasoning-only response); raise max_tokens or use a content-first model"* |
-| no completed agent step is recorded anywhere | `grep '"cmd"' results/runs/*/log.jsonl` → `Counter({'check': 9, 'init': 2})`. **No `cmd: "agent"` record exists in any log.** |
-| no token accounting | `tokens_used: null` in every `run.json` and every `diagnostics/latest.json` |
-| `pilot-03` started from the empty skeleton | `run.json`: `"start": "scratch"` |
-| `pilot-03` G0/G1/G2 admitted, 0 diagnostics | `log.jsonl` submissions 3–5 and 7–9: `gate: parse/static/verify, codes: [], exit: 0` |
-| `pilot-03` G3 rejection | `L-TEMPLATE`, `kernels/qkv_proj.pkir.yaml:55`, pointer `/body`, message **`"expected fill, for, copy, copy"`** |
-| the document uses portable spellings | `tier: scratch`, `tier: accumulator`, `workers: 4`, `worker_tile.unit: [32, 32]` — but `placement` keyed `sm86`, not `default` |
+Source: `results/ablation/ablation.csv` (24 rows) and `results/ablation/ablation_summary.csv`
+(8 cells). Model: `deepseek/deepseek-v4.1-flash-1214`, target gate G3, `max_steps 8`,
+`max_tokens 32768`, seeds 1–3.
 
-> **Honesty note, and the one place the orchestrator brief and the artifacts disagree.** The brief
-> states "the agent authored a PKIR document admitted at G0, G1 and G2". **No artifact in this
-> repository attributes that document to the model.** The only agent-driver evidence is three logs
-> saying the model returned no content, and the run log contains no `agent` step. The paper
-> therefore reports the weaker, supported claim — *a from-scratch document is admitted through G2
-> and stopped by the template at G3* — and says plainly that authorship is unattributed. To make
-> the stronger claim, the agent driver must log the completion (model, tokens, the file it wrote)
-> into `log.jsonl`, and that run must be kept.
+| cell | start | runs | admitted | % | agent statuses | deepest admitted | steps mean | tokens mean | cost total (USD) |
+|---|---|---:|---:|---:|---|---|---:|---:|---:|
+| `graph/full` | `scratch` | 3 | **2** | 66.7 | admitted×2; agent-error×1 | G0×1; **G3×2** | 2.667 | 24,050 | 0.010225 |
+| `graph/full` | `unfused` | 3 | 2 | 66.7 | admitted×2; agent-error×1 | G3×3 | 1.0 | 25,620 | 0.013711 |
+| `graph/tests-only` | `scratch` | 3 | 1 | 33.3 | admitted×1; agent-error×2 | G0×2; G3×1 | 1.0 | 22,830 | 0.012395 |
+| `graph/tests-only` | `unfused` | 3 | 3 | 100.0 | admitted×3 | G3×3 | 1.0 | 23,900 | 0.012676 |
+| `kernel/full` | `scratch` | 3 | 1 | 33.3 | admitted×1; agent-error×2 | G0×1; none×2 | 1.333 | 30,510 | 0.016406 |
+| `kernel/full` | `unfused` | 3 | 1 | 33.3 | admitted×1; **runner-error×2** | G3×1 | 2.0 | 27,860 | 0.004423 |
+| `kernel/tests-only` | `scratch` | 3 | **no data** | — | **runner-error×3** | — | — | — | — |
+| `kernel/tests-only` | `unfused` | 3 | **no data** | — | **runner-error×3** | — | — | — | — |
+
+Totals over the 24 rows: **23 API calls, 408,631 total tokens, 343,302 completion tokens of which
+330,092 (96%) are reasoning tokens, \$0.069836**. Status counts: `admitted` 10, `agent-error` 6,
+`runner-error` 8.
+
+**The headline run.** `graph-full-scratch-sm86-s1`: start `scratch` (empty skeleton
+`tensors: {}`, `buffers: {}`, `body: []`), `gates: full`, 5 steps, 5 API calls, 37,917 tokens,
+\$0.004832, 83.9 s wall. `gate_ladder` verbatim:
+
+```
+G0=admitted;G1=admitted;G2=admitted;G3=admitted;G4=undecided(D-UNAVAILABLE)
+```
+
+`files_written: kernels/qkv_proj.pkir.yaml`. Seed 3 reproduces it in 2 steps. Seed 2 failed on
+YAML. So: **from an empty skeleton, under the full gate stack, the agent authored a PKIR region
+that was admitted through G3 in 2 of 3 seeds.**
+
+**Failure modes (the 6 `agent-error` rows), verbatim from the `reason` column:**
+
+| count | reason |
+|---:|---|
+| 4 | `agent returned invalid YAML for kernels/qkv_proj.pkir.yaml: mapping values are not allowed here` — the model emits `src: x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k ...]` **unquoted**, and the embedded `:` makes it an illegal YAML mapping. Rejected by the driver *before any gate runs*. |
+| 2 | `model returned no content (a reasoning-only response); raise max_tokens or use a content-first model` |
+
+Nothing was rejected for proposing an illegal *schedule*. The losses are serialization and a model
+that spends 96% of its output tokens on reasoning.
+
+**The 8 `runner-error` rows all carry the same reason**, verbatim:
+
+```
+ImportError: cannot import name 'GROUP_BASELINES' from 'nomad.reference.block'
+(/fsx/mosajid/projects/nomad/src/nomad/reference/block.py)
+```
+
+This is a harness breakage from a concurrent edit, **not an agent outcome**. It is the same
+ImportError that broke pytest collection at 08:25Z (§2).
+
+**What this table does NOT support.** With $n=3$ per cell, two empty cells, and the one `full`
+loss being a YAML error, it supports *"the agent can author an admissible region"* and supports
+*no* claim about kernel-level versus graph-level agents — which is the proposal's experiment 4.
+There is also no agent run on `trn2`: the matrix is `sm86`-only.
+
+### 8c. The superseded pilot runs (kept for the record)
+
+`tmp/pilot01.log`, `tmp/pilot02.log`, `tmp/pilot03.log` each contain one line — *"nomad: model
+returned no content (a reasoning-only response)"* — and `grep '"cmd"' results/runs/*/log.jsonl`
+returns `Counter({'check': 9, 'init': 2})` with **no `cmd: "agent"` record**. The PKIR document in
+`results/runs/pilot-03/kernels/` is therefore **not attributable to the model**: it was admitted at
+G0/G1/G2 with zero diagnostics and rejected at G3 `L-TEMPLATE` (`kernels/qkv_proj.pkir.yaml:55`,
+pointer `/body`, message **`"expected fill, for, copy, copy"`**), but nothing records who wrote it.
+The paper uses §8b instead, which does record it (`files_written`, `api_calls`, token counts).
+
+The `L-TEMPLATE` message is still worth keeping: it is the template refusing any step sequence but
+one exact shape, which is the limit the from-scratch agent runs are pressing against.
 
 ---
 
