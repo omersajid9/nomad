@@ -380,28 +380,22 @@ Arm & Phase & files & PKIR & Deepest admitted \\
 The headline is the last row of Table~\ref{tab:e3}: a region authored portably --- \code{placement}
 under the reserved \code{default} key, buffer tiers named by role --- retargets
 \code{sm86}$\rightarrow$\code{trn2} for \textbf{one file changed (\code{devicespec.yaml}) and zero
-PKIR edits}. We verified this independently of the runner: the
-same file, md5 \code{654d986c\ldots}, is admitted on \code{sm86} --- emitting
-\code{qkv\_proj.cu}, 6{,}893\,B, and \code{qkv\_proj.ptx}, 23{,}074\,B, \code{.version 9.2
-.target sm\_86}, from \code{nvcc 13.2.86}, and executing through \textbf{G5} on Host B --- and
-through \textbf{G5} on \code{trn2} on Host A, emitting \code{qkv\_proj.py} (3{,}616\,B) and a
-\code{neuronx-cc}-compiled \code{qkv\_proj.neff} ($\approx$7\,kB; the NEFF is not byte-reproducible
-across runs, 6{,}991\,B in the committed device run). The GPU box reproduces the \code{portable}
-arm's ladder exactly --- \code{files\_changed = 1} (\code{devicespec.yaml}),
-\code{pkir\_edits = 0}, admitted to G3
-(\code{experiments/portability/on-gpu/retarget\_summary.csv}) --- which is expected, since G0--G3
-are host-independent, and is worth having on the record as a free cross-host reproduction.
+PKIR edits}. We verified this independently of the runner: the same file, md5
+\code{654d986c\ldots}, is admitted on \code{sm86}, emitting \code{qkv\_proj.cu} and
+\code{qkv\_proj.ptx} (\code{.target sm\_86}, \code{nvcc 13.2.86}) and executing through \textbf{G5}
+on Host B, and through \textbf{G5} on \code{trn2} on Host A, emitting \code{qkv\_proj.py} and a
+\code{neuronx-cc}-compiled \code{qkv\_proj.neff}. The GPU box reproduces the \code{portable} arm's
+ladder exactly, which is expected --- G0--G3 are host-independent --- and worth recording as a free
+cross-host reproduction.
 
-One join between this ladder and the execution results is worth making explicit, because without it
-E3 would stop at G3 while \S\ref{sec:gatestudy} and \S\ref{sec:e1} execute something that might not
-be the same program. \emph{The portable document and the device-keyed scaffold lower to
-byte-identical CUDA on \code{sm86}}: rewriting \code{tier: shared}$\rightarrow$\code{scratch},
-\code{tier: register}$\rightarrow$\code{accumulator} and \code{placement.sm86}$\rightarrow$
-\code{placement.default} changes five lines of the PKIR and \textbf{zero bytes} of the emitted
-\code{qkv\_proj.cu} (both 6{,}893\,B, \code{sha256 7e58cd27f888da60\ldots}, checked by generating
-both and hashing). So the kernel the GPU box ran at G4 and G5 is, byte for byte, the kernel the
-portable document produces, and the portability claim reaches execution rather than stopping at the
-lowering.
+One join between this ladder and the execution results needs stating, because without it E3 stops at
+G3 while \S\ref{sec:gatestudy} and \S\ref{sec:e1} execute something that might not be the same
+program. \emph{The portable document and the device-keyed scaffold lower to byte-identical CUDA on
+\code{sm86}}: rewriting \code{tier: shared}$\rightarrow$\code{scratch}, \code{tier:
+register}$\rightarrow$\code{accumulator} and \code{placement.sm86}$\rightarrow$\code{placement.default}
+changes five lines of PKIR and \textbf{zero bytes} of the emitted \code{qkv\_proj.cu} (both
+6{,}893\,B, \code{sha256 7e58cd27f888da60\ldots}, checked by generating both and hashing). So the
+kernel the GPU box ran at G4 and G5 is, byte for byte, the kernel the portable document produces.
 
 The rows above the headline are the honest part, and a finding rather than noise: \emph{the scaffold
 our own harness emits is not portable}, and G1 says why in its own numbers --- a matmul accumulator
@@ -412,12 +406,11 @@ That is the capability gate working rather than an abstraction leaking.
 \textbf{Trainium is now measured on silicon, both halves.} G4 on \code{trn2} executes the compiled
 NEFF on an attached NeuronCore and reports \textbf{0 mismatched at all three shape bindings}; G5
 times it at \textbf{9.0936 / 73.2606 / 0.0243\,ms}. \textbf{The \code{speedup} column stays
-\code{null}} --- there is no device-side eager baseline to divide by, and a CPU eager number is not
-a Trainium number, so we publish the measurement without a ratio. \code{trn2.yaml}'s
-\code{cost.peak\_flops} is deliberately empty, so the cost model produces no roofline at all, and
-the kernel is a $64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
-Appendix~\ref{sec:e3detail} carries the five reproduced diagnostics and both measurements in
-full.
+\code{null}} --- there is no device-side eager baseline to divide by, and a CPU eager number is not a
+Trainium number, so we publish the measurement without a ratio. \code{trn2.yaml}'s
+\code{cost.peak\_flops} is deliberately empty, so the cost model produces no roofline at all, and the
+kernel is a $64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
+Appendix~\ref{sec:e3detail} has the five reproduced diagnostics and both measurements in full.
 
 \subsection{E1: block latency and the cost model}
 \label{sec:e1}
@@ -545,47 +538,44 @@ Appendix~\ref{sec:limitsfull}. None of them is omitted from the body.}
 
 \textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
 device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
-reports \textbf{774} instead --- a derived quantity, meaningless on hardware with no SM-style
-residency. It is a live bug in \code{cost/model.py}, not a result, and every \code{trn2} cost-model
-figure here should be read discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5
-numbers, which are measured on the device.
+reports \textbf{774} instead. It is a live bug in \code{cost/model.py}, not a result, and every
+\code{trn2} cost-model figure here should be read discounted --- though it does \emph{not} touch
+\S\ref{sec:portability}'s G5 numbers, which are measured on the device.
 
 \textbf{Scope.} The fused block does not exist end to end. As scaffolded it is rejected at
 \textbf{G2} by \code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower
-and every region is numerically correct at both bindings on \code{sm86}. An all-bindings workspace is
-admitted at G5 and timed, so non-admission is no longer the limitation --- but at \code{D=1024} two of
-the timed regions are reproducibly slower than eager, the aggregate never covers all 12
-region$\times$binding rows and its \emph{coverage changes between sessions} (8, then 10, with
-\code{norm} never timed at all), and there is no \emph{whole-block} time at all.
-Multi-region buffer sharing was deferred by design, and the graph adapter recognizes one bias-free
-linear and the reference block structurally, not arbitrary models. Read neither ``the block lowers''
-as ``the block works'' nor ``admitted at G5'' as ``faster''.
+and every region is numerically correct at both bindings on \code{sm86}, and an all-bindings
+workspace is admitted at G5 and timed --- so non-admission is no longer the limitation. What replaces
+it: at \code{D=1024} two timed regions are reproducibly slower than eager, the aggregate never covers
+all 12 region$\times$binding rows and its \emph{coverage changes between sessions} (8, then 10, with
+\code{norm} never timed at all), and there is no \emph{whole-block} time at all. Multi-region buffer
+sharing was deferred by design, and the graph adapter recognizes one bias-free linear and the
+reference block structurally, not arbitrary models. Read neither ``the block lowers'' as ``the block
+works'' nor ``admitted at G5'' as ``faster''.
 
-\textbf{Soundness.} \code{V-EQUIV}'s reports are sound, but it is \emph{complete for nothing}: one
+\textbf{Soundness.} \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing}: one
 admissible shape, no \code{dtype} or rounding, and a silent skip of any product term carrying two or
 more uninterpreted transcendental factors. \code{V-OOB} is exact for buffer indexing and, for tensor
 indexing, a bug finder over at most 32 shape witnesses; \code{S-UNSUPPORTED} is a conservative
 refusal, not a proof of inexpressibility. The derived G4 floor bounds the realization's own error
-terms and stops seeing three precision defects, one of which is held by nothing but a source-level
-obligation in a template. And a counterexample from our own \code{examples/sdpa.pkir.yaml} ---
-\textbf{202 of 616} valid-row elements outside tolerance --- is seen by \emph{no} static gate, and
-not by oversight.
-
-\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built:}
+terms and stops seeing three precision defects, one held by nothing but a source-level obligation in
+a template. And a counterexample from our own \code{examples/sdpa.pkir.yaml} --- \textbf{202 of 616}
+valid-row elements outside tolerance --- is seen by \emph{no} static gate, and not by oversight.
+\textbf{The block's one arithmetic defect was found by hardware rather than by any gate we built}:
 \textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured on the same 157{,}696
-elements, 0.07\% apart. The gate stack caught the block's \emph{layout} faults statically and
-cheaply, and needed silicon for its \emph{arithmetic} one.
+elements, 0.07\% apart. The stack caught the block's \emph{layout} faults statically and cheaply,
+and needed silicon for its \emph{arithmetic} one.
 
 \textbf{Measurement.} Compute Sanitizer, which the proposal names explicitly, has not been run; where
 a figure needs it the paper writes \unavail{}.
 
-\textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} 96 runs,
-but E4's two arms are the same experiment twice, the one clean device contrast is not what the
-experiment was designed to find, the \code{tests-only} confound is not separable at any sample we can
-afford, and the retry policy has run on only 6 runs of one task --- 22 retries, every one on
-\code{empty-content}. Thirteen hand-written mutants over one region is a small study: 10 of the 13
-registered predictions matched, \code{m12} and \code{m13} were caught \emph{earlier} than registered,
-\code{m11} was undecidable where it was predicted, and one (\code{m12}) was simply wrong.
+\textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} E4's
+two arms are the same experiment twice, the one clean device contrast is not what the experiment was
+designed to find, the \code{tests-only} confound is not separable at any sample we can afford, and
+the retry policy has run on only 6 runs of one task --- 22 retries, every one \code{empty-content}.
+Thirteen hand-written mutants over one region is a small study: 10 of the 13 registered predictions
+matched, \code{m12} and \code{m13} were caught \emph{earlier} than registered, \code{m11} was
+undecidable where predicted, and one (\code{m12}) was simply wrong.
 
 \section{Related work}
 
