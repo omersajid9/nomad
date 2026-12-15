@@ -260,23 +260,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 13:10:11
+**Last watchdog poll:** 2026-12-15 13:16:09
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5570 |
+| REPORT | 5 | 5591 |
 | AGENT-EVAL | 11 | 2314 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 5167 |
+| GPU-LIAISON | 39 | 5173 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 164.64s (0:02:44)`
+**CPU suite:** `556 passed, 92 deselected in 170.60s (0:02:50)`
 <!-- AUTO:END -->
 
 ---
@@ -425,10 +425,35 @@ ship. *Generated prose about another backend is not evidence about that backend.
 E3's `portable` arm — a plain `init --device trn2` fails at G1 for both arms and says nothing about
 the mutant.
 
-What survives, and it is still the portability point: **the same deleted key is a clipped read on one
-backend and an out-of-bounds load on the other**, so under contract §3 ("one document retargets with
-zero PKIR edits") it is a defect **in the IR**, not in the document or the checker. What does *not*
-survive is "and trn2 says nothing about it" — trn2's G2 catches it exactly as sm86's does.
+What survives: **the same deleted key is a clipped read on one backend and an out-of-bounds load on
+the other.** What does *not* survive is "and trn2 says nothing about it" — trn2's G2 catches it
+exactly as sm86's does.
+
+**SECOND CORRECTION: this is evidence *for* the gate, not a defect in the IR.** An earlier version of
+this section said that under "contract §3 (one document retargets with zero PKIR edits)" the
+divergence is a defect **in the IR**. That attribution was wrong on three counts, and REPORT refused
+to publish it rather than writing what the orchestrator asked for:
+
+- **The citation does not support it.** The "zero PKIR edits" rule is `docs/portability-contract.md`
+  §3 — but §3 is *"Placement becomes worker-generic"*, and the rule is about documents using only
+  `default` **placement**. It is not a statement about memory semantics. (`agent-contract.md` §3 is
+  "Block graph (input)", which is also unrelated.)
+- **The IR specifies this construct unambiguously** — `pkir-spec.md:111`, "`pad: zero` makes
+  out-of-extent source elements read as zero", repeated in §4's contract column and §8's "pads and
+  masks never weakened". And it assigns the obligation to a gate: delete the key and **G2 `V-OOB`
+  rejects on *both* backends with a byte-identical witness, same file, same line.** In a conforming
+  pipeline the document never reaches lowering. **The backend divergence appears only when you switch
+  off the gate the spec designates for exactly this obligation** — which makes it an argument for the
+  gate stack, the inverse of what the retracted sentence claimed.
+- **trn2 cannot carry a cross-backend conformance argument at all**: `pkir-spec.md` §4 marks every
+  trn2 capability "pending — NKI lowering task" and says "no trn2 op is claimed in v0.1".
+
+The mechanism sentence *was* verified before being kept, because "the language clips" and "the
+backend ignores the flag" are very different claims and only the first is publishable:
+`lowering/nki/tiled_gemm.py:21` documents `pad: zero` as "slice clipping: an out-of-extent element is
+never read". That also explains the single differing docstring line — `tiled_gemm.py:412-414` selects
+between two comment strings on whether `pad` was declared, so the emitter's *prose* changes while its
+emitted body does not.
 
 **And on sm86 that read ran and was admitted.** It did not fault, and whatever it read past the end
 of `x` left the result inside G4's tolerance: in the `tests-only` arm `m12` is **admitted at G5,

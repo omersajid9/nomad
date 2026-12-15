@@ -1305,8 +1305,20 @@ knobs rather than Run B. Artifacts: `agent/{ablation.csv,ablation_summary.csv,ru
 
 ## T10 — Can the agent repair a mismatch it is *shown*?
 
-**Status:** blocked — probe run complete (one paid run, result below); the two-arm matrix is **not**
-started and no further spend happens without the explicit $4.00 funding decision.
+**Status: OPEN — RUN IT. The funding decision was made and this is the only paid task in the queue.**
+The $4.00 ceiling is approved, the probe below costed the matrix at **~$0.30 of ~$3.77 remaining**,
+and the retry policy it depends on is at `HEAD` and verified there (table below). Nothing is blocked
+on us. **Run it whenever the box is free — it is the last unrun experiment on the board.**
+
+> Superseding the line this replaces, which read "no further spend happens without the explicit
+> $4.00 funding decision." That decision has been made; the sentence was true when written and is
+> now the only thing holding a funded, costed, unblocked task. Flipping it rather than deleting it,
+> per this file's rule.
+>
+> **Sequencing note, now resolved:** this used to sit behind T5, on the grounds that T5 was free and
+> blocking the proposal's §3(1) table. **T5 is done** — 12/12 on silicon, reproduced across three
+> sessions — so nothing is ahead of T10 any more. Its own prerequisite (`blkall`) is held on a bug on
+> our side and needs no box time.
 
 > **UNBLOCKED 2026-12-15 — the retry policy is pushed. Verified at `HEAD` (`65ea721`), not in our
 > working tree.** This entry said "do not run yet, `driver_sha256` is not final". It is final now:

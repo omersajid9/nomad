@@ -396,13 +396,13 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **17 sessions** on the same host:
+Across **every committed session** on the same host (19 at the time of writing, and the sweep runs on a timer, so read the quantifier rather than the count):
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
-| `M128-K1024-N3072` | 17 | 0.411 – **0.501** | compile is ~2.0–2.4x **slower**; spread **22%** |
-| `M1000-K1000-N3000` | 17 | 1.000 – 1.000 | **identical in 17 of 17** — see below |
-| `M1-K64-N64` | 17 | 0.355 – **0.514** | compile is ~1.9–2.8x slower; spread **45%**, the widest |
+| `M128-K1024-N3072` | all | 0.411 – **0.501** | compile is ~2.0–2.4x **slower**; spread **22%** |
+| `M1000-K1000-N3000` | all | 1.000 – 1.000 | **identical in every one of them** — see below |
+| `M1-K64-N64` | all | 0.355 – **0.514** | compile is ~1.9–2.8x slower; spread **45%**, the widest |
 
 **The spreads doubled at session 17, and an earlier reading of this table is now falsified.** This
 section previously said 11% and 32% across 14 sessions. Session `20261215-064005` measured 0.5013
@@ -427,11 +427,11 @@ check that should have been run before proposing it is the one that had just fal
 against the same seventeen sessions. Nothing about "the comparison is more robust than the
 magnitudes" was ever measured; it was a plausible shape.
 
-What is actually defensible is narrower. **Every ratio has been below 1.0 in all 17 sessions** — so
+What is actually defensible is narrower. **Every ratio is below 1.0 in every session we have measured, on every shape** — so
 "`torch.compile` is slower at every binding we measured" holds, and that is the claim the
 launch-overhead reading needs. The spreads should be quoted as measured and called **lower bounds on
 the true spread**, because they have widened at every re-derivation (6%, 11%, 22%) and nothing
-suggests they have stopped. `M1000-K1000-N3000` at exactly 1.000, byte-identical in all 17, is the
+suggests they have stopped. `M1000-K1000-N3000` at exactly 1.000, byte-identical in every session, is the
 only figure here that has never moved and the only one worth pinning.
 
 **Re-run this whenever a session lands.** At twelve sessions the GEMM read 0.430–0.457, a 6% spread,
@@ -448,15 +448,15 @@ whose whole history in this file is of being revised. **"It has not moved for th
 evidence that it has stopped moving**. The multiple relating the two shapes' spreads has now been
 revised three times and in one direction every time — 5.05x, 2.81x, 2.04x — so it is not a safer
 quantity to quote than the spreads themselves, which is the whole reason the table above states them
-as lower bounds and claims nothing about their ratio. What has never changed across 17 sessions is
-the *direction*: every ratio is below 1.0, on every shape, in every session. Quote that.
+as lower bounds and claims nothing about their ratio. What has never changed is the *direction*:
+every ratio is below 1.0, on every shape, in every session. Quote that.
 
 Three things this settles that one session could not:
 
 - **Every ratio is a slowdown.** The column is deliberately not called `speedup`, because "0.45x
   speedup" reads as a win and is not one. `slower_by` states it the other way up.
 - **`M1000-K1000-N3000` is an identity, not a tie.** Both implementations return byte-identical
-  millisecond strings in **all 17** sessions. Seventeen independent runs agreeing to the last digit
+  millisecond strings in **every** session. That many independent runs agreeing to the last digit
   is not a close contest — it is the same cuBLAS kernel on both paths with the event timer quantizing
   both to one value. It contributes an exact `1.000` and pulls any geomean toward 1 for a reason that
   has nothing to do with `torch.compile`. The `identical` column compares the raw strings rather than
@@ -465,7 +465,7 @@ Three things this settles that one session could not:
   pinned, because the number grows every fifteen minutes.
 - **The small shape is the volatile one, and a single session can flatter it.** The curated
   `0.453` sits inside a 0.355–0.514 spread, so quoting it alone makes `torch.compile` look better on
-  that shape than 17 runs support. The large-shape `1.000` is exact; the medium `0.448` now sits
+  that shape than the full series supports. The large-shape `1.000` is exact; the medium `0.448` now sits
   mid-range in 0.411–0.501 rather than near the top of a narrow band.
 
 ### `on-gpu/block_g4.csv` — the whole block at G4, on silicon, per region
@@ -508,12 +508,12 @@ attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
 attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 ```
 
-**It reproduced exactly in the next two sessions.** `20261215-064005` and `20261215-065008` each
-give the same 12/12 and the same `attn` figures to the last bit — `0.00048828125` and
+**It reproduced exactly in the next three sessions.** `20261215-064005`, `20261215-065008` and
+`20261215-070009` each give the same 12/12 and the same `attn` figures to the last bit — `0.00048828125` and
 `0.0009765625`. Worth stating because the mutation study's own counts do *not* reproduce (see "Which
 mismatch counts are reproducible" above): these regions are deterministic computations, so a
 bit-identical repeat is the expected result and its absence would have been a finding. The committed
-table is `062004`, the first of the three.
+table is `062004`, the first of the four.
 
 #### Reproducibility across independent sessions, stated as its own claim
 
@@ -522,8 +522,8 @@ independent sweeps of the same runner on the same host, with no curation step in
 
 | measurement | sessions | result |
 |---|---|---|
-| whole-block G4, per region per binding | `062004`, `064005`, `065008` | **12/12 pass, 0 mismatched, every figure bit-identical** |
-| mutation study, full gate set | every sweep from `030008` on — **seventeen** at the time of writing | **13/13 caught, 0 undecided** |
+| whole-block G4, per region per binding | `062004`, `064005`, `065008`, `070009` | **12/12 pass, 0 mismatched, every figure bit-identical** |
+| mutation study, full gate set | **every** committed `full`-arm sweep since `030008` | **13/13 caught, 0 undecided** |
 
 **Two corrections to an earlier version of this table, both of which change what it is evidence
 for.** It first said "four consecutive sweeps", because I counted only the sessions I had curated
@@ -533,14 +533,14 @@ and empty codes — the harness itself failed. Reading those three as a weaker d
 the later ones as an improvement, describes a change that did not happen.
 
 **The count reproduces. The attribution underneath it does not, and that is the more interesting
-fact.** Within the seventeen:
+fact.** Within those sweeps:
 
 | sweeps | `m09` | `m11` |
 |---|---|---|
 | `030008` – `041005` (first five) | G3 `L-TEMPLATE` | **G4 `D-MISMATCH`**, three shapes |
 | `043008` onward | **G2 `V-EQUIV`** | **G2 `V-EQUIV`** |
 
-Same 13, different gates. So **"13/13 held for seventeen sweeps" is evidence about the count only**
+Same 13, different gates. So **"13/13 held across every sweep since `030008`" is evidence about the count only**
 — it is not evidence that any per-gate claim held, and ours did not. Any reproducibility sentence
 has to say which quantity reproduced.
 

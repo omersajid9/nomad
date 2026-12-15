@@ -461,14 +461,17 @@ claim about a host that cannot run G4}, and quoting it as a gate-stack advantage
 \code{sm86} silicon, \code{m05}, \code{m11} and \code{m13} are all caught by difftest alone. The
 honest pair is \textbf{13-vs-10}, and the advantage it describes is \textbf{3} mutants, not 5.
 
-\textbf{The count reproduces; the attribution under it does not.} Every committed \code{full}-arm
-sweep on \code{sm86} from session \code{030008} onward --- seventeen at the time of writing ---
-reports \textbf{13 of 13 caught with 0 undecided}; the three sweeps before it report 12 only because
-\code{m09} came back \code{harness\_error}, a fault in the harness rather than a mutant any gate
-missed. Inside those seventeen, though, the migration described above shows up as a split:
-\code{m09} is caught at G3 \code{L-TEMPLATE} and \code{m11} at G4 \code{D-MISMATCH} in the first
-five, and both at G2 \code{V-EQUIV} in every sweep after those. A headline that holds still across
-seventeen runs is not evidence that the per-gate account beneath it holds still, and ours did not.
+\textbf{The count reproduces; the attribution under it does not.} \emph{Every} committed
+\code{full}-arm sweep on \code{sm86} since session \code{030008} reports \textbf{13 of 13 caught, 0
+undecided} --- a quantifier rather than a tally, because the sweep runs on a timer. The three before
+it report 12 for a reason that is not a detection result: \code{m09} came back
+\code{harness\_error}, the harness failing rather than a gate missing a mutant. Inside the
+reproducing run the migration above is datable: at \code{043008} \code{m09} moved from G3
+\code{L-TEMPLATE} and \code{m11} from G4 \code{D-MISMATCH} on three shapes to G2 \code{V-EQUIV}, in
+the one sweep where the equivalence checker landed. \code{m11} is this paper's thesis happening to
+one of our own mutants --- a defect that \emph{required} a device difftest becoming one refused by
+reading the document. A headline that holds still across every sweep since is not evidence that the
+per-gate account beneath it does, and ours did not.
 
 \textbf{What replaces it is stronger, because it is a different kind of claim.} The three rows that
 do not resolve in tests-only's favour resolve against it entirely: \code{m04}, \code{m06} and
@@ -901,27 +904,22 @@ be read differently:
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
-GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every} session that ran this comparison
-(seventeen at the time of writing, and the count keeps growing), with a geomean in
-\textbf{0.54--0.64$\times$} --- that is \textbf{1.6--1.9$\times$ slower}, which we state inverted
-as well because a ``0.59$\times$ speedup''
-reads as a win. We quote ranges because one session's triple cannot say whether it reproduces, and
-\emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM of the three,
-the ratio stays within 0.411--0.501 --- a spread of at most 22\%, with compile
-\textbf{2.0--2.4$\times$ slower}; at
-$1\times64\times64$ it swings across 0.355--0.514, up to \textbf{45\%} across identical runs, which
-independently confirms this binding measures launch overhead rather than arithmetic; and at
-$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one of them, bit-identical
-rather than close. \emph{These bounds have widened every time we have looked}, and we report that
-rather than the snapshot: the GEMM's bound went 6\%, 11\%, 22\% as the thirteenth and seventeenth
-sessions each landed outside the range published before them. We make no claim that they have
-converged; treat them as lower bounds on the true spread. The
-identity is the same cuBLAS kernel with the timer quantizing, so it is not a binding where compile
-ties but one with nothing to compare, contributing an exact 1.000 that pulls the geomean toward
-parity for a reason unrelated to \code{torch.compile}. Seventeen byte-identical runs are strong
-evidence for \emph{that mechanism} and not for a general claim: this is one host, one driver and one
-\code{torch} build, so what the artifact supports is that these two paths are the same call here,
-not that \code{torch.compile} ties eager on large GEMMs. An earlier draft of ours quoted a flat
+GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
+session that ran this comparison (seventeen when this was written, and still growing), with a geomean
+in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ slower}, because a
+``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
+\emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
+stays within 0.411--0.501, a spread of at most 22\%, with compile \textbf{2.0--2.4$\times$ slower};
+at $1\times64\times64$ it swings across 0.355--0.514, up to \textbf{45\%} across identical runs,
+independently confirming that this binding measures launch overhead rather than arithmetic; and at
+$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
+than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
+22\% as the thirteenth and seventeenth sessions each landed outside the range published before them.
+Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
+quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
+exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
+is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
+draft of ours quoted a flat
 0.44$\times$; that is one shape, and averaging it across this binding overstated our own favourable
 comparison.
 
@@ -1002,27 +1000,24 @@ outcome distinct from ``no gate admitted it''. Across all 96 rows there are now
 
 \paragraph{Experiment 4 is a null result, and the reason is structural, not statistical.}
 \code{mode: graph} admits 18/24 and \code{mode: kernel} 23/32; Fisher two-tailed
-$\mathbf{p = 1.000}$. We lead with the mechanism rather than the $p$-value, because the mechanism is
-what makes the null uninformative rather than informative. \textbf{Not one of the 96 runs ever wrote
-\code{plan.yaml}} --- \code{files\_written} is \code{kernels/qkv\_proj.pkir.yaml} in all 64 runs that
-wrote anything, and \code{plan.yaml} in 0, in either mode. The reason is that \code{qkv\_proj}'s
-graph contains \textbf{exactly one op}, so the only legal plan is one \code{single} group and no
-rewrite in catalog v0 applies to it. Graph mode's extra action space --- regrouping, fusing,
-re-planning --- is \emph{empty on this task}. The two arms are therefore not two experiments; they
-are the same experiment run twice, and \code{start\_sha256} confirms they began from byte-identical
-documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode run
-tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
+$\mathbf{p = 1.000}$. The mechanism, not the $p$-value, is what makes the null uninformative:
+\textbf{not one of the 96 runs ever wrote \code{plan.yaml}} --- \code{files\_written} is
+\code{kernels/qkv\_proj.pkir.yaml} in all 64 runs that wrote anything, and \code{plan.yaml} in 0, in
+either mode. \code{qkv\_proj}'s graph contains \textbf{exactly one op}, so the only legal plan is one
+\code{single} group and no rewrite in catalog v0 applies to it. Graph mode's extra action space ---
+regrouping, fusing, re-planning --- is \emph{empty on this task}. The two arms are not two
+experiments but the same experiment run twice, and \code{start\_sha256} confirms byte-identical
+starting documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode
+run tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
 \textbf{E4 is not decided by this data.} Deciding it needs a task whose plan has real fusion
 choices, and \code{attention\_block} with its six ops is that task --- so the matrix was re-run on
-it, and \textbf{it is not decided there either}. All \textbf{12} runs end \code{agent-error} and
+it, and \textbf{it is not decided there either}: all \textbf{12} runs end \code{agent-error},
 \textbf{10 of the 12} spent exactly one step, dying on their first model call, at a mean of 1.83
 steps, so there is no variance to compare and \code{plan.yaml} again went unwritten.
 (\code{files\_written} is empty in all 12, but the exception path clears that column, so the step
-count is the evidence and the empty file list is not.) The two
-failures are different in kind and both are real --- on \code{qkv\_proj} graph mode has nothing to
-decide, and on \code{attention\_block} the model cannot get started --- and neither is evidence about
-fusion granularity. We state E4 as open rather than dressing either a $p = 1.000$ or a 0-of-12 as a
-finding.
+count is the evidence.) Both failures are real and different in kind --- graph mode has nothing to
+decide on one task, the model cannot get started on the other --- and neither is evidence about
+fusion granularity. E4 is open; we dress neither the $p = 1.000$ nor the 0-of-12 as a finding.
 
 \paragraph{The abort rate is a measurement, and two retries do not close it.} The driver now
 re-calls on a reply that yields no usable update at all --- empty content, a non-JSON body,
@@ -1112,32 +1107,31 @@ at six seeds per arm because the budget did, not because the curve flattened: cu
 both sessions is \$0.2318 against a \$0.25 ceiling.
 
 \paragraph{The loop received the feedback and did not act on it. This is the part that is new, and
-it does not need statistics.} The runner tallies what each loop was actually told, and that tally is
-the cleanest result in this section because it needs no sample size, no seed count and no cost
-bracket. Of the 536 \code{nomad check} calls over the 96 runs, \textbf{152} happened \emph{inside} a
+it does not need statistics.} The runner tallies what each loop was actually told, so this result
+needs no sample size, seed count or cost bracket. Of the 536 \code{nomad check} calls over the 96
+runs, \textbf{152} happened \emph{inside} a
 loop --- the other 384 are the post-run probe sweep --- and those 152 returned
 \code{S-CAPABILITY}$\times$74, \code{L-TEMPLATE}$\times$65, \code{V-RACE}$\times$28,
 \code{P-UNKNOWN-KEY}$\times$2, and \textbf{\code{D-MISMATCH}$\times$0}. On the GPU box the same tally
 returns \textbf{17}. \textbf{A numeric mismatch corrects the loop 17 times where G4 can run inside
 it and 0 times where it cannot, while the static codes do their work on both.} The zero is \emph{not}
 an agent ignoring mismatches it was shown: at \code{-{}-target-gate G3} that loop never reaches G4,
-which is why \code{D-UNAVAILABLE} is 0 in-loop too and all 71 come from the probe sweep. In
-this session there are 12 \code{D-MISMATCH} checks, of which \textbf{5 are the harness's own post-run
-ladder probe} that fires after the loop has ended; \textbf{7 were visible to the agent} --- those 7
-occasions carrying the 17 per-binding codes counted above, which is the same fact in two units and we
-name which is which. It repaired \textbf{0 of 7}. Per shape binding, \textbf{8 of the 10} real-binding trajectories end worse than they
-began, and the best of the other two improves from 326{,}104 to 302{,}506 of 393{,}216 --- still 77\%
-of elements wrong. One run degraded across three consecutive difftest observations, 305{,}838 to
-391{,}625 to \textbf{393{,}017 of 393{,}216}, before its final document returned to roughly its
-opening state. The negative held at every seed added: the mismatch count went 5 to 7 and the repair
-count stayed at zero. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these
-are kernels emitting overflow garbage rather than near-misses being refined; the only binding ever
-brought to \code{ok} is the 64-element toy this paper already declines to quote. So the claim
-available is not that the agent could not repair a mismatch given more steps, and certainly not that
-it iterated toward correctness: \textbf{a hardware difftest rejection reached an agent loop for the
-first time in this project, and the loop's response was to get worse.} That is an argument for gates
-that reject \emph{before} execution --- which is this paper's claim --- but it is an argument about
-what execution feedback fails to supply, not about what it supplies.
+which is why \code{D-UNAVAILABLE} is 0 in-loop too and all 71 come from the probe sweep. Of this
+session's 12 \code{D-MISMATCH} checks, \textbf{5 are the harness's own post-run ladder probe} and
+\textbf{7 were visible to the agent} --- those 7 occasions carrying the 17 per-binding codes above,
+the same fact in two units. It repaired \textbf{0 of 7}. Per binding, \textbf{8 of the 10}
+real-binding trajectories end worse than they began; the best of the other two improves from
+326{,}104 to 302{,}506 of 393{,}216, still 77\% of elements wrong. One run degraded across three
+consecutive observations, 305{,}838 to 391{,}625 to \textbf{393{,}017 of 393{,}216}, before returning
+to roughly its opening state. Every seed added held the negative: mismatches went 5 to 7, repairs
+stayed 0. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these are
+kernels emitting overflow garbage rather than near-misses being refined, and the only binding ever
+brought to \code{ok} is the 64-element toy this paper already declines to quote. The claim is
+therefore not that the agent needed more steps, and certainly not that it iterated toward
+correctness: \textbf{a hardware difftest rejection reached an agent loop for the first time in this
+project, and the loop's response was to get worse.} That argues for gates that reject \emph{before}
+execution --- this paper's claim --- but it is an argument about what execution feedback fails to
+supply.
 
 \paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
 runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a

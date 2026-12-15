@@ -135,6 +135,11 @@ _SWEEP_BOUNDARY = "20261215-030008"
 #: G2 V-EQUIV; m11: G4 D-MISMATCH to G2 V-EQUIV). The 13-of-13 total is blind to both moves.
 _SWEEP_MIGRATED = ("m09-no-transpose", "m11-skipped-k-tile")
 
+#: The sweep in which V-EQUIV landed and both of the above migrated, together. Keyed on the session
+#: id rather than on a position in the series, because the date is the claim Sec.5.2 makes: m11 is a
+#: defect that needed a device difftest until this sweep and is refused statically from here on.
+_SWEEP_MIGRATION = "20261215-043008"
+
 #: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
 #: three bindings. Sec.5.4 quotes a RANGE over all of them rather than one session's triple: a
 #: single triple cannot answer "does 0.448 reproduce?", and the drift between sessions is itself
@@ -1173,8 +1178,8 @@ def _full_arm_sweep_reproducibility() -> dict[str, object]:
     sessions = sorted(by_session)
     before = [s for s in sessions if s < _SWEEP_BOUNDARY]
     after = [s for s in sessions if s >= _SWEEP_BOUNDARY]
-    early = after[:5]
-    late = after[5:]
+    early = [s for s in after if s < _SWEEP_MIGRATION]
+    late = [s for s in after if s >= _SWEEP_MIGRATION]
     return {
         "reproducing sweeps (floor 17)": len(after) >= 17,
         "earlier sweeps": len(before),
@@ -1182,11 +1187,12 @@ def _full_arm_sweep_reproducibility() -> dict[str, object]:
         "all before are 12/0": {by_session[s]["totals"] for s in before} == {("12", "0")},
         "m09 before is a harness error": {by_session[s]["m09"] for s in before}
         == {("harness_error", "")},
-        "first five: m09 at L-TEMPLATE, m11 at D-MISMATCH": (
+        "sweeps before the migration": len(early),
+        "pre-migration: m09 at L-TEMPLATE, m11 at D-MISMATCH": (
             {by_session[s]["m09"] for s in early} == {("caught", "L-TEMPLATE")}
             and {by_session[s]["m11"] for s in early} == {("caught", "D-MISMATCH")}
         ),
-        "every sweep after those: both at V-EQUIV": (
+        "from the migration on: both at V-EQUIV": (
             {by_session[s]["m09"] for s in late}
             == {by_session[s]["m11"] for s in late}
             == {("caught", "V-EQUIV")}
@@ -2111,8 +2117,9 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "all since boundary are 13/0": True,
             "all before are 12/0": True,
             "m09 before is a harness error": True,
-            "first five: m09 at L-TEMPLATE, m11 at D-MISMATCH": True,
-            "every sweep after those: both at V-EQUIV": True,
+            "sweeps before the migration": 5,
+            "pre-migration: m09 at L-TEMPLATE, m11 at D-MISMATCH": True,
+            "from the migration on: both at V-EQUIV": True,
         },
         "Sec.5.2",
     ),

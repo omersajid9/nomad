@@ -276,10 +276,23 @@ fi
 # selection resolves D=1024 -> index 0 and D=256 -> index 1 with nothing ambiguous and nothing
 # unused; `qkv` and `out` dedup to one document each because they are byte-identical at both
 # bindings. That workspace can be admitted, and `--upto G5` is what produces `metrics.timing`.
+#
+# `init` first, exactly like `block_binding`. The first version of this stage called `block_g4.py`
+# straight from `stage`, with nothing creating `$OUT/blkall` -- so it died on "<ws> has no
+# graph.yaml/plan.yaml: is this a workspace?". It passed review twice because the flag was checked
+# at HEAD (correct) and the wrapper was exercised with a stubbed `run_py` (also correct), and a stub
+# emits the right command and records `ok` without ever running the real script, which is the only
+# thing a missing workspace is visible to.
+block_all() {
+  local ws="$OUT/blkall"
+  run_py -m nomad.harness.cli init attention_block "$ws" --device sm86 --start unfused || return 1
+  run_py experiments/latency/block_g4.py --run-dir "$ws" --all-bindings --upto G5 \
+    --out "$OUT/block_g5_all.json"
+}
+
 if wants blkall; then
   if [ "$HAS_CUDA" = "yes" ]; then
-    stage blkall "$RUNID/blkall" run_py experiments/latency/block_g4.py \
-      --run-dir "$OUT/blkall" --all-bindings --upto G5 --out "$OUT/block_g5_all.json"
+    stage blkall "$RUNID/blkall" block_all
   else
     skip blkall "needs a GPU: G4 over every binding plus G5 timing is the point"
   fi

@@ -47,7 +47,8 @@ ran a few hundred words low; the figures below supersede them.
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
 | `644e52e` | 15,658 | block G4 passing at both bindings (compressed 806→573w), UB-count classifier, 17-session containment |
 | `83ed6b8` | 15,782 | sweep-reproducibility paragraph (+124) |
-| working tree | **15,783** | one clause reworded so no sentence pins a count that grows |
+| — | 15,783 | one clause reworded so no sentence pins a count that grows |
+| working tree | **15,652** | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
 
 The last three rows were measured with a **reimplementation** of the counting rule, not the original
 script, so the series is comparable only to within about a hundred words: the reimplementation reads
@@ -88,10 +89,29 @@ single float holding two panels; it was split, panel (b) stays in §5.5 as `tab:
 double-column float, which is worth roughly a page of main-body space.
 
 That does *not* move the word count (floats were never in it) — it buys pages, not words. The
-remaining lever is compressing how each §5 result is narrated. That work has **not** been done: it
-needs a careful pass that preserves every pinned figure, and it should be started fresh rather than
-tacked onto the end of a long session, because every one of the 141 checks mirrors a specific
-sentence and a careless rewrite silently desynchronises the paper from its own checker.
+remaining lever is compressing how each §5 result is narrated.
+
+**Narration compression is now started and measured, and the rate is the point.** Three of §5's
+fattest paragraphs were compressed with every pinned figure, located diagnostic and reason string
+preserved (checker stayed at exit 0 throughout):
+
+| paragraph | before | after | cut |
+|---|---:|---:|---:|
+| "The loop received the feedback and did not act on it" | 451 | ~330 | 27% |
+| "We deliberately do not report a geomean over the three" | 349 | ~255 | 27% |
+| "Experiment 4 is a null result" | 339 | ~270 | 20% |
+
+**~25% off the fattest narration, which is the best case, not the average** — these three were
+chosen because they carried the most restatement and meta-commentary. §5 went 10,053 → 9,889 words.
+Extrapolating honestly: the top 15 paragraphs hold 4,171 words, so a full aggressive pass over them
+returns roughly **1,000 words**, taking the paper to about **14,600**. Against a 5-page (~5,250-word)
+target that is still **2.8× over**. Narration compression cannot close a 3× overage; at ~25% of the
+compressible subset it is a 6–7% lever on the whole paper.
+
+So the measured remainder is: **~9,400 words over target, with ~1,000 of it reachable by editing.**
+The rest is a scope decision. Note also that every one of the 141 checks mirrors a specific sentence,
+so each compression pass is a desynchronisation risk against the checker — the three above were each
+verified by re-running `check_numbers.py` immediately after.
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
