@@ -144,8 +144,16 @@ except Exception as exc:  # noqa: BLE001
 # more than once. Reconciling a session's stage list against its commit was
 # three-commit archaeology by hand -- this makes it a comparison. Same rule as
 # stamping main.tex's sha256 on a page count: a stage list without the digest of
-# the script that produced it is a list about an unknown runner. It also stays
-# honest when the box runs a dirty tree, where `git_head` silently does not.
+# the script that produced it is a list about an unknown runner.
+#
+# SCOPE, because this field is easy to over-trust: it digests ONE FILE. A
+# modified `run_gpu.sh` changes it; a modified `src/`, `tests/` or
+# `experiments/` does not, and `git_head` will still name a commit the tree does
+# not match. **It detects a dirty RUNNER, not a dirty TREE.** An earlier version
+# of this comment claimed the latter -- the stronger reading, and the one a
+# tired reader takes. The one actionable test it supports: if `runner_sha256`
+# ever differs from the digest of `run_gpu.sh` at the commit `git_head` names,
+# say so.
 try:
     with open(os.environ["NOMAD_RUNNER_PATH"], "rb") as fh:
         info["runner_sha256"] = hashlib.sha256(fh.read()).hexdigest()[:16]

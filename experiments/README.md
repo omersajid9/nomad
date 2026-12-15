@@ -53,7 +53,7 @@ directory carries the GPU session's own `env.json` so a row's provenance travels
    committed sweep since `<session>`", or "all of them", and give a count only with an explicit
    *"at the time of writing"* when the reader genuinely needs the magnitude. This rule was added
    after three separate claims in this file went stale the same way inside one afternoon: the
-   compile ranges (14 → 17 → 19 sessions), the mutation sweep count (4 → 17 → 18), and the
+   compile ranges (14 → 17 → 19 → 24 sessions), the mutation sweep count (4 → 17 → 18), and the
    block-G4 repeat count (2 → 3 → 4). **The quantifier is also the stronger claim**, since "every
    one we have run" asserts more than any particular number of them.
 
@@ -492,8 +492,9 @@ Three things this settles that one session could not:
   the table that has survived every revision**, and the count is given as "all of them" rather than
   pinned, because the number grows every fifteen minutes.
 - **The small shape is the volatile one, and a single session can flatter it.** The curated
-  `0.453` sits inside a 0.355–0.514 spread, so quoting it alone makes `torch.compile` look better on
-  that shape than the full series supports. The large-shape `1.000` is exact; the medium `0.448` now sits
+  `0.453` sits inside a 0.347–0.514 spread — at its 63rd percentile, which is upper-middle and not
+  the top — so quoting it alone still makes `torch.compile` look better on that shape than the full
+  series supports, but less dramatically than this bullet said when the spread was narrower. The large-shape `1.000` is exact; the medium `0.448` now sits
   mid-range in 0.411–0.501 rather than near the top of a narrow band.
 
 ### `on-gpu/block_g4.csv` — the whole block at G4, on silicon, per region

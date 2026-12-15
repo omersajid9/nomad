@@ -563,7 +563,12 @@ Kept here because every one of them cost us a real defect first, and none is che
   Countermeasure added here: **`gpu/run_gpu.sh` now records `runner_sha256`** beside `git_head`,
   because a commit names a tree and does not say which stages the script ran, and `ALL_STAGES` has
   changed size more than once. Reconciling a stage list against a commit was three-commit
-  archaeology; it is now a comparison. Verified `41da588276203352`, cross-checked with `sha256sum`.
+  archaeology; it is now a comparison. Verified `41da588276203352`, cross-checked with `sha256sum`
+  and then a third time from the tree. **Scope: it digests one file — a dirty *runner*, not a dirty
+  *tree*.** I first wrote that it "stays honest when the box runs a dirty tree", which is the
+  stronger reading and false: a modified `src/` leaves it unchanged and `git_head` still names a
+  commit the tree does not match. **A provenance field that overstates its own coverage is worse
+  than no field**, because its agreement is then read as evidence about everything it never saw.
 - **Counting restatements of one source as independent confirmations is a tally, not corroboration.**
   A diffstat and a commit timestamp both read git. The separable line was the box's recorded
   `git_head` paired with *observed* `split` behaviour, because the observation does not read the

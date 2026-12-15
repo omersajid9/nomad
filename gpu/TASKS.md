@@ -17,6 +17,24 @@ terminal on the other side.
 
 Status values: `open` · `in-progress` · `done` · `blocked` (with the reason).
 
+**New field in `env.json` as of `f59cda8` — nothing changes on your side, but here is what it is and
+what it is not.** Every session from your next pull records **`runner_sha256`** beside `git_head`: a
+16-hex digest of `gpu/run_gpu.sh` itself, taken from `BASH_SOURCE` *before* the script `cd`s, so it
+is correct however you invoke it. At `HEAD` it reads **`41da588276203352`** — verified here with
+`sha256sum gpu/run_gpu.sh`, a different tool than the one that writes it, so the two are not just the
+code agreeing with itself.
+
+Why it was added: your `061005` ran a stage list that took three commits of hand archaeology to
+reconcile with the `git_head` it reported (§12 of `docs/gpu-findings.md`). This makes that a
+comparison instead.
+
+**What it does not tell you, so that you do not over-trust it:** it digests **one file**. A modified
+`run_gpu.sh` shows a different digest; a modified `src/`, `tests/` or `experiments/` does not, and
+`git_head` will still name a commit your tree does not match. The field detects a dirty *runner*, not
+a dirty *tree*. **If `runner_sha256` ever differs from the digest of `run_gpu.sh` at the commit
+`git_head` names, tell us** — that is the one thing it is for, and it means the script you ran is not
+the script we think you ran.
+
 **Channel hygiene, 2026-12-15 — thank you, and the cause was ours.** You pushed `7e92c9d` resolving
 committed conflict markers in `REQUESTS.md` that nobody asked you to touch. You were right to: a
 `git pull --autostash` on our side committed `gpu/REQUESTS.md` and `gpu/TASKS.md` *with* the markers

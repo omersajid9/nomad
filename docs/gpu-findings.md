@@ -36,7 +36,24 @@ the commit.
 | `20261215-041509` | `dc333fa` | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
 | `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, takes the T8 split to **p = 0.0079**. Source for `latency/on-gpu/agent_g5.csv` |
 | `20261215-043008` | `6fc8f0f` | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1** |
-| `20261215-044007` | `6f3ad4e` | **current curated source for all three `on-gpu/` directories.** `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
+| `20261215-044007` | `6f3ad4e` | `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
+| `20261215-045008` – `-060006` | `1691124` … `80f60d9` | six routine sweeps; `mutants` and `gates` identical throughout |
+| `20261215-061005` | `4058b58` | **lost four stages to a `set -u` abort and reports six-for-six `ok`** (§12) |
+| `20261215-062004` | `6842899` | **the `env.json` in all three `on-gpu/` directories is this one.** First `blk1024`+`blk256`: 12 of 12 own-binding G4 verdicts on silicon |
+| `20261215-064005` – `-070009` | `8d14a12` … `644e52e` | `064005` widens the compile spreads (§ `compile_sessions.csv`); block G4 repeats |
+| `20261215-071008` | `b9cdeeb` | `blkall`'s first appearance: **`FAILED`, no workspace** — one session, fixed by the next commit |
+| `20261215-072005` | `172f26a` | **first whole-block G5**: admitted at `timing`, cuda-events, 8 of 12 rows |
+| `20261215-073006` | `2bf9349` | admission reproduces, timing does not (§11) |
+| `20261215-074007` | `248251e` | last session without `b720aeb`; `split` still errors |
+| `20261215-075008` | `3a11883` | first session **with** `b720aeb`: `split` times, coverage 10 of 12 |
+
+**That table is a list, not a count, deliberately.** It was nine rows ending at `044007` and claiming
+`044007` was "the current curated source for all three `on-gpu/` directories" — stale on both halves.
+The `env.json` in each of those directories carries `git_head 6842899`, i.e. `062004`; and the
+latency directory no longer *has* a single source, since `block_g4.csv` spans five sessions and
+`block_g5.csv` four. **A "current source" field is the wrong shape for a table that became additive**,
+which is the same lesson as `compile_sessions.csv`: when new data would disturb a pin, add rows and
+name their sessions rather than re-point a provenance field.
 
 ---
 

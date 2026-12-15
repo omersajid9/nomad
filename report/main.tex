@@ -263,38 +263,25 @@ why, because an inverted assertion is not a new test.
 
 \subsection{Methodology, and the two hosts}
 
-Every table below is produced by a scripted, non-interactive runner under
-\code{experiments/}, writing CSVs that the paper reads. Four rules hold throughout.
-\textbf{(i)} A gate that cannot run on a host is a \emph{row}, not a gap: it appears with
-\code{status=unavailable} or \code{undecided} and the harness's own reason string, and an
-\code{undecided} is never folded into a \code{caught}.
-\textbf{(ii)} Predictions and observations are different columns:
-\code{mutants/manifest.yaml} fixes \code{expected\_first\_gate} before the study runs and is never
-edited to match the outcome, so a mutant caught somewhere else --- or \emph{not} caught where we
-said it would be --- is a recorded finding.
-\textbf{(iii)} Nothing about the stack is hardcoded in the runners: gate order comes from
-\code{nomad.harness.check.GATES}.
-\textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged or
-overwritten into each other. They answer the same question on different hardware and, for E2, their
-\emph{disagreement} is the result (\S\ref{sec:gatestudy}); the GPU copies live in
-\code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
-
-\code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{146 figures, all matching} at the time of writing,
-including the Fisher exact tests of \S\ref{sec:agent}, recomputed by exact enumeration rather than
-restated. A further 20 come from running a tool or from runner output \code{.gitignore} excludes;
-those are listed in the script's \code{UNCHECKABLE} table beside the command that reproduces each,
-and are a review step rather than an automated one.
+Every table below comes from a scripted, non-interactive runner under \code{experiments/}, and four
+rules hold throughout. \textbf{(i)} A gate that cannot run on a host is a \emph{row}, not a gap: it
+carries \code{status=unavailable} or \code{undecided} and the harness's own reason string, and an
+\code{undecided} is never folded into a \code{caught}. \textbf{(ii)} Predictions and observations are
+different columns --- \code{expected\_first\_gate} is fixed before the study runs and never edited to
+match the outcome, so a mutant \emph{not} caught where we said it would be is a recorded finding.
+\textbf{(iii)} Gate order comes from \code{nomad.harness.check.GATES}, never from a runner.
+\textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged; for E2
+their \emph{disagreement} is the result. \code{report/check\_numbers.py} re-derives every CSV-backed
+figure here and exits non-zero on drift --- \textbf{146 figures, all matching} --- with a further 20
+listed in its \code{UNCHECKABLE} table beside the command that reproduces each.
 
 \textbf{Host A} is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}:
 \code{nvcc} exists, so G3 emits CUDA and PTX, but an \code{sm86} kernel reaches G4 and stops at
-\code{D-UNAVAILABLE}. Trainium itself is now fully live here, on silicon. \textbf{Host B} is an RTX
-3070, compute capability 8.6, 46 SMs, under WSL2, with seven sessions at seven different commits
-curated into \code{experiments/*/on-gpu/}; each carries its session's \code{git\_head}, so a
-disagreement at the host-independent gates G0--G3 is a code difference rather than a hardware one.
-Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}). Appendix
-\ref{sec:methodfull} gives both hosts in full, the checker's treatment of uncurated sessions, and
-\S\ref{sec:tolerance}'s derivation of the G4 tolerance.
+\code{D-UNAVAILABLE}. Trainium itself is fully live here, on silicon. \textbf{Host B} is an RTX 3070,
+compute capability 8.6, 46 SMs, under WSL2, with seven sessions at seven commits curated into
+\code{experiments/*/on-gpu/}, each carrying its \code{git\_head}. Compute Sanitizer is the one arm
+neither host can run (Table~\ref{tab:gates}). Appendix~\ref{sec:methodfull} gives both hosts in full
+and \S\ref{sec:tolerance}'s tolerance derivation.
 
 \subsection{E2: gates versus tests}
 \label{sec:gatestudy}
@@ -435,55 +422,14 @@ full.
 \subsection{E1: block latency and the cost model}
 \label{sec:e1}
 
-\begin{table}[t]
-\caption{E1 block latency, \textbf{by host}. Both copies of the table are kept; neither overwrites
-the other. Reason strings are the artifact's own, verbatim. Sources:
-\code{experiments/latency/block\_latency.csv} (A) and \code{.../on-gpu/\{block\_latency,
-baselines\}.csv} (B).}
-\label{tab:e1}
-\small
-\begin{tabular}{@{}llrr@{}}
-\toprule
-Host & Rows & \code{ok} & \unavail{} \\
-\midrule
-A \code{trn2} & 31 (6 shapes $\times$ 5 impls, $+$\code{GEOMEAN}) & 0 & 31 \\
-B \code{sm86} & 31 (same) & 24 & 7 \\
-\midrule
-\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA runtime on this
-host (\code{torch.cuda.is\_available()} is False; this box is a \code{trn2.48xlarge} with no NVIDIA
-driver). G4/G5 and Compute Sanitizer cannot run here.'' Its \code{nomad} rows now also carry the
-block's \emph{measured} G4 and G5: ``\ldots\ \emph{RESOLVED} in run 20261215-072005
-(\code{-{}-all-bindings}, a document per region per binding): that workspace \emph{IS} admitted at G5
-with measured cuda-event timing. \emph{THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP
-DOES NOT} --- every \code{blkall} session is admitted at gate timing with 0 diagnostics, and every
-one reports a different geomean (over 8 of its 12 rows before \code{b720aeb} and 10 of 12 after, so
-two reported geomeans are comparable only at equal coverage\ldots). \ldots\ do not quote one
-session's figure as a property of the block. What holds in every session is per region, at the large
-binding: \code{qkv} at \code{D=1024} and \code{attn} at \code{D=1024} are both reproducibly
-\emph{SLOWER} than eager. This column is \emph{STILL unavailable}, for a new reason: those are
-per-region speedups against each region's own \code{torch} equivalent, the report carries no
-whole-block aggregate, and summing regions that were never timed end to end --- with \code{split}
-missing from the sum --- would manufacture the number rather than measure it.'' \emph{Four earlier
-generations of this string --- ``fillable on a GPU host'', ``five of six pass'', ``still rejected at
-G4'', then a two-session tally --- were each superseded within hours, which is why the caption quotes
-it rather than paraphrasing it, and why the current one quantifies instead of counting.}} \\
-\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B's 7 \code{nomad} and \code{GEOMEAN}
-rows} carry an \emph{older} generation of the same string --- Host B's copy lags Host A's --- while
-its other 24 rows are measured and name the fastest baseline. An earlier generation said the block
-was rejected at G3 and that one edit would make this column fillable; the measurements since
-falsified both halves twice over --- the rejection was at G2, the edit led to a G4 rejection rather
-than a timing, and the G5 that eventually came needed a differently-shaped workspace.} \\
-\bottomrule
-\end{tabular}
-\end{table}
 
-Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host A
-all 31 rows are \unavail{} for the host's reason; on Host B the 24 baseline rows are measured --- over
-the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by geomean of
-the per-shape medians --- and the NOMAD column is empty on both hosts.
-Appendix~\ref{sec:e1detail} carries the derivation: the tolerance floor and its scaling check, the
-cost model's analytic estimates, the dated history of the fused difftest, and the
-\code{torch.compile} baselines.
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it --- it is
+reproduced whole in Appendix~\ref{sec:e1detail}, for space rather than for emphasis. On Host A all 31
+rows are \unavail{} for the host's reason; on Host B the 24 baseline rows are measured --- over the
+six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by geomean of the
+per-shape medians --- and the NOMAD column is empty on both hosts. The same appendix carries the
+tolerance floor and its scaling check, the cost model's analytic estimates, the dated history of the
+fused difftest, and the \code{torch.compile} baselines.
 
 \textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
 \emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
@@ -545,38 +491,33 @@ gate set. Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which superse
 \end{table}
 
 Across \textbf{96 runs}, 184 API calls and 3{,}088{,}445 tokens, the agent authored a PKIR document
-admitted through G3 in \textbf{64}. Four results follow; the per-contrast detail is in
-Table~\ref{tab:agentcontrasts} and the full account in Appendix~\ref{sec:e4detail}.
+admitted through G3 in \textbf{64}. Per-contrast detail is in Table~\ref{tab:agentcontrasts}, the
+full account in Appendix~\ref{sec:e4detail}.
 
 \textbf{The ablation itself is a null, and structurally so.} \code{mode: graph} admits 18/24 against
 \code{mode: kernel}'s 23/32, Fisher $p = \mathbf{1.000}$ --- but \emph{not one of the 96 runs wrote
-\code{plan.yaml}}, because \code{qkv\_proj}'s graph has exactly one op, so graph mode's extra action
-space is empty on this task. Re-run on \code{attention\_block}, whose six ops do give it something to
-decide --- and whose \code{norm}+\code{qkv} fusion we know is reachable \textbf{by execution} rather
-than by assumption, because the fused \code{norm\_gemm} region lowers, compiles for \code{sm\_86} and
-passes a device difftest, and the only thing standing between the scaffold and all six regions
-emitting code is two one-line PKIR edits that lie \emph{inside the agent's own action space}
-(\S\ref{sec:e1detail}) --- all \textbf{12} first-generation runs
-died \code{agent-error}, 10 of them on their first model call. A later 6-run re-run from a pinned
-start state, with the retry policy enabled, put three runs through the full 8 steps with 8 real
-submissions --- both \code{full}-gate ones reaching G2 --- and still wrote \code{plan.yaml}
-\textbf{0 of 6} times. \textbf{E4 is not decided} on either
-task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: across all six
-runs the 95\% upper bound on a zero rate is roughly one in two, and at three runs per mode the
-per-mode comparison bounds nothing at all. \textbf{The obvious objection --- that the output budget
-was simply too small --- is a measured non-fix.} Re-running at \code{max\_tokens} \textbf{65{,}536},
-double the 32{,}768 those six ran at, still wrote no \code{plan.yaml} in either seed: both ended at
-max-steps, \code{plan.yaml} stayed
-byte-identical to the pristine start, one seed reproduced the 32{,}768 outcome exactly for
-$2.2\times$ the tokens and the other ended \emph{worse} than its own start state. The failures did
-not disappear, they moved up to the new ceiling --- \textbf{five calls} across the two runs returned
-\code{completion == reasoning == 65{,}536} with zero content. So the durable statement is not that
-the budget is slightly too small but that \emph{a reasoning-only response consumes whatever ceiling
-it is given}; $n = 2$, and the remaining untested lever is a reasoning-effort control rather than a
-larger budget.
+\code{plan.yaml}}, because \code{qkv\_proj}'s graph has one op, so graph mode's extra action space is
+empty on this task. On \code{attention\_block}, whose six ops do give it something to decide --- and
+whose \code{norm}+\code{qkv} fusion is reachable \textbf{by execution} rather than by assumption,
+since that fused region lowers, compiles for \code{sm\_86} and passes a device difftest, and the only
+gap is two one-line PKIR edits \emph{inside the agent's own action space} (\S\ref{sec:e1detail}) ---
+all \textbf{12} first-generation runs died \code{agent-error}, 10 on their first model call. A later
+6-run re-run from a pinned start state, retry policy enabled, put three runs through all 8 steps with
+8 real submissions, both \code{full}-gate ones reaching G2, and still wrote \code{plan.yaml}
+\textbf{0 of 6} times. \textbf{E4 is not decided} on either task, and we dress neither the
+$p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: across all six runs the 95\% upper bound on a
+zero rate is roughly one in two, and at three runs per mode the per-mode comparison bounds nothing.
+\textbf{The obvious objection --- that the output budget was too small --- is a measured non-fix.} At
+\code{max\_tokens} \textbf{65{,}536}, double the 32{,}768 those six ran at, neither seed wrote
+\code{plan.yaml}: both ended at max-steps with \code{plan.yaml} byte-identical to the pristine start,
+one reproducing the 32{,}768 outcome for $2.2\times$ the tokens and the other ending \emph{worse}
+than its own start. The failures moved up to the new ceiling --- \textbf{five calls} returned
+\code{completion == reasoning == 65{,}536} with zero content --- so the durable statement is that
+\emph{a reasoning-only response consumes whatever ceiling it is given}; $n = 2$, and the untested
+lever is a reasoning-effort control, not a larger budget.
 
 \textbf{The one clean effect is the device:} \code{sm86} admits 24/27 against \code{trn2}'s 17/29,
-$p = \mathbf{0.015}$, and the mechanism is steps --- a longer loop is more chances to emit the reply
+$p = \mathbf{0.015}$, the mechanism being steps --- a longer loop is more chances to emit the reply
 that ends a run. \textbf{The one clean failure class is the prompt:} stating the affine-slice quoting
 rule eliminated that parse-error class outright (6/22 $\rightarrow$ 0/26, $p = 0.006$) while
 \emph{admission did not move} (12/22 $\rightarrow$ 17/26, $p = 0.557$), because reasoning-only aborts
@@ -996,8 +937,8 @@ resolves for any target. A document that uses only \code{default} retargets with
 the rest become optional, with portable names (\code{worker\_lanes},
 \code{workers\_per\_unit\_max}, \code{matmul}, \ldots) as the canonical accessors.
 
-\subsection{The rule for absent constants}
-\label{sec:honesty}
+\paragraph{The rule for absent constants, in full.}
+\label{sec:honestyfull}
 
 When a device omits a field some check needs, the rule is: \emph{skip the check and record it as
 skipped; never substitute a default to keep the check alive; never report a number derived from a
@@ -1631,8 +1572,50 @@ each session's \code{env.json} reports a device matching \code{sm86.yaml}.
 \subsection{E1 in full}
 \label{sec:e1detail}
 
+\begin{table}[t]
+\caption{E1 block latency, \textbf{by host}. Both copies of the table are kept; neither overwrites
+the other. Reason strings are the artifact's own, verbatim. Sources:
+\code{experiments/latency/block\_latency.csv} (A) and \code{.../on-gpu/\{block\_latency,
+baselines\}.csv} (B).}
+\label{tab:e1}
+\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Host & Rows & \code{ok} & \unavail{} \\
+\midrule
+A \code{trn2} & 31 (6 shapes $\times$ 5 impls, $+$\code{GEOMEAN}) & 0 & 31 \\
+B \code{sm86} & 31 (same) & 24 & 7 \\
+\midrule
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA runtime on this
+host (\code{torch.cuda.is\_available()} is False; this box is a \code{trn2.48xlarge} with no NVIDIA
+driver). G4/G5 and Compute Sanitizer cannot run here.'' Its \code{nomad} rows now also carry the
+block's \emph{measured} G4 and G5: ``\ldots\ \emph{RESOLVED} in run 20261215-072005
+(\code{-{}-all-bindings}, a document per region per binding): that workspace \emph{IS} admitted at G5
+with measured cuda-event timing. \emph{THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP
+DOES NOT} --- every \code{blkall} session is admitted at gate timing with 0 diagnostics, and every
+one reports a different geomean (over 8 of its 12 rows before \code{b720aeb} and 10 of 12 after, so
+two reported geomeans are comparable only at equal coverage\ldots). \ldots\ do not quote one
+session's figure as a property of the block. What holds in every session is per region, at the large
+binding: \code{qkv} at \code{D=1024} and \code{attn} at \code{D=1024} are both reproducibly
+\emph{SLOWER} than eager. This column is \emph{STILL unavailable}, for a new reason: those are
+per-region speedups against each region's own \code{torch} equivalent, the report carries no
+whole-block aggregate, and summing regions that were never timed end to end --- with \code{split}
+missing from the sum --- would manufacture the number rather than measure it.'' \emph{Four earlier
+generations of this string --- ``fillable on a GPU host'', ``five of six pass'', ``still rejected at
+G4'', then a two-session tally --- were each superseded within hours, which is why the caption quotes
+it rather than paraphrasing it, and why the current one quantifies instead of counting.}} \\
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B's 7 \code{nomad} and \code{GEOMEAN}
+rows} carry an \emph{older} generation of the same string --- Host B's copy lags Host A's --- while
+its other 24 rows are measured and name the fastest baseline. An earlier generation said the block
+was rejected at G3 and that one edit would make this column fillable; the measurements since
+falsified both halves twice over --- the rejection was at G2, the edit led to a G4 rejection rather
+than a timing, and the G5 that eventually came needed a differently-shaped workspace.} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host
+
+Table~\ref{tab:e1} appears above. On Host
 A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
 over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by
 geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and
