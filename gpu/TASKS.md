@@ -1381,6 +1381,29 @@ whole-block speedup, and they differ by exactly the launch/glue cost this run ca
 **Artifacts:** `blkall/{result.json,snapshots/001,diagnostics/latest.json,log.jsonl,run.json}`,
 `block_g5_all.json`, `block_g4_d1024.json`, `block_g4_d256.json`, `block_latency_nomad.csv`, logs.
 
+**Read the 15:00 sweep's `attention_block` row before you conclude the G5 above was wrong.** Session
+`20261215-150004` (HEAD `ce10f4e`) reports `attention_block: scaffolded=6 deepest_admitted=G1` — down
+from G2 — because every gate from **G2 upward** now exits 1 with a single `V-EQUIV`:
+
+```text
+h[0, 0] at shape B = 8, D = 64, H = 8, S = 8 is not what its rmsnorm reference computes:
+the argument of rsqrt differs: the region's exceeds the reference's by 63/64*x[0,0]*x[0,0]
+(64 terms); its argu…
+```
+
+That is the *default* `attention_block` scaffold at `D = 64`, verified against the rmsnorm reference,
+not the `blkall` workspace, which regenerates every region's document per binding and was admitted at
+G5 with 12/12 difftest rows. So the two rows are not in conflict — they are different workspaces — but
+`deepest_admitted` in the gates row is now **G1**, and the difference is a `V-EQUIV` on the *mean*
+inside `norm`: the region's `rsqrt` argument exceeds the reference's by `63/64·x[0,0]²` summed over
+64 terms. A term count that is one too high in the mean is the obvious candidate at `D = 64`
+(`63/64` = `(D-1)/D`), but that is a hypothesis from the numbers, not something I measured —
+`gates.csv` only gives the message. **This needs triage on your side, not a run from ours**: it is the
+same divisor/mean family T5 already routed, now surfacing as an equivalence mismatch rather than
+`L-TEMPLATE`, and the `blk` stage's per-binding regeneration is why the admitted G5 workspace does not
+show it. Do not read the two numbers as a regression in the G5 result; do read them as "the
+unregenerated scaffold is stale".
+
 ## T8 — `nomad agent` with G4 actually in the loop — **AUTHORIZED, run this one first**
 
 **Status:** done · **Why it matters:** this is the result the project is named after, and your box is
