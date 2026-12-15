@@ -771,7 +771,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--target-gate",
         default="G3",
-        help="gate the agent is told to reach; G3 is the deepest gate this host can admit",
+        help=(
+            "gate the agent is told to reach. The G3 default suits a host with no accelerator, "
+            "where G4 can only return D-UNAVAILABLE. ON A HOST WITH A GPU, PASS --target-gate G5: "
+            "leaving it at G3 tells the agent to stop before difftest, so it is never corrected "
+            "by a numeric mismatch and the run silently measures the wrong thing."
+        ),
     )
     parser.add_argument("--max-steps", type=int, default=8)
     parser.add_argument(

@@ -230,7 +230,7 @@ def test_the_region_reaches_the_lowering_and_is_now_covered(path: Path) -> None:
     # `mask`: realized only by the causal document, and in global coordinates
     predicated = "if (!(((bm * BM) + r) >= ((kt * BN) + c)))" in source
     assert predicated == (path is SDPA_CAUSAL)
-    # fp32 statistics and accumulators, f16 exactly twice: P into the mma operand tile, and the store
+    # fp32 accumulators, and f16 exactly twice: P into the mma operand tile, and the store
     assert source.count("wmma::fragment<wmma::accumulator, MMA_M, MMA_N, MMA_K, float>") == 2
     assert source.count("__float2half") == 2
 

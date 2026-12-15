@@ -42,7 +42,7 @@ from nomad.pkir.models import DEFAULT_PLACEMENT_KEY, PkirDoc, parse_pkir
 from nomad.pkir.static import check_pkir
 from nomad.reference.block import graph_norm_qkv
 from nomad.verifier import verify_region
-from nomad.yaml_lines import LineMap, load_yaml
+from nomad.yaml_lines import load_yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples"
@@ -101,27 +101,14 @@ def scaffolded() -> dict[str, Any]:
     return kernel_doc_for_group(graph, plan, plan.groups[0], "sm86")
 
 
-def g2(data: dict[str, Any]) -> list[str]:
-    """G2 codes for a region given as raw data, located against its own YAML text."""
+def g2(data: dict[str, Any], tmp_path: Path) -> list[str]:
+    """`"<code> <pointer>"` for every G2 diagnostic, located against the region's own YAML."""
 
-    text = yaml.safe_dump(data, sort_keys=False)
+    path = tmp_path / "norm_qkv.pkir.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     doc = PkirDoc.model_validate(data)
-    _, lines = load_yaml_text(text)
-    return [f"{d.code} {d.pointer}" for d in verify_region(doc, GROUP, str(FUSED), lines)]
-
-
-def load_yaml_text(text: str) -> tuple[Any, LineMap]:
-    """`load_yaml` over a string, by way of a temporary file the caller does not have to own."""
-
-    import tempfile
-
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as handle:
-        handle.write(text)
-        path = Path(handle.name)
-    try:
-        return load_yaml(path)
-    finally:
-        path.unlink(missing_ok=True)
+    _, lines = load_yaml(path)
+    return [f"{d.code} {d.pointer}" for d in verify_region(doc, GROUP, str(path), lines)]
 
 
 # ------------------------------------------------------- the region names no device (contract §3)
@@ -219,23 +206,29 @@ def test_the_fused_region_is_g1_clean_on_sm86() -> None:
 
 
 @pytest.mark.parametrize("pin", sorted(PINS))
-def test_the_fused_region_is_g2_clean_at_every_pin(pin: str) -> None:
+def test_the_fused_region_is_g2_clean_at_every_pin(pin: str, tmp_path: Path) -> None:
     """One assertion per pin, so a failure names which pin stopped being clean."""
 
     data = yaml.safe_load(FUSED.read_text(encoding="utf-8"))
     data["assume"] = PINS[pin]
-    assert g2(data) == []
+    assert g2(data, tmp_path) == []
 
 
 @pytest.mark.parametrize("pin", sorted(PINS))
-def test_the_three_pins_would_each_catch_a_dropped_credit(pin: str) -> None:
-    """The instrument works: drop `Gs.free` and at least one pin must report `V-DEADLOCK`.
+def test_the_three_pins_would_each_catch_a_dropped_credit(pin: str, tmp_path: Path) -> None:
+    """The instrument works: drop `Gs.free` and every pin must report `V-DEADLOCK`.
 
     `Gs` is unstaged, so it holds one `free` credit that the gain copy re-acquires every trip of
-    `kt`; the `broadcast` that consumes it is the only step that can release it. At `K == 1024` the
-    loop is not instantiated widely enough for the credit to run out, which is exactly why a
-    single-pin check is not evidence -- so this test asserts the *pattern*: clean at `K == 1024`,
-    caught at the two wider pins.
+    `kt`; the `broadcast` that consumes it is the only step that can release it. Without this test
+    the clean-at-every-pin result above would be worth nothing -- a checker that reports nothing
+    and a region with nothing to report are the same observation until you make the defect and
+    watch it come back.
+
+    `K == 1024` is the pin that matters most here. A `V-DEADLOCK` that the *declared* shape hides
+    is the worst case for this gate, and the shape witnesses are what decide it: the credit runs
+    out only once the `kt` loop is instantiated at enough trips, so the witness generator has to
+    honour the `assume` rather than probe a shape two tiles wide. It does -- the message counts 32
+    acquisitions at this pin -- and this parametrization is what keeps it honouring it.
     """
 
     data = yaml.safe_load(FUSED.read_text(encoding="utf-8"))
@@ -246,11 +239,8 @@ def test_the_three_pins_would_each_catch_a_dropped_credit(pin: str) -> None:
         if "broadcast" in step and step["broadcast"]["src"] == "Gs"
     )
     assert broadcast.pop("signal") == ["Gs.free"]
-    codes = g2(data)
-    if pin == "K == 1024":
-        assert codes == []
-    else:
-        assert any(code.startswith("V-DEADLOCK") for code in codes), codes
+    codes = g2(data, tmp_path)
+    assert "V-DEADLOCK /body/6/for/body/2/copy/wait" in codes, codes
 
 
 # ------------------------------------------------------- the retarget itself (experiment E3)
@@ -274,6 +264,8 @@ def test_retargeting_the_fused_region_needs_no_pkir_edit_to_resolve_its_placemen
     found = check_pkir(doc, load_device("trn2"), plan.groups[0], graph, plan, str(FUSED), lines)
     codes = {d.code for d in found}
     assert "S-PLACEMENT" not in codes
-    # And the rejection that does remain is the register-tier one, named at a buffer.
+    # And the one rejection that does remain is the register-tier footprint, named at `buffers`
+    # and at the DeviceSpec key that sets the limit -- not at anything device-specific in the IR.
     assert codes == {"S-CAPACITY"}
-    assert all(d.pointer.startswith("/buffers/") for d in found), [d.to_dict() for d in found]
+    assert [d.pointer for d in found] == ["/buffers"], [d.to_dict() for d in found]
+    assert "memory_tiers.register.capacity_bytes" in found[0].message

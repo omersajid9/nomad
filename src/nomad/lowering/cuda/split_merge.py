@@ -20,12 +20,12 @@ realization has no error terms at all, so neither `rtol` nor `atol` has anything
 `cast:` on either copy is therefore rejected: it would make the move lossy, and this template has no
 error budget in which to hide that.
 
-**What the realization is.** Each pair stages through the declared scratch tile with 16-byte chunked
-copies, which is why `tile.k` must be a multiple of `copy_engines.chunk_bytes / 2` and the tile's row
-stride a multiple of the same. The declared slot edges become barriers exactly where a step waits on
-them (`pkir-spec` §8), `pad: zero` becomes the zero-filling read predicate and `mask: true` the
-bounds-checked write -- which is the whole handling of a sequence length that is not a multiple of
-`tile.m`.
+**What the realization is.** Each pair stages through the declared scratch tile with 16-byte
+chunked copies, which is why `tile.k` must be a multiple of `copy_engines.chunk_bytes / 2` and the
+tile's row stride a multiple of the same. The declared slot edges become barriers exactly where a
+step waits on them (`pkir-spec` §8), `pad: zero` becomes the zero-filling read predicate and
+`mask: true` the bounds-checked write -- which is the whole handling of a sequence length that is
+not a multiple of `tile.m`.
 
 **Known v0.2 expressiveness gap: the head dimension is `tile.k`.** The body declares *no* loop over
 the head axis -- the `b h s d` slice is `0 : tile.k` and the flat slice steps whole heads by
@@ -126,11 +126,11 @@ def _tensor_of(ref: Any, pointer: str) -> str:
 def _model_dim(head_dim: str, heads: str) -> str | None:
     """The `D` of a head dimension written `D / H`, so an `assume` over `D` can be checked.
 
-    `D` is not an extent of any tensor this region's host entry receives, but the flattened tensor's
-    column count is `parts * D`, so the host binds it from there and a predicate like `D % H == 0`
-    becomes a real check on the input rather than a tautology. Returns `None` when the head dimension
-    is not that shape (a literal, say), in which case no name is bound and an `assume` naming it is
-    reported rather than dropped.
+    `D` is not an extent of any tensor this region's host entry receives, but the flattened
+    tensor's column count is `parts * D`, so the host binds it from there and a predicate like
+    `D % H == 0` becomes a real check on the input rather than a tautology. Returns `None` when the
+    head dimension is not that shape (a literal, say), in which case no name is bound and an
+    `assume` naming it is reported rather than dropped.
     """
     try:
         node = ast.parse(head_dim, mode="eval").body
@@ -266,8 +266,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
     _expect(
         declared_parts in (None, len(heads)),
         f"/tensors/{flat}/shape/1",
-        f"the body carries {len(heads)} `copy` pair(s) but {flat} declares {declared_parts} part(s) "
-        f"of {model_dim}; the region would cover only part of its own tensor",
+        f"the body carries {len(heads)} `copy` pair(s) but {flat} declares "
+        f"{declared_parts} part(s) of {model_dim}; the region would cover only part of its tensor",
     )
 
     # Slices: the template realizes the canonical index maps only, built from the document's own
@@ -276,14 +276,14 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
 
     def head_slice(name: str) -> str:
         b, h = f"bn / {n_heads}", f"bn % {n_heads}"
-        return _flat(
-            f"{name}[{b} : {b} + 1, {h} : {h} + 1, {rows} : {rows} + {count}, 0 : tile.k]"
-        )
+        return _flat(f"{name}[{b} : {b} + 1, {h} : {h} + 1, {rows} : {rows} + {count}, 0 : tile.k]")
 
     def flat_slice(part: int) -> str:
         row = f"(bn / {n_heads}) * {seq} + {rows}"
         head = f"bn % {n_heads}" if part == 0 else f"bn % {n_heads} + {part} * {n_heads}"
-        return _flat(f"{flat}[{row} : {row} + {count}, ({head}) * tile.k : ({head}) * tile.k + tile.k]")
+        return _flat(
+            f"{flat}[{row} : {row} + {count}, ({head}) * tile.k : ({head}) * tile.k + tile.k]"
+        )
 
     for p, (read, write) in enumerate(pairs):
         wanted = (flat_slice(p), head_slice(heads[p]))
@@ -293,9 +293,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
             (read, "src", wanted[0], 2 * p),
             (write, "dst", wanted[1], 2 * p + 1),
         ):
-            _expect(
-                _flat(step[key]) == want, f"/body/{index}/copy/{key}", f"expected {want}"
-            )
+            _expect(_flat(step[key]) == want, f"/body/{index}/copy/{key}", f"expected {want}")
 
     # The scratch tile: one staged tile of the move, in the moved dtype.
     buffers = doc["buffers"]
@@ -349,7 +347,9 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
     # Placement: a pure data movement declares no worker tile, only how many workers move it.
     place, place_where = _placement(doc, target)
     _expect(place, place_where, "required until DeviceSpec defaults land")
-    _expect(not place.get("specialize"), f"{place_where}/specialize", "role specialization unsupported")
+    _expect(
+        not place.get("specialize"), f"{place_where}/specialize", "role specialization unsupported"
+    )
     workers_key = "warps" if "warps" in place else "workers"
     workers = place.get(workers_key)
     _expect(
@@ -366,9 +366,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
         "tile.n": "BN",
         "tile.k": "BK",
     }
-    model_dim = _model_dim(head_dim, n_heads)
     if model_dim is not None:
-        names[model_dim] = "(H * DH)"
+        names[model_dim] = "DMODEL"
     region = LayoutRegion(
         kernel=kernel,
         tile=(tile["m"], tile["n"], tile["k"]),
@@ -469,8 +468,8 @@ def _flat_at(part: int) -> str:
     """
     head = "h" if part == 0 else f"h + {part} * H"
     return (
-        "flat + (static_cast<size_t>(b) * S + s0 + row) * FCOLS"
-        f" + static_cast<size_t>({head}) * BK + col"
+        "flat + (static_cast<size_t>(b) * S + s0 + row) * FCOLS\n"
+        f"                   + static_cast<size_t>({head}) * BK + col"
     )
 
 
@@ -479,27 +478,30 @@ def _head_at(part: int) -> str:
     return f"t{part} + ((static_cast<size_t>(b) * H + h) * S + s0 + row) * BK + col"
 
 
-_CHUNKED = """for (int i = tid; i < BM * CHUNKS_PER_ROW; i += THREADS) {{
-      const int row = i / CHUNKS_PER_ROW, col = (i % CHUNKS_PER_ROW) * CHUNK;
-      {body}
-    }}"""
+def _chunked(declare: str, body: str) -> str:
+    """One pass over the staged tile, 16 bytes per thread per step."""
+    return f"""for (int i = tid; i < BM * CHUNKS_PER_ROW; i += THREADS) {{
+    const int row = i / CHUNKS_PER_ROW, col = (i % CHUNKS_PER_ROW) * CHUNK;
+    {declare}
+    {body}
+  }}"""
 
 
 def _move(r: LayoutRegion, part: int) -> str:
     """The two copies of one head part: the staged read, then the staged write."""
     flat_at, head_at = _flat_at(part), _head_at(part)
     src_at, dst_at = (flat_at, head_at) if r.to_heads else (head_at, flat_at)
-    staged = "reinterpret_cast<uint4*>(&Ts[row][col])"
-    source = f"*reinterpret_cast<const uint4*>({src_at})"
+    staged = "*reinterpret_cast<uint4*>(&Ts[row][col])"
     if r.pad[part]:
         read = (
-            f"const bool ok = s0 + row < S;  // pad: zero\n      "
-            f"*{staged} = ok ? {source} : make_uint4(0, 0, 0, 0);"
+            "const bool ok = s0 + row < S;  // pad: zero\n    "
+            f"{staged} =\n        ok ? *reinterpret_cast<const uint4*>(gsrc) "
+            ": make_uint4(0, 0, 0, 0);"
         )
     else:
-        read = f"*{staged} = {source};  // no pad declared: unguarded"
-    store = f"*reinterpret_cast<uint4*>({dst_at}) = *reinterpret_cast<const uint4*>(&Ts[row][col]);"
-    write = f"if (s0 + row < S)  // mask: true\n        {store}" if r.mask[part] else store
+        read = f"{staged} = *reinterpret_cast<const uint4*>(gsrc);  // no pad declared: unguarded"
+    store = "*reinterpret_cast<uint4*>(gdst) = *reinterpret_cast<const uint4*>(&Ts[row][col]);"
+    write = f"if (s0 + row < S)  // mask: true\n      {store}" if r.mask[part] else store
     free_wait = (
         "__syncthreads();  // the staged tile is `free`: the previous pair has drained it"
         if r.free_edge[part]
@@ -510,24 +512,37 @@ def _move(r: LayoutRegion, part: int) -> str:
         if r.full_edge[part]
         else "// the write declares no `full` wait on the staged tile: none emitted"
     )
-    label = f"{r.flat} part {part}" if r.to_heads else f"part {part} of {r.flat}"
+    label = (
+        f"{r.flat} part {part} -> {r.heads[part]}"
+        if r.to_heads
+        else f"{r.heads[part]} -> {r.flat} part {part}"
+    )
     return f"""  // ---- {label}: `copy` /body/{2 * part} then /body/{2 * part + 1}.
-    {free_wait}
-    {_CHUNKED.format(body=read)}
-    {full_wait}
-    {_CHUNKED.format(body=write)}"""
+  {free_wait}
+  {_chunked(f"const half* gsrc = {src_at};", read)}
+  {full_wait}
+  {_chunked(f"half* gdst = {dst_at};", write)}"""
+
+
+#: The head-dimension obligation of §"Known v0.2 expressiveness gap", as a host check.
+_HEAD_DIM_CHECK = """  TORCH_CHECK(DH == BK,
+              "this region declares the head dimension as one unlooped tile of tile.k and steps "
+              "whole heads by tile.k, so it is only correct at Dh == tile.k; see "
+              "nomad.lowering.cuda.split_merge");
+"""
 
 
 def _host(r: LayoutRegion, checks: str, setup: str, smem_arg: str) -> str:
     """The host entry: geometry from the tensors it receives, then the launch."""
-    heads = ", ".join(f"reinterpret_cast<const half*>({name}.data_ptr<at::Half>())" for name in r.heads)
-    outs = ", ".join(f"reinterpret_cast<half*>(out[{p}].data_ptr<at::Half>())" for p in range(r.parts))
     launch_grid = (
         "  const dim3 grid(static_cast<unsigned>(B * H), static_cast<unsigned>((S + BM - 1) / BM));"
     )
     if r.to_heads:
+        outs = ",\n      ".join(
+            f"reinterpret_cast<half*>(out[{p}].data_ptr<at::Half>())" for p in range(r.parts)
+        )
         return f"""std::vector<torch::Tensor> {r.kernel}(torch::Tensor {r.flat}, int64_t batch,
-                                          int64_t heads) {{
+                                     int64_t heads) {{
   TORCH_CHECK({r.flat}.is_cuda(), "{r.flat} must be a CUDA tensor");
   TORCH_CHECK({r.flat}.scalar_type() == torch::kHalf, "{r.flat} must be float16");
   TORCH_CHECK({r.flat}.dim() == 2, "expected the flattened {r.flat}[B*S, {r.parts}*D]");
@@ -537,11 +552,10 @@ def _host(r: LayoutRegion, checks: str, setup: str, smem_arg: str) -> str:
   TORCH_CHECK({r.flat}.size(0) % B == 0, "{r.flat}.size(0) must be B * S");
   TORCH_CHECK({r.flat}.size(1) % (PARTS * H) == 0, "{r.flat}.size(1) must be {r.parts} * H * Dh");
   const int64_t S = {r.flat}.size(0) / B, DH = {r.flat}.size(1) / (PARTS * H);
-{checks}  TORCH_CHECK(DH == BK,
-              "the region declares the head dimension as one tile of tile.k; see "
-              "nomad.lowering.cuda.split_merge");
-  TORCH_CHECK(B <= INT_MAX && H <= INT_MAX && S <= INT_MAX && {r.flat}.size(1) <= INT_MAX,
-              "sizes exceed int32");
+  const int64_t DMODEL = {r.flat}.size(1) / PARTS;  // the graph's D, for the assume checks
+{checks}{_HEAD_DIM_CHECK}  TORCH_CHECK(
+      B <= INT_MAX && H <= INT_MAX && S <= INT_MAX && {r.flat}.size(1) <= INT_MAX,
+      "sizes exceed int32");
   TORCH_CHECK(reinterpret_cast<uintptr_t>({r.flat}.data_ptr()) % 16 == 0,
               "{r.flat} must be 16-byte aligned");
   std::vector<torch::Tensor> out;
@@ -550,7 +564,8 @@ def _host(r: LayoutRegion, checks: str, setup: str, smem_arg: str) -> str:
   if (B == 0 || S == 0 || H == 0) return out;
 {setup}{launch_grid}
   layout_kernel<<<grid, THREADS, {smem_arg}, at::cuda::getCurrentCUDAStream()>>>(
-      reinterpret_cast<const half*>({r.flat}.data_ptr<at::Half>()), {outs},
+      reinterpret_cast<const half*>({r.flat}.data_ptr<at::Half>()),
+      {outs},
       static_cast<int>(B), static_cast<int>(H), static_cast<int>(S),
       static_cast<int>({r.flat}.size(1)));
   C10_CUDA_KERNEL_LAUNCH_CHECK();
@@ -558,10 +573,13 @@ def _host(r: LayoutRegion, checks: str, setup: str, smem_arg: str) -> str:
 }}"""
     first = r.heads[0]
     args = ", ".join(f"torch::Tensor {name}" for name in r.heads)
+    heads = ",\n      ".join(
+        f"reinterpret_cast<const half*>({name}.data_ptr<at::Half>())" for name in r.heads
+    )
     per_input = "".join(
         f"""  TORCH_CHECK({name}.is_cuda() && {name}.scalar_type() == torch::kHalf,
               "{name} must be a float16 CUDA tensor");
-  TORCH_CHECK({name}.dim() == 4 && {name}.sizes() == {first}.sizes(),
+  TORCH_CHECK({name}.dim() == 4{"" if name == first else f" && {name}.sizes() == {first}.sizes()"},
               "every head tensor shares one [B, H, S, Dh] geometry");
   {name} = {name}.contiguous();
   TORCH_CHECK(reinterpret_cast<uintptr_t>({name}.data_ptr()) % 16 == 0,
@@ -572,16 +590,16 @@ def _host(r: LayoutRegion, checks: str, setup: str, smem_arg: str) -> str:
     return f"""torch::Tensor {r.kernel}({args}) {{
 {per_input}  const int64_t B = {first}.size(0), H = {first}.size(1), S = {first}.size(2),
                 DH = {first}.size(3);
-{checks}  TORCH_CHECK(DH == BK,
-              "the region declares the head dimension as one tile of tile.k; see "
-              "nomad.lowering.cuda.split_merge");
-  TORCH_CHECK(B <= INT_MAX && H <= INT_MAX && S <= INT_MAX && PARTS * H * DH <= INT_MAX,
-              "sizes exceed int32");
+  const int64_t DMODEL = H * DH;  // the graph's D, for the assume checks
+{checks}{_HEAD_DIM_CHECK}  TORCH_CHECK(
+      B <= INT_MAX && H <= INT_MAX && S <= INT_MAX && PARTS * H * DH <= INT_MAX,
+      "sizes exceed int32");
   auto out = torch::empty({{B * S, PARTS * H * DH}}, {first}.options());
   if (B == 0 || S == 0 || H == 0) return out;
 {setup}{launch_grid}
   layout_kernel<<<grid, THREADS, {smem_arg}, at::cuda::getCurrentCUDAStream()>>>(
-      reinterpret_cast<half*>(out.data_ptr<at::Half>()), {heads},
+      reinterpret_cast<half*>(out.data_ptr<at::Half>()),
+      {heads},
       static_cast<int>(B), static_cast<int>(H), static_cast<int>(S),
       static_cast<int>(PARTS * H * DH));
   C10_CUDA_KERNEL_LAUNCH_CHECK();
@@ -597,7 +615,7 @@ def emit(r: LayoutRegion, target: CudaTarget = SM86) -> str:
     checks = "".join(
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
-    head_params = ", ".join(
+    head_params = ",\n              ".join(
         f"{'' if r.to_heads else 'const '}half* __restrict__ t{p}" for p in range(r.parts)
     )
     flat_param = f"{'const ' if r.to_heads else ''}half* __restrict__ flat"
@@ -619,9 +637,10 @@ def emit(r: LayoutRegion, target: CudaTarget = SM86) -> str:
 
 
 _CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.
-// Boundary layout region, $direction. The re-indexing is entirely in the two slices of each
-// `copy` pair; no element is converted or combined. Do not edit: change the PKIR document and
-// lower again.
+// Boundary layout region, $direction.
+// The re-indexing is entirely in the two slices of each `copy` pair; no element is converted or
+// combined, so this region's differential tolerance is exactly zero.
+// Do not edit: change the PKIR document and lower again.
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
 #include <cuda_fp16.h>
@@ -640,7 +659,8 @@ constexpr int CHUNK = $chunk;      // halves per 16-byte copy chunk (copy_engine
 constexpr int CHUNKS_PER_ROW = BK / CHUNK;
 
 __global__ void __launch_bounds__(THREADS)
-layout_kernel($params, int B, int H, int S, int FCOLS) {
+layout_kernel($params,
+              int B, int H, int S, int FCOLS) {
 $smem
 
   const int tid = threadIdx.x;

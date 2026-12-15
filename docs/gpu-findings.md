@@ -216,14 +216,16 @@ its `attention_block` rows describe the gate stack as of that session's commit, 
 sessions would have put `deepest_admitted = G0` into a committed table. Only `qkv_proj`'s G4/G5
 numbers are lifted out of it, because no later commit can have changed them.
 
-One stale row is **still outstanding and is ours, not theirs**:
+One stale row was ours, not theirs — **now fixed**:
 
-- **`m07-stages-mismatch` / `m08-bad-stride` moved from G3 to G1.** All three of the GPU sessions,
-  `results/bug_injection/gate_delta.csv`, and a fresh run on `main` agree on `G1 / S-CAPABILITY`. The
-  committed GPU-less `experiments/bug_injection/gate_delta.csv` still says `G3 / L-TEMPLATE`, and
-  `report/check_numbers.py` pins the paper to the stale value. Routed to the orchestrator rather than
-  fixed here: refreshing the table alone would leave the paper contradicting its own artifact, which
-  is the one thing `check_numbers.py` exists to prevent.
+- **`m07-stages-mismatch` / `m08-bad-stride` moved from G3 to G1.** Every GPU session,
+  `results/bug_injection/gate_delta.csv`, and a fresh run on `main` agreed on `G1 / S-CAPABILITY`
+  while the committed GPU-less `gate_delta.csv` still said `G3 / L-TEMPLATE` and
+  `report/check_numbers.py` pinned the paper to the stale value. Routed rather than half-fixed here:
+  refreshing the table alone would have left the paper contradicting its own artifact, which is the
+  one thing `check_numbers.py` exists to prevent. **Both halves landed together in `4af1896`**;
+  verified afterwards — the committed table now reads `G1 / S-CAPABILITY / caught / gates catch it
+  earlier` for both, and `check_numbers.py` reports no E1/E2/E3 drift.
 
 ## 6. Open gaps the GPU box reported without filing
 

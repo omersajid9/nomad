@@ -49,17 +49,22 @@ device facts live in a declarative DeviceSpec; an ordered gate stack G0--G5 deci
 returns diagnostics phrased only in PKIR names and DeviceSpec keys.
 
 We report what we built and, as carefully, what we could not measure. One byte-identical PKIR
-document is admitted on NVIDIA \code{sm86} (lowered to CUDA, G3) and on AWS Trainium2 (lowered to
-NKI, compiled to a NEFF, and admitted through G5), with one file changed --- the DeviceSpec ---
-and zero PKIR edits. A 13-mutant injected-bug study finds the full stack catches 12 and admits 0,
-while a tests-only configuration catches 7 and admits 0; five mutants are caught \emph{only}
-because the static and verification gates exist, and one of those produces a backend artifact
-byte-identical to the control's, so no execution-based gate can distinguish it on any host.
-Starting from an empty skeleton, an off-the-shelf coding agent authored a PKIR region admitted
-through G3 in two of three seeds. The measurements we promised and did not get are stated as such: this project's evaluation host has
-no NVIDIA driver, so all 31 rows of the block-latency table read \unavail{} with the harness's own
-reason, Trainium correctness is from a CPU simulator rather than silicon, and Trainium timing is a
-cost-model estimate because no clock figure for the part could be sourced.
+document is admitted on NVIDIA \code{sm86} (lowered to CUDA and PTX, executed, G5) and on AWS
+Trainium2 (lowered to NKI, compiled to a NEFF, executed on an attached NeuronCore, G5), with one
+file changed --- the DeviceSpec --- and zero PKIR edits. A 13-mutant injected-bug study, run on
+both hosts, finds that on \code{sm86} silicon the full stack catches \textbf{13 of 13} and admits
+0, while a tests-only configuration catches 10 and \textbf{admits 3}: a 3-mutant advantage, not
+the 5 a GPU-less host reports, because three mutants that read as ``undecided'' without a GPU are
+caught by difftest alone with one. The three it admits are the interesting ones --- a mislabeled
+fusion plan whose generated CUDA is byte-identical to a correct kernel's, a dropped store wait
+that executes, differs from the control, and passes both G4 and G5, and a missing zero-pad we had
+\emph{predicted} G4 would catch. Over 96 agent runs, an off-the-shelf coding agent authored a PKIR
+region admitted through G3 in 64; 45\% of the documents a tests-only loop admitted at G3 are
+rejected at G1 by the full stack. The negatives are stated as such: the kernel-versus-graph
+ablation is a \textbf{null result} for a structural reason we name, the only defensible speedup is
+$1.10\times$ at one shape with parity at another, the block-latency table's NOMAD column is still
+empty, \code{V-EQUIV} is unimplemented, and Compute Sanitizer is \unavail{} on the GPU host for a
+measured reason.
 \end{abstract}
 
 \keywords{kernel compilers, agentic code generation, verification, portability, accelerators}
@@ -99,21 +104,25 @@ facts; template lowerings own the realization; and an ordered gate stack decides
   placement with a reserved \code{default} key, and every CUDA-shaped device constant made
   optional. One byte-identical PKIR document is admitted on \code{sm86} and \code{trn2}
   (\S\ref{sec:portability}).
-\item An \textbf{ordered gate stack} G0--G5 with 25 located diagnostic codes, whose central design
+\item An \textbf{ordered gate stack} G0--G5 with 26 located diagnostic codes, whose central design
   rule is that a gate which cannot execute returns an explicit unavailable verdict
   (\code{D-UNAVAILABLE}) rather than a pass (\S\ref{sec:gates}).
-\item A \textbf{13-mutant study} that measures, per mutant, which gate rejects it first under the
-  full stack versus a tests-only configuration, with an artifact-identity control that settles
-  what an execution-based gate could have seen (\S\ref{sec:gatestudy}).
+\item A \textbf{13-mutant study}, run on a GPU-less host and on \code{sm86} silicon, that measures
+  per mutant which gate rejects it first under the full stack versus a tests-only configuration,
+  with an artifact-identity control that settles what an execution-based gate could have seen. The
+  two hosts disagree, and the disagreement is itself the result: a GPU-less host overstates the
+  gates' advantage (\S\ref{sec:gatestudy}).
 \item An \textbf{honesty discipline for missing device constants} --- skip the check, emit
   \code{null}, never substitute a default --- together with the one place our own implementation
   still violates it, which we report rather than suppress (\S\ref{sec:limits}).
 \end{itemize}
 
-\paragraph{What this paper does not claim.} It does not claim a measured speedup, on any device.
-It does not claim Trainium silicon results. It does not claim a sound equivalence checker. Each
-negative is localized to a table row with the artifact's own reason string, because a project
-whose contribution is \emph{sound admission} cannot afford a number it cannot defend.
+\paragraph{What this paper does not claim.} It claims exactly one measured speedup --- $1.10\times$
+at one shape on one GPU --- and reports parity at a second shape and launch overhead at a third,
+rather than a geomean over the three. It does not claim an end-to-end fused attention block, a
+kernel-versus-graph result, a Trainium speedup, or a sound equivalence checker. Each negative is
+localized to a table row with the artifact's own reason string, because a project whose
+contribution is \emph{sound admission} cannot afford a number it cannot defend.
 
 \section{The separation}
 \label{sec:separation}
@@ -188,24 +197,32 @@ Admission is a sequence, not a predicate. Each gate asks one question, and a fai
 stack and returns a diagnostic carrying a code, a file, a line, a JSON Pointer into the YAML, a
 group, and a message bounded to 300 characters. Reports are capped at five diagnostics so the
 agent's feedback cost stays predictable; raw compiler output goes to the log, never to the agent.
-Table~\ref{tab:gates} gives the stack and what the evaluation host can run.
+Table~\ref{tab:gates} gives the stack and what each of our two hosts can run.
 
 \begin{table}[t]
-\caption{The gate stack, its codes, and what this host can execute. The host is a
-\code{trn2.48xlarge}: 16 Neuron devices, \code{nvcc 13.2.86} present, \emph{no NVIDIA driver}.
-Source: \code{experiments/bug\_injection/host.json}.}
+\caption{The gate stack, its codes, and which of the two hosts can execute each gate.
+\textbf{A} is this project's own node, a \code{trn2.48xlarge}: 16 Neuron devices, \code{nvcc
+13.2.86} present, \emph{no NVIDIA driver}. \textbf{B} is the GPU box: an RTX 3070
+(\code{sm\_86}, 46 SMs), \code{torch 2.15.0+cu132}, WSL2. Source:
+\code{experiments/bug\_injection/\{host.json, on-gpu/\{host,env\}.json\}}.}
 \label{tab:gates}
 \small
-\begin{tabular}{@{}llp{2.45cm}@{}}
+\begin{tabular}{@{}llp{1.05cm}p{1.05cm}@{}}
 \toprule
-Gate & Codes & Runs here? \\
+Gate & Codes & A (trn2) & B (sm86) \\
 \midrule
-G0 parse    & \code{P-*}  (2) & yes \\
-G1 static   & \code{S-*} (10) & yes \\
-G2 verify   & \code{V-*}  (4) & yes \\
-G3 lower    & \code{L-*}  (5) & yes (CUDA source $+$ PTX; NKI source $+$ NEFF) \\
-G4 difftest & \code{D-*}  (4) & \code{sm86}: no, \code{D-UNAVAILABLE}. \code{trn2}: yes, via CPU simulator \\
-G5 timing   & ---             & \code{sm86}: no. \code{trn2}: cost-model \estd{} \\
+G0 parse    & \code{P-*}  (2) & yes & yes \\
+G1 static   & \code{S-*} (10) & yes & yes \\
+G2 verify   & \code{V-*}  (4) & yes & yes \\
+G3 lower    & \code{L-*}  (6) & yes (NKI $+$ NEFF) & yes (CUDA $+$ PTX) \\
+G4 difftest & \code{D-*}  (4) & yes, on an attached NeuronCore & yes, on the device \\
+G5 timing   & ---             & yes, \code{nrtpy} & yes, CUDA events \\
+\addlinespace
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize Neither host can run the other's backend: A reports
+\code{D-UNAVAILABLE} for an \code{sm86} kernel and B has no Neuron device. Compute Sanitizer is
+\unavail{} on B --- ``\emph{Device not supported}'', because WSL2 presents the GPU through WDDM and
+only \code{/dev/dxg} exists --- which is a host limit, not a permission
+(\code{gpu/out/20261215-031003-*/sanitizer-t1.log}).} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -249,31 +266,42 @@ checks --- is the one we took.
 \paragraph{G3--G5.} G3 matches the region against a template and emits backend source: CUDA C++
 plus PTX for \code{sm86}, NKI Python plus a compiled NEFF for \code{trn2}. G4 executes the lowered
 kernel against an fp32 PyTorch reference over a shape table, counting an element mismatched when
-$|y-\mathrm{ref}| > \mathrm{atol} + \mathrm{rtol}\,|\mathrm{ref}|$ with
-$\mathrm{atol}=\mathrm{rtol}=2\!\times\!10^{-2}$; the \code{sm86} oracle is the device, the
-\code{trn2} oracle is \code{nki.simulate} on the CPU.
-G5 times, and never rejects. Every lowered artifact carries a \code{provenance} block recording
-\code{backend}, \code{toolchain} and \code{execution} (\code{device} vs \code{cpu-simulator}), so
-a reader of the artifact tree can tell a simulated verdict from a measured one without trusting
-prose.
+$|y-\mathrm{ref}| > \mathrm{atol} + \mathrm{rtol}\,|\mathrm{ref}|$. $\mathrm{rtol}$ is the spec's
+$2\!\times\!10^{-2}$ everywhere. $\mathrm{atol}$ is $2\!\times\!10^{-2}$ for the plain
+\code{single} linear pattern and, for the fused \code{norm\_gemm} pattern, is
+\emph{derived per shape binding} from the case's own operands --- see
+\S\ref{sec:tolerance}; a constant cannot do that job, because a fused realization must round the
+normalized activation into the MMA operand and the resulting error is proportional to the operands,
+not to the result. G5 times, and never rejects. Every lowered artifact carries a \code{provenance}
+block recording \code{backend}, \code{toolchain} and \code{execution} (\code{device} vs
+\code{cpu-simulator}), so a reader of the artifact tree can tell a simulated verdict from a measured
+one without trusting prose.
 
 \section{Implementation}
 
-NOMAD is 7{,}140 lines of Python (by \code{wc -l}): the DeviceSpec loader (316); PKIR models,
-expression and slice parsers, and static checker (1{,}526); the G2 verifier (634); the CUDA
-backend (1{,}454 --- tiled GEMM 596, fused RMSNorm$\rightarrow$GEMM 789, dispatch 69); the NKI
-backend (798); and the harness --- workspace, gates, lowering, templates, cost model, CLI
-(2{,}412). The agent's entire interface
+NOMAD is about 18{,}000 lines of Python under \code{src/nomad} (by \code{wc -l}; the backends are
+still growing, so we round rather than quote a digit that is stale by the time it is read):
+the template lowerings, CUDA and NKI together, are the largest component at $\approx$7{,}400,
+then the harness --- workspace, gates, lowering dispatch, templates, CLI --- at $\approx$3{,}300,
+the G2 verifier at $\approx$2{,}200, PKIR models and the expression/slice parsers and static
+checker at $\approx$1{,}900, and the graph adapter, cost model, difftest harness, agent driver,
+DeviceSpec loader and fp32 reference at $\approx$3{,}200 between them. The agent's entire interface
 is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
 
-At \code{3b6dc54} the CPU suite is \textbf{257 passed, 37 deselected} and the Neuron suite is
-\textbf{17 passed}; \code{ruff check src tests experiments} is clean. Relative to the midterm
-commit \code{e8d9b5c}, which recorded 73 passing tests, \textbf{seven new test files add 2{,}923
-lines} and exactly one pre-existing test file changed, by three lines, to update an assertion on
-the default agent model name and to isolate \code{.env} --- no test was weakened, skipped, or
-marked \code{xfail}.
+At \code{7fc0150} the CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite is
+\textbf{66 passed, 4 skipped}. Relative to the midterm commit \code{e8d9b5c}, which recorded 73
+passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8 deleted, and two
+pre-existing files were extended. Nothing was skipped or marked \code{xfail}. One assertion was
+\emph{inverted}, and we flag it rather than counting it as an addition:
+\code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that all four non-linear
+regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being true when
+PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and the online-softmax
+constructs. It is now
+\code{test\_attention\_block\_unfused\_is\_admitted\_at\_g1}, which pins the opposite with zero
+diagnostics, \emph{plus} a second test that pins ``no backend template covers this region'' as a G3
+question --- so the check moved gates rather than disappearing.
 
 \section{Evaluation}
 
