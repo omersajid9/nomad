@@ -240,6 +240,39 @@ keeps them apart. The `oracle` field is absent whenever G4 never reached an orac
 host that absence is the correct answer rather than a reporting gap, because `check.py` returns at
 the `D-UNAVAILABLE` branch before any oracle metadata is constructed.
 
+### `on-gpu/compile_sessions.csv` — the `torch.compile` baseline across every session
+
+A single session's three ratios are a brittle thing to quote, so this collects all of them. Built by
+`compile_sessions.py`, which **adds** rather than replaces: `on-gpu/qkv_baselines.csv` keeps whatever
+its curated session wrote (rule 3) and nothing pinned to it moves.
+
+```sh
+python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
+```
+
+Across **12 sessions** on the same host:
+
+| shape | n | `eager_over_compile` | reading |
+|---|---:|---|---|
+| `M128-K1024-N3072` | 12 | 0.430 – 0.457 | compile is ~2.2–2.3x **slower** |
+| `M1000-K1000-N3000` | 12 | 1.000 – 1.000 | **identical in 12 of 12** — see below |
+| `M1-K64-N64` | 12 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; the widest shape |
+
+Three things this settles that one session could not:
+
+- **Every ratio is a slowdown.** The column is deliberately not called `speedup`, because "0.45x
+  speedup" reads as a win and is not one. `slower_by` states it the other way up.
+- **`M1000-K1000-N3000` is an identity, not a tie.** Both implementations return byte-identical
+  millisecond strings in **all twelve** sessions. Twelve independent runs agreeing to the last digit
+  is not a close contest — it is the same cuBLAS kernel on both paths with the event timer quantizing
+  both to one value. It contributes an exact `1.000` and pulls any geomean toward 1 for a reason that
+  has nothing to do with `torch.compile`. The `identical` column compares the raw strings rather than
+  parsed floats, because "equal to the last digit" is the actual claim.
+- **The small shape is the volatile one, and a single session can flatter it.** The curated
+  `0.453` sits near the *top* of a 0.355–0.468 spread, so quoting it alone makes `torch.compile` look
+  better on that shape than twelve runs support. The large-shape `1.000` and the medium `0.448` are
+  both well inside their ranges.
+
 ### `on-gpu/block_g4.csv` — the whole block at G4, on silicon, per region
 
 The project's first whole-block G4 result and the strongest block evidence we have. Produced by
@@ -556,10 +589,36 @@ Two honesty notes the file carries rather than hides:
    *different* sessions: a session run with `--only gates,mutants` refreshes `bug_injection/on-gpu/`
    and leaves the other two on their last session. Each `env.json` names the session that produced
    the CSVs beside it, so never promote one to the whole tree.
+
+   **Exception, stated because it is currently live in `latency/on-gpu/`.** That directory holds
+   files from **two** sessions, so its single `env.json` does not describe all of them:
+
+   | file | session | why |
+   |---|---|---|
+   | `block_latency.csv`, `baselines.csv`, `env.json` | `20261215-053008` (`65ea721`) | refreshed so the reason string carries correction 4; the previous copy quoted a reason two generations stale, which the report track caught being quoted as current |
+   | `qkv_baselines.csv` | `20261215-044007` (`6f3ad4e`) | **deliberately held.** `report/check_numbers.py` pins this file's per-shape ratios `0.448 / 1.000 / 0.453`, and refreshing it moves them to `0.430 / 1.000 / 0.421` — a pinned figure must not move as a side effect of curating a different file |
+
+   The cross-session spread that refresh would have revealed is in `on-gpu/compile_sessions.csv`
+   instead, which is **additive** and therefore cannot disturb a pin. That is the general shape of the
+   fix: when new data would move a pinned number, add a table rather than overwrite one, and say here
+   which file came from where. A directory whose `env.json` silently misdescribes one of its own CSVs
+   is exactly the provenance failure rule 2 exists to prevent — so when the exception is unavoidable,
+   it gets written down rather than left to be discovered.
 3. **Preserve `unavailable` / `skipped` reason strings verbatim.** A stage the GPU session could not
    run keeps the sentence the session wrote. It is never blanked, zeroed, or interpolated, and it is
    never replaced by this host's reason for the same gap: `block_latency.csv`'s NOMAD column is empty
    on both hosts for two *different* reasons, and both strings are carried.
+   **Sessions deliberately not curated, named so the gap is explicit rather than silent.**
+   `20261215-041509` and `20261215-041620` were both skipped. `041509` is the first whole-block G4
+   run, superseded in substance by `050410`: it predates the `("layout",)` and `("rmsnorm",)` group
+   references, so three of its six regions report `D-CRASH: no group reference` where `050410`
+   reports real verdicts — curating it would commit a table whose failures were a reference gap we
+   have since closed, and which could be cited by accident as evidence about the kernels. `041620` is
+   a 12-run agent session whose summary CSV and `log.jsonl` disagree, and whose question is answered
+   from the log directly in `docs/gpu-findings.md` §10 rather than from a curated CSV. Neither
+   omission changes any committed number; both are recorded here because an unexplained absence looks
+   the same as an oversight.
+
 4. **Copy; do not recompute.** Only `gpu_gates.py` derives anything, and it derives nothing: it
    flattens two JSON cells out of `gates.csv` and copies the provenance columns from `env.json`
    beside it. Any aggregate (a geomean, a range) goes in prose in `docs/gpu-findings.md`, where it

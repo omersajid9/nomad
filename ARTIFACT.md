@@ -88,7 +88,7 @@ Checked 42 packages in 49ms          # 0.16 s on an already-synced tree; a cold 
 
 $ uv run ruff check . && uv run ruff format --check .
 All checks passed!
-156 files already formatted
+167 files already formatted            # .py AND .md: ruff formats python blocks inside markdown
 
 $ uv run pytest -m "not gpu and not nki" -q
 499 passed, 92 deselected in 118.71s

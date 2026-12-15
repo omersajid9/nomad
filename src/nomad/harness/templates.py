@@ -45,8 +45,8 @@ because the justification written here is what let it survive:
   to a shape binding. The omission cost 153,435 of 157,696 elements at G4 (measured, run
   20261215-050410; a CPU model of the unscaled document predicts 153,543, 0.07% apart) -- unscaled
   scores make the softmax nearly one-hot, so the region returns about one row of ``V`` where the
-  reference averages 77. Do not file this with the divisor and ``tile.k`` below: those are pinned by nothing
-  and refusing is correct, this one was pinned by the document itself all along
+  reference averages 77. Do not file this with the divisor and ``tile.k`` below: those are pinned
+  by nothing and refusing is correct, this one was pinned by the document itself all along
   (``docs/blockers.md`` B13 draws the line). **Repaired in the document:** ``_sdpa_doc`` now emits
   an ``elementwise`` scale of ``1/sqrt(tile.k)`` on the score tile, before the row max. A CPU model
   of the repaired document reports 0 of 157,696 outside tolerance over the same inputs; **that has
@@ -1647,9 +1647,10 @@ def worker_unit_repaired(doc: dict[str, Any]) -> dict[str, Any]:
     writes ``[tile.m / 2, tile.k / 2]`` directly, so its own output needs no repair; this still
     fires for a *hand-written* document that declares ``[tile.m / 2, tile.n]``, which is right only
     because ``tile.n`` *happens* to equal ``tile.k / 2`` at the block's first binding -- halve
-    ``tile.k`` for a 32-wide head and that unit silently becomes a 2x1 grid for 4 workers. `tile.k / 2` is the expression that is right at both
-    (identical in value at 64, correct at 32), so that is what this writes -- but only when the
-    declared one does not already partition correctly, so an unspecialized document is untouched.
+    ``tile.k`` for a 32-wide head and that unit silently becomes a 2x1 grid for 4 workers.
+    ``tile.k / 2`` is the expression that is right at both (identical in value at 64, correct at
+    32), so that is what this writes -- but only when the declared one does not already partition
+    correctly, so an unspecialized document is untouched.
 
     This is the trap CUDA-SDPA hit on the sdpa side and it is why a per-binding document is not the
     one-line ``tile.k`` edit it looks like.

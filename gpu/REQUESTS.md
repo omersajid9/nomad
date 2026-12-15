@@ -394,6 +394,81 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   the 12 runs we have; a retry policy answers it at the *same* knobs. That is why T9 Run B was
   cancelled in favour of this. **Nothing for you to run on it; it is ours and it is not done.**
 
+- **status: ACTIONED 2026-12-15 (AGENT-RETRY) — the retry policy is in the tree. Read this as
+  "the seam is narrower", NOT as "fixed".** Appended rather than rewritten, per this file's rule;
+  the audit above was correct when it was written.
+
+  **What landed.** `src/nomad/agent/driver.py` re-calls the model when a reply yields **zero usable
+  updates**, instead of ending the run. `driver_sha256` moves
+  **`a913070cbb60e2fa` → `c9e85fe119f17ca7`**, with **no change to the prompt, `max_tokens` or
+  `max_steps`** — the retry re-sends the *identical* prompt, so exactly one variable moved. The
+  policy and its artifact are documented in `experiments/README.md` §6 ("The retry policy, and why
+  it stops new runs pooling with T8/T9") and tested in `tests/unit/test_agent_loop.py`.
+
+  **Retryable** (`UnusableCompletion`, classified by `kind`): `empty-content` · `malformed-body` ·
+  `malformed-choices` · `invalid-yaml` · `no-updates`. The bound is **per step**: `max_retries`,
+  default **2**, so ≤3 calls per step and ≤`max_steps * (1 + max_retries)` per run. Retries are
+  counted separately from `max_steps`, so a retry never consumes a repair step.
+
+  **Not retryable, and this is the design rather than a caveat:** request failures
+  (401/402/429, dead socket, timeout), path escapes, and **anything a gate rejected** — including a
+  well-formed region with an empty `body`, which G3 refuses as `L-UNSUPPORTED`. *Re-rolling a reply
+  a gate has judged would be the driver overruling a gate, which is the one thing this project must
+  never do.* A gate rejection already gets the right answer: the diagnostic goes back into the
+  prompt on the next step.
+
+  **`max_retries=0` reproduces the old loop call-for-call** — same calls, same statuses, same
+  control flow; only the ledger record below differs. One honest exception, for anyone diffing
+  across the two digests: a non-JSON body's `reason` *string* changed from
+  `model request failed: …` to `model returned a non-JSON response body: …`, because that shape is
+  now classified `malformed-body`. Call count and status are identical. That knob is the control
+  cell for the experiment this unblocks.
+
+  **It narrows the seam; it does not close it.** At the measured per-call abort rates — **26 of 184
+  calls (p = 0.141)** on `qkv_proj` and **12 of 22 (p = 0.545)** on `attention_block` — two retries
+  take the chance of losing a *step* from p to p³: 14.1% → 0.28% on `qkv_proj`, but only
+  **54.5% → ~16.2%** on the block, which is **≈65% over six steps**. The block's
+  24,379-vs-19,344 reasoning-tokens-per-call split makes a repeat hit on the 32,768 cap likely,
+  since the retry re-sends the same prompt by design. **`max_tokens` is deliberately not raised** —
+  it is the variable being held fixed — and the cap is deliberately not raised past 2. "Retries do
+  not clear it either, and here is the per-attempt evidence" is a publishable result, not a failure.
+
+  **Every model call now leaves a record**, kept or discarded, as one `agent-attempt` line in the
+  run's `log.jsonl`: `step`, `attempt`, `ok`, `kind`, `reason`, `retrying`, `tokens`,
+  `tokens_total`. That is what makes a retry measurable at all — note that `agent_ablation.py`
+  computes `steps_used` as `result.steps if result else len(usages)`, so on an error run
+  `steps_used == api_calls` **by construction**, and retries would otherwise have been invisible in
+  precisely the runs that retry most. On an `agent-error` row, read the step count from the distinct
+  `step` values in the ledger; for a run that returns, `api_calls == steps_used + retries`.
+  `not-retryable` records are in the ledger so it reconciles 1:1 against `api_calls`, but they are
+  **not** retries and must not be tallied as such. `tokens` is `0` for `malformed-body` because the
+  provider returned no parseable `usage` — that zero is a missing number, not a free call.
+
+  **The fact worth carrying out of this entry, because three rows keep being read as three
+  findings.** 0-of-7 hardware mismatch repairs, E4 undecided at 0-of-12, and 12-of-12 block aborts
+  are **one finding about our driver, not three findings about the agent.** Read separately they say
+  the model cannot do the task; what the artifacts actually show is a loop that stopped before the
+  model got a second turn. This policy is the first thing that distinguishes the two explanations —
+  it does not yet decide between them. Stated precisely: the middle two are the **same 12 runs** seen
+  from two angles (E4's undecidedness *is* the 12-of-12 block abort), while 0-of-7 is a separate set.
+  That overlap is itself the point.
+
+  **Correction to the "T9 seed 6" note above, from reading the artifact.** It was not a malformed
+  *document* and not an empty completion:
+  `agentws/graph-tests-only-scratch-sm86-s6/record.json` has `api_calls=0`, `steps_used=0`,
+  `submissions_used=0` and an empty `usage_per_call`, with
+  `reason = model request failed: Expecting value: line 5 column 1 (char 22)` — a **non-JSON HTTP
+  response body**, before any content existed. The `L-UNSUPPORTED` *"no CUDA template covers a
+  region whose body declares no steps"* in that run is the **untouched `start=scratch` scaffold**
+  (`kernels/qkv_proj.pkir.yaml` is `body: []`, identical in `snapshots/001`) being judged by the
+  three post-run probes — not model output. The "two shapes of one seam" reading was right; the
+  second shape sits at the transport layer, and it is now `kind: malformed-body` and retryable.
+
+  **Pooling.** Two runs with different `driver_sha256` **cannot be pooled**: anything measured before
+  `c9e85fe119f17ca7` is a separate population and is reported separately. No committed CSV is
+  re-stamped or re-interpreted. **Still nothing for you to run on this entry** — the next run of it
+  is a new experiment and will be scheduled from this side.
+
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15
 - **stage:** gates

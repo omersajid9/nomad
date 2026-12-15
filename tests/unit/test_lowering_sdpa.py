@@ -249,16 +249,30 @@ def test_the_head_dimension_is_the_tile_so_the_second_binding_is_its_own_documen
     assert without_scale(narrow)["body"] == without_scale(base)["body"]
 
 
-def test_narrowing_the_tile_without_the_placement_is_refused_and_located(target):
-    """The trap the 32-wide document exists to avoid: `tile.k` alone leaves `workers` contradicted.
+def test_a_worker_unit_that_only_coincidentally_partitions_is_refused_when_narrowed(target):
+    """The trap the normative documents no longer contain, and that the lowering must still catch.
 
-    `placement` describes how the workers tile the carried accumulator `acc [tile.m, tile.k]`, so
-    halving `tile.k` turns the `[tile.m / 2, tile.n]` unit from a 2x2 tiling of `[64, 64]` into a
-    2x1 tiling of `[64, 32]` -- two workers, not the four declared. Both spellings are legal PKIR;
-    only one of them means four workers at this tile, so the lowering must say which and where.
+    `placement` describes how the workers tile the carried accumulator `acc [tile.m, tile.k]`, not
+    the score tile. `[tile.m / 2, tile.n]` tiles `[64, 64]` as 2x2 and is consistent with
+    `workers: 4` -- but only because `tile.n` *happens* to equal `tile.k / 2` at the block's first
+    binding. Halve `tile.k` and that same unit tiles `[64, 32]` as a 2x1 grid: two workers, not the
+    four declared.
+
+    The examples and `_sdpa_doc` now write `[tile.m / 2, tile.k / 2]`, which is identical in value
+    at 64 and correct at 32, so narrowing them is genuinely the one-line `tile.k` edit it looks
+    like -- asserted first here. The coincidence is still legal PKIR that an agent can write by
+    hand, so the refusal is asserted too, located and naming the grid it got.
     """
+    # the normative spelling narrows cleanly: no placement edit needed
+    narrowed = read(EXAMPLE)
+    narrowed["tile"]["k"] = 32
+    assert narrowed["placement"]["default"]["worker_tile"]["unit"] == ["tile.m / 2", "tile.k / 2"]
+    assert match(view(narrowed), target).warps == (2, 2)
+
+    # the coincidental spelling does not, and says so
     mutant = read(EXAMPLE)
-    mutant["tile"]["k"] = 32  # ... and nothing else
+    mutant["tile"]["k"] = 32
+    mutant["placement"]["default"]["worker_tile"]["unit"] = ["tile.m / 2", "tile.n"]
     with pytest.raises(LoweringError) as exc:
         lower(view(mutant), target)
     code, pointer = located(exc)

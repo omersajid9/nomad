@@ -1,8 +1,12 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 11:00 · **Deadline:** 2026-12-18
-**Tests:** 464 passed, 0 failed, 92 deselected. Started at 73; the original 73 still pass unmodified.
-`bash tmp/ci_gate.sh` exits 0 (ruff check + ruff format + pytest, exactly what CI runs).
+**Updated:** 2026-12-15 11:55 · **Deadline:** 2026-12-18
+**Tests:** 499 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
+pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
+CI runs). **If you pull and it is red, read the clock before you read the failure** — two tracks are
+usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
+rather than held, so nobody blocks on someone else's half-landed file; the owning track fixes
+forward and the commit message says whose it is.
 
 ## The whole block ran G4 on silicon: 5 of 6 regions are numerically correct
 
@@ -54,10 +58,29 @@ it is two numeric defects behind the last gate, and a paper that is 2.4x its pag
    row weight 0.788 vs 0.096), so the kernel returns roughly one row of V where the oracle averages
    77 — hence an error of order the data. Fix is three lines in `_sdpa_doc`, verified through
    G0–G3 + nvcc. **Pass criterion for the re-run: residual under `sdpa_atol = 0.000899`.**
-2. **`head_dim` is pinned to 64 by `tile.k`**, so `block_v0`'s second binding (`D=256, H=8` → head_dim
-   32) cannot be served by the same artifact. Needs a `tile.k: 32` document. Correct guard, not a bug.
-3. **The paper is ~11,811 words against a 5-page target.** This is now the dominant *submission* risk
-   and no amount of care fixes it — it needs a restructure, which is authorised and in flight.
+2. ~~**`head_dim` is pinned to 64 by `tile.k`**~~ — **CLOSED 2026-12-15.** All four binding-2
+   refusals are repaired. All six regions × both bindings now pass G0, G1, G2, G3 and `nvcc -ptx`
+   through one new entry point, `harness/templates.py::kernel_doc_for_binding(graph, plan, group,
+   device, binding)`. **No guard was weakened** — the host checks are byte-for-byte the same checks,
+   satisfied rather than relaxed (`TORCH_CHECK(DH == BK)` with `BK = 32`, `D == 256` instead of
+   `D == 1024`). The silicon table above can now be 12 of 12 rather than 8 pass / 1 mismatch /
+   3 refused, once the box re-runs it. Two details worth keeping:
+   - **`qkv` and `out` are shape-general and come back byte-identical with no pins.** Two bindings
+     legitimately map to one document; that is the right answer, not a cache miss.
+   - **`worker_tile.unit` was only accidentally correct.** It read `[tile.m/2, tile.n]`, which lowers
+     at `tile.k = 64` and is *refused* at 32 — at binding 1, `tile.n` happens to equal `tile.k / 2`.
+     The semantically correct expression is `[tile.m/2, tile.k/2]`, identical in value at 64. A
+     constant that is right for the wrong reason survives exactly until the second binding.
+3. **The paper is ~11,811 words against a 5-page target.** With the binding-2 refusals closed this is
+   now the dominant *submission* risk and no amount of care fixes it — it needs a restructure, which
+   is authorised and in flight.
+4. **The three-region fused plan now lowers too, and nobody had it on a list.** `split → sdpa →
+   merge` folded into `attention` was previously refused at G3 for *every* binding, including the
+   first: the flattened entry takes one tensor, so `ceil_div(S, tile.m) x B*H` cannot be recovered
+   from `qkv[B*S, 3*D]` — `H` follows from the column count and `tile.k`, but the `(B, S)` split of
+   the row count follows from nothing. A binding supplies the missing `assume: ["S == <length>"]`.
+   This matters for E4: graph mode now has **two** structurally different fusion moves verified
+   reachable, not one, which is a much harder null to explain away as a quirk of the catalog.
 
 ### What E4 "undecided" means, precisely
 
@@ -70,11 +93,33 @@ measures the model's token budget, not the gates.
 
 **Update — E4 may be decidable after all.** The conclusion above was "this needs a content-first
 model or a shorter prompt, not more seeds". There is a third option neither of us had: **give the
-loop another turn.** A bounded retry on empty/malformed completions is landing in
+loop another turn.** A bounded retry on empty/malformed completions landed in
 `src/nomad/agent/driver.py`, which attacks the abort directly. If retries get runs past step 1, the
 graph arm's distinguishing action becomes reachable for the first time. Both outcomes are then
 publishable, where the current one is not — if the agent still never writes `plan.yaml`, that is a
 real null about the action space rather than a capability artifact.
+
+**Update 2 — the abort is budget exhaustion, not a malformed reply, and that narrows what a retry
+can do.** Tallied directly from `experiments/ablation/ablation_block.csv`: in **10 of the 12 rows,
+`completion_tokens == reasoning_tokens == 32768 == max_tokens` exactly**, with zero content tokens
+and `api_calls: 1`. The model spent its whole output budget reasoning and never began an answer. The
+driver's own `reason` field said so all along — *"raise max_tokens or use a content-first model"* —
+and we read it as a generic empty-completion seam. The 2 rows that did produce content ran 5 and 7
+calls at 78,648 and 89,368 completion tokens, so the model is not incapable; one call's budget is
+simply consumed before content starts.
+
+Consequence, recorded **before** the measurement so it cannot be rationalised after: a retry re-rolls
+a condition that was budget-deterministic in 10 of 12 cases, so **the retry arm is expected to show
+little improvement over the `--max-retries 0` control.** That is evidence about the mechanism, not a
+failed intervention; a retry policy that cannot fix a budget ceiling is behaving correctly.
+`max_tokens` stays at 32,768 deliberately — it is the obvious lever, and pulling it creates a new
+population that cannot be pooled with these 12 rows or any T8/T9 row. Logged as the
+**identified-but-untested** fix.
+
+**Counting correction (2026-12-15).** An earlier version of this file and of `HANDOFF.md` tallied
+"0-of-7 mismatch repairs, 12-of-12 E4 aborts, 12-of-12 block aborts" as three results with one cause.
+That double-counts: **E4's undecidedness *is* the block abort**, one population of 12 runs seen from
+two angles. There are two populations — the 7 T8/T9 hardware repairs, and these 12.
 
 ### Budget: ceiling raised $0.25 → $4.00 (2026-12-15, user instruction)
 
@@ -99,23 +144,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 11:41:03
+**Last watchdog poll:** 2026-12-15 11:46:13
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6606 |
+| CUDA-FUSED | 10 | 6607 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4869 |
+| REPORT | 5 | 4903 |
 | AGENT-EVAL | 11 | 2195 |
 | FUSED-G4 | 5 | 2285 |
-| GRAPH-OPEN | 5 | 1752 |
+| GRAPH-OPEN | 5 | 1753 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 36 | 4510 |
-| CUDA-SDPA | 2 | 2143 |
+| GPU-LIAISON | 38 | 4671 |
+| CUDA-SDPA | 2 | 2157 |
 
-**CPU suite:** `499 passed, 92 deselected in 117.06s (0:01:57)`
+**CPU suite:** `1 failed, 498 passed, 92 deselected in 124.36s (0:02:04)`
 <!-- AUTO:END -->
 
 ---
@@ -124,12 +169,12 @@ The block below is refreshed automatically by the watchdog on every poll.
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
-| 16 | Pad-neutrality taint check at G2 | V-EQUIV | 40% | ~45 min | Makes the **attention** padded-key defect class statically decidable with **no softmax reference** — the one region class symbolic equivalence proper cannot reach. Also owns the clip-vs-pad ruling. |
+| 16 | Pad-neutrality taint check at G2 | V-EQUIV | **done, pushed** | — | Catches the **attention** padded-key defect in **0.14 s with no hardware**, against the real pre-fix document from git. 52 tests. Now on: making the unguarded CUDA read loud. |
 | 17 | `attn` score scale + examples + catalog withdrawal | CUDA-SDPA | **done, pushed** | — | Diagnosed 97.3%-wrong as a **missing `1/sqrt(Dh)` score scale**, verified at three layers, landed in `f622b90`. |
 | 18 | Cut the paper to 5 pages; land T9 + corrections | REPORT | 65% | ~60 min | Restructure, not a trim. 0 drifts, and no limitation dropped — only moved. |
 | 19 | GPU channel (standing, **never closes**) | GPU-LIAISON | — | continuous | Block G4 **dispatched** against the pushed fix. Built `block_g4.py` after finding `run_gpu.sh` had no invocable block stage — our bug, not the box's. |
-| 20 | Per-binding documents (`norm` D=256, `tile.k: 32`) | CUDA-BLOCK | 20% | ~50 min | Closes the four binding-2 refusals. Also refused `pad: zero` on three counts — see below. |
-| 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | 70% | gated on green | Stage 1 = 6 runs, **$0.76 authorised**. Pre-registered criteria A–D; caught two bugs in its own accounting before spending. |
+| 20 | Per-binding documents (`norm` D=256, `tile.k: 32`) | CUDA-BLOCK | **done, pushed** | — | **All four binding-2 refusals closed**; 6 regions × 2 bindings pass G0–G3 + ptx. Also refused `pad: zero` on three counts — see below. |
+| 21 | E4 re-run, staged, with a `--max-retries 0` control | E4-BLOCK | **stage 1 in flight** | row 1 running | Row 1 fired alone (~$0.03) to reconcile `api_calls == steps_used + retries` **before** committing the other five. Both dry arms clean, zero spend. |
 | 22 | Bounded retry on unusable completions | AGENT-RETRY | **done** | — | `driver_sha256` → `c9e85fe119f17ca7`. 11 stubbed tests, zero spend. |
 | 23 | Per-binding document *selection* at G3/G4 | BINDING-SELECT | 25% | ~60 min | The enabler: a group may name several documents; gates pick the one whose `assume` the binding satisfies. **Never silently skip a binding.** |
 | 24 | Artifact README + scripts | ARTIFACT | 30% | ~45 min | A *budgeted* proposal deliverable that was unstarted. Must be exact about which of three hardware situations reproduces what. |
@@ -153,6 +198,64 @@ three-region "efficient" plan was never going to pass G4 either, for the identic
 no gate said so. We had shipped, inside our own action space, the exact defect class the paper is
 about. The hazard then *inverted* once the scaffold started scaling — any later consumer folding
 into `w_qkv` would have double-scaled.
+
+### G2 now catches a defect that previously needed a GPU and a ragged shape
+
+Pad neutrality ships. Run against the **real** pre-fix `sdpa` document pulled from git at `88f3585`
+— not a hand-written stand-in, which would only have proved a check can catch a bug written to be
+caught by it:
+
+```text
+sdpa PRE-FIX (no key-edge mask): differs in 0.14s
+    V-EQUIV /body/4/for/body/11/reduce
+    o[0,0,0,0] is valid at B=3,D=3,H=3,S=3 but depends on Pf[0,31], padded from outside its
+    tensor, reaching a `reduce op: add` over rows with exp(-1*max(4 operands)), not 0
+```
+
+G1 and G2 were both clean on that spelling before; only a G4 difftest at a ragged shape found it.
+It needs **no group reference**, which is why it reaches attention at all — provenance is a property
+of the region's own index maps, so the undecidability that blocks equivalence proper (`exp(s−m)` vs
+`exp(s)`, where either spelling would falsely reject the other) does not apply.
+
+Two guards are what make this a check rather than a pad *ban*, and a reviewer's first question will
+be exactly this: padding a **contracted** axis is correct and common, and both `qkv_proj` (`K == 40`
+vs `tile.k` 32) and `norm_qkv`'s sum-of-squares verify as neutral. The soundness condition is pinned
+by two tests **one word apart** — `op: max` silent, `op: add` reported — because softmax is
+shift-invariant, so a contamination reaching the output only through a row max is deliberately not
+reported.
+
+**Stated limits, not papered over:** decided at one probed shape; `pad_neutral is None` means "not
+checked", never "sound"; and **a wrong *scale* inside attention is out of reach of this and of
+equivalence** — that one needed G4, and must not be read as covered.
+
+### Two near-misses this session, both caught the same way
+
+1. **A curation flattener nearly deleted the project's only block-level defect from its own summary
+   table.** Deciding `own_binding` by testing whether the pinned `D` appeared in the shape string
+   reported "6 pass, 0 mismatch, 0 refused" — because `qkv`'s `154x1024x3072` contains the literal
+   while `attn`'s `2x16x77x64x2x2` expresses the *head* dimension. Fixed by reading the declared
+   binding order from `task.yaml` and mapping by position, with a loud warning if counts stop lining
+   up. **The tell was a convenient number that agreed with nothing anyone had measured by hand.**
+2. **A source comment asserted a result silicon has not produced.** `templates.py` quoted the CPU
+   model's 153,543 as the G4 measurement (it is 153,435) and stated "0 of 157,696 once this step is
+   present" as measured fact — the fix's *prediction*, in the comment justifying the fix. Both are
+   comments, so no test would ever catch them. This is the "admitted ≠ correct" failure the project
+   exists to argue against, found inside our own tree.
+
+The method was the same in both cases and is worth more than either fix: **someone compared a
+generated summary against raw numbers they had read themselves.**
+
+### Latent, filed rather than fixed: CUDA emits an unguarded out-of-bounds read
+
+`lowering/nki/vector_region.py:1324` clips (`mh = min(BM, M - m0)`, clipped extent threaded
+downstream); `lowering/cuda/tiled_gemm.py:446,450` emit, verbatim, `// no pad declared: unguarded`.
+**One document is an intersection on trn2 and a memory fault on sm86** — under contract §3 ("one
+document retargets with zero PKIR edits") that is a portability defect in the IR, not in the document
+or the checker. It is **not reachable from any committed document today** (there is no CUDA softmax
+template), so this is filed, not urgent — but "unreachable" is a property of our example set, not of
+the compiler. Being made loud now; `clip: true` is the v0.4 schema item, because the two realizations
+are *observably different*: clipping shortens a reduction's trip count and zero-filling does not.
+**A flag correct for one region shape and catastrophic for another cannot have a silent default.**
 
 ## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
 

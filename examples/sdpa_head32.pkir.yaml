@@ -20,14 +20,23 @@
 # not `tile.k` is a different document, not a different launch. `TASK_SHAPES["block_v0"]` binds two
 # shapes -- `{D: 1024, H: 16}` -> 64 and `{D: 256, H: 8}` -> 32 -- so the task needs both.
 #
-# Exactly THREE lines differ from `sdpa.pkir.yaml`, and the second is the non-obvious one:
+# Exactly TWO lines differ from `sdpa.pkir.yaml`, and both track `tile.k` because `tile.k` IS the
+# head dimension:
 #
-#   1. `tile.k: 64` -> `32`, which is the head dimension itself.
-#   2. `worker_tile.unit: [tile.m / 2, tile.n]` -> `[tile.m / 2, tile.k / 2]`.
-#   3. the attention scale's `operand`: `0.125` -> `0.1767766952966369`, i.e. `1/sqrt(tile.k)`
-#      for the narrower tile. It tracks `tile.k` because `tile.k` IS the head dimension; the
-#      scaffold in `harness/templates.py` derives it as `float(space.tile_k) ** -0.5`, so a
-#      document narrowed there gets the matching constant without anyone restating it.
+#   1. `tile.k: 64` -> `32`, the head dimension itself.
+#   2. the attention scale's `operand`: `0.125` -> `0.1767766952966369`, i.e. `1/sqrt(tile.k)` for
+#      the narrower tile. The scaffold in `harness/templates.py` derives it as
+#      `float(space.tile_k) ** -0.5`, so a document narrowed there gets the matching constant
+#      without anyone restating it.
+#
+# `worker_tile.unit` is NOT a third difference, though it used to be. Both documents now declare
+# `[tile.m / 2, tile.k / 2]`. `placement` describes how the workers tile the CARRIED ACCUMULATOR
+# `acc [tile.m, tile.k]`, so at `tile.k = 64` the older spelling `[tile.m / 2, tile.n]` = `[32, 32]`
+# tiles `[64, 64]` as 2x2 and `workers: 4` is consistent -- but only because `tile.n` happens to
+# equal `tile.k / 2` at that binding. At `tile.k = 32` it tiles `[64, 32]` as a 2x1 grid, i.e. two
+# workers, and the sm86 lowering refuses it, located: "expected 2: worker_tile.unit tiles the
+# carried accumulator [64, 32] as a 2x1 worker grid". Writing `tile.k / 2` is identical in value at
+# 64 and correct at 32, so the coincidence is gone from the normative documents.
 #
 # The unit must change because `placement` describes how the workers tile the CARRIED ACCUMULATOR
 # `acc [tile.m, tile.k]`, not the score tile. At `tile.k = 64` the unit `[32, 32]` tiles `[64, 64]`

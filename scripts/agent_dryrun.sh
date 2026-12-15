@@ -96,7 +96,7 @@ cat <<'EOF'
    Model: deepseek/deepseek-v4.1-flash-1214 (src/nomad/agent/driver.py OPENROUTER_MODEL).
    Rates carried in every row: $0.018 / Mtok in, $0.20 / Mtok out.
    `cost_usd` is computed from those list rates and is a FLOOR, not the bill:
-     - the provider's own per-call charge ran 1.28x (96-run) and 1.47x (12-run) the list figure;
+     - the provider's own per-call charge ran 1.27x (96-run) and 1.47x (12-run) the list figure;
      - the account-wide delta ran 1.60x and 1.82x the list figure;
      - two calls with an IDENTICAL 9,445 + 32,768 token split were charged $0.010000 and
        $0.003445 -- 2.9x, for the same work, because OpenRouter routes one model id to several

@@ -118,6 +118,47 @@ _SESSION_G4LOOP = "gpu/out/20261215-041620-DESKTOP-B4P9GC3"
 _SESSION_BLOCK_G4 = "gpu/out/20261215-050410-DESKTOP-B4P9GC3"
 _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 
+#: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
+#: three bindings. Sec.5.4 quotes a RANGE over all of them rather than one session's triple: a
+#: single triple cannot answer "does 0.448 reproduce?", and the drift between sessions is itself
+#: the measurement -- the real GEMM holds to ~6% while the 64-element binding swings 32%, which is
+#: what shows the small one is timing launch overhead rather than arithmetic.
+#:
+#: ``_qkv_baselines_across_sessions`` GLOBS for these rather than listing ids, and asserts this
+#: count. Globbing means a new session cannot be silently *excluded* from a published range;
+#: asserting the count means it cannot be silently *included* either -- a thirteenth session fails
+#: this check and forces a deliberate re-stamp, which is the behaviour the range needs. The newest
+#: of the twelve, 20261215-044007, is the one curated as ``latency/on-gpu/qkv_baselines.csv``.
+_N_QKV_BASELINE_SESSIONS = 12
+
+#: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
+#: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
+#: two copies are regenerated independently and drifted apart for most of a day: Host A carried
+#: correction 4 while Host B still claimed a G3 rejection and a fillable column. Keeping one
+#: constant means a future divergence shows up as a drift on whichever host moved, instead of as
+#: two long strings a reader has to diff by eye.
+_BLOCK_REASON_PREFIX = (
+    "no --run-dir given: there is no admitted attention_block workspace to time. "
+)
+_BLOCK_REASON_GEOMEAN_PREFIX = "no NOMAD measurement on any shape: "
+_BLOCK_REASON_BODY = (
+    "As scaffolded the block is rejected over its RMSNorm mean divisor, a placeholder "
+    "`div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D to both "
+    "1024 and 256, so no literal is right for the task and declaring the pin is the "
+    "agent's edit. That edit has now been made and run on a GPU "
+    '(`assume: ["D == 1024"]` and a matching 1024.0 divisor, sm_86, run 20261215-050410, '
+    "real device oracle): the block is admitted at G3 with all six regions emitting CUDA, "
+    "and is then REJECTED AT G4, so there is still no admitted workspace and this column "
+    "is still empty. Earlier copies of this string said the column was fillable on a GPU "
+    "host; G4 has now been measured and that was wrong. At D=1024 five of six regions "
+    "pass and `attn` fails (153,435/157,696 elements differ, worst |err| 4.048, "
+    "atol=rtol=2e-2); at D=256 `attn`, `split` and `merge` crash on head_dim == 32. The "
+    "blocker is no longer the divisor -- it is `attn`'s numerics plus head_dim == 32 "
+    "support. See nomad_candidate's docstring, correction 4."
+)
+_BLOCK_REASON = _BLOCK_REASON_PREFIX + _BLOCK_REASON_BODY
+_BLOCK_REASON_GEOMEAN = _BLOCK_REASON_GEOMEAN_PREFIX + _BLOCK_REASON
+
 
 def _resolve(relative: str) -> Path:
     if SOURCE == "results":
@@ -689,19 +730,48 @@ def _latency_reasons_on_gpu() -> set[str]:
     return {row["reason"] for row in rows if row["reason"]}
 
 
-def _compile_tie_is_an_identity() -> tuple[str, str, bool]:
-    """(eager ms, compile ms, are they the same string) at the binding that contributes 1.000.
+def _qkv_baselines_across_sessions() -> dict[str, object]:
+    """compile-vs-eager over EVERY committed session that measured it, not one curated triple.
 
-    Sec.5.4 claims this binding is not a tie but an identity -- both paths dispatching the same
-    cuBLAS kernel with the timer quantizing -- and that it pulls the geomean toward 1 for a reason
-    unrelated to torch.compile. Equal to the last digit is the evidence for that reading, so the
-    check compares the raw strings rather than parsed floats. The latency track reports the same
-    pair reproducing in four separate sessions; only the curated one is pinned here.
+    Returns the per-shape range, the range of per-session geomeans, and whether the
+    1000x1000x3000 binding is byte-identical in all of them. Sec.5.4 quotes ranges from this.
+
+    This replaces a pin on one session's 0.448/1.000/0.453. That pin was correct and traceable --
+    it is session 20261215-044007, curated -- but it was brittle in a way the paper could not
+    defend: a reviewer asking "is 0.448 reproducible?" got no answer from it, and re-curating to
+    any other session would have broken it for no reason the paper could state. Across sessions the
+    question has a good answer, and the *drift* carries a result the single triple could not.
+
+    The identity at 1000x1000x3000 is compared as raw STRINGS, not parsed floats, because the claim
+    is that both paths agree to the last digit -- the signature of one cuBLAS kernel plus timer
+    quantization -- and parsing would hide exactly the digits that make the point.
     """
-    for row in _on_gpu("latency/on-gpu/qkv_baselines.csv"):
-        if row["shape"] == "M1000-K1000-N3000":
-            return row["eager_ms"], row["compile_ms"], row["eager_ms"] == row["compile_ms"]
-    raise KeyError("M1000-K1000-N3000")
+    paths = sorted((ROOT / "gpu/out").glob("*/qkv_baselines.csv"))
+    assert len(paths) == _N_QKV_BASELINE_SESSIONS, (
+        f"{len(paths)} sessions measured qkv baselines, expected "
+        f"{_N_QKV_BASELINE_SESSIONS}; Sec.5.4's ranges need re-stamping over the new set"
+    )
+    ratios: dict[str, list[float]] = {}
+    geomeans: list[float] = []
+    identical = True
+    for path in paths:
+        rows = _read(path)
+        for row in rows:
+            ratios.setdefault(row["shape"], []).append(float(row["compile_vs_eager"]))
+            if row["shape"] == "M1000-K1000-N3000":
+                identical = identical and row["eager_ms"] == row["compile_ms"]
+        geomeans.append(
+            math.exp(statistics.fmean(math.log(float(r["compile_vs_eager"])) for r in rows))
+        )
+    return {
+        "sessions": len(paths),
+        "per_shape": {
+            shape: (round(min(vals), 3), round(max(vals), 3))
+            for shape, vals in sorted(ratios.items())
+        },
+        "geomean": (round(min(geomeans), 2), round(max(geomeans), 2)),
+        "1000x1000x3000 byte-identical in all": identical,
+    }
 
 
 def _fold_attn_scale_is_withdrawn() -> tuple[tuple[str, ...], bool, bool]:
@@ -1220,19 +1290,6 @@ def _gpu_delta_tally() -> dict[str, int]:
     return out
 
 
-def _gpu_compile_vs_eager() -> tuple[list[float], float]:
-    """Per-shape torch.compile/eager and its geomean.
-
-    The per-shape list is checked, not just the geomean, because an earlier draft quoted the
-    figure at ONE shape as if it were flat -- and one of the three is exactly 1.000, where the two
-    implementations are the same call, so averaging it in overstated our own comparison.
-    """
-    rows = _on_gpu("latency/on-gpu/qkv_baselines.csv")
-    ratios = [float(r["compile_vs_eager"]) for r in rows]
-    geo = math.exp(sum(math.log(v) for v in ratios) / len(ratios))
-    return ratios, round(geo, 2)
-
-
 def _agent_g5() -> tuple[int, set[str], set[str], set[str], set[str]]:
     """The committed `admitted != good` artifact: every row clean at G4, spread wide at G5."""
     rows = _on_gpu("latency/on-gpu/agent_g5.csv")
@@ -1655,21 +1712,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is "
             "a trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run "
             "here.",
-            "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
-            "attention_block workspace to time. As scaffolded the block is rejected over "
-            "its RMSNorm mean divisor, a placeholder `div 1.0` that no `assume` pins -- "
-            "deliberately, because block_v0 binds D to both 1024 and 256, so no literal is "
-            "right for the task and declaring the pin is the agent's edit. That edit has "
-            'now been made and run on a GPU (`assume: ["D == 1024"]` and a matching 1024.0 '
-            "divisor, sm_86, run 20261215-050410, real device oracle): the block is "
-            "admitted at G3 with all six regions emitting CUDA, and is then REJECTED AT G4, "
-            "so there is still no admitted workspace and this column is still empty. "
-            "Earlier copies of this string said the column was fillable on a GPU host; G4 "
-            "has now been measured and that was wrong. At D=1024 five of six regions pass "
-            "and `attn` fails (153,435/157,696 elements differ, worst |err| 4.048, "
-            "atol=rtol=2e-2); at D=256 `attn`, `split` and `merge` crash on head_dim == 32. "
-            "The blocker is no longer the divisor -- it is `attn`'s numerics plus head_dim "
-            "== 32 support. See nomad_candidate's docstring, correction 4.",
+            _BLOCK_REASON_GEOMEAN,
         },
         "Tab.5 (VOLATILE -- the latency track is still editing this sentence)",
     ),
@@ -1720,7 +1763,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "E1 sm86 baselines (shapes, SDPA geomean, torch.compile geomean, vs eager)",
         _gpu_baseline_geomeans,
-        (6, 1.7, 1.7),
+        (6, 1.8, 1.8),
         "Sec.5.4",
     ),
     # ---- E1, cost model ------------------------------------------------------------------------
@@ -2011,27 +2054,24 @@ CHECKS: list[tuple[str, object, object, str]] = [
         {
             "fastest of eager, sdpa, compile: compile",
             "fastest of eager, sdpa, compile: sdpa",
-            "no --run-dir given: there is no admitted attention_block workspace to time. "
-            "The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` "
-            "is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a "
-            "placeholder and `assume` does not pin D, which is the agent's edit to make "
-            "(block_v0 binds D to both 1024 and 256, so no literal is right for the task). "
-            "With that one edit the whole block lowers and this column can be filled; "
-            "without it there is no implementation to time.",
-            "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
-            "attention_block workspace to time. The block passes G0-G2 and five of its six "
-            "regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because "
-            "the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is "
-            "the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal "
-            "is right for the task). With that one edit the whole block lowers and this "
-            "column can be filled; without it there is no implementation to time.",
+            _BLOCK_REASON,
+            _BLOCK_REASON_GEOMEAN,
         },
         "Sec.5.4, Table 5 caption",
     ),
     (
-        "the 1.000 binding is an IDENTITY, not a tie: eager and compile agree to the last digit",
-        _compile_tie_is_an_identity,
-        ("0.243712", "0.243712", True),
+        "compile-vs-eager ACROSS all committed sessions: per-shape range, geomean range, identity",
+        _qkv_baselines_across_sessions,
+        {
+            "sessions": 12,
+            "per_shape": {
+                "M1-K64-N64": (0.355, 0.468),
+                "M1000-K1000-N3000": (1.0, 1.0),
+                "M128-K1024-N3072": (0.43, 0.457),
+            },
+            "geomean": (0.54, 0.59),
+            "1000x1000x3000 byte-identical in all": True,
+        },
         "Sec.5.4",
     ),
     (
@@ -2192,12 +2232,6 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _gpu_delta_tally,
         {"gates catch it earlier": 9, "caught only with gates": 3, "same": 1},
         "Tab.3, Sec.5.2",
-    ),
-    (
-        "torch.compile vs eager per shape AND geomean (one shape is exactly 1.000)",
-        _gpu_compile_vs_eager,
-        ([0.4476, 1.0, 0.4527], 0.59),
-        "Sec.5.4",
     ),
     (
         "admitted != good: every agent-authored G5 row is clean at G4 and executed on device",

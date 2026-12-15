@@ -116,10 +116,22 @@ Each of these cost real time or real money to establish. None is obvious from th
 - **`run_gpu.sh` had no invocable block stage** — `ALL_STAGES` never contained one, which is why
   three sweeps passed without a `blk/` directory. That was our bug, not the box ignoring the task.
   `experiments/latency/block_g4.py` now exists so the stage body is one line.
-- **Three results that read as findings about the agent are one finding about our driver**: 0-of-7
-  mismatch repairs, 12-of-12 E4 reasoning-only aborts, and 12-of-12 on the block all trace to the
-  same empty-completion seam. On `attention_block` the per-call abort rate is **54.5%**, so two
-  retries still leave ~16% of steps lost — retries narrow the seam, they do not close it.
+- **Results that read as findings about the agent are findings about our driver.** Two populations,
+  not three — an earlier version of this line double-counted. **(a)** 0-of-7 hardware-mismatch
+  repairs, from the T8/T9 GPU sessions. **(b)** 12-of-12 aborts on `attention_block`, which is E4's
+  undecidedness and the block abort *seen from two angles, not two results*:
+  `experiments/ablation/ablation_block.csv` is 12 rows, every one `agent-error`, every one
+  "model returned no content". Do not tally them as three.
+- **The 12 block aborts are reasoning-budget exhaustion, not malformed replies**, and that changes
+  the fix. In 10 of the 12, `completion_tokens == reasoning_tokens == 32768 == max_tokens` exactly,
+  with **zero content tokens** and `api_calls: 1` — the model spent its entire output budget
+  reasoning and never began an answer. The driver's own `reason` string says so: *"raise max_tokens
+  or use a content-first model"*. The 2 rows that did produce content ran 5 and 7 calls at 78,648 and
+  89,368 completion tokens. So **a retry re-rolls a condition that was budget-deterministic in 10 of
+  12 cases**; expect stage 1's retry arm to show little improvement, and read that as evidence about
+  the mechanism rather than as a failed intervention. The honest lever here is `max_tokens`, which is
+  deliberately held fixed so the measured population stays comparable — if it is ever raised, that is
+  a new population and must not be pooled with these rows.
 - **`pad: zero` is not a generic fix for a `V-OOB` overhang.** It is safe exactly when the padded
   lane is never read by a reduction a valid element depends on. The NKI lowering **refuses it
   outright** and clips instead.

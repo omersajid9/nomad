@@ -353,9 +353,15 @@ def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:
     """The trap: `tile.k` alone is not the whole per-binding edit for an attention region.
 
     `worker_tile.unit` must tile the **carried accumulator** `acc[tile.m, tile.k]` into exactly
-    `workers` units. The scaffold writes `[tile.m / 2, tile.n]`, which is right at binding 1 only
-    because `tile.n` *happens* to equal `tile.k / 2` there; halve `tile.k` and that becomes a 2x1
-    grid for 4 workers, which the CUDA template refuses by name. `tile.k / 2` is correct at both.
+    `workers` units. The scaffold used to write `[tile.m / 2, tile.n]`, which is right at binding 1
+    only because `tile.n` *happens* to equal `tile.k / 2` there; halve `tile.k` and that becomes a
+    2x1 grid for 4 workers, which the CUDA template refuses by name.
+
+    `_sdpa_doc` now writes `[tile.m / 2, tile.k / 2]` at *both* bindings -- identical in value at 64
+    (verified byte-identical in the emitted source, so no frozen hash moved) and correct at 32 --
+    so the coincidence is gone from what the scaffold emits and `_fit_worker_unit` has nothing to
+    repair here. It is still load-bearing for a hand-written document that declares the
+    coincidence, which is what the second half of this test pins.
     """
 
     graph = GraphDoc.model_validate(graph_attention_block())
@@ -364,12 +370,11 @@ def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:
     attn = plan.group("attn")
     wide, narrow = TASK_SHAPES["block_v0"]
 
-    assert kernel_doc_for_binding(graph, plan, attn, "sm86", wide)["placement"]["default"][
-        "worker_tile"
-    ]["unit"] == ["tile.m / 2", "tile.n"]  # binding 1 is left exactly as scaffolded
-    assert kernel_doc_for_binding(graph, plan, attn, "sm86", narrow)["placement"]["default"][
-        "worker_tile"
-    ]["unit"] == ["tile.m / 2", "tile.k / 2"]
+    # both bindings now carry the expression that is right at both: no per-binding repair needed
+    for binding in (wide, narrow):
+        assert kernel_doc_for_binding(graph, plan, attn, "sm86", binding)["placement"]["default"][
+            "worker_tile"
+        ]["unit"] == ["tile.m / 2", "tile.k / 2"]
 
     # And the repair is load-bearing: the tile.k edit alone is refused, naming the worker grid.
     unrepaired = kernel_doc_for_group(graph, plan, attn, "sm86", binding=narrow)
