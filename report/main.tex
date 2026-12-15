@@ -1020,10 +1020,15 @@ At \code{1fc79b3} the CPU suite is \textbf{561 passed, 92 deselected} and the Ne
 environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
 \S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
 reason is the same discipline we apply to gates. Relative to the midterm commit \code{e8d9b5c},
-which recorded 73 passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8
-deleted, and two pre-existing files were extended. Nothing was weakened to pass and nothing is
-marked \code{xfail}. One assertion was \emph{inverted}, which we flag rather than count as an
-addition: \code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
+which recorded 73 passing tests, \textbf{21 new test files land 9{,}805 inserted lines} against 13
+deleted, and four pre-existing files were extended. \textbf{No check was removed to make a failing
+test pass}, and nothing is marked \code{xfail} --- there is no \code{xfail} anywhere in
+\code{tests/}. Every one of the 13 deleted lines is a \emph{replaced expectation}, and we itemize
+them rather than assert it: five are the inverted assertion below, four more invert the same
+block-admission fact in \code{test\_agent\_loop.py}, and the remaining four update values that
+genuinely changed --- the default model id and the rewrite-sequence count. \textbf{Two} assertions
+were therefore \emph{inverted}, not one, and we flag them rather than count them as additions:
+\code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
 non-linear regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being
 true when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
 online-softmax constructs. It is now

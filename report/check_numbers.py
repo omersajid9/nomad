@@ -4772,8 +4772,15 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q -rs",
     ),
     (
-        "14 added test files (5820 insertions, 8 deletions) + 2 extended since e8d9b5c; the 8 "
-        "deletions are the INVERTED attention_block assertion reported in Sec.4, not a weakening",
+        # Re-measured 2026-12-15 and the paper was stale on all four figures: it said 14/5820/8/2.
+        # The old attribution was also wrong once the counts moved -- "the 8 deletions ARE the
+        # inverted assertion" was true at 8 and is false at 13, where the inversion accounts for 5
+        # (test_harness_workspace.py) and a SECOND inversion of the same block-admission fact for 4
+        # more (test_agent_loop.py). A claim of the form "all of X is Y" has to be re-derived when
+        # X changes, not carried forward; that is why the grep is in the command below.
+        "21 added test files (9805 insertions, 13 deletions) + 4 extended since e8d9b5c; the 13 "
+        "deletions are replaced expectations -- TWO block-admission inversions (5 + 4 lines), the "
+        "default model id and the rewrite-sequence count -- not a weakening, and no xfail exists",
         "git diff --stat e8d9b5c HEAD -- tests/ ; git diff e8d9b5c HEAD -- tests/ | grep '^-'",
     ),
     (
@@ -4811,8 +4818,12 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad cost <trn2-ws> --group qkv_proj",
     ),
     (
-        "fused norm_gemm template: 840 lines, 37 unit tests pass, "
-        "footprint 43584 B scratch / 49408 B register",
+        # ONLY the test count is a paper figure (Sec.A at `covered by 37 unit tests`); the line
+        # count and footprint are context and the paper quotes neither. Recorded because the 840
+        # was stale by 47 lines while this list told a reader to run `wc -l` -- which is how a
+        # verification aid becomes a false alarm. Re-measured 2026-12-15: 887 lines, 37 tests pass.
+        "fused norm_gemm template: 37 unit tests pass (THE paper figure); "
+        "887 lines and 43584 B scratch / 49408 B register are context, not quoted",
         "wc -l src/nomad/lowering/cuda/fused_norm_gemm.py ; "
         "pytest tests/unit/test_lowering_fused.py -q",
     ),

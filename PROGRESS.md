@@ -70,6 +70,40 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## Audited the 21 numbers the checker deliberately does NOT check — found 4 stale figures
+
+The checker verifies 165 numbers and prints 21 more it cannot. Those 21 are the only place in the
+paper where a stale figure can sit under a green run, so I re-measured every one that is
+mechanically checkable on this host.
+
+**One paper claim was stale on all four of its figures** (`main.tex:1023`): "14 new test files land
+5,820 inserted lines against 8 deleted, and two pre-existing files were extended". Actual, from
+`git diff e8d9b5c..HEAD -- tests/`: **21 files, 9,805 insertions, 13 deletions, 4 extended.**
+
+- **The attribution was wrong too, and in a more interesting way.** The paper said the deletions
+  *are* the one inverted assertion. That was true at 8 and is false at 13: the inversion accounts
+  for 5 lines (`test_harness_workspace.py`) and a **second** inversion of the same block-admission
+  fact for 4 more (`test_agent_loop.py`), with the remaining 4 updating the default model id and the
+  rewrite-sequence count. **A claim of the form "all of X is Y" has to be re-derived when X changes,
+  not carried forward.** The paper now says *two* assertions were inverted and itemizes all 13.
+- Kept and verified: "no check was removed to make a failing test pass" and **zero `xfail` anywhere
+  in `tests/`** — checked, not asserted.
+
+**A stale figure in the verification aid itself**: the UNCHECKABLE entry claimed the fused template
+is "840 lines" and told a reader to run `wc -l`, which returns **887**. The paper quotes neither the
+line count nor the footprint — only "37 unit tests", which is correct (37 passed). So the entry was
+sending auditors to a false alarm about a number the paper never made. Corrected, with the paper
+figure marked as the paper figure.
+
+**Two that validated rather than failed**, both worth recording:
+
+- `src/nomad` is **22,014** lines against the paper's "over 18,000" — *still true*, because it was
+  deliberately written as "a bound rather than a digit". The durable-phrasing rule again: a new
+  measurement could only confirm it.
+- The paper's "27 diagnostic codes: P-\* 2, S-\* 10, V-\* 4, L-\* 7, D-\* 4" is correct. My first
+  grep found only 26 and I nearly filed it — the regex required surrounding quotes and `P-UNKNOWN`
+  is constructed differently. **My measurement was wrong, not the paper's.**
+
 ## The artifact reproduces: 8 passed, 0 failed, 0 skipped — and all three scripts work
 
 Ran the artifact deliverable rather than inspecting it. `scripts/repro_cpu.sh` → **8/8 PASS, exit 0**
