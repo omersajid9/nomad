@@ -110,6 +110,9 @@ _EXPERIMENT_FILES = {
     # ablation.csv for the reason the two files above are separate: a shared file invites the
     # pooling that the differing driver_sha256 forbids.
     "ablation/ablation_t10.csv",
+    # T10 re-gated through the full static stack, token-free. Separate from the 33-document
+    # cross-check (ablation_crosscheck.csv) because T10 carries its own driver_sha256.
+    "ablation/ablation_t10_crosscheck.csv",
 }
 
 #: GPU-session tables, which have no ``results/`` counterpart: the GPU box pushes to ``gpu/out/``
@@ -354,6 +357,9 @@ _NO_RESULTS_COUNTERPART = {
     "ablation/ablation_block.csv",
     # T10 was run on the GPU box, which pushes to gpu/out/ and never writes this node's results/.
     "ablation/ablation_t10.csv",
+    # Derived from that session by re-gating copies under tmp/, so there is no runner output for it
+    # here either; the provenance JSON beside it records exactly how it was produced.
+    "ablation/ablation_t10_crosscheck.csv",
 }
 
 
@@ -1218,6 +1224,62 @@ def _retry_policy_has_not_run() -> tuple[set[str], set[str]]:
             digests.add(row["driver_sha256"])
             cells.update(row[c] for c in ("attempts", "retries", "retry_kinds", "max_retries"))
     return digests, cells
+
+
+def _ablation_t10_crosscheck() -> dict[str, object]:
+    """Sec.5.5: T10's 12 final documents re-gated through the full static stack, token-free.
+
+    The defect class is NOT new -- the 33-document cross-check in the same section already reports
+    malformed slot names as 12 of its 15 G1 rejections. Three things here are: the rate is 12 of 12
+    rather than 15 of 33, it is the same defect in every run and seed of both arms, and this is the
+    population that had a real difftest in the loop, so the comparison "59 D-MISMATCH repaired it
+    zero times, G1 names it in five diagnostics" is made on ONE set of documents instead of across
+    two experiments. T10 carries its own driver_sha256, so it is never pooled with the 33.
+
+    Shaped to be durable: counts, a unanimity predicate and an exact code multiset, none of which a
+    re-run can move while the artifact is fixed. The per-spelling tally is a dict rather than a
+    range because the spellings are a closed set of four in this population, not a sample.
+
+    REPRODUCING IT NEEDS A STEP, recorded in the provenance JSON beside the CSV: the workspaces must
+    be copied and each copy's ``run.json`` have ``created`` and ``checks_used`` reset, because
+    ``harness/check.py:630`` measures the wall-clock budget from workspace CREATION and every
+    archived session is past its 120-minute limit. An earlier attempt without that got verdicts for
+    3 of 6 runs and read the difference as a property of the documents; it was the clock. Those two
+    fields gate WHETHER a check runs, not what it decides, and ``document_changed`` is ``yes`` on
+    all 12 rows, so what was judged is the agent's own document.
+    """
+    rows = _rows("ablation/ablation_t10_crosscheck.csv")
+    codes: dict[str, int] = {}
+    slots: dict[str, int] = {}
+    for row in rows:
+        for code in (row["crosscheck_first_rejecting_codes"] or "").split("|"):
+            if code:
+                codes[code] = codes.get(code, 0) + 1
+        message = row["reason"] or ""
+        if message.startswith("slot '"):
+            slots[message.split("'")[1]] = slots.get(message.split("'")[1], 0) + 1
+    return {
+        "runs": len(rows),
+        "every ladder ran (no harness_error)": not any(
+            "harness_error" in (r["crosscheck_ladder"] or "") for r in rows
+        ),
+        "every document is the agent's own": {r["document_changed"] for r in rows} == {"yes"},
+        "rejected at G1 by the full stack": sum(
+            1 for r in rows if r["crosscheck_first_rejecting_gate"] == "G1"
+        ),
+        "codes, with multiplicity": codes,
+        "S-CAPABILITY per run": sorted(
+            {
+                sum(
+                    1
+                    for c in (r["crosscheck_first_rejecting_codes"] or "").split("|")
+                    if c == "S-CAPABILITY"
+                )
+                for r in rows
+            }
+        ),
+        "malformed slot spellings": slots,
+    }
 
 
 def _ablation_t10() -> dict[str, object]:
@@ -4115,6 +4177,20 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "retry policy has not run ON THE MATRIX: pre-retry digest, retry columns empty",
         _retry_policy_has_not_run,
         ({"", "a913070cbb60e2fa"}, {""}),
+        "Sec.5.5",
+    ),
+    (
+        "T10 re-gated: 12 of 12 rejected at G1, 60 S-CAPABILITY, one defect in four spellings",
+        _ablation_t10_crosscheck,
+        {
+            "runs": 12,
+            "every ladder ran (no harness_error)": True,
+            "every document is the agent's own": True,
+            "rejected at G1 by the full stack": 12,
+            "codes, with multiplicity": {"S-CAPABILITY": 60},
+            "S-CAPABILITY per run": [5],
+            "malformed slot spellings": {"A_free": 8, "free_a": 2, "A": 1, "free": 1},
+        },
         "Sec.5.5",
     ),
     (

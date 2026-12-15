@@ -70,6 +70,53 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## T10 re-gated: 12 of 12 rejected at G1, and two tools that read absence as a result
+
+Re-gated T10's 12 final documents through the full static stack (token-free, $0). **Unanimous: all
+12 admitted at G0 and rejected at G1 with exactly 5 `S-CAPABILITY` each, 60 total, no other code.**
+Every one is a malformed synchronization slot — a flat identifier where the contract is
+`<buffer>.<full|free>` — in four spellings: `A_free` ×8, `free_a` ×2, `A` ×1, `free` ×1.
+
+- **The defect class is not new.** §5.5 already reports it: 15 of 33 `tests-only` documents rejected
+  at G1, 12 of them malformed slots. What is new is the **rate (12 of 12, not 15 of 33)**, that it is
+  the **same defect in every run and seed of both arms**, and that this is the population with a real
+  difftest in the loop. So the contrast lands on one set of documents: **59 `D-MISMATCH` repaired it
+  zero times; G1 names it in five.** T10 has its own `driver_sha256`, so it is never pooled with 33.
+- **This narrows the §5.5 pointer mechanism I published earlier today.** The oscillation is real but
+  it is over a *symptom*: an unchecked malformed slot reaches hardware as a race, which presents as
+  `worst |err| inf`. The located diagnostic for the *cause* existed all along, with repair text
+  written (`V-RACE`'s `explain`), and the arm was configured not to emit it. The paper now declines
+  to claim a `D-MISMATCH` pointer is what this population needed.
+- Artifact `experiments/ablation/ablation_t10_crosscheck.csv` + provenance JSON. Guard
+  `_ablation_t10_crosscheck` pins counts, unanimity and the exact code multiset.
+
+### Two tooling bugs found doing it, both "absence read as a result"
+
+1. **`crosscheck.py` manufactured an admission from three errors.** `delta_of` branched on an empty
+   rejecting-gate, which means *either* "nothing rejected it" *or* "no gate ran". On a ladder reading
+   `G0=harness_error;G1=harness_error;G2=harness_error` it printed **"the full stack also admits it
+   through G2"**. Now returns "no verdict: the cross-check ladder did not run".
+2. **`agent_ablation.py:484` tested file existence where it needed freshness.** A workspace that had
+   reached difftest already carries `diagnostics/latest.json`, so a probe that *died* was scored from
+   the stale report — producing rows asserting the impossible, e.g. `rejected at G0 … D-MISMATCH`.
+   `run_gate` now deletes the report before probing.
+   **Blast radius checked: the committed `ablation_crosscheck.csv` is clean** — 0 of 96 rows carry
+   `harness_error` or `unknown`, so all 21 "admits through G2" rows came from ladders that ran.
+   Checks #125–#129 and the paper are unaffected.
+
+### A third thing worth knowing: archived sessions are un-regatable after 2 hours
+
+`harness/check.py:630` measures the wall-clock budget from workspace **creation**, so any session
+older than its `wall_clock_min` (120 min) refuses every probe. An earlier attempt got verdicts for
+3 of 6 runs and read that as a property of the documents — **it was the clock.** Reproducing the
+12-of-12 needs copies with `created`/`checks_used` reset; both gate *whether* a check runs, not what
+it decides, and `document_changed` is `yes` on all 12, so the agent's own documents were judged. This
+is recorded in the provenance JSON, because without it a re-run silently yields 12 harness errors.
+
+- `src/nomad/difftest/harness.py` docstring corrected. It claimed "a failure names the worst element,
+  so the agent gets a located diagnostic" — true of the **tensor**, false of the **document**, which
+  is what the agent edits. That sentence is probably why nobody checked for the whole project.
+
 ## The dual-source check was inert for 5 of 14 tables — now it actually compares
 
 `check_numbers.py --source results` cross-checks the paper against the raw runner output instead of

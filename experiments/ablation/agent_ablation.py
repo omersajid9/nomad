@@ -468,7 +468,19 @@ def totals(usages: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def run_gate(run_dir: Path, gate: str, *, timeout: int = 1800) -> dict[str, Any]:
-    """One `nomad check --upto GATE` in a fresh process, read back from its own report."""
+    """One `nomad check --upto GATE` in a fresh process, read back from its own report.
+
+    The report is REMOVED before the probe runs, so what is read back cannot be a report some
+    earlier run left behind. This used to test `report_path.is_file()` only -- existence where it
+    needed freshness -- and on any workspace that had already reached difftest (every G4-loop run,
+    since the loop writes `diagnostics/latest.json` on every check) a probe that died was scored
+    from the STALE report instead: non-empty `codes`, so neither the missing-file guard above nor
+    the empty-codes guard below fired. That produced rows asserting the impossible, e.g. `rejected
+    at G0 ... D-MISMATCH` -- a parse gate rejecting a document for a numeric mismatch. Deleting
+    first turns every such case back into the `harness_error` it always was.
+    """
+    report_path = run_dir / "diagnostics" / "latest.json"
+    report_path.unlink(missing_ok=True)
     proc = subprocess.run(
         [sys.executable, "-m", "nomad.harness.cli", "check", str(run_dir), "--upto", gate],
         capture_output=True,
@@ -478,7 +490,6 @@ def run_gate(run_dir: Path, gate: str, *, timeout: int = 1800) -> dict[str, Any]
         env=_env(),
         check=False,
     )
-    report_path = run_dir / "diagnostics" / "latest.json"
     stderr = (proc.stderr or "").strip().splitlines()
     tail = (stderr[-1] if stderr else f"exit {proc.returncode}")[:300]
     if not report_path.is_file():

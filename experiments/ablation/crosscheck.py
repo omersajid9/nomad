@@ -62,6 +62,18 @@ def delta_of(row: dict[str, Any]) -> str:
         return "no document to judge: the agent never produced one, so this re-gates the start"
     as_run = row["as_run_deepest_gate_admitted"]
     rejected_at = row["crosscheck_first_rejecting_gate"]
+    # An empty `rejected_at` means one of TWO things and they are not interchangeable: nothing
+    # rejected the document, or no gate ever ran and we never found out. Distinguish them before
+    # the `not rejected_at` branch below, which otherwise reads the second as the first and reports
+    # "the full stack also admits it through G2" off a ladder of three harness errors -- an
+    # admission claim manufactured from the absence of evidence. That is the one thing the honesty
+    # doctrine forbids (absent inputs yield null, never a guess), and it is the failure mode this
+    # whole experiment is about. Reproduce by re-gating any `gpu/out/` session: those workspaces
+    # carry their original wall-clock state, so the budget guard refuses every probe.
+    if row["crosscheck_deepest_gate_admitted"] == "unknown" or "harness_error" in (
+        row["crosscheck_ladder"] or ""
+    ):
+        return "no verdict: the cross-check ladder did not run, so the full stack has not judged it"
     # The cross-check probes G0-G2 only: G1 and G2 are exactly the gates `tests-only` skips, and
     # G3 already ran in the original run. So "deepest = G2, nothing rejecting" is the full stack
     # agreeing as far as it was asked, not a failure to reach G3.

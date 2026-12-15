@@ -2,8 +2,17 @@
 
 A candidate is any callable with the reference signature (x, params, shape) -> y. Each shape is
 compared with torch.testing's closeness rule at atol = rtol = 2e-2 (fixed by docs/pkir-spec.md §8)
-and yields one ShapeResult. A failure names the worst element, so the agent gets a located
-diagnostic instead of a bare "mismatch"; a crash is a result, not a harness exception.
+and yields one ShapeResult. A failure names the worst element; a crash is a result, not a harness
+exception.
+
+**The worst element locates the TENSOR, not the DOCUMENT, and the agent edits the document.** This
+sentence used to end "so the agent gets a located diagnostic instead of a bare 'mismatch'", which
+is true of the tensor and false of the thing being repaired, and it is probably why nobody checked:
+we had already told ourselves the diagnostic was located. The `D-MISMATCH` built from these results
+carries `pointer: "/body"` -- the whole kernel body -- and cannot do better, because a GEMM output
+element accumulates over every trip of the reduction loop, so the set of steps contributing to
+`y[i, j]` genuinely is the entire body. Any narrower pointer would be a guess about where the bug
+probably is dressed as a fact about where the element came from.
 
 **Every result carries the tolerance it was judged at.** `2e-2` is no longer the whole story: the
 fused `norm_gemm` pattern's absolute tolerance is *derived per shape binding* from the case's own

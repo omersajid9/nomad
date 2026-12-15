@@ -1,0 +1,13 @@
+{
+  "what": "T10's 12 final documents re-gated through the FULL stack (G0-G2), token-free.",
+  "source_session": "gpu/out/20261215-133708-DESKTOP-B4P9GC3",
+  "tool": "experiments/ablation/crosscheck.py",
+  "generated_at": "2026-12-15T22:05:24.411316+00:00",
+  "repo_head": "1d3175ef8c8de1795f23bc0db0e15826cca20725",
+  "rows": 12,
+  "model_calls": 0,
+  "cost_usd": 0.0,
+  "result": "12 of 12 rejected at G1, 5 S-CAPABILITY each, 60 total",
+  "REPRODUCING_THIS_REQUIRES_A_STEP": "The workspaces were COPIED to tmp/ and each copy's run.json had `created` reset to now and `checks_used` reset to 0. Without that, `nomad check` refuses every probe with `wall clock budget exhausted`: src/nomad/harness/check.py:630-637 measures the budget from workspace CREATION, so any archived session older than its task's wall_clock_min (120 min here) is permanently un-regatable. This is why an earlier attempt got verdicts for only 3 of 6 runs -- coverage was a function of when the tool happened to run, not of the documents.",
+  "why_that_does_not_affect_the_verdict": "Those two fields gate WHETHER a check runs, not what it decides. No document, devicespec, graph or plan byte was touched; the G1 verdict is a pure function of those. Verified by `document_changed: yes` on all 12 rows, i.e. these are the agent's own documents."
+}

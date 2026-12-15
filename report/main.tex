@@ -234,7 +234,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{162 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{163 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -1555,6 +1555,33 @@ claim falsifiable and cheap to falsify}: give \code{D-MISMATCH} a pointer into t
 prediction is that the repair rate moves off zero. It also gives the gate contrast a mechanism
 rather than only a $p$-value --- and the mechanism is not that the verifier catches more, but that
 \emph{the verifier says where}.
+
+\paragraph{What the loop was oscillating \emph{over}: a defect the static stack names in five
+diagnostics.} Re-gating T10's twelve final documents through G0--G2 --- the same token-free
+procedure as the 33-document cross-check above, on a disjoint population --- returns a unanimous
+verdict. \textbf{All 12 are admitted at G0 and rejected at G1, with exactly five
+\code{S-CAPABILITY} diagnostics each, 60 in total, and no other code.} Every one is the malformed
+slot name of the cross-check paragraph: the agent writes a flat identifier where the contract is
+\code{<buffer>.<full|free>}, in four spellings across the twelve runs (\code{A\_free} in 8,
+\code{free\_a} in 2, \code{A} in 1, \code{free} in 1), and the message names the offending slot and
+the required form. \textbf{So the defect class is not new --- it is the one the cross-check already
+reported at 15 of 33 --- but its rate here is 12 of 12, it is the \emph{same} defect in every run
+and seed of both arms, and this is the population where a real difftest was in the loop.} The
+contrast is therefore on one set of documents rather than across two experiments: \textbf{59
+\code{D-MISMATCH} diagnostics over twelve runs repaired it zero times, and G1 names it in five.}
+
+That sharpens the previous paragraph and also narrows it. The alternation we documented is real,
+but it is an alternation over a \emph{symptom}: a malformed slot is not checked under
+\code{tests-only}, so it reaches the hardware as a race, and a race presents as
+\code{worst $|$err$|$ inf} with most elements differing --- which is the payload the loop then
+reasons about. The located diagnostic for the \emph{cause} existed in the system all along, with
+its repair text written (\code{V-RACE}'s \code{explain} reads ``a declared copy/matmul/store edge is
+missing, or a slot is malformed''), and the arm was configured not to emit it. \textbf{We therefore
+do not claim that a pointer on \code{D-MISMATCH} is what this population needed}; the honest reading
+is that difftest feedback was asked to do a static checker's job, and the measurement of how badly
+it does that job is this paper's point rather than a defect in it. The pointer prediction stands as
+stated --- unrun, falsifiable, and now visibly \emph{not} the cheapest available repair for this
+defect class.
 
 \paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
 runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a
