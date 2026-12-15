@@ -101,7 +101,7 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
 | E4 open | E4 **null, for a structural reason** | 0 of 96 runs wrote `plan.yaml`; `qkv_proj` has one op, so graph mode's extra action space is empty on this task. |
 | one `deepest_gate_admitted: none` row contradicting its own `admitted` flag | **0 inconsistencies in 96 rows** | `ladder_status`/`ladder_error` make "the ladder could not run" statable. |
-| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | admitted through G2, **3 `L-TEMPLATE` at G3** | G1 was answering G3's question. The committed GPU reason strings still say the old thing and the paper quotes them verbatim, flagged. |
+| `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | admitted through G2, **5 of 6 regions lower**, `norm` rejected at G3 for a missing `assume` predicate | G1 was answering G3's question, and then `sdpa.py` and the split/merge templates landed. The count went 4 → 3 → 1 *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
 | G4 `atol = 2e-2` everywhere | **derived per shape binding** for the fused pattern | `docs/tolerances.md`; floor 0.34662 measured against ≈0.344 predicted. |
 | 25 diagnostic codes | **26** | `L-*` is 6, not 5. |
 
@@ -114,8 +114,13 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 2. **The test counts and the line count in §4 are a moving target.** Four tracks are landing code;
    `src/nomad` grew 739 lines during one editing session, which is why §4 states a bound rather
    than a digit. Re-run both suites before submission.
-3. **`attention_block`'s G3 rejection count will keep moving** as templates land (4 → 3 during this
-   draft). §5.4 states it with the date and the command; re-check it last.
+3. **`attention_block`'s G3 rejection count is the fastest-moving number in the paper.** It went
+   4 → 3 → 1 during this draft as `lowering/cuda/sdpa.py` and then the split/merge templates
+   landed. §5.4 now states "five of six lower, `norm` needs one `assume` predicate" and quotes
+   the diagnostic verbatim; `check_numbers.py` pins the Host A reason strings so a re-copy of
+   `block_latency.csv` fires a drift instead of going unnoticed. **Re-check this one last, and
+   if `norm` has started lowering, §5.4, §5.5's E4 paragraph, §6 and the abstract all change
+   together** -- the block becoming admissible is what unblocks E4.
 4. **The `trn2` `occupancy_hint: 774` bug is still open** and §6 still reports it against us
    (`docs/blockers.md` B5). It no longer taints §5.3's G5 numbers, which are measured.
 5. **The agent's buffer-tier tally is not machine-checked**, because it is derived from the run
@@ -130,7 +135,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **101** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **102** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

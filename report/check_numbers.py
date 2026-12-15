@@ -1055,9 +1055,12 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is a "
             "trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.",
             "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
-            "attention_block workspace to time. The block passes G0-G2; its "
-            "norm/split/attn/merge groups are rejected at G3 with L-TEMPLATE (no CUDA template "
-            "covers them yet), so the NOMAD column has no implementation to time.",
+            "attention_block workspace to time. The block passes G0-G2 and five of its six "
+            "regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the "
+            "RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the "
+            "agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right "
+            "for the task). With that one edit the whole block lowers and this column can be "
+            "filled; without it there is no implementation to time.",
         },
         "Tab.5 (VOLATILE -- the latency track is still editing this sentence)",
     ),

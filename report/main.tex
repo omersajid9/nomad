@@ -3,7 +3,7 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% report/check_numbers.py re-derives every CSV-derived figure below (101 of them) and fails on
+% report/check_numbers.py re-derives every CSV-derived figure below (102 of them) and fails on
 % drift; the 19 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
@@ -334,7 +334,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{101 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{102 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
@@ -660,7 +660,10 @@ B \code{sm86} & 31 (same) & 24 & 7 \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA
 runtime on this host (\code{torch.cuda.is\_available()} is False; this box is a
 \code{trn2.48xlarge} with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.'' Its
-\code{GEOMEAN} row carries a \emph{second} reason as well, the one below.} \\
+\code{GEOMEAN} row adds: ``the block passes G0--G2 and \emph{five of its six regions lower}; as
+scaffolded, \code{norm} is rejected at G3 with \code{L-TEMPLATE} because the RMSNorm mean divisor is
+a placeholder and \code{assume} does not pin \code{D}, which is the agent's edit to make. With that
+one edit the whole block lowers and this column can be filled.''} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B, the 7 \code{nomad} and
 \code{GEOMEAN} rows:} ``no \code{-{}-run-dir} given: there is no admitted \code{attention\_block}
 workspace to time. PKIR v0.1 lowers only single linear regions
@@ -676,25 +679,29 @@ A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline ro
 over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.7$\times$ eager by
 geomean of the per-shape medians, within a percent of each other --- and \textbf{the NOMAD column is
 still empty}. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are carried
-verbatim: there is no admitted \code{attention\_block} workspace to time. The block is admitted
-through G2 and rejected at G3 with \code{L-TEMPLATE} for \code{norm}, \code{split} and \code{merge};
-only \code{attn} and the two linear regions lower. So the one remaining gap in E1 is ours, not the
-hardware's.
+verbatim: there is no admitted \code{attention\_block} workspace to time. \textbf{The block is
+admitted through G2 and five of its six regions lower}; as scaffolded, exactly one ---
+\code{norm} --- is rejected at G3, and \emph{not} for want of a template. We reproduced its one
+diagnostic directly: ``\emph{the mean over D is declared as a literal div by 1.0; PKIR v0.2 cannot
+name D as an operand, so that literal is only sound while \code{assume} pins D. Declare
+\code{assume: ["D == <length>"]} for the same length this operand divides by}''. That is a one-line
+PKIR edit, it is inside the agent's action space, and the scaffold cannot make it for the agent
+because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is right for the task.
+The remaining gap in E1 is therefore ours, not the hardware's, and it is one edit wide.
 
-That G1-versus-G3 attribution is itself a correction we are reporting rather than quietly fixing,
-and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it everywhere.
-Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
+The gate at which that rejection lands is itself a correction we are reporting rather than quietly
+fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
+everywhere. Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
 \code{S-UNSUPPORTED}, and so does the sentence the GPU copy still carries. That stopped being true
 when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
 online-softmax constructs: G1 was answering ``does a backend template exist'', which is G3's
-question. It now admits all six, and G3 refuses the ones it cannot cover, located at their own
-files. \textbf{The sentence was written by us, not by the GPU box, and it is wrong} --- but it is
-what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing a
-curated session's reason string, so the Host A copy was corrected in the source and the Host B copy
-keeps what it wrote. The two copies of that string differ \emph{by date, not by host}, and a reader
-should check \code{env.json: git\_head} before reading either as a hardware fact. For the same
-reason both wordings name \emph{four} groups: at the commit each was written \code{attn} did not
-lower either, and a fresh run at the time of writing returns three.
+question. \textbf{The stale sentence was written by us, not by the GPU box, and it is wrong} --- but
+it is what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing
+a curated session's reason string, so the Host A copy was corrected in the source and the Host B
+copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and a reader should
+check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
+moving number in the paper: the count of regions that do not lower went 4, then 3, then 1 over the
+course of writing this section, as \code{sdpa.py} and then the split/merge templates landed.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
@@ -839,10 +846,10 @@ are the same experiment run twice, and \code{start\_sha256} confirms they began 
 documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode run
 tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
 \textbf{E4 is not decided by this data.} Deciding it requires a task whose plan has real fusion
-choices --- \code{attention\_block}, with six ops --- and at the time of writing three of its six
-regions still have no CUDA template, so that task cannot be admitted end to end and the matrix
-cannot be re-run on it (\S\ref{sec:limits}). We state this as open rather than dressing a
-$p = 1.000$ as a finding.
+choices --- \code{attention\_block}, with six ops --- and as of this writing that task is
+\emph{one PKIR edit} from admitting end to end (\S\ref{sec:e1}), which is near enough that the
+matrix should be re-run on it before anyone cites a kernel-versus-graph result in either direction.
+We state E4 as open rather than dressing a $p = 1.000$ as a finding.
 
 \paragraph{The one clean effect is the device, and it is a portability result.} \code{sm86} admits
 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the matrix that survives
@@ -954,11 +961,11 @@ silently-defaulted constant this paper argues against. It is a live bug in
 read with it discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5 numbers, which are
 now measured on the device rather than produced by that model.
 
-\paragraph{Scope not reached.} \code{norm}, \code{split} and \code{merge} have no CUDA template, so
-the fused attention block does not exist end to end and the NOMAD column of Table~\ref{tab:e1} is
-empty on both hosts. Causal masks and multi-region buffer sharing were deferred by design. The
-graph adapter recognizes one bias-free linear and the reference block structurally, not arbitrary
-models.
+\paragraph{Scope not reached.} The fused attention block does not exist end to end: five of six
+regions lower and \code{norm} needs one \code{assume} predicate that only the agent can supply, so
+the NOMAD column of Table~\ref{tab:e1} is empty on both hosts and E4's kernel-versus-graph question
+has no task to be asked on. Multi-region buffer sharing was deferred by design. The graph adapter
+recognizes one bias-free linear and the reference block structurally, not arbitrary models.
 
 \paragraph{Soundness.} \code{V-EQUIV} is unimplemented. \code{V-OOB} is exact for buffer indexing
 and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the

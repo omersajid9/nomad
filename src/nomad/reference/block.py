@@ -148,6 +148,21 @@ def group_linear(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
     return F.linear(x.float(), w.float()).to(x.dtype)
 
 
+def group_rmsnorm(x: torch.Tensor, g: torch.Tensor, *, eps: float = DEFAULT_EPS) -> torch.Tensor:
+    """`single` rmsnorm group: the `rmsnorm` op reference, in fp32, rounded to `x.dtype` once.
+
+    Distinct from `group_norm_gemm`, which fuses this with a GEMM and deliberately does *not* round
+    the normalized activation on the way into the matmul. Here the normalized activation **is** the
+    output, so it is rounded exactly once, which is what the sm86 `rmsnorm` template emits.
+
+    The error budget this implies is in `docs/tolerances.md`: the declared `rsqrt` bound plus two
+    f16 roundings, all proportional to the result, so this group takes **no** derived `atol` floor.
+    There is no dot product here, hence no intermediate rounded into an mma operand -- that term is
+    what forces the fused group's floor and it is absent from this one.
+    """
+    return rmsnorm(x.float(), g.float(), eps=eps).to(x.dtype)
+
+
 def group_norm_gemm(
     x: torch.Tensor, g: torch.Tensor, w: torch.Tensor, *, eps: float = DEFAULT_EPS
 ) -> torch.Tensor:
@@ -231,12 +246,19 @@ def eager_sdpa(
 #: op order; the reference's positional arguments are the group's inputs in graph order, which is
 #: also the order a lowered region's host entry takes them.
 #:
-#: `("layout",)` has deliberately no entry. A boundary layout is realized as an index map over the
-#: group's slices (agent-contract §4), not as a kernel, so there is nothing for G4 to execute; a
-#: `layout` group that reaches G4 is a planning bug and should surface as an unknown pattern rather
-#: than be silently judged against an identity.
+#: `("layout",)` previously had deliberately no entry, on the reasoning that a boundary layout is
+#: realized as an index map over the group's slices (agent-contract §4) rather than as a kernel, so
+#: there would be nothing for G4 to execute and a `layout` group reaching G4 was a planning bug.
+#:
+#: **That reasoning was true when written and is now false.** The sm86 `layout` template emits a
+#: real kernel with its own grid and block shape, which writes every output element once, and which
+#: is correct only where `Dh == tile.k` (its host entry `TORCH_CHECK`s this, because the flat column
+#: offset `(h + t*H)*tile.k` is an index and padding cannot repair an index). A kernel that executes
+#: must be judged, so the entry is registered. Leaving it absent made `group_case` raise and G4
+#: report `D-CRASH`, which reads as a harness fault rather than as the missing reference it was.
 GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
     ("linear",): group_linear,
+    ("rmsnorm",): group_rmsnorm,
     ("rmsnorm", "linear"): group_norm_gemm,
     ("sdpa",): group_sdpa,
 }
