@@ -104,9 +104,12 @@ _ON_GPU_FILES = {
 #: pushed. Read through ``_session``/``_session_json``, exempt from ``--source`` for the same
 #: reason ``_ON_GPU_FILES`` is. Curating either of these is strictly an improvement -- when it
 #: happens, move the accessor to ``_on_gpu`` and the expectations do not change.
-_SESSION_T8 = "gpu/out/20261215-034029-DESKTOP-B4P9GC3"
+#: 20261215-041620 SUPERSEDES 20261215-034029: same experiment carried to 6 seeds per arm, with
+#: seeds 1-3 being the earlier session's runs reused rather than re-spent. The later session
+#: CONTAINS the earlier one, so they must never be pooled.
+_SESSION_G4LOOP = "gpu/out/20261215-041620-DESKTOP-B4P9GC3"
 _SESSION_BLOCK_G4 = "gpu/out/20261215-041509-DESKTOP-B4P9GC3"
-_SESSION_DIRS = {_SESSION_T8, _SESSION_BLOCK_G4}
+_SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 
 
 def _resolve(relative: str) -> Path:
@@ -791,22 +794,52 @@ def _unverified_fields() -> int:
 # These read the session directory directly (see ``_SESSION_DIRS``). Where a figure can be taken
 # either from ``agent/ablation.csv`` or from the per-run ``log.jsonl``, it is taken from the LOG:
 # the CSV describes the post-run probe ladder, and the paper's claims are about what the loop saw
-# while it was running. ``_t8_visible_mismatches`` exists precisely because the two disagree.
+# while it was running. ``_g4loop_visible_mismatches`` exists precisely because the two disagree.
 
 
-def _t8_rows() -> list[dict[str, str]]:
-    rows = _session(_SESSION_T8, "agent/ablation.csv")
-    if len(rows) != 6:
-        raise AssertionError(f"T8 session has {len(rows)} rows, expected 6")
+def _g4loop_rows() -> list[dict[str, str]]:
+    rows = _session(_SESSION_G4LOOP, "agent/ablation.csv")
+    if len(rows) != 12:
+        raise AssertionError(f"the G4-in-the-loop session has {len(rows)} rows, expected 12")
     return rows
 
 
-def _t8_admitted(gates: str) -> tuple[int, int]:
-    arm = [r for r in _t8_rows() if r["gates"] == gates]
+def _g4loop_no_document() -> dict[str, str]:
+    """The runs that wrote nothing at all, keyed by arm -- one per arm.
+
+    Each is excluded from the secondary contrast for the reason Sec.5.3 already excludes E3's
+    no-document runs: what the ladder rejected is the UNTOUCHED skeleton, so their
+    ``first_rejecting_codes`` are a property of the start state, not of anything the agent made.
+    The paper leads with the INCLUSIVE figure and reports this one as a sensitivity check.
+    """
+    return {
+        r["gates"]: f"{r['first_rejecting_gate_name']} {r['first_rejecting_codes']}"
+        for r in _g4loop_rows()
+        if r["submissions_used"] == "0"
+    }
+
+
+def _g4loop_admitted_excluding_no_document(gates: str) -> tuple[int, int]:
+    arm = [r for r in _g4loop_rows() if r["gates"] == gates and r["submissions_used"] != "0"]
     return sum(r["admitted"] == "True" for r in arm), len(arm)
 
 
-def _t8_arms_comparable() -> bool:
+def _g4loop_tests_only_abort_class() -> tuple[int, int]:
+    """(tests-only runs that produced a document, how many died on the reasoning-only abort).
+
+    A tests-only run does not end on a mismatch it declined to fix; it ends on the model spending
+    its whole output budget reasoning. If these ever diverge, Sec.5.5's confound is overstated.
+    """
+    arm = [r for r in _g4loop_rows() if r["gates"] == "tests-only" and r["submissions_used"] != "0"]
+    return len(arm), sum("reasoning-only response" in r["reason"] for r in arm)
+
+
+def _g4loop_admitted(gates: str) -> tuple[int, int]:
+    arm = [r for r in _g4loop_rows() if r["gates"] == gates]
+    return sum(r["admitted"] == "True" for r in arm), len(arm)
+
+
+def _g4loop_arms_comparable() -> bool:
     """The two arms differ in `gates` and in nothing else that could explain the split."""
     held = (
         "model",
@@ -821,14 +854,14 @@ def _t8_arms_comparable() -> bool:
         "device",
         "task",
     )
-    rows = _t8_rows()
+    rows = _g4loop_rows()
     return all(len({r[k] for r in rows}) == 1 for k in held)
 
 
-def _t8_start_first_rejection() -> dict[str, str]:
+def _g4loop_start_first_rejection() -> dict[str, str]:
     """Identical start bytes, different first diagnostic -- that difference IS the treatment."""
     out: dict[str, str] = {}
-    for row in _t8_rows():
+    for row in _g4loop_rows():
         key = f"{row['start_first_rejecting_gate']} {row['start_codes']}"
         prior = out.setdefault(row["gates"], key)
         if prior != key:
@@ -836,28 +869,41 @@ def _t8_start_first_rejection() -> dict[str, str]:
     return out
 
 
-def _t8_full_g4_clean() -> tuple[int, set[int], set[str], bool]:
-    """(cases, mismatched values, shapes, every case executed on device and not simulated)."""
-    cases, mismatched, shapes, device = 0, set(), set(), True
-    for run in sorted(_session_path(_SESSION_T8, "agentws").glob("graph-full-*")):
+def _g4loop_full_g4_clean() -> tuple[int, int, set[int], set[str], bool]:
+    """(runs with a G4 verdict, cases, mismatched values, shapes, all executed on device).
+
+    The device flag comes from the ADMITTING records' ``oracle`` dict. A rejecting G4 record
+    carries no ``oracle`` at all -- ``src/nomad/harness/check.py`` assembles it only on the admit
+    path -- so the hardware attribution for the D-MISMATCH side rests on these records plus the
+    session, not on the rejecting records. Sec.5.5 states that chain rather than implying the
+    rejection record asserts it.
+    """
+    runs, cases, mismatched, shapes, device = 0, 0, set(), set(), True
+    for run in sorted(_session_path(_SESSION_G4LOOP, "agentws").glob("graph-full-*")):
         latest = json.loads((run / "diagnostics/latest.json").read_text(encoding="utf-8"))
-        oracle = latest["metrics"].get("oracle") or {}
+        results = ((latest.get("metrics") or {}).get("difftest") or {}).get("qkv_proj") or []
+        if not results:
+            continue  # the run that wrote no document; see _g4loop_no_document
+        runs += 1
+        oracle = (latest.get("metrics") or {}).get("oracle") or {}
         device &= oracle.get("execution") == "device" and oracle.get("simulated") is False
-        for case in latest["metrics"]["difftest"]["qkv_proj"]:
+        for case in results:
             cases += 1
             mismatched.add(int(case["mismatched"]))
             shapes.add(case["shape"])
-    return cases, mismatched, shapes, device
+    return runs, cases, mismatched, shapes, device
 
 
-def _t8_tests_only_mismatch_range() -> tuple[int, int, int]:
+def _g4loop_tests_only_mismatch_range() -> tuple[int, int, int]:
     """(runs rejected at G4, min, max) mismatched at 128x1024x3072 in the FINAL document."""
     counts = []
-    for row in _t8_rows():
+    for row in _g4loop_rows():
         if row["gates"] != "tests-only":
             continue
         if row["g4_status"] != "rejected":
             raise AssertionError(f"{row['run_id']} is not G4-rejected")
+        if row["submissions_used"] == "0":
+            continue  # wrote no document, so its reason is the skeleton's own L-UNSUPPORTED
         match = re.search(r"128x1024x3072: (\d+) of 393216", row["g4_reason"])
         if not match:
             raise AssertionError(f"{row['run_id']}: unparsed g4_reason {row['g4_reason']!r}")
@@ -865,7 +911,7 @@ def _t8_tests_only_mismatch_range() -> tuple[int, int, int]:
     return len(counts), min(counts), max(counts)
 
 
-def _t8_visible_mismatches() -> tuple[int, int, int]:
+def _g4loop_visible_mismatches() -> tuple[int, int, int]:
     """(all D-MISMATCH checks, post-run ladder probes, agent-visible).
 
     The last difftest record of a run is the harness's own probe, fired after the loop ended at
@@ -873,9 +919,11 @@ def _t8_visible_mismatches() -> tuple[int, int, int]:
     the result, which is the error this check exists to prevent.
     """
     total = probes = 0
-    for run, records in _session_logs(_SESSION_T8, "graph-tests-only-*").items():
+    for run, records in _session_logs(_SESSION_G4LOOP, "graph-tests-only-*").items():
         final = json.loads(
-            (_session_path(_SESSION_T8, "agentws") / run / "run.json").read_text(encoding="utf-8")
+            (_session_path(_SESSION_G4LOOP, "agentws") / run / "run.json").read_text(
+                encoding="utf-8"
+            )
         )["submission"]
         hits = [
             r
@@ -887,7 +935,7 @@ def _t8_visible_mismatches() -> tuple[int, int, int]:
     return total, probes, total - probes
 
 
-def _t8_repairs() -> tuple[int, int, int]:
+def _g4loop_repairs() -> tuple[int, int, int]:
     """(real-binding trajectories, how many end worse than they began, toy bindings repaired).
 
     A "repair" is only readable by following to the next check that actually REACHED difftest; the
@@ -896,7 +944,7 @@ def _t8_repairs() -> tuple[int, int, int]:
     """
     real = ("128x1024x3072", "1000x1000x3000")
     worse = trajectories = toy_fixed = 0
-    for records in _session_logs(_SESSION_T8, "graph-tests-only-*").values():
+    for records in _session_logs(_SESSION_G4LOOP, "graph-tests-only-*").values():
         series: dict[str, list[int]] = {}
         for record in records:
             for case in ((record.get("metrics") or {}).get("difftest") or {}).get("qkv_proj", []):
@@ -910,39 +958,48 @@ def _t8_repairs() -> tuple[int, int, int]:
     return trajectories, worse, toy_fixed
 
 
-def _t8_reasoning_per_call() -> dict[str, int]:
+def _g4loop_reasoning_per_call() -> dict[str, int]:
     out = {}
     for gates in ("full", "tests-only"):
-        arm = [r for r in _t8_rows() if r["gates"] == gates]
-        tokens = sum(int(r["reasoning_tokens"]) for r in arm)
-        out[gates] = round(tokens / sum(int(r["api_calls"]) for r in arm))
+        arm = [r for r in _g4loop_rows() if r["gates"] == gates]
+        tokens = sum(int(r["reasoning_tokens"] or 0) for r in arm)
+        out[gates] = round(tokens / sum(int(r["api_calls"] or 0) for r in arm))
     return out
 
 
-def _t8_cost_three_ways() -> tuple[float, float, float]:
-    rows = _t8_rows()
-    credits = _session_json(_SESSION_T8, "agentws/credits.json")
+def _g4loop_cost_three_ways() -> tuple[float, float, float]:
+    rows = _g4loop_rows()
+    credits = _session_json(_SESSION_G4LOOP, "agentws/credits.json")
     delta = credits["credits_after"]["total_usage"] - credits["credits_before"]["total_usage"]
     return (
-        round(sum(float(r["cost_usd"]) for r in rows), 6),
-        round(sum(float(r["provider_cost_usd"]) for r in rows), 6),
+        round(sum(float(r["cost_usd"] or 0) for r in rows), 6),
+        # one run has no provider figure: its model request failed before a billable call
+        round(sum(float(r["provider_cost_usd"] or 0) for r in rows), 6),
         round(delta, 6),
     )
 
 
-def _t8_tolerance_is_absent() -> bool:
-    """Every ShapeResult in this session records ``atol: null, rtol: null``; the paper says so."""
-    seen = set()
-    for records in _session_logs(_SESSION_T8, "graph-*").values():
+def _g4loop_tolerance_by_seed() -> dict[str, set]:
+    """Which seeds' ShapeResults state the tolerance they compared at, and which do not.
+
+    Seeds 1-3 are carried forward from the superseded session and record ``atol: null``; seeds 4-6
+    ran after the fix and record ``atol: 0.02``. Sec.5.5 states the split. An earlier draft of this
+    file made the blanket claim "no result in this session states its tolerance", which was true of
+    the 6-run session and is false of the 12-run one -- exactly the drift this file exists to catch.
+    """
+    out: dict[str, set] = {}
+    for run, records in _session_logs(_SESSION_G4LOOP, "graph-*").items():
+        seed = run.rsplit("-s", 1)[-1]
+        bucket = out.setdefault("seeds 1-3" if seed in {"1", "2", "3"} else "seeds 4-6", set())
         for record in records:
             for case in ((record.get("metrics") or {}).get("difftest") or {}).get("qkv_proj", []):
-                seen.add((case.get("atol"), case.get("rtol")))
-    return seen == {(None, None)}
+                bucket.add(case.get("atol"))
+    return out
 
 
-def _t8_speedups(shape: str) -> list[float]:
+def _g4loop_speedups(shape: str) -> list[float]:
     out = []
-    for records in _session_logs(_SESSION_T8, "graph-full-*").values():
+    for records in _session_logs(_SESSION_G4LOOP, "graph-full-*").values():
         for record in records:
             for case in ((record.get("metrics") or {}).get("timing") or {}).get("qkv_proj", []):
                 if case["shape"] == shape:
@@ -1681,80 +1738,106 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ),
     # ---- Table 6(c): the 6 runs with a real G4 inside the loop --------------------------------
     #
-    # Read the module note above ``_t8_rows``: where the CSV and the per-run log disagree, these
+    # Read the module note above ``_g4loop_rows``: where the CSV and the per-run log disagree, these
     # check the LOG, because every claim in Sec.5.5 about this session is about what the loop saw
     # while running. ``p = 0.100 at n = 6`` is not significance and the paper says so in the same
     # sentence; this check exists so that the number cannot drift into looking like one.
     (
-        "Tab.6c gates: full vs tests-only, admitted with a real G4 in the loop",
-        lambda: (_t8_admitted("full"), _t8_admitted("tests-only"), round(_fisher(3, 0, 0, 3), 4)),
-        ((3, 3), (0, 3), 0.1),
+        "Tab.6c gates: full vs tests-only, admitted with a real G4 in the loop (INCLUSIVE)",
+        lambda: (
+            _g4loop_admitted("full"),
+            _g4loop_admitted("tests-only"),
+            round(_fisher(5, 1, 0, 6), 5),
+        ),
+        ((5, 6), (0, 6), 0.01515),
         "Tab.6c, Sec.5.5, abstract",
     ),
     (
+        "...and the same contrast excluding the one run per arm that wrote no document",
+        lambda: (
+            _g4loop_admitted_excluding_no_document("full"),
+            _g4loop_admitted_excluding_no_document("tests-only"),
+            round(_fisher(5, 0, 0, 5), 5),
+        ),
+        ((5, 5), (0, 5), 0.00794),
+        "Tab.6c, Sec.5.5",
+    ),
+    (
+        "...the two no-document runs, one per arm, and what the ladder rejected (the SKELETON)",
+        _g4loop_no_document,
+        {"full": "static S-CAPABILITY|S-CAPABILITY", "tests-only": "lower L-UNSUPPORTED"},
+        "Sec.5.5",
+    ),
+    (
+        "every tests-only run that wrote a document died on the reasoning-only abort",
+        _g4loop_tests_only_abort_class,
+        (5, 5),
+        "Sec.5.5 (the confound)",
+    ),
+    (
         "Tab.6c arms differ in `gates` and nothing else",
-        _t8_arms_comparable,
+        _g4loop_arms_comparable,
         True,
         "Tab.6c, Sec.5.5",
     ),
     (
         "...and identical start bytes get a different first diagnostic (that IS the treatment)",
-        _t8_start_first_rejection,
+        _g4loop_start_first_rejection,
         {"full": "G1 S-CAPABILITY|S-CAPABILITY", "tests-only": "G3 L-TEMPLATE"},
         "Sec.5.5",
     ),
     (
-        "T8 full arm: cases, mismatched values, bindings, executed-on-device",
-        _t8_full_g4_clean,
-        (9, {0}, {"128x1024x3072", "1000x1000x3000", "1x64x64"}, True),
+        "G4-loop full arm: cases, mismatched values, bindings, executed-on-device",
+        _g4loop_full_g4_clean,
+        (5, 15, {0}, {"128x1024x3072", "1000x1000x3000", "1x64x64"}, True),
         "Sec.5.5",
     ),
     (
-        "T8 tests-only arm: G4-rejected runs and their final mismatch count of 393,216",
-        _t8_tests_only_mismatch_range,
-        (3, 300936, 311791),
+        "G4-loop tests-only arm: G4-rejected runs and their final mismatch count of 393,216",
+        _g4loop_tests_only_mismatch_range,
+        (5, 300936, 311791),
         "Sec.5.5",
     ),
     (
-        "T8 D-MISMATCH checks: total, post-run ladder probes, AGENT-VISIBLE",
-        _t8_visible_mismatches,
-        (8, 3, 5),
+        "G4-loop D-MISMATCH checks: total, post-run ladder probes, AGENT-VISIBLE",
+        _g4loop_visible_mismatches,
+        (12, 5, 7),
         "Sec.5.5, Sec.8",
     ),
     (
-        "T8 real-binding trajectories, how many ended worse, toy bindings repaired",
-        _t8_repairs,
-        (6, 5, 1),
-        "Sec.5.5 (the agent repaired 0 of 5)",
+        "G4-loop real-binding trajectories, how many ended worse, toy bindings repaired",
+        _g4loop_repairs,
+        (10, 8, 1),
+        "Sec.5.5 (the agent repaired 0 of 7)",
     ),
     (
-        "T8 reasoning tokens per API call, by arm (the confound)",
-        _t8_reasoning_per_call,
-        {"full": 6264, "tests-only": 15457},
+        "G4-loop reasoning tokens per API call, by arm (the confound)",
+        _g4loop_reasoning_per_call,
+        {"full": 7729, "tests-only": 15499},
         "Sec.5.5, Sec.6",
     ),
     (
-        "T8 cost: list rate, provider usage.cost, account total_usage delta",
-        _t8_cost_three_ways,
-        (0.051558, 0.078337, 0.09407),
+        "G4-loop cost: list rate, provider usage.cost, account total_usage delta",
+        _g4loop_cost_three_ways,
+        (0.086272, 0.126954, 0.137735),
         "Sec.5.5",
     ),
     (
-        "T8 records NO atol/rtol on any ShapeResult (so the pass does not state its tolerance)",
-        _t8_tolerance_is_absent,
-        True,
+        "which seeds state the tolerance they compared at -- 1-3 (carried forward) do NOT, 4-6 do",
+        _g4loop_tolerance_by_seed,
+        {"seeds 1-3": {None}, "seeds 4-6": {0.02}},
         "Sec.5.5",
     ),
     (
-        "T8 admitted kernels' speedup at 1000x1000x3000 -- G4 clean, G5 says one is slow",
-        lambda: _t8_speedups("1000x1000x3000"),
-        [0.591, 1.009, 1.088],
+        "G4-loop admitted kernels' speedup at 1000x1000x3000 -- G4 clean, G5 says one is slow",
+        lambda: _g4loop_speedups("1000x1000x3000"),
+        [0.591, 0.958, 1.009, 1.01, 1.088],
         "Sec.3, Sec.5.5",
     ),
     (
-        "T8 admitted kernels' speedup at 128x1024x3072",
-        lambda: _t8_speedups("128x1024x3072"),
-        [0.612, 0.938, 1.057],
+        "G4-loop admitted kernels' speedup at 128x1024x3072",
+        lambda: _g4loop_speedups("128x1024x3072"),
+        [0.612, 0.938, 0.98, 1.054, 1.057],
         "Sec.5.5",
     ),
     # ---- The first whole-block G4, Host B -----------------------------------------------------

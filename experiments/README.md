@@ -404,6 +404,45 @@ three repeats of the same three shapes: the G5 speedup at `128x1024x3072` is 0.9
 across them, so one session alone would have made parity look like a 3.4% win or a 3.7% loss
 depending on which one you quoted.
 
+### `on-gpu/agent_g5.csv` — the same gates, on kernels the *agent* wrote
+
+```sh
+uv run python experiments/latency/agent_g5.py --session $RUN \
+   --out experiments/latency/on-gpu/agent_g5.csv
+```
+
+Written by `latency/agent_g5.py` from an **agent** session's `agentws/*/log.jsonl`, one row per
+(run, shape) for every run that reached G5. It is deliberately a **separate file from
+`qkv_g4_g5.csv`** and carries an explicit `author` column, because who wrote the kernel is exactly
+the kind of distinction that must not be inferable only from a filename — rule 1 below, applied to
+authors rather than to hosts. Same `timer` and same `baseline` as `qkv_g4_g5.csv`, so the
+`speedup` columns are directly comparable; only the author differs.
+
+What it pins, which until now lived only in prose: **G4 admits kernels G5 shows are slow.** All 15
+rows are `g4_ok=True` with `mismatched=0` and `oracle_execution=device`, i.e. every one passed
+difftest on real hardware. Their G5 speedups, across the 5 runs that reached it:
+
+| shape | min | median | max |
+|---|---:|---:|---:|
+| `128x1024x3072` | **0.612** | 0.980 | 1.057 |
+| `1000x1000x3000` | **0.591** | 1.009 | 1.088 |
+| `1x64x64` | 1.760 | 1.835 | 1.893 |
+
+Read the `1000x1000x3000` row against `qkv_g4_g5.csv`'s **1.101–1.109** for our hand-written kernel
+over ten draws: the agent clears correctness and then lands anywhere from 1.7x slower to roughly our
+own figure. That spread is the argument for G5 being a gate rather than a formality, and it is
+measured rather than asserted.
+
+Two honesty notes the file carries rather than hides:
+
+- **`atol`/`rtol` are blank on some rows and `0.02` on others.** That is not a bug and must not be
+  filled in. The blank rows are runs whose records predate the `ShapeResult.atol/rtol` fields; the
+  harness recorded no tolerance, so the table records none. Writing `0.02` into them would be
+  inventing provenance — see rule 3 below.
+- **Seven runs are skipped, not blanked**, each with its reason on stderr (`never reached G5
+  (agent_status=agent-error, deepest=G3)`). A run that never reached a gate has no number, and the
+  script exits 1 rather than write an empty-but-plausible table.
+
 **Four rules, and they are the point of the subdirectory.**
 
 1. **Never overwrite a GPU-less table with a GPU one, or the reverse.** They answer the same

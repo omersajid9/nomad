@@ -145,6 +145,19 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        says the IR cannot express the region; `L-TEMPLATE` says it can and no backend template
        covers it. The block has **passed G0-G2** since then, measured on `sm86`
        (`gpu/out/20261215-031003-*/gates.csv`: `attention_block SUMMARY admitted G2`).
+    3. The gate then moved *again*, and earlier: a G2 symbolic-equivalence check (`V-EQUIV`) now
+       rejects the unpinned divisor before G3 ever runs, so the scaffolded block's deepest admitted
+       gate is **G1**. Measured here: `--upto G2` rejects with `V-EQUIV` on
+       `kernels/norm.pkir.yaml`, reporting that the region's `rsqrt` argument "is 64x the
+       reference's: divide the reduced sum by D, declaring `assume: ["D == <length>"]`". That is
+       strictly better than the `L-TEMPLATE` it replaces -- the same defect, caught a gate earlier,
+       named exactly. The pinned document is unaffected and still reaches G3 admitted with all six
+       regions emitting, so the recipe below is unchanged.
+
+    Three corrections to one sentence is worth a standing caution: **the gate that reports this
+    defect keeps moving as the stack tightens, and the defect itself has never moved.** Cite the
+    divisor, not the gate, unless the gate has just been measured.
+
     2. It then said four, later three, regions are rejected at G3 because no template covers them.
        With `sdpa`, `layout` and `rmsnorm` wired and the `L-UNSUPPORTED` fall-through in place
        (`9c939c0`, `8e9d683`), **five of the six regions lower** and exactly one `L-TEMPLATE`
@@ -165,12 +178,15 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
     if run_dir is None:
         return None, (
             "no --run-dir given: there is no admitted attention_block workspace to time. "
-            "The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is "
-            "rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and "
-            "`assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both "
-            "1024 and 256, so no literal is right for the task). With that one edit the whole "
-            "block lowers and this column can be filled; without it there is no implementation "
-            "to time."
+            "As scaffolded the block is rejected over its RMSNorm mean divisor, which is a "
+            "placeholder `div 1.0` that no `assume` pins -- deliberately, because block_v0 binds D "
+            "to both 1024 and 256, so no literal is right for the task and declaring the pin is "
+            'the agent\'s edit. With that one edit (`assume: ["D == 1024"]` and a matching 1024.0 '
+            "divisor) the whole block is admitted at G3 and all six regions emit CUDA, so this "
+            "column is fillable on a host with a GPU; without it there is no implementation to "
+            "time. The gate that reports the unpinned divisor has moved as the stack tightened "
+            "(G1 S-UNSUPPORTED, then G3 L-TEMPLATE, now G2 V-EQUIV) -- see nomad_candidate's "
+            "docstring; the blocker has always been this one divisor."
         )
     root = Path(run_dir)
     result = root / "result.json"

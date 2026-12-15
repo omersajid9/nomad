@@ -829,7 +829,7 @@ enabled set, which is different from a gate passing.
 (\code{ladder\_status: ok}, 96/96). \emph{Top:} the four contrasts, counted as documents admitted at
 G3, with a two-tailed Fisher exact test; taken over the 56 runs of prompt arm v2 so that one prompt
 version is held fixed. \emph{(b):} both prompt arms by start state, with the two failure classes.
-Source: \code{experiments/ablation/ablation.csv}. \emph{(c):} a separate, later 6-run session on the
+Source: \code{experiments/ablation/ablation.csv}. \emph{(c):} a separate, later 12-run session on the
 GPU box --- the only runs in this paper in which a difftest against real hardware ever ran
 \emph{inside} the loop. It is not pooled with the 96: \code{max\_steps} and \code{target\_gate}
 differ.}
@@ -865,22 +865,25 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 \end{tabular}
 
 \medskip
-\textbf{(c) The 6 runs with a \emph{real} G4 in the loop, \code{sm86}, $n = 6$}
+\textbf{(c) The 12 runs with a \emph{real} G4 in the loop, \code{sm86}, 6 seeds per arm}
 
 \begin{tabular}{@{}llll@{}}
 \toprule
 \code{gates} & adm. & deepest & G4 on hardware \\
 \midrule
-\code{full}       & \textbf{3/3} & G4, then G5 & 0 mismatched, all 3 bindings \\
-\code{tests-only} & \textbf{0/3} & G3          & \code{D-MISMATCH}, all 3 runs \\
+\code{full}       & \textbf{5/6} & G4, then G5 & 0 mismatched, 15 of 15 cases \\
+\code{tests-only} & \textbf{0/6} & G3          & \code{D-MISMATCH}, 5 of 5 documents \\
 \bottomrule
 \end{tabular}
 
 \smallskip
-{\footnotesize Fisher two-tailed $p = \mathbf{0.100}$ --- directionally as predicted,
-\textbf{not significant at $0.05$}. Both arms: \code{graph}, \code{scratch}, \code{target\_gate: G5},
-\code{max\_steps} 6, identical \code{driver\_sha256} and \code{start\_sha256}; they differ only in
-the gate set. Source: \code{gpu/out/20261215-034029-DESKTOP-B4P9GC3/}.}
+{\footnotesize Fisher two-tailed $p = \mathbf{0.015}$. One run per arm wrote \emph{no document at
+all}; excluding both --- the separation \S\ref{sec:portability} already makes for E3's no-document
+runs --- it is 5/5 versus 0/5 and $p = \mathbf{0.008}$. We lead with the inclusive figure. Both
+arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps} 6, identical
+\code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the gate set.
+Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and \emph{contains} the
+earlier 6-run session (seeds 1--3 reused, not re-run).}
 \end{table}
 
 \paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
@@ -994,42 +997,50 @@ difftest-only loop would have accepted a document that the static gates reject o
 output, which is the experiment-2 claim with the agent in the loop rather than with a hand-injected
 mutant.
 
-\paragraph{Six runs with a real difftest in the loop, and we state the sample size in the same
-sentence as the effect.} The cross-check above is static re-gating; it says what the gates
-\emph{would} have caught, not what a loop does when hardware tells it the numbers are wrong. A later
-6-run session on the GPU box is the first time anything in this project told an agent that
-(Table~\ref{tab:agent}c). \textbf{With the full gate stack the agent produced numerically correct
-kernels on real hardware in 3 of 3 runs; under a tests-only loop, 0 of 3 --- and all three of those
-reached execution and were numerically wrong.} The two arms are comparable by construction: same
-model, prompt arm, \code{max\_steps}, \code{max\_tokens}, \code{target\_gate} and
-\code{driver\_sha256}, and byte-identical start documents
-(\code{start\_sha256 2eed05060129f35e} in all six). What the gate set changes is the very first thing
-the agent is told about those identical bytes: under \code{full} the skeleton is rejected at G1 with
-2$\times$\code{S-CAPABILITY}, under \code{tests-only} at G3 with \code{L-TEMPLATE}. The \code{full}
-arm's three final documents pass G4 with \code{mismatched: 0} at all three bindings
+\paragraph{Twelve runs with a real difftest in the loop, and the sample size stays in the sentence.}
+The cross-check above is static re-gating; it says what the gates \emph{would} have caught, not what
+a loop does when hardware tells it the numbers are wrong. A later session on the GPU box is the first
+time anything in this project told an agent that (Table~\ref{tab:agent}c).
+\textbf{With the full gate stack the agent produced numerically correct kernels on real hardware in 5
+of 6 runs; under a tests-only loop, 0 of 6 --- and every tests-only document that existed reached
+execution and was numerically wrong.} The arms are comparable by construction and we check it rather
+than assert it: identical model, prompt arm, \code{max\_steps}, \code{max\_tokens},
+\code{target\_gate} and \code{driver\_sha256}, and byte-identical start documents
+(\code{start\_sha256 2eed05060129f35e}) across all twelve. What the gate set changes is the very
+first thing the agent is told about those identical bytes: under \code{full} the skeleton is rejected
+at G1 with 2$\times$\code{S-CAPABILITY}, under \code{tests-only} at G3 with \code{L-TEMPLATE}. The
+\code{full} arm's five documents pass G4 with \code{mismatched: 0} in \textbf{all 15} shape cases
 (393{,}216 / 3{,}000{,}000 / 64 elements, \code{max\_abs\_err} 0.0625 / 0.0625 / 0.0, matching every
-other session's \code{qkv\_proj} G4 numbers), executed rather than simulated
-(\code{oracle: \{runner: lowered CUDA extension, execution: device, simulated: false\}}), and then
-reach G5. The \code{tests-only} arm's three end rejected at G4 with 300{,}936--311{,}791 of 393{,}216
-elements wrong. \textbf{Fisher two-tailed $p = 0.100$, at $n = 6$.} That is the direction the thesis
-predicts and it is not significant at $0.05$; more seeds are being collected, and until they land
-this is a measured observation with six runs behind it rather than a demonstrated effect. We
-deliberately do not make it this paper's headline claim. For the record of what would settle it:
-holding the split, five seeds per arm gives $p = 0.008$ and eight gives $p = 1.6\times10^{-4}$, so
-the question is answerable at a sample this experiment can afford --- and the reason we are not
-reporting that sample is that we have not run it.
+other session's \code{qkv\_proj} G4 numbers) and then reach G5. The \code{tests-only} arm's five
+documents are rejected at G4 with 300{,}936--311{,}791 of 393{,}216 elements wrong.
+\textbf{Fisher two-tailed $p = 0.015$, at $n = 12$} --- the direction the thesis predicts, and now
+below $0.05$; an earlier draft of this section reported the same contrast at $p = 0.100$ on the first
+six runs and said it was not significant, which it was not.
+
+Two honesty notes belong in the same breath as that $p$. First, \textbf{one run per arm wrote no
+document at all}: a \code{full} run whose model returned nothing on its only step, and a
+\code{tests-only} run whose model response failed to parse. Both are counted as failures above, which
+is the conservative direction for the \code{full} arm and the generous one for \code{tests-only};
+excluding both gives 5/5 versus 0/5 at $p = 0.008$. What the ladder reports for those two is a
+property of the \emph{untouched skeleton} --- \code{S-CAPABILITY}$\times$2 and an
+\code{L-UNSUPPORTED} naming a body that declares no steps --- not of anything the agent produced, so
+counting the latter as a difftest result would have inflated our own case. Second, the sample stops
+at six seeds per arm because the budget did, not because the curve flattened: cumulative spend across
+both sessions is \$0.2318 against a \$0.25 ceiling.
 
 \paragraph{The loop received the feedback and did not act on it. This is the part that is new, and
 it does not need statistics.} The baseline is worth stating exactly, because it is what makes one
 session interesting: across the 96 runs there are \textbf{536} \code{nomad check} calls in the
 workspaces' logs and \textbf{0} of them returned \code{D-MISMATCH}. Every rejection the agent ever
 learned from in that matrix was static --- a parse, a contract, a capability, a missing template. In
-this session there are 8 \code{D-MISMATCH} checks, of which \textbf{3 are the harness's own post-run
-ladder probe} that fires after the loop has ended; \textbf{5 were visible to the agent}. It repaired
-\textbf{0 of 5}. Per shape binding, 5 of the 6 real-binding trajectories end worse than they began,
-and the sixth improves from 326{,}104 to 302{,}506 of 393{,}216 --- still 77\% of elements wrong. One
-run degraded across three consecutive difftest observations, 305{,}838 to 391{,}625 to
-\textbf{393{,}017 of 393{,}216}, before its final document returned to roughly its opening state. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these
+this session there are 12 \code{D-MISMATCH} checks, of which \textbf{5 are the harness's own post-run
+ladder probe} that fires after the loop has ended; \textbf{7 were visible to the agent}. It repaired
+\textbf{0 of 7}. Per shape binding, \textbf{8 of the 10} real-binding trajectories end worse than they
+began, and the best of the other two improves from 326{,}104 to 302{,}506 of 393{,}216 --- still 77\%
+of elements wrong. One run degraded across three consecutive difftest observations, 305{,}838 to
+391{,}625 to \textbf{393{,}017 of 393{,}216}, before its final document returned to roughly its
+opening state. The negative held at every seed added: the mismatch count went 5 to 7 and the repair
+count stayed at zero. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these
 are kernels emitting overflow garbage rather than near-misses being refined; the only binding ever
 brought to \code{ok} is the 64-element toy this paper already declines to quote. So the claim
 available is not that the agent could not repair a mismatch given more steps, and certainly not that
@@ -1038,38 +1049,50 @@ first time in this project, and the loop's response was to get worse.} That is a
 that reject \emph{before} execution --- which is this paper's claim --- but it is an argument about
 what execution feedback fails to supply, not about what it supplies.
 
-\paragraph{The confound, because it weakens the causal half.} All three \code{tests-only} runs ended
-on the reasoning-only abort of the previous paragraph, not on a mismatch they gave up on, and
-\emph{the abort is not independent of the arm}: reasoning tokens per API call are \textbf{6{,}264}
-under \code{full} and \textbf{15{,}457} under \code{tests-only}, a factor of 2.5 against the same
-32{,}768 cap. The plausible mechanism is that a difftest rejection payload --- six-figure mismatch
-counts across three bindings, \code{inf} errors --- provokes far more reasoning than a static
-diagnostic does, and the model then spends its whole budget there and returns no content. If that is
-right, the 0 of 3 is \emph{jointly} caused by the absent static gates and by a budget death that the
-difftest feedback itself provokes, and at $n = 3$ the two cannot be separated. The obvious remedy,
-raising \code{max\_tokens}, moves a knob and so stops new seeds pooling with these. We have not
-resolved that tension. One more caveat on the \code{full} arm's pass: every \code{ShapeResult} in
-this session records \code{atol: null, rtol: null}, so the pass is corroborated by the error
-magnitudes being the familiar fp16 ulp and identical to six other sessions, not by the artifact
-stating what it compared at.
+\paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
+runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a
+mismatch they gave up on, and \emph{the abort is not independent of the arm}: reasoning tokens per
+API call are \textbf{7{,}729} under \code{full} and \textbf{15{,}499} under \code{tests-only}, a
+factor of two against the same 32{,}768 cap. The plausible mechanism is that a difftest rejection
+payload --- six-figure mismatch counts across three bindings, \code{inf} errors --- provokes far more
+reasoning than a static diagnostic does, and the model then spends its whole budget there and returns
+no content. If that is right, the 0 of 6 is \emph{jointly} caused by the absent static gates and by a
+budget death that the difftest feedback itself provokes, and no sample we can afford separates them,
+because the obvious remedy --- raising \code{max\_tokens} --- moves a knob and so stops new seeds
+pooling with these. The $p$ is below $0.05$; the \emph{mechanism} behind it is not settled, and 5 of
+5 is a reproduction of the confound rather than evidence against it.
+
+Two provenance caveats on the hardware attribution itself, both of which we would rather state than
+have a reader assume. The three seeds carried forward from the earlier session record
+\code{atol: null, rtol: null} on every \code{ShapeResult}; the three new ones record
+\code{atol: 0.02}, so the older half's pass is corroborated by its error magnitudes being the
+familiar fp16 ulp and identical to six other sessions rather than by the artifact stating what it
+compared at. And a \emph{rejecting} G4 record carries no \code{oracle} block at all --- the harness
+assembles that dict only on the admit path --- so while the admitting records state
+\code{\{runner: lowered CUDA extension, execution: device, simulated: false\}} outright, the claim
+that the \code{D-MISMATCH}es came from device execution rests on those records plus the session's
+own host, one step further away than the rejection record itself. It is a reporting gap, not a
+measurement one, and it is filed as such.
 
 \paragraph{The most useful thing in the session is one nobody asked for: G4 admits a kernel G5 shows
-is slow.} The \code{full} arm reached G5 and was timed on hardware, and its three admitted kernels
-are not alike. At $1000\times1000\times3000$ their speedups are 1.088, \textbf{0.591} and 1.009; at
-$128\times1024\times3072$, 0.938, \textbf{0.612} and 1.057. \textbf{One agent-authored kernel passed
-G4 with 0 mismatched at all three bindings and is 1.6--1.7$\times$ \emph{slower} than eager.} G4 said
-correct; only G5 said slow. That is this paper's \emph{admitted $\neq$ good} caveat
+is slow.} The \code{full} arm reached G5 and was timed on hardware, and its five admitted kernels
+are not alike. At $1000\times1000\times3000$ their speedups span \textbf{0.591} to 1.088 (0.591,
+0.958, 1.009, 1.010, 1.088); at $128\times1024\times3072$, \textbf{0.612} to 1.057. \textbf{One
+agent-authored kernel passed G4 with 0 mismatched at all three bindings and is
+1.6--1.7$\times$ \emph{slower} than eager}, and two more land below parity. G4 said correct; only G5
+said slow. That is this paper's \emph{admitted $\neq$ good} caveat
 (\S\ref{sec:gates}) stated with a measurement instead of an argument, and it is the clearest reason
 in the project for G5 being a gate rather than a formality. It also puts \S\ref{sec:e1}'s one
 speedup in context: our hand-written \code{qkv\_proj} holds 1.101--1.109 at that binding across 11
-draws, while agent-authored kernels that clear G4 span \textbf{0.591--1.088}. The agent clears
-correctness and lands anywhere on performance.
+draws, while the five agent-authored kernels that clear G4 span \textbf{0.591--1.088} and three of
+the five are at or below parity. The agent clears correctness and lands anywhere on performance.
 
-\paragraph{And the bill was 1.82$\times$ the list rate.} Three figures for these same six runs:
-\$0.051558 at list rates, \$0.078337 summed from the provider's \code{usage.cost}, and \$0.094070
-from the account's own \code{total\_usage} delta across a 21-minute bracket containing only these
-runs. Unlike the 96-run matrix's bracket, this one is tight enough to be worth reading, and what it
-says is that the figure we compute from token counts understates the real charge by nearly half.
+\paragraph{And the bill was 1.6$\times$ the list rate.} Three figures for these twelve runs:
+\$0.086272 at list rates, \$0.126954 summed from the provider's \code{usage.cost}, and
+\$0.137735 from the account's own \code{total\_usage} delta across a bracket containing only these
+runs. Unlike the 96-run matrix's bracket, these are tight enough to be worth reading, and what they
+say is that the figure we compute from token counts understates the real charge by 60\% here and by
+82\% in the earlier session.
 Where a cost appears in this paper we give the list rate because it is the one every row carries and
 the one a reader can recompute; this session is the evidence that it is a floor.
 

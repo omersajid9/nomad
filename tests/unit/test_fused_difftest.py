@@ -40,16 +40,19 @@ from nomad.difftest.groups import (
     run_group,
     shape_bindings,
 )
-from nomad.graph.plan import load_plan
-from nomad.graph.schema import load_graph
+from nomad.graph.plan import PlanDoc, load_plan
+from nomad.graph.schema import GraphDoc, load_graph
 from nomad.harness.check import run_check
 from nomad.harness.workspace import init_run, read_task
 from nomad.reference.block import (
     GROUP_BASELINES,
     GROUP_REFERENCES,
+    TASK_SHAPES,
     eager_norm_gemm,
+    graph_attention_block,
     graph_norm_qkv,
     graph_qkv_proj,
+    group_layout,
     group_norm_gemm,
     rmsnorm,
 )
@@ -566,3 +569,156 @@ def test_the_fused_kernel_matches_its_reference_on_the_gpu(tmp_path) -> None:
     if evidence["mismatched_at_the_old_2e-2_constant"]:
         # The derivation's central claim: the constant fails only where the dot product cancels.
         assert evidence["max_abs_ref_among_those"] < evidence["max_abs_ref"] / 10, evidence
+
+
+# ------------------------------------------- the `layout` group reference (the block's G4 blocker)
+#
+# The pinned attention block went G3-admitted and then G4 `D-CRASH` x3, because `group_case` raises
+# `GroupCaseError` for a pattern with no reference and `check.py` catches that as a bare exception.
+# `("rmsnorm",)` landed separately; `("layout",)` is the remaining one, and it is the awkward one:
+# `split` and `merge` share a kind but are inverse index maps of different arity and output count.
+
+
+def _block_pieces() -> tuple[Any, Any]:
+    """The attention block and a plan giving each of its six ops a group of its own."""
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": "attention_block",
+            "groups": [
+                {
+                    "id": name,
+                    "pattern": "single",
+                    "ops": [name],
+                    "pkir": f"kernels/{name}.pkir.yaml",
+                }
+                for name in ("norm", "qkv", "split", "attn", "merge", "out")
+            ],
+        }
+    )
+    return graph, plan
+
+
+def _task_stub() -> dict[str, Any]:
+    """A task whose one shape binding is small enough for the CPU stand-ins below."""
+    return {"shapes": "s", "shape_sets": {"s": [{"B": 1, "S": 4, "D": 64, "H": 2}]}}
+
+
+def test_the_split_reference_is_the_index_map_the_template_declares() -> None:
+    """Checked against the formula elementwise, not against another reshape of the same reasoning.
+
+    `split q/k/v[b, h, s, d] = qkv[b*S + s, (t*H + h)*Dh + d]`, which is also what the generated
+    document's slices say -- the flat column offset is `(bn % H + t * H) * tile.k`. A distinct value
+    per element means a transposed or rolled axis cannot coincidentally agree.
+    """
+    batch, seq, heads, head_dim, parts = 2, 3, 2, 4, 3
+    qkv = torch.arange(batch * seq * parts * heads * head_dim, dtype=torch.float16).reshape(
+        batch * seq, parts * heads * head_dim
+    )
+    got = group_layout(qkv, batch=batch, heads=heads)
+    # one output per head tensor the op declares
+    assert isinstance(got, tuple) and len(got) == parts
+    for t, part in enumerate(got):
+        assert tuple(part.shape) == (batch, heads, seq, head_dim)
+        assert part.dtype == qkv.dtype  # a pure move: no conversion, hence nothing to round
+        for b in range(batch):
+            for h in range(heads):
+                for s in range(seq):
+                    for d in range(head_dim):
+                        want = qkv[b * seq + s, (t * heads + h) * head_dim + d]
+                        assert part[b, h, s, d] == want, (t, b, h, s, d)
+
+
+def test_the_merge_reference_is_the_inverse_index_map() -> None:
+    """`merge o2[b*S + s, h*Dh + d] = o[b, h, s, d]`, the other direction of the same region."""
+    batch, seq, heads, head_dim = 2, 3, 2, 4
+    o = torch.arange(batch * heads * seq * head_dim, dtype=torch.float16).reshape(
+        batch, heads, seq, head_dim
+    )
+    got = group_layout(o)
+    assert isinstance(got, torch.Tensor)  # one output, because the op declares one
+    assert tuple(got.shape) == (batch * seq, heads * head_dim)
+    assert got.dtype == o.dtype
+    for b in range(batch):
+        for h in range(heads):
+            for s in range(seq):
+                for d in range(head_dim):
+                    assert got[b * seq + s, h * head_dim + d] == o[b, h, s, d], (b, h, s, d)
+
+
+def test_the_split_reference_refuses_to_guess_its_shape_params() -> None:
+    """`[B*S, parts*D]` names neither `B` nor `H`, so the oracle is under-determined without them.
+
+    The same reason the lowered host entry takes `(flat, batch, heads)`. Guessing a plausible
+    factorization would produce a confident wrong oracle, which is worse than no reference at all.
+    """
+    flat = torch.zeros(6, 24, dtype=torch.float16)
+    with pytest.raises(RuntimeError, match="determines neither"):
+        group_layout(flat)
+    with pytest.raises(RuntimeError, match="does not factor"):
+        group_layout(flat, batch=4, heads=2)  # 6 rows do not split into 4 batches
+
+
+def test_every_region_of_the_pinned_block_now_builds_a_g4_case() -> None:
+    """The blocker itself: six regions, six cases, no `GroupCaseError` -- hence no `D-CRASH`.
+
+    `group_case` raising is what G4 reported as `D-CRASH`, which reads as a harness fault rather
+    than the missing reference it was. With `("rmsnorm",)` and `("layout",)` registered, every
+    region of `graph_attention_block()` produces a case under the block's own first binding.
+    """
+    graph, plan = _block_pieces()
+    binding = TASK_SHAPES["block_v0"][0]
+    arities, outputs = {}, {}
+    for group in plan.groups:
+        case = group_case(graph, plan, group, binding, device="cpu")
+        arities[group.id] = case.arity
+        reference = case.reference
+        outputs[group.id] = len(reference) if isinstance(reference, tuple) else 1
+    assert arities == {"norm": 2, "qkv": 2, "split": 1, "attn": 3, "merge": 1, "out": 2}
+    assert outputs == {"norm": 1, "qkv": 1, "split": 3, "attn": 1, "merge": 1, "out": 1}
+
+
+def test_a_layout_group_takes_no_tolerance_floor() -> None:
+    """A pure index map has no error terms, so it must not acquire a floor it does not need.
+
+    `GROUP_ATOL` only ever *raises* a tolerance. A wrong index is not rounding and does not get
+    smaller as the tolerance grows, so a floor here would hide the one failure mode the region
+    has. The membership assertion in the floor test above is the guard; this states why.
+    """
+    graph, plan = _block_pieces()
+    assert ("layout",) not in GROUP_ATOL
+    for name in ("split", "merge"):
+        group = next(g for g in plan.groups if g.id == name)
+        case = group_case(graph, plan, group, TASK_SHAPES["block_v0"][0], device="cpu")
+        assert case.atol_floor == 0.0
+
+
+def test_a_multi_output_region_is_compared_part_by_part_and_the_failure_is_named() -> None:
+    """A folded verdict must name *which* output was wrong, or a 3-output region is unreadable."""
+    graph, plan = _block_pieces()
+    group = next(g for g in plan.groups if g.id == "split")
+    task = _task_stub()
+    faithful = stand_in(lambda qkv: group_layout(qkv, batch=1, heads=2))
+    results = run_group(faithful, "norm_qkv", graph, plan, group, task, device="cpu")
+    assert [r.ok for r in results] == [True] * len(results), [r.error for r in results]
+
+    def wrong_second(qkv):
+        parts = list(group_layout(qkv, batch=1, heads=2))
+        parts[1] = parts[1] + 1  # only `k` is wrong
+        return tuple(parts)
+
+    bad = [
+        r
+        for r in run_group(
+            stand_in(wrong_second), "norm_qkv", graph, plan, group, task, device="cpu"
+        )
+        if not r.ok
+    ]
+    assert bad, "a wrong output must not pass"
+    assert bad[0].worst_index is not None and bad[0].worst_index[0] == 1  # named: output index 1
+    assert bad[0].mismatched > 0 and bad[0].numel > 0  # the counts sum over all three parts
+
+    short = stand_in(lambda qkv: group_layout(qkv, batch=1, heads=2)[0])
+    results = run_group(short, "norm_qkv", graph, plan, group, task, device="cpu")
+    assert all("expected 3" in (r.error or "") for r in results), [r.error for r in results]
