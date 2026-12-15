@@ -1,0 +1,6 @@
+arm,from_device,to_device,phase,gate,verdict,codes,exit,status,files_changed,files_changed_list,pkir_edits,plan_edits,reason,workspace
+portable,sm86,trn2,baseline-sm86 (placement -> `default`; buffer tiers -> portable role names),G3,admitted,,0,admitted,1,kernels/qkv_proj.pkir.yaml,1,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost",gpu/out/20261215-173009-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G0,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-173009-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G1,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-173009-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G2,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-173009-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G3,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-173009-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
