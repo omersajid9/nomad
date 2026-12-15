@@ -175,8 +175,20 @@ def have_api_key() -> bool:
     return False
 
 
-def run_agent(run_dir: Path, upto: str, max_steps: int, timeout: int = 3600) -> dict[str, Any]:
-    """Drive `nomad agent`. Returns a row fragment; never raises on a missing key."""
+def run_agent(
+    run_dir: Path,
+    upto: str,
+    max_steps: int,
+    max_tokens: int,
+    timeout: int = 3600,
+) -> dict[str, Any]:
+    """Drive `nomad agent`. Returns a row fragment; never raises on a missing key.
+
+    `--max-tokens` is passed explicitly: the CLI default (4096) is too small for the default
+    OpenRouter model (`deepseek/deepseek-v4-flash`), which spends it on reasoning and returns no
+    content, so the step fails with "model returned no content". Measured on this host: 4096 fails,
+    16000 admits at G1 in one step.
+    """
     if not have_api_key():
         return {
             "agent_status": "unavailable",
@@ -195,6 +207,8 @@ def run_agent(run_dir: Path, upto: str, max_steps: int, timeout: int = 3600) -> 
             upto,
             "--max-steps",
             str(max_steps),
+            "--max-tokens",
+            str(max_tokens),
         ],
         capture_output=True,
         text=True,
@@ -239,6 +253,7 @@ def run_cell(
     with_agent: bool,
     agent_upto: str,
     agent_steps: int,
+    agent_max_tokens: int,
 ) -> list[dict[str, Any]]:
     cell = f"{mode}/{gates}"
     run_dir = workdir / f"{mode}_{gates}"
@@ -299,7 +314,7 @@ def run_cell(
                 "codes": "",
                 "exit": "",
                 "status": "agent-run",
-                **run_agent(run_dir, agent_upto, agent_steps),
+                **run_agent(run_dir, agent_upto, agent_steps, agent_max_tokens),
             }
         )
     return rows
@@ -319,6 +334,13 @@ def main(argv: list[str] | None = None) -> int:
                         "tokens; needs OPENROUTER_API_KEY)")
     parser.add_argument("--agent-upto", default="G1")
     parser.add_argument("--agent-steps", type=int, default=8)
+    parser.add_argument(
+        "--agent-max-tokens",
+        type=int,
+        default=16000,
+        help="per-step completion budget; the CLI default of 4096 is empirically too small for "
+        "the default reasoning model (see run_agent's docstring)",
+    )
     parser.add_argument("--workdir", default=None)
     parser.add_argument("--out", default=None, help="directory for ablation.csv")
     args = parser.parse_args(argv)
@@ -342,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
             with_agent=args.agent,
             agent_upto=args.agent_upto,
             agent_steps=args.agent_steps,
+            agent_max_tokens=args.agent_max_tokens,
         )
         rows.extend(graph_rows)
         # kernel mode needs a concrete start plan: reuse the graph cell's workspace.
@@ -357,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                 with_agent=args.agent,
                 agent_upto=args.agent_upto,
                 agent_steps=args.agent_steps,
+                agent_max_tokens=args.agent_max_tokens,
             )
         )
     for row in rows:
