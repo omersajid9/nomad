@@ -2239,11 +2239,64 @@ def _block_g4_passing_counts() -> dict[str, list[int]]:
     }
 
 
+# -- Retired literals: the one check that looks at the PROSE ----------------------------------
+#
+# Every other check in this file compares the artifact against a TRANSCRIPTION of the paper -- the
+# `expected` column. That design is deliberate and `:41` defends it: a regex over LaTeX would be a
+# second thing to trust. But it has a consequence that bit us on 2026-12-15, and the lesson is a
+# procedure, not a bug. If you update the transcription BEFORE the prose, the window between the
+# two edits is GREEN AND WRONG -- the guard compares the artifact to a claim about a paper that
+# does not yet say it, agrees with itself, and exits 0. Every downstream reader, including the
+# coordinator who was about to commit, reads that 0 as "the paper agrees with the artifact". Edit
+# the prose FIRST and the pin LAST: then the window is red and wrong, which is the safe failure.
+#
+# This check covers the gap that order leaves open, and it is a substring COUNT, never an
+# extraction: it does not parse LaTeX and does not pull a value out of prose, so it is not a second
+# thing to trust. Reading main.tex is already established here (see the `N figures` self-count).
+#
+# It is a count rather than an absence test because THIS paper deliberately carries its own retired
+# figures -- Table 5's caption keeps four superseded reason strings, and Sec.5.4 names the 11-draw
+# band it replaced. An absence test would forbid exactly that honesty, the same trap as a rule
+# banning any point quote of `attn` (which would have banned the honest full range). A count fires
+# in both directions: upward when a retired figure is quoted as current again, and downward when
+# the sentence that records the supersession is deleted.
+_RETIRED_LITERALS: dict[str, int] = {
+    # 11 draws / 7 sessions / 33 rows, superseded 2026-12-15 by 32 draws / 28 sessions / 96 rows.
+    "1.101--1.109": 1,  # Sec.A.8 names it as the superseded band, and says what it excluded
+    "11 draws": 1,  # Sec.5.4, naming the sweep the median grew out of
+    "seven sessions": 2,  # one historical hand-check, one historical spread; neither is current
+    "33 measured": 0,
+    "10 of 11": 0,
+    "stable to under 2": 0,  # false at 32 draws: kernel_ms spans 2.86%
+    # The misattached count: the span was 1000x1000x3000's and the count was 128x1024x3072's.
+    "three of the five": 1,  # Sec.A.5 names the count it replaced; the span stays this binding's
+    # `at parity` as a countable category -- it has no agreed boundary, so no count over it checks.
+    "are at or below parity": 0,
+}
+
+
+def _retired_literals() -> dict[str, int]:
+    """How many times each formally retired figure still appears in ``main.tex``.
+
+    Whitespace is normalised first, because LaTeX wraps: a grep for a body sentence has already
+    returned one false negative on this file by splitting across a line break, and a count that
+    silently drops a wrapped occurrence would be worse than no count at all.
+    """
+    text = re.sub(r"\s+", " ", (ROOT / "report/main.tex").read_text())
+    return {literal: text.count(literal) for literal in _RETIRED_LITERALS}
+
+
 # --------------------------------------------------------------------------------------------
 # (label, fetch, expected, where it appears in main.tex)
 # --------------------------------------------------------------------------------------------
 
 CHECKS: list[tuple[str, object, object, str]] = [
+    (
+        "retired figures still present in main.tex, by occurrence count",
+        _retired_literals,
+        _RETIRED_LITERALS,
+        "whole paper",
+    ),
     # ---- E2, Table 2 (summary) -------------------------------------------------------------
     ("E2 full all mutants", lambda: _summary("full", "all", "mutants"), 13, "Tab.2, abstract"),
     ("E2 full all caught", lambda: _summary("full", "all", "caught"), 12, "Tab.2, abstract"),

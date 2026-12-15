@@ -274,7 +274,7 @@ match the outcome, so a mutant \emph{not} caught where we said it would be is a 
 \textbf{(iii)} Gate order comes from \code{nomad.harness.check.GATES}, never from a runner.
 \textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged; for E2
 their \emph{disagreement} is the result. \code{report/check\_numbers.py} re-derives every CSV-backed
-figure here and exits non-zero on drift --- \textbf{148 figures, all matching} --- with a further 20
+figure here and exits non-zero on drift --- \textbf{149 figures, all matching} --- with a further 20
 listed in its \code{UNCHECKABLE} table beside the command that reproduces each.
 
 \textbf{Host A} is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}:
@@ -537,40 +537,38 @@ Appendix~\ref{sec:limitsfull}. None of them is omitted from the body.}
 
 \textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
 device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
-reports \textbf{774} instead. A live bug in \code{cost/model.py}, not a result: read every
-\code{trn2} cost-model figure discounted, though it does not touch \S\ref{sec:portability}'s G5
-numbers, which are measured on the device.
+reports \textbf{774}. A live bug in \code{cost/model.py}: discount every \code{trn2} cost-model
+figure, though not \S\ref{sec:portability}'s G5 numbers, which are measured on the device.
 
 \textbf{Scope.} The fused block does not exist end to end. As scaffolded it is rejected at
 \textbf{G2} by \code{V-EQUIV} and emits no code; with the pinning edits all six regions lower, every
-region is numerically correct at both bindings on \code{sm86}, and an all-bindings workspace is
-admitted at G5 and timed --- so non-admission is no longer the limitation. What replaces it: at
-\code{D=1024} two timed regions are reproducibly slower than eager, the aggregate never covers all 12
-region$\times$binding rows and its coverage \emph{changes between sessions} (8, then 10, \code{norm}
-never timed at all), and there is no \emph{whole-block} time at all. Multi-region buffer sharing was
-deferred by design; the graph adapter recognizes one bias-free linear and the reference block
-structurally, not arbitrary models. Read neither ``the block lowers'' as ``the block works'' nor
-``admitted at G5'' as ``faster''.
+region is numerically correct at both bindings, and an all-bindings workspace is admitted at G5 and
+timed --- so non-admission is no longer the limitation. What replaces it: at \code{D=1024} two timed
+regions are reproducibly slower than eager, the aggregate never covers all 12 region$\times$binding
+rows and its coverage \emph{changes between sessions} (8, then 10, \code{norm} never timed), and
+there is no \emph{whole-block} time at all. Multi-region buffer sharing was deferred by design; the
+graph adapter recognizes one bias-free linear and the reference block structurally. Read neither
+``the block lowers'' as ``the block works'' nor ``admitted at G5'' as ``faster''.
 
 \textbf{Soundness.} \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing}: one
-admissible shape, no \code{dtype} or rounding, and a silent skip of any product term with two or more
-uninterpreted transcendental factors. \code{V-OOB} is exact for buffer indexing and, for tensor
-indexing, a bug finder over at most 32 shape witnesses; \code{S-UNSUPPORTED} is a conservative
-refusal, not a proof of inexpressibility. The derived G4 floor stops seeing three precision defects,
-one held by nothing but a source-level obligation in a template. And a counterexample from our own
-\code{examples/sdpa.pkir.yaml} --- \textbf{202 of 616} valid-row elements outside tolerance --- is
-seen by \emph{no} static gate, and not by oversight. \textbf{The block's one arithmetic defect was
-found by hardware rather than by any gate we built}: \textbf{153{,}543} predicted mismatches against
-\textbf{153{,}435} measured on the same 157{,}696 elements. The stack caught the block's
-\emph{layout} faults statically and needed silicon for its \emph{arithmetic} one. Compute Sanitizer,
-which the proposal names explicitly, has not been run; where a figure needs it we write \unavail{}.
+admissible shape, no \code{dtype} or rounding, a silent skip of any product term with two or more
+uninterpreted transcendental factors. \code{V-OOB} is exact for buffer indexing and a 32-witness bug
+finder for tensor indexing; \code{S-UNSUPPORTED} is a conservative refusal, not a proof of
+inexpressibility; the derived G4 floor stops seeing three precision defects, one held by nothing but
+a source-level obligation in a template. A counterexample from our own \code{examples/sdpa.pkir.yaml}
+--- \textbf{202 of 616} valid-row elements outside tolerance --- is seen by \emph{no} static gate,
+and not by oversight. \textbf{The block's one arithmetic defect was found by hardware rather than by
+any gate we built}: \textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured over
+157{,}696 elements. The stack caught the block's \emph{layout} faults statically and needed silicon
+for its \emph{arithmetic} one. Compute Sanitizer has not been run; where a figure needs it we write
+\unavail{}.
 
 \textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} E4's two
-arms are the same experiment twice, the one clean device contrast is not what the experiment was
-designed to find, the \code{tests-only} confound is not separable at any sample we can afford, and
-the retry policy has run on only 6 runs of one task (22 retries, every one \code{empty-content}). Of
-13 registered mutant predictions 10 matched, \code{m12} and \code{m13} were caught \emph{earlier}
-than registered, \code{m11} was undecidable where predicted, and one (\code{m12}) was simply wrong.
+arms are the same experiment twice; its one clean contrast, the device, is not what it was designed
+to find; the \code{tests-only} confound is not separable at any sample we can afford; the retry
+policy has run on 6 runs of one task (22 retries, every one \code{empty-content}). Of 13 registered
+mutant predictions 10 matched, \code{m12} and \code{m13} were caught \emph{earlier} than registered,
+\code{m11} was undecidable where predicted, and \code{m12} was simply wrong.
 
 \section{Related work}
 

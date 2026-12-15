@@ -197,7 +197,7 @@ target that is still **2.8× over**. Narration compression cannot close a 3× ov
 compressible subset it is a 6–7% lever on the whole paper.
 
 So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
-The rest is a scope decision. Note also that every one of the 146 checks mirrors a specific sentence,
+The rest is a scope decision. Note also that every one of the 149 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.
 
@@ -238,8 +238,8 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | was | is | why |
 |---|---|---|
 | E2 `full` 12/13 vs `tests-only` 7/13, 5 mutants separating them | **13/13 vs 10/13 with 3 admitted**, 3 mutants separating them | 12-vs-7 was measured on a host that cannot run G4. With G4 live, `m05`, `m11` and `m13` are caught by difftest alone. Both pairs are now in Table 2, labelled by host, and the disagreement is reported as the result. |
-| E1 `0.966×` at `128x1024x3072` | **parity**, no ratio quoted | One draw of a two-valued distribution: `torch_ms` is bimodal, `kernel_ms` is not. 11 draws over 7 sessions. |
-| no measured speedup anywhere | **1.10× at `1000x1000x3000`**, median of 11 draws | — |
+| E1 `0.966×` at `128x1024x3072` | **parity**, no ratio quoted | One draw of a two-valued distribution. Now demonstrated at 32 draws over 28 sessions: the 6 draws above 1.0 are *exactly* the 6 in `torch_ms`'s slow cluster, and session `031522` split 3 high / 2 low across five repeats of one commit, which localises it to per-run dispatch. 26 of 32 draws are below 1.0, so the gap is small but the sign is not balanced. |
+| no measured speedup anywhere | **median 1.109 at `1000x1000x3000`** over 32 draws from 28 sessions, range 1.096–1.127 | Published at three digits with its *n*, not as `1.10×` or `1.11×`: the median crossed the two-decimal boundary when the sweep grew 11 → 32 draws (1.1035 → 1.1090) and will cross back. The claim we lead with is the quantifier — every draw from every session above 1.09 — because an invariant surviving 28 states of the tree is evidence about the quantity, while a tight band inside one cluster of commits is partly evidence about the cluster. |
 | Trainium correctness simulated, timing a cost-model estimate | both **measured on an attached NeuronCore** | `docs/blockers.md` B1. `speedup` stays `null`: no device-side baseline. |
 | 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
 | E4 open | E4 **null on both tasks, for two different reasons** | On `qkv_proj` (96 runs) graph mode's action space is empty — one op, 0 wrote `plan.yaml`. On `attention_block` (12 runs, `ablation_block.csv`) all 12 end `agent-error` with **nothing written at all**, so there is no variance to compare. Neither is evidence about fusion granularity. |
@@ -279,7 +279,7 @@ one cluster was, and it is closed.**
 | `sec:e2detail` | 2,078 | no — body carries 13-vs-10, advantage 3, and one line per mechanism |
 | `sec:e4detail` | 3,334 | no — body carries every headline with its *n* |
 | `sec:limitsfull` | 1,958 | no — all six paragraph headers have body counterparts, verified |
-| `sec:e1detail` | 3,248 | no — body carries parity, 1.10×, the reproducing band, and "no whole-block time" |
+| `sec:e1detail` | 3,248 | no — body carries parity, the 1.109 median, the reproducing band, and "no whole-block time" |
 
 **The one gap, and why it mattered most.** The body *made* the claim that G4's `atol` is "derived per
 shape binding from the case's own operands" and carried **none** of the evidence that it was derived
@@ -309,6 +309,32 @@ round's subtlest defects lived there:
 A number cannot drift without a check firing; a *promise* can. Both unkept promises were found by
 grepping every `\ref` that introduces content with a phrase like "are in" and then opening the
 target. That audit is cheap and worth repeating before submission — it is not automated.
+
+### A fourth, worse one: green and wrong
+
+`check_numbers.py` compares the artifact against a **transcription** of the paper — the `expected`
+column — and deliberately does not parse `main.tex` (`:41`: "a regex over LaTeX would be a second
+thing to trust"). That is the right design and it is not changing. The consequence is a procedure
+the person holding the file has to carry:
+
+> **Edit the prose first and the pin last.**
+
+Update the pin first and the window between the two edits is **green and wrong** — the guard
+compares the artifact to a claim about a paper that does not yet say it, agrees with itself, and
+exits 0. Every downstream reader takes that 0 as "the paper agrees with the artifact"; on
+2026-12-15 the coordinator was one step from committing on exactly that basis, with six superseded
+figures still in `main.tex`. Update the prose first and the window is **red and wrong**, which is
+the safe failure: someone looks.
+
+One check now covers the gap that order leaves open — `_RETIRED_LITERALS`, the only check that
+reads the prose. It is a substring **count**, never an extraction, so it is not a second thing to
+trust. A count rather than an absence test because this paper deliberately carries its own retired
+figures (Table 5's caption keeps four superseded reason strings; §5.4 names the 11-draw band it
+replaced), and an absence test would forbid exactly that honesty — the same trap as a rule banning
+any point quote of `attn`, which would have banned the honest full range. A count fires both ways:
+upward when a retired figure is quoted as current again, downward when the sentence recording the
+supersession is deleted. Whitespace is normalised first, because a grep for a body sentence has
+already produced one false negative on this file by splitting across a line break.
 
 ## Known re-stamps pending
 1. **Two tables diverge between `experiments/` and `results/`.**
@@ -358,7 +384,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **146** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **149** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

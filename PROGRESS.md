@@ -503,14 +503,14 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 15:24:27
+**Last watchdog poll:** 2026-12-15 15:30:46
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 6 | 6775 |
+| REPORT | 6 | 6908 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
@@ -519,7 +519,7 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GPU-LIAISON | 41 | 6487 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 186.51s (0:03:06)`
+**CPU suite:** `561 passed, 92 deselected in 176.54s (0:02:56)`
 <!-- AUTO:END -->
 
 ---
@@ -629,8 +629,15 @@ Kept here because every one of them cost us a real defect first, and none is che
   **I nearly committed on the strength of that green.** Prose first, pin second: that order leaves
   the window **red and wrong**, which is safe because someone looks. The reverse leaves it **green
   and wrong**, which is the worst state the repo can be in. Cheap cover that does not break the
-  design: a **denylist asserting retired literals are absent from `main.tex`** — a substring absence
-  test, not an extraction, so it never becomes a second thing to trust.
+  design: ~~a **denylist asserting retired literals are absent from `main.tex`**~~ — **withdrawn.** I
+  proposed it, then checked what the remaining occurrences of `1.101--1.109` and `11 draws` actually
+  were: all four are *correct historical narration* (`"the boundary when the sweep grew from 11 draws
+  to 32"`, `"the seven sessions curated at the time of that check"`). **A retired figure appearing as
+  the subject of a supersession sentence is the paper working correctly, and a denylist cannot tell
+  that from the figure being asserted** — it would have flagged the four sentences that make the
+  refresh legible, and a guard whose first four hits are false positives is a guard someone switches
+  off. My own error, in the same form as the rest: **a pattern matching the form of the thing rather
+  than the thing.** The ordering rule needs no code and is the part that mattered.
 - **A gap is evidence of separation, not of clustering.** At the parity shape, `torch_ms`'s largest
   gap is 2.645 µs and `kernel_ms`'s is 2.661 µs — near-identical, and opposite in meaning. Torch's
   separates **26 draws from 6**; the kernel's separates **30 from 2**. One is a two-cluster
