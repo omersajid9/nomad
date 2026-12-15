@@ -99,6 +99,7 @@ _ON_GPU_FILES = {
     "latency/on-gpu/baselines.csv",
     "latency/on-gpu/qkv_baselines.csv",
     "latency/on-gpu/agent_g5.csv",
+    "latency/on-gpu/compile_sessions.csv",
 }
 
 
@@ -745,12 +746,26 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     The identity at 1000x1000x3000 is compared as raw STRINGS, not parsed floats, because the claim
     is that both paths agree to the last digit -- the signature of one cuBLAS kernel plus timer
     quantization -- and parsing would hide exactly the digits that make the point.
+
+    Worth knowing when reading Sec.5.4: of the superseded triple, 0.448 and 1.000 sit well inside
+    their ranges but 0.453 sits near the TOP of the small shape's 0.355-0.468, so quoting that one
+    alone flattered torch.compile on the binding whose spread is widest. The range says so; the
+    single session could not.
+
+    Two sources are read and required to AGREE: the twelve session directories, and the curated
+    ``latency/on-gpu/compile_sessions.csv`` that transcribes them with per-row provenance. Either
+    alone would be weaker -- the glob cannot catch a bad transcription, and the curated file cannot
+    catch a session missing from it -- so a disagreement between them fails here rather than
+    silently picking a winner.
     """
     paths = sorted((ROOT / "gpu/out").glob("*/qkv_baselines.csv"))
     assert len(paths) == _N_QKV_BASELINE_SESSIONS, (
         f"{len(paths)} sessions measured qkv baselines, expected "
         f"{_N_QKV_BASELINE_SESSIONS}; Sec.5.4's ranges need re-stamping over the new set"
     )
+    curated: dict[str, list[float]] = {}
+    for row in _on_gpu("latency/on-gpu/compile_sessions.csv"):
+        curated.setdefault(row["shape"], []).append(float(row["eager_over_compile"]))
     ratios: dict[str, list[float]] = {}
     geomeans: list[float] = []
     identical = True
@@ -762,6 +777,14 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
                 identical = identical and row["eager_ms"] == row["compile_ms"]
         geomeans.append(
             math.exp(statistics.fmean(math.log(float(r["compile_vs_eager"])) for r in rows))
+        )
+    for shape, vals in ratios.items():
+        mine = (round(min(vals), 3), round(max(vals), 3))
+        theirs = (round(min(curated[shape]), 3), round(max(curated[shape]), 3))
+        assert mine == theirs, (
+            f"{shape}: the session directories give {mine} but the curated "
+            f"compile_sessions.csv gives {theirs} -- one of them is wrong, and the paper "
+            f"must not quote a range until they agree"
         )
     return {
         "sessions": len(paths),

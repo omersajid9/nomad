@@ -975,12 +975,50 @@ row, and every run's `plan.yaml` is byte-identical to the pristine start. `start
 `4f98df5574e30c2a` on all 12 rows, so both modes began from the same document and the contrast is
 clean — the knob is simply never touched. **0 of 12 runs were admitted at G3.**
 
-The reason is a capability limit rather than a gate: **12 of 12 runs ended as reasoning-only
-aborts** (`model returned no content`), spending the full 32,768-token completion budget in the
-reasoning channel, and **10 of 12 aborted on step 1 having written nothing at all**. That failure
-class was 9 of 96 on `qkv_proj` and is 12 of 12 here; the block prompt is ~9.4k tokens against
-`qkv_proj`'s ~2k. There were **0 invalid-YAML (`parse_updates`) aborts**, so the v2 prompt fix
-holds. Only 2 runs made any submission, and `in_loop_codes` records what they saw.
+The reason is an **output-budget ceiling**, not a gate and not a vague "capability limit", and the
+table says so exactly: in **10 of the 12 rows
+`completion_tokens == reasoning_tokens == 32768 == max_tokens`, with `api_calls: 1` and precisely
+zero content tokens**. The model spent its entire output budget in the reasoning channel and never
+began an answer; the driver's own `reason` has been saying this all along (`model returned no
+content (a reasoning-only response); raise max_tokens or use a content-first model`). The other 2
+rows are the counter-example that rules out "the model cannot answer this task": they ran 7 and 5
+calls for 78,648 and 89,368 completion tokens, averaging ~11-16k per call, i.e. **well under the
+cap** - so content does start, when reasoning happens to finish first.
+
+The failure is **stochastic, not deterministic**, and the per-seed breakdown is what shows it:
+`kernel/full` capped at seeds 1 and 3 but cleared at seed 2; `kernel/tests-only` cleared at seed 1
+and capped at 2 and 3. Same cell is the same prompt, so capping-versus-clearing is **provider
+sampling variation at a fixed prompt** - roughly 1 attempt in 3 gets under the cap. Reading "10 of
+12 at the cap" as a ceiling was an over-read of a high failure rate that has a reachable tail, and
+the ~11-16k-per-call figure above is what makes the variance reading the coherent one: a model that
+usually needs 11-16k tokens but sometimes spends 32k+ reasoning is a variance story.
+
+That is why a retry works at all. `run_agent` re-sends the *identical* prompt by design (a "you
+returned nothing, try again" nudge would be a second prompt variant confounded with the retry) at
+`temperature: 0.0`, so provider nondeterminism is its only mechanism - and that mechanism is not
+negligible. **Measured, not predicted:** the first generation-2 run of `graph/full` took 2
+`empty-content` retries (85,122 tokens) and went the full 8 steps, where all 3 generation-1 runs of
+that cell died on step 1. `temperature: 0.0` is not bit-deterministic here.
+
+**The mode asymmetry is an open question, not a finding.** Generation 1 cleared step 1 in 0 of 6
+`graph` runs against 2 of 6 `kernel` runs, which invites the reading that the arm carrying the
+extra fusion action space is the arm whose prompt exhausts the budget. Two measurements argue
+against it. First, **Fisher two-tailed p = 0.455** - resolving a true 0-vs-33% split needs about 15
+runs per arm. Second, the two arms' prompts are **almost the same document**: rendered from matched
+workspaces they differ by **53 characters over 8 lines** - `mode: graph` versus `mode: kernel`, a
+`start:` path string, and probe-state counters - out of ~32,300 characters, and the `graph` prompt
+is the *shorter* of the two. A 0.16% difference consisting of one word and a path leaves very
+little room for a mechanism. Report the clear rate split by mode rather than pooled, because
+pooling would hide the question; but do not report the asymmetry as established.
+
+The identified-but-**untested** fix is raising `max_tokens`. It is deliberately not pulled in this
+matrix: doing so creates a population that cannot be pooled with these 12 rows or with any T8/T9
+row. Recorded as a known lever, not as a result.
+
+The comparison with `qkv_proj` is a comparison of two populations, not three: 9 of 96 there against
+12 of 12 here, with the block prompt at ~9.4k tokens against ~2k. There were **0 invalid-YAML
+(`parse_updates`) aborts**, so the v2 prompt fix holds. Only 2 runs made any submission, and
+`in_loop_codes` records what they saw.
 
 **The diagnostic was not usable by this model on this repair.** A fresh workspace stops with one
 `L-TEMPLATE` on `kernels/norm.pkir.yaml` whose own text names the two-line fix, and the message

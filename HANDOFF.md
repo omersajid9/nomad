@@ -127,11 +127,29 @@ Each of these cost real time or real money to establish. None is obvious from th
   with **zero content tokens** and `api_calls: 1` — the model spent its entire output budget
   reasoning and never began an answer. The driver's own `reason` string says so: *"raise max_tokens
   or use a content-first model"*. The 2 rows that did produce content ran 5 and 7 calls at 78,648 and
-  89,368 completion tokens. So **a retry re-rolls a condition that was budget-deterministic in 10 of
-  12 cases**; expect stage 1's retry arm to show little improvement, and read that as evidence about
-  the mechanism rather than as a failed intervention. The honest lever here is `max_tokens`, which is
-  deliberately held fixed so the measured population stays comparable — if it is ever raised, that is
-  a new population and must not be pooled with these rows.
+  89,368 completion tokens, i.e. **~11–16k per call, well under the cap** — so the model is not
+  incapable of the task.
+- **The cap is stochastic, not deterministic — check this before predicting what a retry does.** My
+  first reading was that the budget ceiling is deterministic and retries therefore cannot help. The
+  per-seed breakdown refutes it: `kernel/full` **seed 2 cleared** (7 calls, 78,648 tokens) while seeds
+  1 and 3 capped, and `kernel/tests-only` **seed 1 cleared** (5 calls) while seeds 2 and 3 capped.
+  Same cell means the same prompt at `temperature: 0.0`, so clearing vs capping is **provider sampling
+  variation**, not prompt content. Per-attempt clear rate is **2 of 6 in kernel mode, 0 of 6 in graph
+  mode**. A retry therefore *does* have a mechanism, and at ~1/3 per attempt two retries should clear
+  roughly 70% of kernel steps. **Do not describe these aborts as deterministic.**
+- **Do NOT revive the "graph mode's prompt exhausts the budget" story. It was measured and it died.**
+  graph cleared 0/6, kernel 2/6, which looks like a mechanism and is not: Fisher two-tailed
+  **p = 0.455**, and `render_prompt` is one function for both modes — rendered from matched
+  workspaces the arms differ by **53 characters out of ~32,300**, one word plus a path, with the
+  graph prompt the **shorter** one. Graph mode's extra affordance is the single token `graph` in an
+  embedded `task.yaml`, not extra instructions. Report clear rates split by mode as an **open
+  question with the p-value**, never as a finding. This is the live example of the trap this project
+  is about: a tidy causal story about our own system, on n=12, one diff away from the paper.
+- **The retry policy is confirmed to work, on evidence, not inference.** Stage-1 row 1 (`graph/full`)
+  took 2 `empty-content` retries and ran the **full 8 steps**, where all 3 generation-1 runs of that
+  cell died at step 1 having written nothing. Ledger reconciles: `api_calls 10 == steps 8 + retries 2`.
+- The honest additional lever is `max_tokens`, deliberately held fixed so the measured population
+  stays comparable — if it is ever raised, that is a new population and must not be pooled.
 - **`pad: zero` is not a generic fix for a `V-OOB` overhang.** It is safe exactly when the padded
   lane is never read by a reduction a valid element depends on. The NKI lowering **refuses it
   outright** and clips instead.

@@ -45,11 +45,33 @@ ran a few hundred words low; the figures below supersede them.
 | `6fe7142` | 13,597 | block G2 rejection |
 | `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
-| working tree | **14,393** | inverted-hazard clause |
+| working tree | **14,443** | inverted-hazard clause, cross-session `torch.compile` |
 
 The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
 authorised cut so far has been swamped within a day**, which is the number that matters for planning:
 compression is running at roughly an eighth of the rate of accrual.
+
+**A reported count of ~11,800 reconciles exactly and is not a disagreement**: 14,430 by section,
+minus the abstract (571), §6 Limitations (1,644) and §8 Conclusion (453), is **11,762**. Those three
+all ship, so the planning figure is the larger one.
+
+By section, which is where the structural decision actually lives:
+
+| section | words | share |
+|---|---:|---:|
+| abstract + preamble | 571 | 4% |
+| §1 Introduction | 587 | 4% |
+| §2 The separation | 637 | 4% |
+| §3 The ordered gate stack | 883 | 6% |
+| §4 Implementation | 343 | 2% |
+| **§5 Evaluation** | **8,955** | **62%** |
+| §6 Limitations | 1,644 | 11% |
+| §7 Related work | 357 | 2% |
+| §8 Conclusion | 453 | 3% |
+
+**§5 is 62% of the paper and §§1–4 together are 17%.** No amount of tightening in the framing
+sections moves the total; any real reduction is a decision about how many of the six experiments
+§5 reports, which is why this is a scope call and not an editing one.
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,

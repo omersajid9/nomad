@@ -8,14 +8,25 @@ checks. Mutating the document therefore mutates the kernel, which the gate study
 
 For examples/qkv_proj.pkir.yaml the output is tests/gpu/qkv_tile_kernel.cu with its constants read
 from the document, so the two kernels must agree bit for bit.
+
+Realizing exactly what is declared has one consequence this template refuses to realize *quietly*:
+an operand copy with no `pad: zero` over an axis the grid or trip count covers with `ceil_div`
+becomes an unguarded out-of-bounds global read, where the Trainium lowering of the same document
+clips the slice instead. `UnguardedRead` locates each such read, `overhang_banner` puts it in the
+emitted source with a `#warning`, and `LoweredKernel.meta` carries it into `lowered/<group>.json`.
+It is a warning and not an `L-*` refusal on purpose; see `UnguardedRead` and
+tests/unit/test_portability_overhang.py for why refusing would be the wrong answer.
 """
 
 from __future__ import annotations
 
+import ast
+import functools
 import hashlib
 import re
+import textwrap
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from string import Template
 from typing import Any, ClassVar
 
@@ -109,6 +120,123 @@ _LOOP = "/body/1/for/body"
 
 
 @dataclass(frozen=True)
+class UnguardedRead:
+    """An operand copy left unpadded whose last tile *provably* reads past its tensor's extent.
+
+    This is the sm86 half of a backend divergence the IR cannot currently express. `pad: zero` and
+    an unpadded copy are the only two spellings a v0.3 document has for a tile that overhangs, and
+    neither says "clip": `lowering/nki/vector_region.py` realizes the overhang by shortening the
+    slice (`<axis>_n = min(<TILE>, <param> - <axis>0)`) and never materializes the absent lanes,
+    while this template has no clipped-read spelling and emits the load unguarded -- a real
+    out-of-bounds global read. Same document, an intersection on trn2 and a fault on sm86, which
+    docs/portability-contract.md §3 says must not happen. See that file's B13 for the v0.4 key.
+
+    Reported only where the overhang is *provable*, never where it is merely unproven: the covering
+    span must be exactly `ceil_div(<axis>, tile.<t>)` and the document must not `assume` the axis
+    is a tile multiple. A shortened trip count such as m11's `ceil_div(K, tile.k) - 1` reads fewer
+    tiles, so it is not reported here -- a wrong kernel, but not this wrong.
+    """
+
+    operand: str  # "A" or "B"
+    pointer: str  # JSON Pointer to the copy step that reads out of extent
+    axis: str  # the declared extent the read runs past, e.g. "M" or "K"
+    tile: int  # the tile extent along that axis
+    span: str  # the PKIR text of the grid or trip expression that covers the axis
+
+    @property
+    def summary(self) -> str:
+        """One line naming the read, the axis it overruns and the `assume` that would excuse it."""
+        return (
+            f"operand {self.operand} at {self.pointer} declares no `pad: zero`, and "
+            f"`{self.span}` covers {self.axis} in tiles of {self.tile}, so its last tile reads up "
+            f"to {self.tile - 1} elements past the end of {self.axis}; declare `pad: zero`, or "
+            f'`assume: ["{self.axis} % {self.tile} == 0"]`'
+        )
+
+
+def _proves_multiple(assume: tuple[tuple[str, str], ...], axis: str, tile: int) -> str | None:
+    """The `assume` clause proving `axis % tile == 0`, or None when the document proves nothing.
+
+    Exactly two forms prove it and both are checked literally: `AXIS % n == 0` where `tile` divides
+    `n`, and `AXIS == n` where `tile` divides `n`. Everything else proves nothing, which is the
+    conservative direction here -- `K % 8 == 0` does not make `K % 32 == 0`, and reading a
+    weaker divisibility as a stronger one is how an out-of-bounds read would stay quiet.
+    """
+    for _cpp, text in assume:
+        try:
+            node = ast.parse(text, mode="eval").body
+        except SyntaxError:  # pragma: no cover - `match` has already rejected unparsable text
+            continue
+        match node:
+            case ast.Compare(
+                left=ast.BinOp(
+                    left=ast.Name(id=str(name)),
+                    op=ast.Mod(),
+                    right=ast.Constant(value=int() as modulus),
+                ),
+                ops=[ast.Eq()],
+                comparators=[ast.Constant(value=int() as zero)],
+            ) if (
+                name == axis
+                and not isinstance(modulus, bool)
+                and not isinstance(zero, bool)
+                and zero == 0
+                and modulus % tile == 0
+            ):
+                return text
+            case ast.Compare(
+                left=ast.Name(id=str(name)),
+                ops=[ast.Eq()],
+                comparators=[ast.Constant(value=int() as pinned)],
+            ) if name == axis and not isinstance(pinned, bool) and pinned % tile == 0:
+                return text
+    return None
+
+
+def _covers(span: str, axis: str) -> bool:
+    """True when `span` is exactly `ceil_div(<axis>, tile.*)`: the form that provably covers `axis`.
+
+    Any other expression may stop short of the extent, and an overhang that cannot be proved is
+    not reported, so an unrecognized span answers False.
+    """
+    try:
+        node = ast.parse(span, mode="eval").body
+    except SyntaxError:  # pragma: no cover - `to_cpp` has already rejected unparsable text
+        return False
+    match node:
+        case ast.Call(
+            func=ast.Name(id="ceil_div"),
+            args=[ast.Name(id=str(name)), ast.Attribute(value=ast.Name(id="tile"))],
+            keywords=[],
+        ):
+            return name == axis
+    return False
+
+
+def _unguarded_reads(
+    *,
+    operands: tuple[tuple[str, str, str, str, int], ...],
+    pad: tuple[bool, bool],
+    contracted: tuple[str, str, int],
+    assume: tuple[tuple[str, str], ...],
+) -> tuple[UnguardedRead, ...]:
+    """Every provable out-of-extent read in the two operand copies, in document order.
+
+    `operands` is (label, pointer, row axis, row span, row tile) per copy; `contracted` is the
+    (axis, trip expression, tile) the two copies share.
+    """
+    k_axis, trips, bk = contracted
+    out: list[UnguardedRead] = []
+    for (label, pointer, axis, span, extent), padded in zip(operands, pad, strict=True):
+        if padded:  # the copy declares the zero-fill predicate; the template emits it
+            continue
+        for name, text, width in ((axis, span, extent), (k_axis, trips, bk)):
+            if _covers(text, name) and not _proves_multiple(assume, name, width):
+                out.append(UnguardedRead(label, pointer, name, width, text))
+    return tuple(out)
+
+
+@dataclass(frozen=True)
 class GemmRegion:
     """What the template needs from a matched document."""
 
@@ -132,6 +260,9 @@ class GemmRegion:
     #: `True` when the document merges the epilogue into one `acc` -> tensor copy, so the
     #: realization stages one MMA fragment per warp instead of a declared tile-sized buffer.
     merged_epilogue: bool = False
+    #: Operand reads this template must emit unguarded even though they provably leave the
+    #: tensor. Empty is an answer: the copies are padded, or the extents are tile multiples.
+    unguarded: tuple[UnguardedRead, ...] = ()
 
     @property
     def threads(self) -> int:
@@ -340,6 +471,21 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     _expect(warps[0] * warps[1] == workers, f"{where}/{workers_key}", f"expected {warps}")
 
     names = {m: "M", n: "N", k: "K", "tile.m": "BM", "tile.n": "BN", "tile.k": "BK"}
+    pad = (load_a.get("pad") == "zero", load_b.get("pad") == "zero")
+    assume = tuple(
+        (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
+    )
+    # Decided here, where the PKIR spelling of the grid and the trip count is still in hand: the
+    # C++ the region carries has already lost `ceil_div` to its expansion.
+    unguarded = _unguarded_reads(
+        operands=(
+            ("A", f"{_LOOP}/0/copy", m, str(doc["grid"]["bm"]), bm),
+            ("B", f"{_LOOP}/1/copy", n, str(doc["grid"]["bn"]), bn),
+        ),
+        pad=pad,
+        contracted=(k, str(loop["trips"]), bk),
+        assume=assume,
+    )
     region = GemmRegion(
         kernel=kernel,
         tile=(bm, bn, bk),
@@ -350,7 +496,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         warps=warps,
         fill=float(fill.get("value", 0.0)),
         async_copy=(load_a.get("async") is True, load_b.get("async") is True),
-        pad=(load_a.get("pad") == "zero", load_b.get("pad") == "zero"),
+        pad=pad,
         mask=store.get("mask") is True,
         full_edge=bool(_slots(mm, "wait") & {f"{a_buf}.full", f"{b_buf}.full"}),
         free_edge=f"{a_buf}.free" in _slots(load_a, "wait")
@@ -358,10 +504,9 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         out_edge=f"{c_buf}.full" in _slots(store, "wait"),
         trips=to_cpp(loop["trips"], names, "/body/1/for/trips"),
         grid=tuple(to_cpp(doc["grid"][g], names, f"/grid/{g}") for g in ("bm", "bn")),
-        assume=tuple(
-            (to_cpp(p, names, f"/assume/{i}"), str(p)) for i, p in enumerate(doc.get("assume", []))
-        ),
+        assume=assume,
         merged_epilogue=merged,
+        unguarded=unguarded,
     )
     _expect(set(doc["grid"]) == {"bm", "bn"}, "/grid", "expected bm and bn")
     _expect(
@@ -387,6 +532,11 @@ class LoweredKernel:
     source: str  # CUDA C++
     region: GemmRegion
     cuda_cflags: tuple[str, ...]
+    #: Realization facts the harness copies verbatim into `lowered/<group>.json`
+    #: (`harness/lower.py` reads `kernel.meta`). A *field* and not a property: three subclasses
+    #: inherit this class and `LoweredRmsNormKernel` declares `meta` as a field of its own, which a
+    #: read-only property here would shadow -- its `__init__` could then no longer set it.
+    meta: dict[str, Any] = field(default_factory=dict)
     # Declared arity of the generated host entry. The difftest harness asks the artifact rather
     # than regex-ing the emitted C++; this is a class attribute, so the emitted source is unchanged.
     inputs: ClassVar[tuple[str, ...]] = ("x", "w")
@@ -432,22 +582,64 @@ def lower(doc: Mapping, target: CudaTarget = SM86) -> LoweredKernel:
     source = emit(region, target)
     digest = hashlib.sha256(source.encode()).hexdigest()[:12]
     flags = ("-O3", f"-gencode=arch=compute_{target.arch},code=sm_{target.arch}")
-    return LoweredKernel(f"nomad_{region.kernel}_{digest}", region.kernel, source, region, flags)
+    return LoweredKernel(
+        f"nomad_{region.kernel}_{digest}",
+        region.kernel,
+        source,
+        region,
+        flags,
+        meta=unguarded_meta(region.unguarded),
+    )
 
 
-def _load(buf: str, ld: str, src: str, rows: str, row0: str, async_copy: bool, pad: bool) -> str:
-    """One 16-byte chunk of an operand copy: global row `row0 + r`, columns `k0 + col` onward."""
+def unguarded_meta(reads: tuple[UnguardedRead, ...]) -> dict[str, Any]:
+    """`unguarded_reads` for `lowered/<group>.json`, written even when there are none.
+
+    The empty list is the informative case: an artifact reader can tell "this backend checked and
+    found none" from "this backend never looked", which is the same distinction contract §7 draws
+    for an absent capability. Every committed document lands here empty.
+    """
+    return {
+        "unguarded_reads": [
+            {
+                "pointer": read.pointer,
+                "operand": read.operand,
+                "axis": read.axis,
+                "tile": read.tile,
+                "span": read.span,
+                "detail": read.summary,
+            }
+            for read in reads
+        ]
+    }
+
+
+def _load(
+    buf: str,
+    ld: str,
+    src: str,
+    rows: str,
+    row0: str,
+    async_copy: bool,
+    pad: bool,
+    note: str = "",
+) -> str:
+    """One 16-byte chunk of an operand copy: global row `row0 + r`, columns `k0 + col` onward.
+
+    `note` is appended to the unguarded comment when the read provably leaves the tensor, so the
+    hazard is named at the instruction and not only in the banner above (see `UnguardedRead`).
+    """
     gmem = f"{src} + static_cast<size_t>({row0} + r) * K + k0 + col"
     smem = f"{buf} + r * {ld} + col"
     guard = f"const bool ok = {row0} + r < {rows} && k0 + col < K;  // pad: zero\n    "
     if async_copy and pad:
         return f"{guard}cp_async_16({smem}, ok ? {gmem} : {src}, ok);"
     if async_copy:
-        return f"cp_async_16({smem}, {gmem}, true);  // no pad declared: unguarded"
+        return f"cp_async_16({smem}, {gmem}, true);  // no pad declared: unguarded{note}"
     load = f"*reinterpret_cast<const uint4*>({gmem})"
     if pad:
         return f"{guard}*reinterpret_cast<uint4*>({smem}) = ok ? {load} : make_uint4(0, 0, 0, 0);"
-    return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded"
+    return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded{note}"
 
 
 #: One shared buffer to declare: (C type, name, C++ dimensions, bytes, static alignment).
@@ -535,6 +727,43 @@ def _epilogue(r: GemmRegion, target: CudaTarget, store: str) -> str:
     }}"""
 
 
+#: Why an unguarded overhanging read is a portability defect and not merely a fast path. Emitted
+#: into the kernel so the hazard travels with the artifact, and ended by `#warning` so the
+#: *toolchain* says it too -- a backend that cannot realize what a document requires should not be
+#: the only party that knows. Inside `namespace {` so `device_source` keeps it for `nvcc -ptx`.
+_OVERHANG_BANNER = """// ===========================================================================
+// PORTABILITY WARNING -- UNGUARDED OUT-OF-EXTENT GLOBAL READ (contract B13)
+// ---------------------------------------------------------------------------
+// This document leaves an operand copy unpadded over an axis its own grid or trip count covers
+// with `ceil_div`, so the last tile reads past the end of the tensor. The Trainium lowering
+// realizes that overhang by CLIPPING the slice and never touches the absent lanes; this template
+// has no spelling for a clipped read, so it emits the load unguarded and the device performs a
+// genuine out-of-bounds global load. One document, an intersection on trn2 and a fault on sm86.
+//
+// Repair, in order of preference: declare `pad: zero` on the copy (correct for a contracted
+// operand, whose padded lanes contribute 0 to the dot product), or `assume` the axis is a tile
+// multiple (correct when the caller can promise it). Neither is right for a reduction whose trip
+// count must shorten -- that is what contract B13's `clip` key is for.
+//
+$reads// ===========================================================================
+#warning "nomad: unguarded out-of-extent global read -- see the PORTABILITY WARNING above"
+"""
+
+
+def overhang_banner(reads: tuple[UnguardedRead, ...]) -> str:
+    """The in-source warning for `reads`, or `""` when there is nothing to warn about.
+
+    Empty must render as the empty string rather than a blank line: a document whose copies are
+    padded lowers byte for byte as it did before this check existed, which is what lets
+    `tests/unit/test_lowering_sdpa.py`'s frozen sha256 of `examples/qkv_proj.pkir.yaml` stand.
+    """
+    if not reads:
+        return ""
+    wrap = functools.partial(textwrap.wrap, width=94, initial_indent="//   ")
+    listed = "".join("\n".join(wrap(r.summary, subsequent_indent="//     ")) + "\n" for r in reads)
+    return Template(_OVERHANG_BANNER).substitute(reads=listed)
+
+
 def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
     any_async = any(r.async_copy)
     full = "__syncthreads();  // operand `full`: stage s is visible to every warp"
@@ -549,6 +778,16 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
     checks = "".join(
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
+    # Which axes each unpadded copy provably overruns, named at the load itself.
+    overrun: dict[str, list[str]] = {"A": [], "B": []}
+    for read in r.unguarded:
+        overrun[read.operand].append(read.axis)
+    notes = {
+        operand: f" -- READS PAST {', '.join(axes)} (see the PORTABILITY WARNING above)"
+        if axes
+        else ""
+        for operand, axes in overrun.items()
+    }
     epilogue: SmemDecl = (
         ("float", "Fs", "[WARPS_M * WARPS_N][MMA_M][LDC]", r.epilogue_bytes, 16)
         if r.merged_epilogue
@@ -561,7 +800,7 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         epilogue,
     ]
     setup, smem_arg = smem_setup("gemm_kernel", r.shared_bytes_aligned, dynamic)
-    return _CU.substitute(
+    source = _CU.substitute(
         kernel=r.kernel,
         target=target.name,
         bm=r.tile[0],
@@ -578,8 +817,8 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         ldb=r.ldb,
         ldc=r.ldc,
         chunk=target.chunk_bytes // 2,
-        load_a=_load("As_st", "LDA", "X", "M", "m0", r.async_copy[0], r.pad[0]),
-        load_b=_load("Bs_st", "LDB", "W", "N", "n0", r.async_copy[1], r.pad[1]),
+        load_a=_load("As_st", "LDA", "X", "M", "m0", r.async_copy[0], r.pad[0], notes["A"]),
+        load_b=_load("Bs_st", "LDB", "W", "N", "n0", r.async_copy[1], r.pad[1], notes["B"]),
         fill=f"{r.fill!r}f",
         trips=r.trips,
         commit="cp_async_commit();" if any_async else "// no async copies: nothing to commit",
@@ -595,6 +834,10 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         grid_m=r.grid[0],
         grid_n=r.grid[1],
     )
+    # Inserted rather than templated: a region with nothing to warn about must lower to exactly
+    # the bytes it lowered to before, or the frozen qkv_proj sha256 moves for no reason.
+    banner = overhang_banner(r.unguarded)
+    return source.replace("namespace {\n", f"namespace {{\n\n{banner}", 1) if banner else source
 
 
 _CU = Template(r"""// PKIR kernel `$kernel` lowered for $target by nomad.lowering.cuda.

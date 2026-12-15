@@ -907,7 +907,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
         #: binding selected. The results stay **per binding**, not per document: that is what keeps
         #: `difftest/groups.py::_run_case`'s "a crash is a result, not an error" true of a binding,
         #: and what keeps `metrics.difftest[region]` the one-row-per-shape table it has always been.
-        rows: list[tuple[ShapeResult, str] | None] = [None] * len(bindings)
+        rows: list[tuple[ShapeResult, str | None] | None] = [None] * len(bindings)
         for index, document in enumerate(chosen.documents):
             positions = [at for at, choice in enumerate(chosen.choices) if choice.index == index]
             name = artifact_name(group.id, document, only=len(chosen.documents) == 1)
@@ -965,7 +965,8 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 choice.refusal
                 or f"no document covers shape binding {_binding_label(choice.binding)}"
             )
-            rows[at] = (ShapeResult(_binding_label(choice.binding), ok=False, error=refusal), "")
+            # `None` for the document, because no document produced it -- that is the point.
+            rows[at] = (ShapeResult(_binding_label(choice.binding), ok=False, error=refusal), None)
         produced = [pair for pair in rows if pair is not None]
         if produced:
             difftest_metrics[group.id] = [

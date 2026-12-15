@@ -37,8 +37,72 @@ import yaml
 BINDINGS = {1024: "B=2, S=77, H=16 (head_dim 64)", 256: "B=1, S=8, H=8 (head_dim 32)"}
 
 
+def rewrite_for_binding(run_dir: Path, d: int) -> tuple[bool, str]:
+    """Regenerate **every** region's document for this binding, via `kernel_doc_for_binding`.
+
+    This supersedes `pin_divisor` below and does strictly more. The divisor was never the only
+    per-binding literal in the block: the `attn`, `split` and `merge` regions each fix the head
+    dimension to one unlooped `tile.k`, scaffolded **64 wide**, so at `D=256` (head_dim 32) their
+    emitted entries refuse by name -- which is correct behaviour and also four G4 verdicts we never
+    get. `kernel_doc_for_binding` is the harness's own answer to that: it returns a document whose
+    tile, baked-in literals and `assume` are all consistent with one binding, and its docstring
+    names itself "the single function the binding-selection wiring should call".
+
+    At the time of writing **nothing in `src/` calls it** -- only `tests/`. So the scaffold still
+    emits the 64-wide document at both bindings, and a G4 run gets the same `head_dim == 32`
+    refusals it got before the function existed. Calling it from here is what makes the second
+    binding measurable without touching `src/` or weakening a guard; the production wiring is
+    routed and is not ours.
+    """
+    try:
+        from nomad.devicespec.spec import load_device_from_path
+        from nomad.graph.plan import PlanDoc
+        from nomad.graph.schema import GraphDoc
+        from nomad.harness.templates import kernel_doc_for_binding
+    except ImportError as exc:  # a tree without the function is a tree that cannot do this
+        return False, f"cannot import the binding-selection path ({exc}); is this tree current?"
+
+    graph_path, plan_path = run_dir / "graph.yaml", run_dir / "plan.yaml"
+    if not graph_path.is_file() or not plan_path.is_file():
+        return False, f"{run_dir} has no graph.yaml/plan.yaml: is this a workspace?"
+    graph = GraphDoc.model_validate(yaml.safe_load(graph_path.read_text(encoding="utf-8")))
+    plan = PlanDoc.model_validate(yaml.safe_load(plan_path.read_text(encoding="utf-8")))
+
+    binding = binding_for(run_dir, d)
+    if binding is None:
+        return False, f"task.yaml declares no binding with D == {d}"
+
+    device = run_dir / "devicespec.yaml"
+    device_name = load_device_from_path(device).name if device.is_file() else "sm86"
+
+    written = []
+    for group in plan.groups:
+        doc = kernel_doc_for_binding(graph, plan, group, device_name, binding)
+        path = run_dir / "kernels" / f"{group.id}.pkir.yaml"
+        path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+        written.append(f"{group.id}(tile.k={doc.get('tile', {}).get('k')})")
+    return True, f"regenerated {len(written)} regions for {binding}: {' '.join(written)}"
+
+
+def binding_for(run_dir: Path, d: int) -> dict[str, int] | None:
+    """The `task.yaml` shape binding whose `D` is `d`, or `None`."""
+    task_path = run_dir / "task.yaml"
+    if not task_path.is_file():
+        return None
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8")) or {}
+    for candidate in (task.get("shape_sets") or {}).get(task.get("shapes"), []):
+        if int(candidate.get("D", -1)) == d:
+            return {k: int(v) for k, v in candidate.items()}
+    return None
+
+
 def pin_divisor(run_dir: Path, d: int) -> tuple[bool, str]:
-    """Declare `assume: ["D == d"]` and set the mean divisor to `d`. Idempotent."""
+    """Declare `assume: ["D == d"]` and set the mean divisor to `d`. Idempotent.
+
+    Kept as the `--pin-only` fallback: it is what to use against a tree whose
+    `kernel_doc_for_binding` is missing or broken, and it is the edit the `V-EQUIV` diagnostic
+    actually asks for. It fixes `norm` and nothing else.
+    """
     path = run_dir / "kernels" / "norm.pkir.yaml"
     if not path.is_file():
         return False, f"{path} not found: is this an attention_block workspace?"
@@ -80,6 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", required=True, help="an `init attention_block` workspace")
     parser.add_argument("--out", help="copy the G4 report JSON here, for curation off the host")
+    parser.add_argument(
+        "--pin-only",
+        action="store_true",
+        help="only pin norm's divisor, leaving the head-dim regions 64-wide (the old behaviour; "
+        "use against a tree without kernel_doc_for_binding)",
+    )
     parser.add_argument("--d", type=int, default=1024, choices=sorted(BINDINGS), help="which D")
     parser.add_argument(
         "--upto",
@@ -90,8 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     run_dir = Path(args.run_dir)
-    ok, note = pin_divisor(run_dir, args.d)
-    print(f"# pin D == {args.d} [{BINDINGS[args.d]}]: {note}")
+    if args.pin_only:
+        ok, note = pin_divisor(run_dir, args.d)
+        how = "pin-only (norm's divisor; the head-dim regions stay 64-wide)"
+    else:
+        ok, note = rewrite_for_binding(run_dir, args.d)
+        how = "per-binding documents for every region"
+    print(f"# D == {args.d} [{BINDINGS[args.d]}] via {how}:\n#   {note}")
     if not ok:
         return 1
 

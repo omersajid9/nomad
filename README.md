@@ -48,6 +48,15 @@ RMSNorm/SDPA/layout regions remain `S-UNSUPPORTED` until the PKIR v0.2 construct
 
 ## Quickstart
 
+**Reproducing the paper's numbers?** Start at [`ARTIFACT.md`](ARTIFACT.md), not here. It maps each
+claim to the command that produces it and is explicit about which of three hardware situations
+(CPU-only, NVIDIA, Trainium) reproduces what — several results are `unavailable` by design rather
+than broken, and it says which. `scripts/hw_probe.sh` tells you which situation you are in.
+
+> **Spending warning:** `nomad agent` loads `.env` from the current directory and has no `--dry-run`,
+> so any in-repo invocation with a key present spends real money. Use `NOMAD_NO_DOTENV=1` (or
+> `scripts/agent_dryrun.sh`) to exercise the agent path without a provider call.
+
 ```sh
 uv sync                                   # Python 3.11 + deps (torch included)
 uv run pytest -m "not gpu and not nki"    # CPU-only subset, what CI runs

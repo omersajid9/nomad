@@ -203,6 +203,23 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > done
 > ```
 >
+> **Updated: this can now be 12 of 12, not 8-pass/1-mismatch/3-refused.** `block_g4.py` no longer
+> just pins `norm`'s divisor — it regenerates **every** region's document for the binding you ask
+> for, through the harness's own `kernel_doc_for_binding`. Verified here at both bindings:
+>
+> | binding | `attn`/`split`/`merge` tile | emitted `BK` | `SCORE_SCALE` | G3 |
+> |---|---|---|---|---|
+> | D=1024 | `tile.k = 64` | `BK = 64` | `0.125` | admitted, 6 regions |
+> | D=256 | `tile.k = 32` | `BK = 32` | `0.1767766952966369` | admitted, 6 regions |
+>
+> `0.125 = 64**-0.5` and `0.1767766952966369 = 32**-0.5`, so the score scale tracks the head dimension
+> rather than being frozen at one binding's value. **That is what removes the four D=256 refusals** —
+> they were never a defect, they were the emitted entry correctly declining a 32-wide shape from a
+> 64-wide document. No guard was weakened to get here.
+>
+> Use `--pin-only` to reproduce the previous behaviour (divisor only, head-dim regions stay 64-wide)
+> if you ever need to compare against the earlier run.
+>
 > `block_g4.py` pins the divisor mechanically (`assume: ["D == <n>"]` plus the matching operand),
 > is idempotent, refuses loudly if the scaffold's shape has changed rather than guessing, and prints
 > the per-region table with `atol`/`rtol` and the oracle. `--out` writes the report JSON tagged with
@@ -1149,9 +1166,48 @@ started and no further spend happens without the explicit $4.00 funding decision
 > four retries at 5x worst-case spend. If T10 still shows 0 repairs, check the `no-updates` count
 > before concluding anything about the agent.
 
+> **PROBE RECEIVED AND VERIFIED — `20261215-053444`, and it is a better result than its own commit
+> message claims. Go ahead with the matrix.** You ran one seed before the matrix, which is exactly
+> the discipline this file asks for. What it establishes, read from `agent/ablation.csv` and the
+> workspace `log.jsonl` rather than from the summary:
+>
+> | | |
+> |---|---|
+> | `driver_sha256` | **`c9e85fe119f17ca7`** — the retry driver, so you did pull it |
+> | `max_retries` | 2 |
+> | `agent_status` | **`max-steps`** — the loop survived its whole budget instead of aborting |
+> | `steps_used` / `attempts` / `retries` | 6 / 6 / **0** |
+> | in-loop codes | **`D-MISMATCH` x14**, `L-TEMPLATE` x2 |
+> | repairs | **0** |
+>
+> **Why this is the cleanest data point we have on the actual question.** The headline "0 of 7
+> repairs" was confounded: every one of those seven died on the empty-completion seam, so it measured
+> our driver and not the agent. This run has **zero** driver interference — no aborts, no retries
+> fired, the full six steps — and the agent was shown a numeric mismatch **fourteen times**. It still
+> repaired nothing. That is the first time the question has been asked cleanly, and the answer did not
+> change. **n = 1 seed**, which is why the matrix is worth running.
+>
+> **Two things not to conclude from it.** First, `retries: 0` means the retry policy **never fired**,
+> so this run is no evidence at all about the retry policy — the improvement from `agent-error` to
+> `max-steps` cannot be credited to it here. At the measured per-call abort rate on `qkv_proj`
+> (p = 0.141), six clean calls in a row has probability `0.859^6` ~ **40%**, so this is comfortably
+> luck rather than the policy working. Second, `tests-only` is the arm that *admits* broken kernels,
+> so "survived 6 steps" is not "did well".
+>
+> **One thing in it corroborates an earlier finding independently:** `reasoning_tokens` 88,503 of
+> `completion_tokens` 92,154 — **96% of output was reasoning**, ~14,750 per call, against a 32,768
+> cap. That matches the ~15.5k/call we measured on the `tests-only` arm from a different session
+> entirely. The model is spending its budget thinking and emitting almost no document.
+>
+> **Costing the matrix from your own probe, which is what the probe was for.** Account delta
+> **$0.024952** for one run (list `$0.018842`, provider `$0.017547`; account/list = **1.32x**, below
+> the 1.60–1.82x we had been budgeting against, so that range is a floor and not a constant). A
+> 12-run matrix should land near **$0.30**, against **~$3.77 remaining**. That is comfortable — which
+> is exactly when to keep the discipline rather than drop it. Report the account delta either way.
+
 **Sequencing: T5 (the block G4 re-run) comes first.** It is cheap, it is the only thing blocking the
 proposal's §3(1) table, and it costs no API budget. T10 spends real money and answers a question that
-will still be there in an hour.
+will still be there in an hour — and its probe has now answered the feasibility half for free.
 
 **The question.** Across T8 and T9 the agent was shown a numeric `D-MISMATCH` and asked to fix it
 **7 times, and repaired it 0 times.** That looks damning, and it is the single most quotable number

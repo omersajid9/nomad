@@ -606,3 +606,87 @@ If v0.4 is ever scoped from this text, note the split above: "give the accumulat
 addressing" fixes cause (1), which is two of the four fences. Cause (2) survives it. Recording the
 reasoning so the next person does not have to rediscover why the steps look asymmetric: it is not
 that vector steps are inherently slot-free, it is that v0.2 assumed a tier that sm86 does not have.
+
+### 10.7 An overhanging `copy` slice has no spelling for "clip", and the backends disagree
+
+This one is a live violation of §1 rather than a gap in coverage, so it is written up here with the
+same discipline as §10.6: what the two backends actually do, measured; why no document edit fixes
+it; and the v0.4 key that would.
+
+**The spec asserts both readings.** `docs/pkir-spec.md` §5, in a single sentence, says that every
+`copy` slice "is the intersection of its affine range with the tensor or buffer extent" **and** that
+`pad: zero` on reads and `mask: true` on the store are "what make ragged `M`/`N` safe". Those are
+two different programs for the last tile of a ragged axis, and each backend implemented one:
+
+| | what it emits for an unpadded overhanging read | consequence |
+|---|---|---|
+| **trn2** (`lowering/nki/vector_region.py`) | `<axis>_n = min(<TILE>, <param> - <axis>0)`, and every downstream tile slice uses the shortened extent | the absent lanes are **never materialized**; a reduction's trip count shortens with them |
+| **sm86** (`lowering/cuda/tiled_gemm.py`) | the load, unguarded | a **literal out-of-bounds global read** |
+
+Measured on `examples/qkv_proj.pkir.yaml`, which lowers on both backends: deleting `pad: zero` from
+the A-operand copy (this is `mutants/manifest.yaml`'s `m12-missing-pad`) leaves every trn2
+*instruction* byte-identical — the clipping bindings are emitted unconditionally, so only a prose
+realization note changes — while sm86 gains the out-of-bounds load. One document, two backends,
+opposite semantics, which is exactly what §1 and §3 exist to forbid.
+`tests/unit/test_portability_overhang.py` pins both halves so neither can flip quietly.
+
+**Why no document edit fixes it.** A v0.3 document has exactly two spellings for a tile that
+overhangs — `pad: zero`, or nothing — and **neither of them says "clip"**:
+
+- `pad: zero` is right for a *contracted operand*, whose padded lanes contribute `0` to the dot
+  product and therefore change nothing. It is wrong for a *reduction over the ragged axis itself*:
+  `softmax`'s denominator would sum `exp(0 - m)` for every absent lane, which is the defect
+  `V-EQUIV`'s pad-neutrality check reports at `/body/5/reduce` on both `softmax.pkir.yaml` and
+  `softmax_col.pkir.yaml` the moment the key is added. Measured by replay in
+  `tests/unit/test_lowering_block_regions.py`: max relative error **0.74** at 64 valid columns of
+  128 — every element of every valid row wrong, and the rows no longer sum to 1.
+- Omitting it is right only when the slice provably stays inside the extent, and silent otherwise.
+
+So the three `softmax*.pkir.yaml` documents are **correct as written** and must not gain `pad: zero`
+— they say what they require in a comment, because the schema gives them no field to say it in. A
+requirement written in a comment is the definition of a schema gap.
+
+**The v0.4 key** (B13's expressiveness family — see `docs/blockers.md` §B13): a per-axis spelling of
+what the last tile does, e.g. `clip: [m]` alongside the existing `pad`, or promoting `pad` from a
+scalar to a per-axis mapping whose values are `zero | clip`. `clip` means the slice is the
+intersection, the extent passed downstream is the clipped one, and a reduction over a clipped axis
+has a correspondingly shorter trip count. Two things make this more than a spelling convenience:
+
+1. **The two realizations are observably different, not two ways to write one thing.** Clipping
+   shortens a reduction's trip count; zero-filling does not. For a softmax denominator clip is right
+   and zero-fill is wrong by the whole padded width; for a GEMM operand tile zero-fill is right and
+   clip is *unexpressible*, because clipping the contraction would change `K`. **A flag correct for
+   one region shape and catastrophic for the other cannot have a silent default.** That sentence is
+   the reason `clip` has to be written down per axis rather than inferred from the step kind.
+2. **It is what lets a backend refuse honestly.** `lowering/nki/softmax.py` already rejects
+   `pad: zero` at `/body/0/copy/pad` — the Trainium side can say "I will not realize that". The CUDA
+   side cannot say the converse, because a document that *needs* clipping is spelled identically to
+   one that needs nothing. With `clip` in the schema, `tiled_gemm` refuses with `L-TEMPLATE` and the
+   hazard is a gate failure instead of a warning.
+
+**Decision: v0.3 stays frozen, and the CUDA lowering warns instead.** No committed document reaches
+the unguarded path — every one pads its operand copies, and there is no CUDA softmax template — so
+the hazard is **latent, not live**. But "not reachable today" is a property of the example set, not
+of the compiler: the next CUDA softmax template gets a silent out-of-bounds read. `tiled_gemm` now
+locates each provable overhang (`UnguardedRead`), prints it into the emitted kernel under a
+`#warning` so the toolchain reports it too, and carries it into `lowered/<group>.json` as
+`unguarded_reads` — written even when empty, so an artifact reader can tell "checked, none found"
+from "never looked".
+
+It is a warning and **not** an `L-*` refusal, and the measurement is what settles it.
+`m12-missing-pad` is precisely this edit, and `experiments/bug_injection/on-gpu/mutants.csv`
+(session `20261215-044007`) records that the `full` arm catches it at **G2 `V-OOB`** while the
+`tests-only` arm **admits it at G5 with exit 0** — it is one of the three admitted kernels that are
+the project's headline result. A G3 refusal would therefore change nothing in the `full` arm, where
+G2 already fires, and in the `tests-only` arm would pull a mutant out of the admitted column and
+book it as a harness error (`L-TEMPLATE` is exit 2). Reporting a hazard must not move the thing it
+is reporting on. Two further reasons, independent of the study: an unpadded copy whose slice stays
+inside the extent is legal and faster, so refusing the construct outright would reject valid
+realizations; and the overhang is reported only where it is *provable*, so a refusal would
+eventually have to fire on a case this check cannot actually prove.
+
+Worth recording, because it is the sharpest single argument for the warning: on sm86 that
+out-of-bounds read **ran and was admitted**. It did not fault, and whatever it read from beyond `x`
+left the result inside G4's tolerance. Under `tests-only` nothing in the stack says a word about
+it, which is the failure mode this project exists to name — so the warning is the only signal that
+arm produces, and it produces it without changing the arm's verdict.

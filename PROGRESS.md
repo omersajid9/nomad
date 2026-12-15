@@ -108,13 +108,57 @@ and we read it as a generic empty-completion seam. The 2 rows that did produce c
 calls at 78,648 and 89,368 completion tokens, so the model is not incapable; one call's budget is
 simply consumed before content starts.
 
-Consequence, recorded **before** the measurement so it cannot be rationalised after: a retry re-rolls
-a condition that was budget-deterministic in 10 of 12 cases, so **the retry arm is expected to show
-little improvement over the `--max-retries 0` control.** That is evidence about the mechanism, not a
-failed intervention; a retry policy that cannot fix a budget ceiling is behaving correctly.
-`max_tokens` stays at 32,768 deliberately — it is the obvious lever, and pulling it creates a new
-population that cannot be pooled with these 12 rows or any T8/T9 row. Logged as the
-**identified-but-untested** fix.
+**Update 3 — the cap is *stochastic*, and this reverses Update 2's prediction.** I first read "10 of
+12 at the cap" as a deterministic ceiling and pre-registered that retries could not help. The
+per-seed breakdown refutes that, and it is the reason to always tally by cell before predicting:
+
+```text
+cell                 seed  calls  completion  reasoning  steps
+graph/full           1,2,3 1      32768       32768      1      (all three capped)
+graph/tests-only     1,2,3 1      32768       32768      1      (all three capped)
+kernel/full          2     7      78648       68293      7      <-- cleared
+kernel/full          1,3    1      32768       32768      1
+kernel/tests-only    1     5      89368       79946      5      <-- cleared
+kernel/tests-only    2,3    1      32768       32768      1
+```
+
+**The same cell both cleared and capped across seeds.** A cell is one fixed prompt, and a retry
+re-sends it identically at `temperature: 0.0`, so clearing vs capping is **provider sampling
+variation**, not prompt content — about **1 in 3** in kernel mode. A model that typically needs
+11–16k tokens per call but occasionally spends 32k+ reasoning is a **variance** story, not a ceiling
+story. So a retry does have a mechanism: at ~1/3 per attempt, two retries should clear roughly **70%
+of kernel steps**. The revised pre-registration, still falsifiable by row 1: *retried attempts are
+not all at the cap; kernel cells should get materially more runs past step 1 than `ctrl0`.*
+
+**Update 4 — both of Update 3's extras were then tested, and one of them died.**
+
+*Confirmed:* the stochastic reading. **Row 1 of stage 1 took 2 `empty-content` retries and went the
+full 8 steps**, where all 3 generation-1 runs of that same cell died at step 1 having written
+nothing. `temperature: 0.0` is not bit-deterministic at this provider and the re-roll genuinely
+rescues a step. **Criterion A is cleared.** The ledger hard stop reconciled exactly:
+`api_calls 10 == steps_used 8 + retries 2`.
+
+*Retracted:* my claim that "graph cleared 0 of 6, kernel 2 of 6" shows **E4's undecidedness is caused
+by the treatment itself**. I proposed that the graph arm's prompt carries the extra fusion action
+space and therefore exhausts the budget more often. E4-BLOCK measured it instead of accepting it, and
+it does not survive on either leg:
+- **The asymmetry is not established.** graph 0/6 vs kernel 2/6 is Fisher two-tailed **p = 0.455**.
+  Resolving a genuine 0-vs-33% split needs ~15 runs per arm.
+- **The mechanism has no substrate.** `render_prompt` is one function for both modes; rendered from
+  matched workspaces the two arms' prompts differ by **53 characters across 8 lines out of ~32,300**
+  — one word plus a path — and **the graph prompt is the *shorter* of the two.** Graph mode's extra
+  affordance is conveyed by the single token `graph` in an embedded `task.yaml`, not by extra
+  instructions. There is no path from 53 characters to a doubled exhaustion rate.
+
+Clear rates are still reported **split by mode** — pooling would hide a real question — but as an
+**open question with its p-value and the prompt diff beside it**, not as a finding. Noted because it
+is the cheapest lesson here: a tidy causal story about our own system, on n=12 and p=0.455, was one
+prompt diff away from reaching the paper.
+
+`max_tokens` stays at 32,768 for stage 1 — pulling it creates a new population that cannot be pooled
+with these 12 rows or any T8/T9 row. A separate 4-cell × 1-seed probe at 65,536 is **authorised at up
+to $1.26 after stage 1 completes**, reported as its own population, since deciding a proposal
+deliverable is worth more than the money.
 
 **Counting correction (2026-12-15).** An earlier version of this file and of `HANDOFF.md` tallied
 "0-of-7 mismatch repairs, 12-of-12 E4 aborts, 12-of-12 block aborts" as three results with one cause.
@@ -144,23 +188,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 11:46:13
+**Last watchdog poll:** 2026-12-15 11:57:28
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6607 |
+| CUDA-FUSED | 10 | 6876 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4903 |
+| REPORT | 5 | 4957 |
 | AGENT-EVAL | 11 | 2195 |
-| FUSED-G4 | 5 | 2285 |
+| FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1753 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 38 | 4671 |
+| GPU-LIAISON | 38 | 4746 |
 | CUDA-SDPA | 2 | 2157 |
 
-**CPU suite:** `1 failed, 498 passed, 92 deselected in 124.36s (0:02:04)`
+**CPU suite:** `1 failed, 532 passed, 92 deselected in 116.46s (0:01:56)`
 <!-- AUTO:END -->
 
 ---

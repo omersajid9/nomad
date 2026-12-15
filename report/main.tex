@@ -454,40 +454,6 @@ B \code{sm86} & \code{tests-only} & 5 & 5 & 10 (76.9\%) & 0 & \textbf{3} \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-\begin{table*}[t]
-\caption{E2 per-mutant first rejecting gate, \code{full} versus \code{tests-only}, on both hosts.
-``\code{G5} admitted'' means the mutant passed every gate a tests-only loop runs \emph{and
-executed}: it is a false admission, not an undecided row. \emph{Artifact vs control} hashes the
-generated backend source against the unmutated control's: \code{identical} means no execution-based
-gate can distinguish the mutant \emph{on any host}; \code{absent} means no artifact was produced
-because the mutant was rejected before G3. Sources:
-\code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv} and the \code{on-gpu/} pair.}
-\label{tab:e2delta}
-\small
-\begin{tabular}{@{}lllllll@{}}
-\toprule
- & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
-\cmidrule(lr){4-5}
-Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on B & Artifact vs control \\
-\midrule
-\code{m01-unknown-key}       & structural & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & same & \code{absent} \\
-\code{m02-acc-dtype-f16}     & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
-\code{m03-capacity-overflow} & structural & G1 \code{S-CAPACITY}    & G3 \code{L-RESOURCE}    & G3 \code{L-RESOURCE}    & gates catch it earlier & \code{absent} \\
-\code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \textbf{\code{identical}} \\
-\code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & gates catch it earlier & \code{differs} \\
-\code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
-\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
-\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
-\code{m09-no-transpose}      & semantic   & \textbf{G2} \code{V-EQUIV}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & \textbf{gates catch it earlier} & \code{absent} \\
-\code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
-\code{m11-skipped-k-tile}    & semantic   & \textbf{G2} \code{V-EQUIV} (A: \code{D-UNAVAILABLE}) & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & \textbf{gates catch it earlier} & \code{differs} \\
-\code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
-\code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$1 \emph{(1 of 3 bindings)} & gates catch it earlier & \code{differs} \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
 \paragraph{The gap is narrower than we used to report it, and we report the narrower number.}
 On a host that cannot run G4, the full stack catches 12 of 13 and a tests-only loop catches 7, and
 five mutants separate them. \textbf{That 12-vs-7 was never a claim about the gate stack. It was a
@@ -890,45 +856,13 @@ timed on both devices, calibrating it is possible and we have not done it.
 \subsection{E4: ablation, and the agent}
 \label{sec:agent}
 
-The configuration half of the kernel-versus-graph ablation is measured rather than asserted: a
-no-model runner pass \emph{reads back} each cell's editable set from the workspace's own read-only
-hash set (\code{experiments/ablation/ablation\_config.csv}).
-\code{graph} cells list \code{plan.yaml} and \code{kernels/qkv\_proj.pkir.yaml} as editable;
-\code{kernel} cells list only \code{kernels/qkv\_proj.pkir.yaml}, with \code{plan.yaml}
-hash-pinned --- so a \code{kernel}-mode agent provably cannot introduce an \code{m04}-class plan
-defect, and equally cannot choose a fusion, which is where the graph-level win would come from.
-Under \code{gates: tests-only}, G1 and G2 report \code{not-applicable} with the reason naming the
-enabled set, which is different from a gate passing.
-
 \begin{table}[t]
-\caption{The agent matrix: \textbf{96 runs} = 4 cells (\code{mode}$\times$\code{gates}) $\times$
-\{\code{scratch}, \code{unfused}\} $\times$ \{\code{sm86}, \code{trn2}\} $\times$ 3 repeats, model
-\code{deepseek/deepseek-v4.1-flash-1214}, target gate G3, \code{max\_steps} 8, \code{max\_tokens}
-32{,}768. Nothing is dropped: every run reached the agent and every gate ladder completed
-(\code{ladder\_status: ok}, 96/96). \emph{(a):} the four contrasts, counted as documents admitted at
-G3, with a two-tailed Fisher exact test, over the 56 runs of prompt arm v2 so that one prompt
-version is held fixed. Source: \code{experiments/ablation/ablation.csv}. \emph{(b):} a separate, later 12-run session on the
-GPU box --- the only runs in this paper in which a difftest against real hardware ever ran
-\emph{inside} the loop. It is not pooled with the 96: \code{max\_steps} and \code{target\_gate}
+\caption{The 12 runs with a \emph{real} G4 in the loop, \code{sm86}, 6 seeds per arm: the only runs
+in this paper in which a difftest against real hardware ever ran \emph{inside} the loop. Not pooled
+with the 96-run matrix (Table~\ref{tab:agentcontrasts}): \code{max\_steps} and \code{target\_gate}
 differ.}
 \label{tab:agent}
 \small
-\textbf{(a) Contrasts, prompt arm v2, $n = 56$}
-
-\begin{tabular}{@{}llll@{}}
-\toprule
-Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
-\midrule
-\code{mode}   & \code{graph} 18/24 (75\%)   & \code{kernel} 23/32 (72\%)     & 1.000 \\
-\code{gates}  & \code{full} 19/24 (79\%)    & \code{tests-only} 22/32 (69\%) & 0.544 \\
-\code{device} & \code{sm86} \textbf{24/27 (89\%)} & \code{trn2} \textbf{17/29 (59\%)} & \textbf{0.015} \\
-\code{start}  & \code{scratch} 17/26 (65\%) & \code{unfused} 24/30 (80\%)    & 0.243 \\
-\bottomrule
-\end{tabular}
-
-\medskip
-\textbf{(b) The 12 runs with a \emph{real} G4 in the loop, \code{sm86}, 6 seeds per arm}
-
 \begin{tabular}{@{}llll@{}}
 \toprule
 \code{gates} & adm. & deepest & G4 on hardware \\
@@ -944,12 +878,21 @@ all}, and the \code{tests-only} one is not a treatment outcome at all: its HTTP 
 (\code{Expecting value: line 5 column 1}) and it records \textbf{zero} API calls, so the model never
 produced anything to judge --- its \code{L-UNSUPPORTED} is the untouched \code{scratch} scaffold
 being probed, not output. Excluding both: 5/5 versus 0/5, $p = \mathbf{0.008}$. We lead with the
-inclusive figure. Both
-arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps} 6, identical
-\code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the gate set.
-Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and \emph{contains} the
-earlier 6-run session (seeds 1--3 reused, not re-run).}
+inclusive figure. Both arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps}
+6, identical \code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the
+gate set. Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and
+\emph{contains} the earlier 6-run session (seeds 1--3 reused, not re-run).}
 \end{table}
+
+The configuration half of the kernel-versus-graph ablation is measured rather than asserted: a
+no-model runner pass \emph{reads back} each cell's editable set from the workspace's own read-only
+hash set (\code{experiments/ablation/ablation\_config.csv}).
+\code{graph} cells list \code{plan.yaml} and \code{kernels/qkv\_proj.pkir.yaml} as editable;
+\code{kernel} cells list only \code{kernels/qkv\_proj.pkir.yaml}, with \code{plan.yaml}
+hash-pinned --- so a \code{kernel}-mode agent provably cannot introduce an \code{m04}-class plan
+defect, and equally cannot choose a fusion, which is where the graph-level win would come from.
+Under \code{gates: tests-only}, G1 and G2 report \code{not-applicable} with the reason naming the
+enabled set, which is different from a gate passing.
 
 \paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
 (577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.8\% of all
@@ -1036,7 +979,7 @@ of the model at all} --- not one of the 32 failures is a rejection of a proposed
 
 \paragraph{The gates cross-check: experiment 2 with an agent actually in the loop.} Admission
 \emph{rate} barely moves between \code{gates: full} and \code{gates: tests-only}
-(Table~\ref{tab:agent}a, $p = 0.544$), which on its own would read as ``the gates cost nothing and
+(Table~\ref{tab:agentcontrasts}, $p = 0.544$), which on its own would read as ``the gates cost nothing and
 buy nothing''. Re-gating says otherwise. \code{crosscheck.py} takes each \code{tests-only} run's
 final document, copies it, flips the cell to \code{gates: full} with the hash set re-pinned through
 the harness's own library call, and probes G0--G2 --- which needs no GPU, and is what makes this
@@ -1058,7 +1001,7 @@ mutant.
 \paragraph{Twelve runs with a real difftest in the loop, and the sample size stays in the sentence.}
 The cross-check above is static re-gating; it says what the gates \emph{would} have caught, not what
 a loop does when hardware tells it the numbers are wrong. A later session on the GPU box is the first
-time anything in this project told an agent that (Table~\ref{tab:agent}b).
+time anything in this project told an agent that (Table~\ref{tab:agent}).
 \textbf{With the full gate stack the agent produced numerically correct kernels on real hardware in 5
 of 6 runs; under a tests-only loop, 0 of 6 --- and every tests-only document that existed reached
 execution and was numerically wrong.} The arms are comparable by construction and we check it rather
@@ -1284,7 +1227,7 @@ not measured it another way.
 \paragraph{The agent matrix answers less than its size suggests.} 96 runs, but one model, three
 repeats per (cell, start, device), and one task whose graph has a single op --- which is why
 experiment 4 comes out null for a structural reason rather than a statistical one
-(\S\ref{sec:agent}). The four contrasts in Table~\ref{tab:agent}a are not independent and we apply
+(\S\ref{sec:agent}). The four contrasts in Table~\ref{tab:agentcontrasts} are not independent and we apply
 no multiplicity correction; only the device contrast would survive one. The prompt arms are a
 natural experiment, not a randomized one: v1 and v2 runs are separated by when they were created,
 and 8 of the 56 v2 rows are labelled \code{v2-inferred} from a timestamp rather than observed
@@ -1382,6 +1325,72 @@ AI-assisted coding was used throughout; interpretation of all results is ours.
 \end{acks}
 
 \balance
+
+\appendix
+
+\section{Per-mutant and per-contrast detail}
+\label{sec:appendix}
+
+These two tables are the row-level evidence behind \S\ref{sec:gatestudy} and \S\ref{sec:agent}.
+Both are cited from the body and neither is required to follow the argument there; they are
+here so that every per-mutant verdict and every contrast remains inspectable at full detail
+rather than summarised away.
+
+\begin{table*}[t]
+\caption{E2 per-mutant first rejecting gate, \code{full} versus \code{tests-only}, on both hosts.
+``\code{G5} admitted'' means the mutant passed every gate a tests-only loop runs \emph{and
+executed}: it is a false admission, not an undecided row. \emph{Artifact vs control} hashes the
+generated backend source against the unmutated control's: \code{identical} means no execution-based
+gate can distinguish the mutant \emph{on any host}; \code{absent} means no artifact was produced
+because the mutant was rejected before G3. Sources:
+\code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv} and the \code{on-gpu/} pair.}
+\label{tab:e2delta}
+\small
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+ & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
+\cmidrule(lr){4-5}
+Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on B & Artifact vs control \\
+\midrule
+\code{m01-unknown-key}       & structural & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & same & \code{absent} \\
+\code{m02-acc-dtype-f16}     & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m03-capacity-overflow} & structural & G1 \code{S-CAPACITY}    & G3 \code{L-RESOURCE}    & G3 \code{L-RESOURCE}    & gates catch it earlier & \code{absent} \\
+\code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \textbf{\code{identical}} \\
+\code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & gates catch it earlier & \code{differs} \\
+\code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m09-no-transpose}      & semantic   & \textbf{G2} \code{V-EQUIV}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & \textbf{gates catch it earlier} & \code{absent} \\
+\code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m11-skipped-k-tile}    & semantic   & \textbf{G2} \code{V-EQUIV} (A: \code{D-UNAVAILABLE}) & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & \textbf{gates catch it earlier} & \code{differs} \\
+\code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$1 \emph{(1 of 3 bindings)} & gates catch it earlier & \code{differs} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\caption{The agent matrix: \textbf{96 runs} = 4 cells (\code{mode}$\times$\code{gates}) $\times$
+\{\code{scratch}, \code{unfused}\} $\times$ \{\code{sm86}, \code{trn2}\} $\times$ 3 repeats, model
+\code{deepseek/deepseek-v4.1-flash-1214}, target gate G3, \code{max\_steps} 8, \code{max\_tokens}
+32{,}768. Nothing is dropped: every run reached the agent and every gate ladder completed
+(\code{ladder\_status: ok}, 96/96). The four contrasts are counted as documents admitted at G3, with
+a two-tailed Fisher exact test, over the 56 runs of prompt arm v2 so that one prompt version is held
+fixed. Source: \code{experiments/ablation/ablation.csv}.}
+\label{tab:agentcontrasts}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
+\midrule
+\code{mode}   & \code{graph} 18/24 (75\%)   & \code{kernel} 23/32 (72\%)     & 1.000 \\
+\code{gates}  & \code{full} 19/24 (79\%)    & \code{tests-only} 22/32 (69\%) & 0.544 \\
+\code{device} & \code{sm86} \textbf{24/27 (89\%)} & \code{trn2} \textbf{17/29 (59\%)} & \textbf{0.015} \\
+\code{start}  & \code{scratch} 17/26 (65\%) & \code{unfused} 24/30 (80\%)    & 0.243 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{refs}
 
