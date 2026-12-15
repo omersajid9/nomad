@@ -136,21 +136,41 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
     No admitted `attention_block` workspace exists yet, so there is nothing to time. Returns
     `(None, reason)` in that case; the reason goes straight into the CSV.
 
-    The reason text was corrected on 2026-12-15: it used to say the block's `norm` / `split` /
-    `attn` / `merge` groups are rejected at G1 with `S-UNSUPPORTED`, which stopped being true when
-    PKIR v0.2 constructs landed. The block now **passes G0-G2** and is rejected at G3 with four
-    `L-TEMPLATE` diagnostics, measured on `sm86` (`gpu/out/20261215-031003-*/gates.csv`:
-    `attention_block SUMMARY admitted G2`). The distinction matters: `S-UNSUPPORTED` says the IR
-    cannot express the region, `L-TEMPLATE` says it can and no backend template covers it. Curated
-    GPU tables from before that date keep whatever their session wrote (`experiments/README.md`
-    §5.1, rule 3), so the two copies of this string may differ by wording without differing by host.
+    This text has now been corrected **twice**, and both corrections were in the same direction --
+    the stated blocker was always worse than the real one, so it is worth saying what it is now and
+    how it moved.
+
+    1. It used to say the block's `norm` / `split` / `attn` / `merge` groups are rejected at G1 with
+       `S-UNSUPPORTED`, which stopped being true when PKIR v0.2 constructs landed. `S-UNSUPPORTED`
+       says the IR cannot express the region; `L-TEMPLATE` says it can and no backend template
+       covers it. The block has **passed G0-G2** since then, measured on `sm86`
+       (`gpu/out/20261215-031003-*/gates.csv`: `attention_block SUMMARY admitted G2`).
+    2. It then said four, later three, regions are rejected at G3 because no template covers them.
+       With `sdpa`, `layout` and `rmsnorm` wired and the `L-UNSUPPORTED` fall-through in place
+       (`9c939c0`, `8e9d683`), **five of the six regions lower** and exactly one `L-TEMPLATE`
+       remains, on `norm`. It is not a missing template: the scaffold leaves the RMSNorm mean
+       divisor a placeholder and `D` unpinned deliberately, because `block_v0` binds `D` to both
+       1024 and 256 so no literal is correct for the task. Declaring the pin and dividing by it is
+       one edit to one document and it is **the agent's edit**, not a gap in this backend.
+
+    Measured here after making exactly that edit (`assume: ["D == 1024", "D % H == 0"]` and the
+    divisor `1.0` -> `1024.0`): `--upto G3` is **admitted**, `lowered/` carries all six regions
+    (`attn.cu merge.cu norm.cu out.cu qkv.cu split.cu`), and `--upto G5` stops only at
+    `D-UNAVAILABLE` for want of a CUDA runtime. So this column is fillable on a GPU host today.
+
+    Curated GPU tables from before each correction keep whatever their session wrote
+    (`experiments/README.md` §5.1, rule 3), so the copies of this string may differ by wording
+    without differing by host.
     """
     if run_dir is None:
         return None, (
             "no --run-dir given: there is no admitted attention_block workspace to time. "
-            "The block passes G0-G2; its norm/split/attn/merge groups are rejected at G3 with "
-            "L-TEMPLATE (no CUDA template covers them yet), so the NOMAD column has no "
-            "implementation to time."
+            "The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is "
+            "rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and "
+            "`assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both "
+            "1024 and 256, so no literal is right for the task). With that one edit the whole "
+            "block lowers and this column can be filled; without it there is no implementation "
+            "to time."
         )
     root = Path(run_dir)
     result = root / "result.json"

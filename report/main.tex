@@ -4,7 +4,7 @@
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
 % report/check_numbers.py re-derives every CSV-derived figure below (101 of them) and fails on
-% drift; the 18 that come from running a tool, or from raw runner output that .gitignore excludes,
+% drift; the 19 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
@@ -338,7 +338,7 @@ tables and exits non-zero on drift --- \textbf{101 figures, all matching} at the
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. It also compares the curated \code{experiments/} copy
 against the raw \code{results/} copy and reports any divergence rather than preferring whichever
-agrees with the paper. A further 18 figures come from running a tool, or from raw runner output
+agrees with the paper. A further 19 figures come from running a tool, or from raw runner output
 that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
 the command that reproduces each, and are a review step rather than an automated one.
 
@@ -569,6 +569,17 @@ arm's ladder exactly --- \code{files\_changed = 1} (\code{devicespec.yaml}),
 (\code{experiments/portability/on-gpu/retarget\_summary.csv}) --- which is expected, since G0--G3
 are host-independent, and is worth having on the record as a free cross-host reproduction.
 
+One join between this ladder and the execution results is worth making explicit, because without it
+E3 would stop at G3 while \S\ref{sec:gatestudy} and \S\ref{sec:e1} execute something that might not
+be the same program. \emph{The portable document and the device-keyed scaffold lower to
+byte-identical CUDA on \code{sm86}}: rewriting \code{tier: shared}$\rightarrow$\code{scratch},
+\code{tier: register}$\rightarrow$\code{accumulator} and \code{placement.sm86}$\rightarrow$
+\code{placement.default} changes five lines of the PKIR and \textbf{zero bytes} of the emitted
+\code{qkv\_proj.cu} (both 6{,}893\,B, \code{sha256 7e58cd27f888da60\ldots}, checked by generating
+both and hashing). So the kernel the GPU box ran at G4 and G5 is, byte for byte, the kernel the
+portable document produces, and the portability claim reaches execution rather than stopping at the
+lowering.
+
 The rows above it are the honest part, and they are a finding rather than noise. \emph{The
 scaffold our own harness emits is not portable}, for two reasons the gates name precisely. It puts
 the matmul accumulator in \code{tier: register}; \code{trn2}'s register file is 256\,B of 32-bit
@@ -630,6 +641,7 @@ at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately 
 cost model still produces no roofline at all.
 
 \subsection{E1: block latency and the cost model}
+\label{sec:e1}
 
 \begin{table}[t]
 \caption{E1 block latency, \textbf{by host}. Both copies of the table are kept; neither overwrites
@@ -795,15 +807,16 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 completion tokens --- are reasoning tokens}). Cost is reported twice because the two figures
 disagree and neither is the other's correction: \textbf{\$0.512554} computed from the two list rates
 that every row carries, and \textbf{\$0.651149} summed from the provider's own per-call
-\code{usage.cost}, a factor of 1.28, because the provider routes one model id to several upstream
-providers at different unit prices. A third figure, the account-wide \code{total\_usage} delta that
-48 of the runs bracketed themselves with, is an \emph{upper bound} on attribution rather than an
-attribution, since the account is not exclusively ours; we record it in \code{credits.json} and do
-not put it in the table.
+\code{usage.cost}, a factor of 1.27, because the provider routes one model id to several upstream
+providers at different unit prices. A third figure exists and we deliberately do not treat it as a
+third measurement: 48 of the runs bracketed themselves with the provider's account endpoint, and the
+account-wide \code{total\_usage} moved by \$0.402595 while those runs' own per-call charges summed
+to \$0.337437. The account is not exclusively ours, so that delta is an \emph{upper bound} on what
+this matrix spent, not an attribution of it --- which is the only thing it can honestly be called.
 
-\textbf{Starting from an empty skeleton} (\code{tensors: \{\}}, \code{buffers: \{\}},
-\code{body: []}), \textbf{the agent authored a PKIR document admitted through G3 in 64 of 96 runs},
-29 of them from that empty skeleton. It chose tile sizes, staged buffers, tier roles, slot edges and
+\textbf{The agent authored a PKIR document admitted through G3 in 64 of 96 runs}, and
+\textbf{29 of those started from an empty skeleton} (\code{tensors: \{\}}, \code{buffers: \{\}},
+\code{body: []}). It chose tile sizes, staged buffers, tier roles, slot edges and
 affine slices, and the gates accepted all of it --- so the IR is authorable by a small model, which
 is the premise the whole design rests on. One schema fix since the earlier matrix is worth a
 sentence, because the earlier draft of this section had to confess to its absence: a run whose gate
@@ -826,9 +839,10 @@ are the same experiment run twice, and \code{start\_sha256} confirms they began 
 documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode run
 tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
 \textbf{E4 is not decided by this data.} Deciding it requires a task whose plan has real fusion
-choices --- \code{attention\_block}, with six ops --- and at the time of writing the third of its
-non-linear regions is still landing, so that task cannot yet be admitted end to end
-(\S\ref{sec:limits}). We state this as open rather than dressing a $p = 1.000$ as a finding.
+choices --- \code{attention\_block}, with six ops --- and at the time of writing three of its six
+regions still have no CUDA template, so that task cannot be admitted end to end and the matrix
+cannot be re-run on it (\S\ref{sec:limits}). We state this as open rather than dressing a
+$p = 1.000$ as a finding.
 
 \paragraph{The one clean effect is the device, and it is a portability result.} \code{sm86} admits
 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the matrix that survives

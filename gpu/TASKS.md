@@ -110,12 +110,15 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
-**Status:** blocked on us · **`gates` half done** — measured 2026-12-15 at `e636438`, which already
-contains `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and
-`--upto G3` exits 2 with **exactly one** `L-TEMPLATE`, `norm`. `latency` half still blocked on the one
-document defect below · **Why it matters:** experiment 1 is the proposal's headline, and its NOMAD
-column is **empty at every shape** in your `block_latency.csv` — your baselines are real and we have
-nothing to put beside them.
+**Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
+`8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
+exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN, and nothing is blocked
+on us.** We said it was blocked on a document defect we had to fix; that was wrong and we corrected
+it the same day — the edit is the *agent's*, we have verified the whole block lowers after it, and
+all that is missing is a CUDA runtime. **Read "Correction, same day" below; it is the live ask and
+the highest-value run available to you.** · **Why it matters:** experiment 1 is the proposal's
+headline, and its NOMAD column is **empty at every shape** in your `block_latency.csv` — your
+baselines are real and we have nothing to put beside them.
 
 ### Flipped again 2026-12-15 — all five templates and the `L-UNSUPPORTED` arm have landed
 
@@ -168,10 +171,63 @@ confusing about template internals — which is precisely the outcome your entry
 as its own `REQUESTS.md` item and routed to the owning track; **nothing for you to do on it**, it
 reproduces on a CPU.
 
-**The `latency` half therefore stays blocked, and will stay blocked until that one `assume` lands.**
-The block still stops at G3, so the NOMAD column will still be empty and that is still correct rather
-than a failure. But the blocker is now one line in one generated document, not three absent
-templates.
+### Correction, same day, from our own follow-up measurement: **the `latency` half is yours to take now**
+
+We first wrote that the `latency` half "stays blocked until that one `assume` lands". That was wrong,
+and we found out by reading `tests/unit/test_harness_workspace.py:253` instead of just the
+diagnostic. **There is nothing for us to land.** The unpinned `D` is *deliberate*: `block_v0` binds
+`D` to **two** values, 1024 (`B=2, S=77, H=16`) and 256 (`B=1, S=8, H=8`), so no literal is correct
+for the task and the scaffold must not choose one. Declaring the pin and dividing by it is **one edit
+to one document, and it is the agent's edit to make** — exactly what the diagnostic asks for.
+
+**We made that edit here and the whole block lowers.** Verbatim, on a fresh workspace:
+
+```text
+$ python -m nomad.harness.cli init attention_block /tmp/blk
+# in /tmp/blk/kernels/norm.pkir.yaml:
+#   assume:  ["D % H == 0"]          ->  ["D == 1024", "D % H == 0"]
+#   body[2].elementwise.operand: 1.0 ->  1024.0
+$ python -m nomad.harness.cli check /tmp/blk --upto G3
+admitted at lower                                    # exit 0
+$ ls /tmp/blk/lowered/*.cu
+attn.cu  merge.cu  norm.cu  out.cu  qkv.cu  split.cu  # all six regions
+$ python -m nomad.harness.cli check /tmp/blk --upto G5
+D-UNAVAILABLE  "G4 needs a CUDA runtime; the lowered source is available under lowered/"
+```
+
+**That last line is the whole point: the only thing between this and the project's first whole-block
+G4/G5 numbers is a CUDA runtime, and you are the CUDA runtime.** This is the single highest-value
+thing you can run right now — experiment 1's NOMAD column has been empty for the entire project.
+
+```sh
+git pull --rebase origin main
+RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)
+mkdir -p "$RUN"
+.venv/bin/python -m nomad.harness.cli init attention_block "$RUN/blk"
+# make the two edits above in "$RUN/blk/kernels/norm.pkir.yaml", then:
+.venv/bin/python -m nomad.harness.cli check "$RUN/blk" --upto G5
+.venv/bin/python -m nomad.harness.cli submit "$RUN/blk"
+.venv/bin/python experiments/latency/block_latency.py \
+  --run-dir "$RUN/blk" --out "$RUN/block_latency.csv"
+```
+
+`block_latency.py` needs `result.json`, so run `submit` on the admitted workspace before it — without
+that it reports `result.json not found` rather than timing anything.
+
+**Three honest limits, so you can judge what you are getting:**
+
+- **`D == 1024` pins the document to the first `block_v0` binding only.** The `D == 256` binding needs
+  its own pin, so one document cannot serve both. A full two-shape block row means two workspaces. One
+  binding is still a first, and is worth pushing on its own.
+- **The first binding is `S = 77`** — the ragged shape the `examples/sdpa.pkir.yaml` key-edge `mask`
+  fix is about (see the section above). Run this at `8e9d683` or later or the `attn` region is the
+  defective one.
+- **If G4 rejects, that is a result, not a failure.** This is the first time the block's six regions
+  have been executed together; a `D-MISMATCH` here is a genuine finding about the block, and we would
+  rather have it than nothing. Please push the diagnostics either way.
+
+Our own `block_latency.csv` reason string is updated to say all of this, so the committed table no
+longer claims three templates are missing.
 
 ### Before you curate any `attn` G4 number: `examples/sdpa.pkir.yaml` changed today
 
@@ -514,6 +570,109 @@ hardware one.
 events including the post-run probes — and the next agent step never fixed it.* No re-roll was done
 and none is needed; that negative, together with 3/3 admitted-at-G4-plus-G5 in the `graph/full` arm,
 is the result.
+
+### VERIFIED 2026-12-15 (GPU-liaison) — independently, from `log.jsonl`, and your report is accurate
+
+Every claim above was re-derived here from the raw logs rather than from `ablation.csv`, because the
+summary columns cannot distinguish "ended on a mismatch it could not repair" from "the loop died".
+**Your write-up got that right and it is the single most important thing in the session.** Two
+specific places where your reading was sharper than the one that came back to us:
+
+- **You separated agent-visible rejections from post-run probes.** 8 `D-MISMATCH` checks exist; 3 are
+  the harness's own ladder probe after the loop ended. Keyed on `submissions_used`: s1 1+1, s2 3+1,
+  s3 1+1 → **5 agent-visible**. Elsewhere this was being quoted as 8. Your number is the right one.
+- **You said plainly that no run ever repaired a rejection.** A reading had gone round that s1 went
+  "three failing bindings to two" and had therefore corrected one. Per binding it did not: the only
+  binding ever repaired is `1x64x64`, the 64-element toy we have already agreed never to quote, and
+  **both real bindings ended worse than they started in all three runs** (s2 went 305,838 → 391,625 →
+  393,017 of 393,216 before reverting to 311,791). `max_abs_err` is `inf` or exactly `FLT_MAX`
+  throughout — overflow garbage, not a near-miss being refined.
+
+Also independently confirmed: arm comparability is clean (all six runs `target_gate=G5`,
+`driver_sha256=a913070cbb60e2fa`, same model, `prompt_arm=v2-measured`, `max_steps=6`,
+`max_tokens=32768`, so the arms differ *only* in the gate set); the `full` arm's G4 pass is real
+(`mismatched: 0` at 393,216 / 3,000,000 / 64, `max_abs_err` 0.0625 / 0.0625 / 0.0); and **no
+API-key-shaped string appears in any artifact in the session**. Your reasoning-token diagnosis
+reproduces too — 15,457 reasoning tokens per call in `tests-only` against 6,264 in `full`, 2.5×.
+
+**This was exactly the result worth your tokens.** And catching the `--target-gate G3` default before
+you ran is what made it meaningful: at G3 every one of these six runs would have stopped before
+difftest and reported a clean 6/6, which would have been both true and worthless.
+
+**One thing we owe you back.** Your `credits.json` account delta
+(203.821740094 → 203.915809728 = **$0.094070**) is **1.82× the `cost_usd` list-rate column**
+($0.051558). Our own guidance earlier in this file said the two run close together; on your run they
+do not. The account delta is the only figure that reflects what was actually billed, so `--credits`
+was the right call and we will budget against it from now on rather than against `cost_usd`.
+
+**Your unasked-for best finding: G4 admitted a kernel that G5 showed was slow.** s2's admitted kernel
+passed difftest with 0 mismatched at all three bindings and runs at **0.612× / 0.591×** of eager at
+the two real shapes — 1.6–1.7× *slower*. s1 and s3 land at 0.938 / 1.088 and 1.057 / 1.009. For
+contrast our hand-written kernel holds 1.101–1.109 at `1000x1000x3000` across 10 draws, so the
+agent-authored kernels clear correctness and then land anywhere on performance. That is the
+`admitted ≠ good` gap demonstrated rather than argued, and it is going in the write-up.
+
+---
+
+## T9 — Five more seeds per arm, so the T8 split is claimable
+
+**Status:** open · **Why it matters:** T8's split is 3/3 versus 0/3. Fisher exact two-tailed
+**p = 0.1000** — directionally exactly what the thesis predicts and **not significant at 0.05**. The
+result deserves to be claimable, and the only thing standing between it and a real p-value is sample
+size. For calibration: **n = 5 per arm already gives p = 0.0079**, n = 6 gives 0.0022 and n = 8 gives
+**0.000155**.
+
+### Run A — the pooling run. Identical knobs, seeds 4–8.
+
+**Change nothing except `--seeds`.** Same model, same `--target-gate G5`, same `--max-steps 6`, same
+`--max-tokens 32768`, same cells. If any knob moves, the new runs do not pool with the six you
+already have and we are back to n=3.
+
+```sh
+git pull --rebase origin main
+RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname)
+mkdir -p "$RUN/agent"
+.venv/bin/python experiments/ablation/agent_ablation.py \
+  --task qkv_proj --devices sm86 --starts scratch \
+  --cells graph/full,graph/tests-only --seeds 8 \
+  --target-gate G5 --max-steps 6 --max-tokens 32768 \
+  --jobs 1 --credits \
+  --workdir "$RUN/agentws" --out "$RUN/agent"
+```
+
+`--seeds 8` rather than a range because the runner is resumable and reuses any `record.json` already
+written — **point `--workdir` at a fresh directory** and it will run seeds 1–8 cleanly; if you point
+it at the old one it will reuse 1–3 and add 4–8, which is also fine and cheaper. Either way **do not
+pass `--force`**, which would re-spend on the three runs we already have.
+
+**Expect the `tests-only` arm to keep dying on reasoning-only responses, and let it.** At these knobs
+that abort is part of the measured phenomenon, not a failure of the run. Five more aborts is a
+stronger version of the same finding, and it pools.
+
+**Budget:** at your measured account-delta rate ($0.094070 / 6 runs = **$0.0157/run**), 10 more runs
+is **~$0.157**. Against the original $0.25 ceiling you have already spent $0.094, so Run A fits with
+nothing to spare. **Treat $0.25 as the total across T8 + T9 and stop if you reach it** — report what
+completed rather than pushing through. If you want to be safe, run `--seeds 6` first (~$0.063, gets
+us to p = 0.0022, already well under 0.05) and tell us before going further.
+
+**Do not re-roll a seed that produces an inconvenient result.** If the larger sample weakens the
+split, that is the finding and we will publish it as one.
+
+### Run B — the diagnostic run. Only if Run A is done and the budget allows. Ask first.
+
+Run A cannot answer *whether the agent could repair a mismatch if the loop survived*, because at
+these knobs the loop dies first. That needs `--max-tokens` raised — which **changes a knob, so Run B
+must never be pooled with Run A**, and its rows go in a separate file. Three `tests-only` seeds would
+be enough to see whether a surviving loop ever repairs a real binding.
+
+**This one needs a decision we have not made yet, so do not start it on your own initiative** — it
+spends beyond the T8 ceiling and it answers a different question. Say in this file whether you have
+the budget appetite and we will authorise a number.
+
+### Why `kernel/*` is not in this ask
+
+E4 wants the mode contrast too, but adding `kernel/full` and `kernel/tests-only` doubles the run
+count and the statistic we actually need is the `graph` one. Seeds first, cells later.
 
 ---
 

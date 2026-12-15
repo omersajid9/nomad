@@ -153,6 +153,18 @@ def _latency_counts() -> tuple[int, int]:
     return len(rows), sum(1 for row in rows if row["status"] == "unavailable")
 
 
+def _latency_reasons() -> set[str]:
+    """The distinct reason strings in the GPU-less block-latency table, verbatim.
+
+    Table 5 quotes these in its caption, so they are pinned here. They are also the *most*
+    volatile thing the paper quotes: the latency track owns ``block_latency.py``, the sentence has
+    already been rewritten once (``S-UNSUPPORTED`` at G1 -> ``L-TEMPLATE`` at G3), and it was being
+    rewritten again while this draft was written. If this check fires, the artifact is right and
+    Table 5's caption needs re-stamping -- that is the check working, not breaking.
+    """
+    return {row["reason"] for row in _rows("latency/block_latency.csv") if row["reason"]}
+
+
 def _retarget(arm: str, phase_prefix: str, column: str) -> str:
     for row in _rows("portability/retarget_summary.csv"):
         if row["arm"] == arm and row["phase"].startswith(phase_prefix):
@@ -1036,6 +1048,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
         True,
         "Tab.5, Sec.5.4",
     ),
+    (
+        "E1 Host A reason strings, quoted verbatim in Tab.5's caption",
+        _latency_reasons,
+        {
+            "no CUDA runtime on this host (torch.cuda.is_available() is False; this box is a "
+            "trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.",
+            "no NOMAD measurement on any shape: no --run-dir given: there is no admitted "
+            "attention_block workspace to time. The block passes G0-G2; its "
+            "norm/split/attn/merge groups are rejected at G3 with L-TEMPLATE (no CUDA template "
+            "covers them yet), so the NOMAD column has no implementation to time.",
+        },
+        "Tab.5 (VOLATILE -- the latency track is still editing this sentence)",
+    ),
     # ---- qkv_proj on sm86 silicon: G4 and the one quotable speedup ---------------------------
     (
         "qkv G4 on sm86 (rows, mismatched, max_abs_err)",
@@ -1421,6 +1446,19 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "sm86 lowered: qkv_proj.cu 6893 B, qkv_proj.ptx 23074 B, "
         ".version 9.2 .target sm_86, nvcc 13.2.86",
         "nomad check <sm86-ws> --upto G3 ; nvcc --version",
+    ),
+    (
+        "Sec.5.3's join between E3 and the execution results: the portable document and the "
+        "device-keyed scaffold lower to BYTE-IDENTICAL sm86 CUDA -- both 6893 B, "
+        "sha256 7e58cd27f888da6060004085a076f42eba97489022e1629f6b3cd16d5a245d50. Five PKIR "
+        "lines differ (two tiers -> roles, placement.sm86 -> placement.default); zero bytes of "
+        ".cu differ. This is what lets G4/G5 on the GPU box count as evidence about the PORTABLE "
+        "document and not merely about the scaffold",
+        "nomad init qkv_proj <a> --device sm86 ; nomad init qkv_proj <b> --device sm86 ; "
+        "sed -i 's/tier: shared/tier: scratch/;s/tier: register/tier: accumulator/;"
+        "s/^\\( *\\)sm86:$/\\1default:/' <b>/kernels/qkv_proj.pkir.yaml ; "
+        "for w in <a> <b>; do nomad check $w --upto G3; done ; "
+        "sha256sum <a>/lowered/qkv_proj.cu <b>/lowered/qkv_proj.cu",
     ),
     (
         "trn2 occupancy_hint 774 == floor(29360128 / 37888)  [the Sec.6 self-reported bug]",

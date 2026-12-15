@@ -458,9 +458,15 @@ artifact for an API-key-shaped string. The key scan over all 96 existing runs is
 ## 10. T8: the loop finally saw a mismatch. It did not repair one.
 
 Session `20261215-034029-DESKTOP-B4P9GC3` at `e636438`, 6 runs, `qkv_proj` on `sm86`,
-`graph/full` and `graph/tests-only` × 3 seeds. **The baseline in §9 is broken: 8 real `D-MISMATCH`
-events, against 0 in the previous 536 checks.** For the first time the loop was told that its kernel
-compiled, ran, and computed the wrong numbers.
+`graph/full` and `graph/tests-only` × 3 seeds. **The baseline in §9 is broken: 5 real `D-MISMATCH`
+rejections reached the agent, against 0 in the previous 536 checks.** For the first time the loop was
+told that its kernel compiled, ran, and computed the wrong numbers.
+
+Count carefully, because it is easy to inflate: there are **8** `D-MISMATCH` checks in the logs, but
+**3 of them are the harness's own post-run ladder probe**, fired after the loop had already ended, and
+the agent never saw those. Per run, keyed on `submissions_used`: s1 1 visible + 1 probe, s2 3 + 1,
+s3 1 + 1. **Agent-visible: 5.** The GPU box's own write-up in `gpu/TASKS.md` made this distinction
+before this track did, and was right to.
 
 The headline split is real and is the result the project wanted:
 
@@ -504,7 +510,7 @@ A note on method, because this track got it wrong first: my own verifier initial
 events as "repaired" because it compared each mismatch to the *next check*, and the next check is
 usually at an earlier gate (`parse`, `lower`) after a resubmission. A clean `parse` says nothing
 about the numbers. Scoring a repair requires following to the next check that actually **reached
-difftest**. Corrected, the count is **0 of 8**.
+difftest**. Corrected, the count is **0 of 5**.
 
 **2. The `agent-error` is the reasoning-only abort, and it fired in 3 of 3 `tests-only` runs.** Not
 a loop ending on a mismatch it could not repair — all three ended on
@@ -546,3 +552,36 @@ The genuinely new fact, and it needs no statistics: **a difftest rejection from 
 an agent loop for the first time in this project, and the loop's response to it was to get worse.**
 That is an argument for gates that catch defects *before* execution, which is the proposal's claim —
 but it is an argument about what execution feedback fails to do, not about what it provides.
+
+### The best result in the session is one nobody asked for: G4 admits a kernel G5 shows is slow
+
+The `full` arm reached G5 and was *timed on hardware*, and the three admitted kernels are not alike.
+`speedup` from each run's admitted submission:
+
+| run | `128x1024x3072` | `1000x1000x3000` | `1x64x64` |
+|---|---|---|---|
+| s1 | 0.938 | 1.088 | 1.760 |
+| **s2** | **0.612** | **0.591** | 1.835 |
+| s3 | 1.057 | 1.009 | 1.893 |
+
+**s2's kernel passed G4 with 0 mismatched at all three bindings and is 1.6–1.7× slower than eager.**
+G4 said correct; only G5 said slow. That is the `admitted ≠ good` gap stated with a measurement
+instead of an argument, and it is the cleanest demonstration in the project of why G5 is a separate
+gate rather than a formality.
+
+It also puts §1's parity claim in context. Our hand-written `qkv_proj` holds 1.101–1.109 at
+`1000x1000x3000` across 10 draws; the *agent-authored* kernels admitted at G4 span **0.591–1.088** at
+the same binding. The agent clears correctness and lands anywhere on performance, which is exactly
+the regime a timing gate exists for.
+
+### The real bill was 1.82× the list rate
+
+Worth pinning because §9 warned about this and the measured figure is worse than the historical one.
+Three numbers for the same six runs: `cost_usd` (list rate, recomputed from tokens) **$0.051558**;
+`provider_cost_usd` (OpenRouter's reported `usage.cost`) **$0.078337**; and the OpenRouter account's
+own `total_usage` delta, which is what was actually billed — 203.821740094 → 203.915809728 =
+**$0.094070**. That is **1.82×** the list-rate column.
+
+So the only trustworthy figure is the account delta from `--credits`, and any budget set against
+`cost_usd` is understated by nearly half. Ceiling was $0.25 and was not approached on any of the
+three measures.

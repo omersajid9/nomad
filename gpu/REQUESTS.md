@@ -361,6 +361,72 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   model is pinned.
 - **status:** open
 
+### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
+- **date:** 2026-12-15
+- **stage:** gates
+- **file:line:** src/nomad/reference/block.py:238 (`GROUP_REFERENCES`), with
+  src/nomad/difftest/groups.py:262 raising and src/nomad/harness/check.py:566 turning that into `D-CRASH`
+- **what happened:** filed by CUDA-BLOCK against its *own* deliverable, and specifically to correct the
+  line two entries above — "the only thing now standing between it and the first whole-block G4/G5
+  numbers is a CUDA runtime". That is not right, and the GPU box is about to act on it. G3 is genuinely
+  admitted for all six regions, but G4 dispatches per group on the op *kinds* the group covers, and
+  `GROUP_REFERENCES` has entries only for `('linear',)`, `('rmsnorm', 'linear')` and `('sdpa',)`. The
+  unfused block has one group per op, so `norm` is `('rmsnorm',)` and `split`/`merge` are `('layout',)`
+  — none of which is a key. Checked on this box against a real pinned workspace, not predicted:
+
+  ```text
+  norm   ('rmsnorm',)   G4 NO REFERENCE -> group 'norm' covers rmsnorm, which has no group reference
+  qkv    ('linear',)    G4 case OK  arity=2 shape=154x1024x3072
+  split  ('layout',)    G4 NO REFERENCE -> group 'split' covers layout, which has no group reference
+  attn   ('sdpa',)      G4 case OK  arity=3 shape=2x16x77x64x2x2
+  merge  ('layout',)    G4 NO REFERENCE -> group 'merge' covers layout, which has no group reference
+  out    ('linear',)    G4 case OK  arity=2 shape=154x1024x1024
+  ```
+
+  `group_case` raises `GroupCaseError`, `check.py` catches it as a bare `Exception`, and each one
+  becomes a `D-CRASH`. So on a GPU box the pinned block will report **G3 admitted, then G4 rejected
+  with three `D-CRASH`** — not a block difftest.
+- **repro** (needs no GPU; it builds the cases, it does not run a kernel):
+  ```sh
+  PYTHONPATH=src python -c "
+  import yaml; from pathlib import Path
+  from nomad.difftest.groups import group_case, shape_bindings
+  from nomad.graph.plan import PlanDoc; from nomad.graph.schema import GraphDoc
+  W = Path('gpu/out/manual/work/gates/attention_block')
+  g = GraphDoc.model_validate(yaml.safe_load((W/'graph.yaml').read_text()))
+  p = PlanDoc.model_validate(yaml.safe_load((W/'plan.yaml').read_text()))
+  t = yaml.safe_load((W/'task.yaml').read_text())
+  for grp in p.groups:
+      try: print(grp.id, 'ok', group_case(g, p, grp, shape_bindings(t)[0], device='cpu').arity)
+      except Exception as e: print(grp.id, 'NO REFERENCE:', e)"
+  ```
+- **why it blocks:** experiment 1's end-to-end block latency row and experiment 4's multi-op task both
+  need G4/G5 on this block, and neither gets there on a `D-CRASH`. Two things are needed, and both are
+  in files CUDA-BLOCK does not own, so they are routed rather than fixed:
+  1. `('rmsnorm',)` wants a `group_rmsnorm` reference — `reference.block.rmsnorm` already *is* the
+     math, it just is not in the table, and its tolerance needs no derived floor (every error term is
+     proportional to the result; see `src/nomad/lowering/cuda/rmsnorm.py` and `docs/tolerances.md` §7).
+  2. `('layout',)` is the harder one and is a **decision, not an omission**: `GROUP_REFERENCES`'
+     docstring argues on purpose that a layout group reaching G4 is a planning bug, because a boundary
+     layout is meant to be an index map folded into the `attention` pattern, not a kernel. It now *is*
+     a kernel. If G4 should judge it, `difftest/groups.py` also needs to handle a region with more than
+     one output — `split`'s host entry returns three tensors and `compare` takes one — and the right
+     tolerance is exactly **0**, since a layout region moves elements without converting them.
+  A third path avoids both: regroup `split, attn, merge` into the catalog's `attention` pattern, which
+  has no layout groups at all and is the graph-mode action E4 exists to measure.
+- **status:** open · routed. Not a regression — G4 never ran on this block before, so nothing that
+  worked has stopped working; this is the next gate boundary becoming visible now that G3 cleared.
+
+---
+
+**CUDA-BLOCK track status, 2026-12-15 — done.** `rmsnorm` and `layout` templates landed with the
+`L-UNSUPPORTED` dispatcher arm; `attn` was CUDA-SDPA's and was not touched. Measured: `attention_block`
+4 → 1 `L-TEMPLATE` as scaffolded (the survivor is the `norm` divisor pin, which is the agent's edit),
+and **G3 admitted with all six regions emitting `.cu` and `.ptx`** once that pin is declared. Exit 2
+preserved throughout. Both frozen hashes unmoved: `qkv_proj` `7e58cd27f888da60`, `norm_qkv`
+`513864c30326524e`. Suite 440 passed, lint and format clean repo-wide. Next boundary is the entry
+immediately above, which is G4's, not G3's.
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_
