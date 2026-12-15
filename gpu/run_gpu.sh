@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# NOMAD — one-shot GPU session runner (RTX 3070 / sm86).
+#
+# Everything this project cannot measure on the Trainium box: G4 difftest, G5 timing, the PyTorch
+# baselines, and the mutants whose verdict needs a kernel to actually execute.
+#
+# Run it, then push `gpu/` and nothing else. See gpu/README.md.
+#
+#   bash gpu/run_gpu.sh                 # every stage
+#   bash gpu/run_gpu.sh --only env,tests
+#   bash gpu/run_gpu.sh --list
+#
+# Deliberately NOT `set -e`: one failing stage must not abandon the rest of the session. Each stage
+# records its own exit code and the session continues. A stage that cannot run is recorded as
+# `skipped` with a reason — never as a pass, and never with an invented number.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 1
+export TMPDIR="$ROOT/tmp"
+mkdir -p "$TMPDIR"
+
+# ---------------------------------------------------------------- stages
+ALL_STAGES="env tests gates latency mutants portability cost sanitizer"
+ONLY=""
+ITERS=100
+WARMUP=20
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --only) ONLY="${2//,/ }"; shift 2 ;;
+    --only=*) ONLY="${1#*=}"; ONLY="${ONLY//,/ }"; shift ;;
+    --iters) ITERS="$2"; shift 2 ;;
+    --warmup) WARMUP="$2"; shift 2 ;;
+    --list) echo "$ALL_STAGES" | tr ' ' '\n'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1 (try --help)"; exit 2 ;;
+  esac
+done
+STAGES="${ONLY:-$ALL_STAGES}"
+
+RUNID="$(date +%Y%m%d-%H%M%S)-$(hostname -s 2>/dev/null || echo host)"
+OUT="$ROOT/gpu/out/$RUNID"
+mkdir -p "$OUT"
+SUMMARY="$OUT/summary.csv"
+echo "stage,status,exit,seconds,artifact,note" > "$SUMMARY"
+
+say() { printf '\n==> %s\n' "$*"; }
+
+csv_escape() { printf '%s' "${1//\"/\"\"}"; }
+
+record() { # stage status exit seconds artifact note
+  printf '%s,%s,%s,%s,%s,"%s"\n' "$1" "$2" "$3" "$4" "$5" "$(csv_escape "${6:-}")" >> "$SUMMARY"
+  printf '    [%s] %s (exit %s, %ss) %s\n' "$1" "$2" "$3" "$4" "${6:-}"
+}
+
+# Run a stage: name, artifact-or-dash, then the command.
+stage() {
+  local name="$1" artifact="$2"; shift 2
+  local log="$OUT/$name.log" start end rc
+  say "stage: $name"
+  start=$(date +%s)
+  { echo "# $(date -Is)"; echo "# cmd: $*"; echo; "$@"; } >"$log" 2>&1
+  rc=$?
+  end=$(date +%s)
+  if [ $rc -eq 0 ]; then
+    record "$name" ok "$rc" "$((end - start))" "$artifact" "$(tail -1 "$log" | cut -c1-140)"
+  else
+    record "$name" FAILED "$rc" "$((end - start))" "$artifact" "$(tail -1 "$log" | cut -c1-140)"
+  fi
+  return 0
+}
+
+skip() { record "$1" skipped - 0 - "$2"; }
+
+wants() { case " $STAGES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# ---------------------------------------------------------------- interpreter
+# Order: an explicit override, then uv's venv, then uv itself, then whatever python is on PATH.
+PY=""
+RUNNER=""
+if [ -n "${NOMAD_PY:-}" ] && [ -x "${NOMAD_PY}" ]; then
+  PY="$NOMAD_PY"
+elif [ -x "$ROOT/.venv/bin/python" ]; then
+  PY="$ROOT/.venv/bin/python"
+elif command -v uv >/dev/null 2>&1; then
+  say "no .venv — running 'uv sync' to build one (this pulls a CUDA build of torch)"
+  uv sync 2>&1 | tail -5
+  if [ -x "$ROOT/.venv/bin/python" ]; then PY="$ROOT/.venv/bin/python"; else RUNNER="uv run"; fi
+elif command -v python3 >/dev/null 2>&1; then
+  PY="$(command -v python3)"
+fi
+
+if [ -z "$PY" ] && [ -z "$RUNNER" ]; then
+  echo "FATAL: no usable Python. Install uv, or set NOMAD_PY=/path/to/python." | tee "$OUT/FATAL.txt"
+  record bootstrap FAILED 1 0 - "no usable Python interpreter"
+  exit 1
+fi
+run_py() { if [ -n "$PY" ]; then "$PY" "$@"; else $RUNNER python "$@"; fi; }
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+
+# ---------------------------------------------------------------- env
+# Always captured, even when not in --only: every other number is uninterpretable without it.
+say "capturing environment -> $OUT/env.json"
+{
+  echo "# nvidia-smi"; nvidia-smi 2>&1 | head -15
+  echo; echo "# nvcc"; (nvcc --version 2>&1 || echo "nvcc: not found") | tail -4
+  echo; echo "# git"; git rev-parse HEAD 2>/dev/null; git status --porcelain | head -10
+} > "$OUT/env.log" 2>&1
+
+run_py - > "$OUT/env.json" 2>"$OUT/env.err" <<'PYEOF'
+import json, platform, shutil, subprocess, sys
+
+info = {
+    "python": sys.version.split()[0],
+    "platform": platform.platform(),
+    "nvcc": shutil.which("nvcc"),
+    "compute_sanitizer": shutil.which("compute-sanitizer"),
+}
+try:
+    info["git_head"] = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+except Exception as exc:  # noqa: BLE001
+    info["git_head"] = f"unavailable: {exc}"
+
+try:
+    import torch
+
+    info["torch"] = torch.__version__
+    info["torch_cuda_build"] = torch.version.cuda
+    info["cuda_available"] = bool(torch.cuda.is_available())
+    if info["cuda_available"]:
+        cap = torch.cuda.get_device_capability(0)
+        info["gpu_name"] = torch.cuda.get_device_name(0)
+        info["compute_capability"] = f"{cap[0]}.{cap[1]}"
+        info["sm"] = f"sm_{cap[0]}{cap[1]}"
+        info["matches_sm86_devicespec"] = info["sm"] == "sm_86"
+        props = torch.cuda.get_device_properties(0)
+        info["total_memory_bytes"] = props.total_memory
+        info["multi_processor_count"] = props.multi_processor_count
+    else:
+        # Say why, so a table built from this run cannot look complete when it is not.
+        info["cuda_unavailable_reason"] = (
+            "torch.cuda.is_available() is False — no driver, a CPU-only torch build, or no "
+            "visible device. Check `nvidia-smi` and `python -c \"import torch; "
+            "print(torch.version.cuda)\"`."
+        )
+except Exception as exc:  # noqa: BLE001
+    info["torch"] = f"import failed: {type(exc).__name__}: {exc}"
+    info["cuda_available"] = False
+
+print(json.dumps(info, indent=2))
+PYEOF
+
+HAS_CUDA=$(run_py -c "
+import json,sys
+try: print('yes' if json.load(open('$OUT/env.json')).get('cuda_available') else 'no')
+except Exception: print('no')
+" 2>/dev/null || echo no)
+SM=$(run_py -c "
+import json
+try: print(json.load(open('$OUT/env.json')).get('sm','unknown'))
+except Exception: print('unknown')
+" 2>/dev/null || echo unknown)
+record env ok 0 0 env.json "cuda_available=$HAS_CUDA sm=$SM"
+
+if [ "$HAS_CUDA" != "yes" ]; then
+  say "NO USABLE GPU — see $OUT/env.json for the reason."
+  echo "Running only the host-independent stages. Nothing below will be a GPU measurement."
+fi
+
+# ---------------------------------------------------------------- stages
+if wants tests; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    # The `gpu` marker is the whole point of this session: these tests are deselected on the
+    # Trainium box and have therefore never run anywhere.
+    stage tests - run_py -m pytest tests -m "not nki" -q
+  else
+    stage tests - run_py -m pytest tests -m "not gpu and not nki" -q
+    record tests-gpu-marked skipped - 0 - "no GPU: the gpu-marked tests still have not run"
+  fi
+fi
+
+if wants gates; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    stage gates "$RUNID/gates" run_py gpu/_gates.py --out "$OUT/gates.csv" --device sm86
+  else
+    skip gates "needs a GPU: G4 difftest and G5 timing are the point"
+  fi
+fi
+
+if wants latency; then
+  if [ "$HAS_CUDA" = "yes" ]; then
+    stage latency block_latency.csv run_py experiments/latency/block_latency.py \
+      --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/block_latency.csv"
+    stage baselines baselines.csv run_py experiments/latency/baselines.py \
+      --device cuda --iters "$ITERS" --warmup "$WARMUP" --out "$OUT/baselines.csv"
+  else
+    skip latency "needs a GPU"
+    skip baselines "needs a GPU"
+  fi
+fi
+
+if wants mutants; then
+  # Worth running without a GPU too (it re-checks the static/verify gates), but the interesting
+  # half is the mutants whose verdict needs a kernel to execute.
+  stage mutants mutants.csv run_py experiments/bug_injection/run_study.py \
+    --out "$OUT/mutants.csv" --workdir "$OUT/work/mutants"
+fi
+
+if wants portability; then
+  stage portability retarget.csv run_py experiments/portability/retarget.py \
+    --arm portable --out "$OUT/retarget.csv" --workdir "$OUT/work/retarget"
+fi
+
+if wants cost; then
+  stage cost cost_model.csv run_py experiments/latency/cost_model.py --out "$OUT/cost_model.csv"
+fi
+
+if wants sanitizer; then
+  if [ "$HAS_CUDA" != "yes" ]; then
+    skip sanitizer "needs a GPU"
+  elif ! command -v compute-sanitizer >/dev/null 2>&1; then
+    skip sanitizer "compute-sanitizer not on PATH (ships with the CUDA toolkit)"
+  else
+    stage sanitizer - bash -c "
+      compute-sanitizer --tool memcheck --error-exitcode 1 \
+        '$([ -n "$PY" ] && echo "$PY" || echo python)' -m pytest tests -m gpu -q -x"
+  fi
+fi
+
+# ---------------------------------------------------------------- summary
+{
+  echo "# GPU session $RUNID"
+  echo
+  echo "- host: \`$(hostname 2>/dev/null)\`  ·  sm: \`$SM\`  ·  cuda_available: \`$HAS_CUDA\`"
+  echo "- commit: \`$(git rev-parse --short HEAD 2>/dev/null)\`"
+  echo "- stages requested: \`$STAGES\`"
+  echo
+  echo '| stage | status | exit | seconds | artifact |'
+  echo '|---|---|---:|---:|---|'
+  tail -n +2 "$SUMMARY" | while IFS=, read -r st stt ex sec art _rest; do
+    echo "| $st | $stt | $ex | $sec | $art |"
+  done
+  echo
+  echo "Full logs: \`gpu/out/$RUNID/<stage>.log\`. Environment: \`gpu/out/$RUNID/env.json\`."
+  if [ "$HAS_CUDA" != "yes" ]; then
+    echo
+    echo "**No GPU was visible in this run**, so nothing here is a GPU measurement."
+  fi
+} > "$OUT/REPORT.md"
+
+cp "$OUT/REPORT.md" "$ROOT/gpu/out/LATEST.md" 2>/dev/null || true
+
+say "done — $OUT"
+cat "$SUMMARY"
+echo
+echo "Next: commit and push ONLY the gpu/ directory."
+echo "  git pull --rebase --autostash origin main"
+echo "  git add gpu/ && git commit -s -m 'gpu: session $RUNID results' && git push origin main"

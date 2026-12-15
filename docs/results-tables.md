@@ -1,0 +1,463 @@
+# NOMAD results tables — the numbers, and where each one comes from
+
+**Owner:** REPORT track. This is the staging area for `report/main.tex`: every number the paper
+quotes appears below next to the artifact or command that produced it. If a number is not in this
+file, it must not be in the paper.
+
+**Snapshot:** all CSV-derived figures are pinned to the runner invocation of
+**2026-12-15T07:50–07:55Z**, raw tree `results/{bug_injection,portability,ablation}`, re-derived by
+`report/check_numbers.py --source results` (52/52 match). Tool-derived figures were produced on
+`compute1-st-queue2-4` at git `fca7536` on 2026-12-15T08:00–08:10Z.
+
+> **Open issue — the curated tables are stale.** `experiments/README.md` §5 says
+> `experiments/<exp>/*.csv` is a copy of `results/<exp>/*.csv`. At 08:08Z the `experiments/` copy
+> was overwritten with an **earlier 07:29Z run** that predates two landed fixes, so it now reports
+> `m10-oob-tile` at G3 `L-TEMPLATE` instead of G1 `S-SLICE`, and the `portable` retarget arm
+> rejected at G1 with *"zero fill on an out-of-extent copy is not supported"* instead of admitted.
+> Both of those were re-verified against the live code by hand (see §6 and §7 below) and the newer
+> behaviour is correct. **Action: re-copy `results/{bug_injection,portability,ablation}/*.csv` over
+> `experiments/`.** `report/check_numbers.py` prints the divergence on every run.
+
+---
+
+## 0. The three rules every table obeys
+
+1. A gate that cannot run here is a **row**, not a gap: `status=unavailable` / `undecided`, with
+   the harness's own reason string, verbatim.
+2. Predictions and observations are **different columns**. `mutants/manifest.yaml` fixes
+   `expected_first_gate` before the study runs and is never edited to match the outcome.
+3. An absent device constant produces `null`, never a default
+   (`docs/portability-contract.md` §7). One place where the implementation still breaks this is
+   recorded in §9.
+
+---
+
+## 1. Host capability (what can and cannot be measured here)
+
+Source: `results/bug_injection/host.json`, `nvcc --version`, `ls /dev/nvidia*`, `ls /dev/neuron*`.
+
+| Fact | Value |
+|---|---|
+| host | `compute1-st-queue2-4`, `Linux-6.17.0-1019-aws-x86_64`, Python 3.11.17 |
+| instance | `trn2.48xlarge` — `/dev/neuron0` … `/dev/neuron15` (16 devices) |
+| NVIDIA driver | **absent** — `/dev/nvidia*` does not exist; `torch.cuda.is_available()` is `False` (torch 2.15.0+cu132) |
+| `nvcc` | present, `/usr/local/cuda/bin/nvcc`, release **13.2, V13.2.86** |
+| gates executable here | `G0`, `G1`, `G2`, `G3` |
+| gates unavailable here | `G4`, `G5` (sm86) |
+| reason (verbatim) | "no CUDA runtime on this host (no NVIDIA driver); G4 difftest and G5 timing cannot execute a lowered sm86 kernel, and Compute Sanitizer cannot run either" |
+
+---
+
+## 2. Test suites
+
+| Number | Command | Output |
+|---|---|---|
+| **209 passed, 37 deselected** | `.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q` | `209 passed, 37 deselected in 20.13s` (2026-12-15T08:08:58Z, `fca7536`) |
+| **17 passed, 198 deselected** | `PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q` | `17 passed, 198 deselected, 9 warnings in 4.26s` |
+| 20 GPU tests collected, **0 run** | `pytest -m gpu --collect-only` | `20/246 tests collected (226 deselected)` |
+| lint clean | `.conda/nomad/bin/python -m ruff check src tests experiments` | `All checks passed!` |
+
+> The CPU count is a **moving number** — other tracks are landing tests concurrently. It read 208
+> at 08:04Z and 209 at 08:09Z. Always re-run and re-stamp before submission.
+
+**"The original 73 pass unmodified"** — the precise version. `git diff --stat e8d9b5c HEAD --
+tests/` shows six new test files (`test_nki_lowering.py`, `test_backend_dispatch.py`,
+`test_lowering_fused.py`, `test_portability.py`, `test_trn2_spec.py`, `test_verifier_safety.py`,
+2,197 insertions) and **exactly one** pre-existing file changed: `tests/unit/test_agent_loop.py`,
+three lines, updating the asserted default agent-model string and adding `NOMAD_NO_DOTENV=1` so
+the key-required test is not satisfied by a `.env`. No test was weakened, skipped, or `xfail`ed.
+The 73 figure itself comes from `docs/midterm-brief.md` Appendix B and was **not** re-run here
+(`git checkout` is forbidden to agents by `AGENT_RULES.md` §4).
+
+---
+
+## 3. Code size (paper §4)
+
+`wc -l`, 2026-12-15:
+
+| Module | Lines |
+|---|---:|
+| `devicespec/` (`spec.py` 307 + `__init__.py` 9) | 316 |
+| `pkir/` (`models` 482 + `expr` 235 + `static` 808 + `__init__` 1) | 1,526 |
+| `verifier/__init__.py` | 634 |
+| `lowering/cuda/` (`tiled_gemm` 596 + `fused_norm_gemm` 789 + `__init__` 69) | 1,454 |
+| `lowering/nki/` (`tiled_gemm` 764 + `__init__` 34) | 798 |
+| `harness/` (2,241) + `cost/` (171) | 2,412 |
+| **total** | **7,140** |
+
+25 diagnostic codes: `grep -rhoE '"[PSVLD]-[A-Z-]+"' src/nomad --include=*.py | sort -u` →
+`D-CRASH D-MISMATCH D-NONFINITE D-UNAVAILABLE L-COMPILE L-RESOURCE L-TARGET L-TEMPLATE L-TOOLCHAIN
+P-SCHEMA P-UNKNOWN-KEY S-CAPABILITY S-CAPACITY S-LAYOUT S-ORDER S-PARTITION S-PATTERN S-PLACEMENT
+S-REWRITE S-SLICE S-UNSUPPORTED V-DEADLOCK V-EQUIV V-OOB V-RACE` — 2 `P-`, 10 `S-`, 4 `V-`,
+5 `L-`, 4 `D-`. `V-EQUIV` is declared but never emitted.
+
+---
+
+## 4. E2 — gate study, summary (paper Table 2)
+
+Source: `results/bug_injection/summary.csv`.
+
+| gates | class | n | caught | undecided | admitted | caught_pct |
+|---|---|---:|---:|---:|---:|---:|
+| `full` | structural | 6 | 6 | 0 | 0 | 100.0 |
+| `full` | semantic | 7 | 6 | 1 | 0 | 85.7 |
+| `full` | **all** | **13** | **12** | 1 | **0** | **92.3** |
+| `tests-only` | structural | 6 | 5 | 1 | 0 | 83.3 |
+| `tests-only` | semantic | 7 | 2 | 5 | 0 | 28.6 |
+| `tests-only` | **all** | **13** | **7** | 6 | **0** | **53.8** |
+
+Notes that matter:
+
+- `undecided` is **never** folded into `caught_pct`. The single `full` undecided is
+  `m11-skipped-k-tile`, which needs G4.
+- **`admitted` is 0 in both configurations.** The orchestrator brief's phrasing "12 caught,
+  1 admitted" does **not** match the artifact: the artifact says `admitted=0, undecided=1`.
+  Use the artifact.
+- The 13 excludes `m00-control-no-mutation`, which runs through the same pipeline unmutated. The
+  control also ends at G4 `D-UNAVAILABLE`; without it, a `D-UNAVAILABLE` row would be unreadable.
+
+---
+
+## 5. E2 — per-mutant gate delta (paper Table 3)
+
+Source: `results/bug_injection/gate_delta.csv` + `mutants.csv`.
+
+| mutant | class | `full` | `tests-only` | delta | visible to execution? |
+|---|---|---|---|---|---|
+| `m01-unknown-key` | structural | G0 `P-UNKNOWN-KEY` | G0 `P-UNKNOWN-KEY` | same | unknown (rejected before G3) |
+| `m02-acc-dtype-f16` | structural | G1 `S-CAPABILITY`×2 | G3 `L-TEMPLATE` | earlier | unknown |
+| `m03-capacity-overflow` | structural | G1 `S-CAPACITY` | G3 `L-RESOURCE` | earlier | unknown |
+| `m04-plan-pattern` | structural | G1 `S-PATTERN` | G4 `D-UNAVAILABLE` | **only with gates** | **no — artifact identical to control** |
+| `m05-dropped-barrier` | semantic | G2 `V-RACE`×2 | G4 `D-UNAVAILABLE` | **only with gates** | yes |
+| `m06-missing-store-wait` | semantic | G2 `V-RACE` | G4 `D-UNAVAILABLE` | **only with gates** | yes |
+| `m07-stages-mismatch` | structural | G3 `L-TEMPLATE` | G3 `L-TEMPLATE` | same | unknown |
+| `m08-bad-stride` | structural | G3 `L-TEMPLATE` | G3 `L-TEMPLATE` | same | unknown |
+| `m09-no-transpose` | semantic | G3 `L-TEMPLATE` | G3 `L-TEMPLATE` | same | unknown |
+| `m10-oob-tile` | semantic | G1 `S-SLICE` | G3 `L-TEMPLATE` | earlier | unknown |
+| `m11-skipped-k-tile` | semantic | G4 `D-UNAVAILABLE` | G4 `D-UNAVAILABLE` | same (**undecided**) | yes |
+| `m12-missing-pad` | semantic | G2 `V-OOB` | G4 `D-UNAVAILABLE` | **only with gates** | yes |
+| `m13-missing-mask` | semantic | G2 `V-OOB` | G4 `D-UNAVAILABLE` | **only with gates** | yes |
+
+Derived counts (checked by `check_numbers.py`): 5 `caught only with gates`, 3
+`gates catch it earlier`, **0** `caught only without gates`.
+
+Key artifact facts:
+
+- `m04` and the control share `lowered_sha256 = e45f3f1dceddc91a`: the generated CUDA is
+  byte-identical, so **no** execution-based gate can distinguish `m04` on any host.
+- `m12` and `m13` were **predicted** at G4 `D-MISMATCH` (`mutants/manifest.yaml`, unedited) and
+  **observed** at G2 `V-OOB`. The `agreement` column reads
+  `caught EARLIER than predicted (G2 < G4)`.
+- `m12`'s G2 message, verbatim: *"copy src slice `x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k :
+  kt*tile.k + tile.k]` leaves the tensor extent of `x`: axis 0 upper bound `bm*tile.m + tile.m`
+  reaches 192 against extent 136 at bm = 2, M = 136"*.
+- `m07`/`m08` are caught **later** than predicted (G3, predicted G1). The prediction stands in the
+  manifest unedited; the paper reports it as a to-do.
+
+### 5a. Independent re-verification of `m10`
+
+Because the curated copy disagrees, this was re-run on its own:
+
+```
+$ python experiments/bug_injection/run_study.py --out tmp/report_m10 \
+      --workdir tmp/report_m10/ws --only m10-oob-tile --gates full --no-control
+[full] m10-oob-tile    G1 S-SLICE    caught    lowered=absent    match
+```
+
+Reason recorded: *"copy moves a [64, 64] rectangle from `x[bm*tile.m : bm*tile.m + tile.m,
+kt*tile.k : kt*tile.k + 2*tile.k]` into `A[kt]`, whose extents are [64, 32]; they disagree on
+axis 1"*. **G1 `S-SLICE` is the live behaviour.**
+
+---
+
+## 6. E3 — portability retarget ladder (paper Table 4)
+
+Source: `results/portability/retarget_summary.csv`. `files_changed` / `pkir_edits` are **counted**
+by hashing `plan.yaml`, `kernels/*.pkir.yaml`, `devicespec.yaml` before and after — never asserted.
+
+| arm | phase | files | PKIR | deepest admitted | first rejection |
+|---|---|---:|---:|---|---|
+| `as-scaffolded` | baseline-sm86 | 0 | 0 | G3 | — |
+| `as-scaffolded` | retarget-devicespec-only | 1 | 0 | G0 | G1 `S-CAPACITY`, `S-CAPABILITY`×3, `S-PLACEMENT` |
+| `as-scaffolded` | + placement rekey | 2 | 1 | G0 | G1 `S-CAPACITY`, `S-CAPABILITY`×4 |
+| `as-scaffolded` | + tier roles | 2 | 1 | **G3** | — |
+| `default-placement` | baseline (authoring edit) | 1 | 1 | G3 | — |
+| `default-placement` | retarget-devicespec-only | 1 | 0 | G0 | G1 `S-CAPACITY` + 4 |
+| `default-placement` | + tier roles | 2 | 1 | **G3** | — |
+| `portable` | baseline (authoring edits) | 1 | 1 | G3 | — |
+| **`portable`** | **retarget-devicespec-only** | **1** | **0** | **G3** | — |
+
+`as-scaffolded` rejection reason, verbatim: *"register footprint 16384 B exceeds
+`memory_tiers.register.capacity_bytes` 256 B"*.
+
+Baseline rows are marked *"authoring edits, applied and re-admitted on the source device before the
+swap; they are not retarget cost"*.
+
+### 6a. Independent re-verification
+
+One PKIR document, md5 `654d986cfb6ce19a9ed14e71013174d3`
+(`results/portability/evidence/portable_sm86_to_trn2/kernels/qkv_proj.pkir.yaml`: `placement:
+default`, `tier: scratch` / `tier: accumulator`), copied byte-identically into two fresh
+workspaces:
+
+```
+$ nomad init qkv_proj tmp/.../portable_sm86 --device sm86 ; cp <doc> ; nomad check --upto G3
+admitted at lower
+$ nomad init qkv_proj tmp/.../portable_trn2 --device trn2 ; cp <doc> ; nomad check --upto G1
+admitted at static
+```
+
+Full stack on `trn2`, in the `nomad-nki` env with `neuronx-cc` on `PATH`:
+
+```
+$ nomad check tmp/.../trn2b --upto G5
+admitted at timing
+```
+
+Artifacts and verdicts from that run (`diagnostics/latest.json`, `lowered/qkv_proj.json`):
+
+| Item | Value |
+|---|---|
+| G3 NKI source | `lowered/qkv_proj.py`, 3,616 B |
+| G3 NEFF | `lowered/qkv_proj.neff`, 6,994 B, toolchain `neuronx-cc 2.29.16866.0` |
+| G4 oracle | `{runner: nki.simulate, execution: cpu-simulator, simulated: true}` |
+| G4 `128×1024×3072` | `max_abs_err 0.0625`, 0 / 393,216 mismatched, `ok: true` |
+| G4 `1000×1000×3000` (ragged) | `max_abs_err 0.0625`, 0 / 3,000,000 mismatched, `ok: true` |
+| G4 `1×64×64` | `max_abs_err 0.000244140625`, 0 / 64 mismatched, `ok: true` |
+| G5 | `timing_source: {estimated: true, measured: false, source: cost-model, reason: "no timed execution path for backend 'nki' on this host"}`; `geomean_speedup: null` |
+| lowered provenance | `{backend: nki, toolchain: neuronx-cc, execution: cpu-simulator}` |
+
+**No Trainium number in the paper is from silicon.** `nki.runtime` does not bind the system
+`libnrt` on this box (`PROGRESS.md`, "Deferred").
+
+sm86 side of the same document:
+
+| Item | Value |
+|---|---|
+| `lowered/qkv_proj.cu` | 6,893 B |
+| `lowered/qkv_proj.ptx` | 23,074 B, `.version 9.2`, `.target sm_86` |
+| `cuda_cflags` | `-O3 -gencode=arch=compute_86,code=sm_86` |
+| provenance | `{backend: cuda, toolchain: nvcc, execution: device}` |
+| `shared_bytes` / `threads` | 37,888 / 128 |
+
+> Caveat on the CUDA `provenance.execution: device` label: it records the backend's *intended*
+> oracle, not that anything ran. On this host G4 returns `D-UNAVAILABLE` and nothing executes.
+
+### 6b. The legacy document correctly refuses to retarget
+
+```
+$ nomad init qkv_proj tmp/.../legacy2 --device trn2
+$ cp <sm86 scaffold pkir> tmp/.../legacy2/kernels/
+$ nomad check tmp/.../legacy2 --upto G1
+rejected at static
+5 diagnostic(s)
+  S-CAPACITY    /buffers         register footprint 16384 B exceeds
+                                 memory_tiers.register.capacity_bytes 256 B
+  S-CAPABILITY  /buffers/A/tier  'shared' is not a memory_tiers name or role on device
+                                 'trn2'; memory_tiers offers hbm (roles: global), sbuf
+                                 (roles: scratch), psum (roles: accumulator), register
+                                 (roles: register)
+  S-CAPABILITY  /buffers/B/tier  (same)
+  S-CAPABILITY  /buffers/C/tier  (same)
+  S-PLACEMENT   /placement       placement has no entry for the target device 'trn2'
+                                 and no 'default' entry; found ['sm86']
+```
+
+**5 diagnostics, not 6.** The harness caps a report at five, so five is a *floor*: the paper says
+"exactly the five diagnostics the report cap allows". Every message names a DeviceSpec key and a
+PKIR pointer and none names a vendor instruction.
+
+---
+
+## 7. E1 — block latency and the cost model (paper Table 5)
+
+Source: `experiments/latency/block_latency.csv` (identical in `results/`).
+
+**31 of 31 rows `unavailable`.** 6 shapes (`b1s128d1024h16`, `b4s256d1024h16`, `b4s1024d1024h16`,
+`b1s2048d2048h16`, `b2s77d1024h16`, `b2s256d1024h16c`) × 5 impls (`eager`, `sdpa`, `compile`,
+`best-baseline`, `nomad`) + 1 `GEOMEAN` row. Every `ms_*`, `speedup_*`, `max_abs_err` and
+`correct` cell is empty with a reason, never a zero.
+
+Reason, baseline and nomad rows, verbatim:
+
+> no CUDA runtime on this host (`torch.cuda.is_available()` is False; this box is a
+> trn2.48xlarge with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.
+
+Reason, `GEOMEAN` row, verbatim:
+
+> no NOMAD measurement on any shape: no `--run-dir` given: there is no admitted `attention_block`
+> workspace to time. PKIR v0.1 lowers only single linear regions (norm/split/attn/merge are
+> `S-UNSUPPORTED`), so the NOMAD column has no implementation yet.
+
+### 7a. Cost model (`experiments/latency/cost_model.csv`, every row `estimated=true`)
+
+| task | group | status | M | N | K | flops | bytes/block | shared | register | occupancy |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `qkv_proj` | `qkv_proj` | ok | 128 | 3072 | 1024 | 805,306,368 | 270,336 | 37,888 | 16,384 | 2 |
+| `attention_block` | `norm` | **unsupported** | | | | | | | | |
+| `attention_block` | `qkv` | ok | 154 | 3072 | 1024 | 968,884,224 | 270,336 | 37,888 | 16,384 | 2 |
+| `attention_block` | `split` | **unsupported** | | | | | | | | |
+| `attention_block` | `attn` | **unsupported** | | | | | | | | |
+| `attention_block` | `merge` | **unsupported** | | | | | | | | |
+| `attention_block` | `out` | ok | 154 | 1024 | 1024 | 322,961,408 | 270,336 | 37,888 | 16,384 | 2 |
+
+4 of 7 rows carry `note = "no estimate: PKIR v0.1 cannot express this group (S-UNSUPPORTED)"`.
+**There are no `trn2` rows in this table at all** — see §10, gap G6.
+
+### 7b. Full-block admission status (re-verified)
+
+```
+$ nomad init attention_block tmp/.../block --device sm86
+$ nomad check tmp/.../block --upto G3
+rejected at static
+4 diagnostic(s)
+  S-UNSUPPORTED plan.yaml:4  group 'norm'  uses pattern 'single' over ['rmsnorm'];
+                             PKIR v0.1 can lower only single linear regions
+  S-UNSUPPORTED plan.yaml:14 group 'split' ...
+  S-UNSUPPORTED plan.yaml:19 group 'attn'  ...
+  S-UNSUPPORTED plan.yaml:24 group 'merge' ...
+```
+
+Replacing the separate `norm` + `qkv` groups with one `norm_gemm` group pointed at
+`examples/norm_qkv.pkir.yaml` removes the first of the four — **3 `S-UNSUPPORTED` over 5 groups**
+instead of 4 over 6. The fused group is accepted at G1. (A single-group plan is correctly refused
+with `S-PARTITION`: *"groups must be an ordered partition of graph.ops"*.)
+
+### 7c. The fused RMSNorm→GEMM template
+
+| Item | Value | Source |
+|---|---|---|
+| template size | 789 lines | `wc -l src/nomad/lowering/cuda/fused_norm_gemm.py` |
+| unit tests | **31 passed** incl. a PTX compile for `sm_86` | `pytest tests/unit/test_lowering_fused.py -q` |
+| generated CUDA | 9,798 B (device half 7,900 B) | `lower(examples/norm_qkv.pkir.yaml)` |
+| static footprint, sm86 | 43,584 B scratch, 49,408 B register | `nomad.cost.model._tier_bytes` |
+| region constants | `pinned_k 1024`, `eps 1e-06`, `mean_op div`, tile (64,64,32), stages 2 | `FusedNormGemmRegion` |
+| `nomad cost` on it | `status: symbolic` — **no estimate**, the `block_v0` shape set does not bind the region's params | `nomad cost <ws> --group norm_qkv` |
+
+It is **lowered but never executed**: no G4, no G5, no measurement. `examples/norm_qkv.pkir.yaml`
+also still keys `placement` by `sm86`, so unlike the QKV document it is **not** portable as
+written.
+
+---
+
+## 8. E4 — ablation (paper §5.5)
+
+Source: `results/ablation/ablation.csv`. The action-space difference is **read back** from each
+workspace's own read-only hash set, not asserted.
+
+| cell | `agent_editable` | `agent_read_only` | G1 | G2 | G4 |
+|---|---|---|---|---|---|
+| `graph/full` | `plan.yaml;kernels/qkv_proj.pkir.yaml` | catalog, devicespec, graph, task | admitted | admitted | `D-UNAVAILABLE` |
+| `kernel/full` | `kernels/qkv_proj.pkir.yaml` | + `plan.yaml` | admitted | admitted | `D-UNAVAILABLE` |
+| `graph/tests-only` | `plan.yaml;kernels/qkv_proj.pkir.yaml` | catalog, devicespec, graph, task | `not-applicable` | `not-applicable` | `D-UNAVAILABLE` |
+| `kernel/tests-only` | `kernels/qkv_proj.pkir.yaml` | + `plan.yaml` | `not-applicable` | `not-applicable` | `D-UNAVAILABLE` |
+
+`not-applicable` reason, verbatim: *"G1 does not run under gates: tests-only (enabled: G0, G3, G4,
+G5)"* — which is different from the gate passing.
+
+`agent_status`, `agent_steps`, `agent_tokens` are **empty in every row**: the agent half needs
+`--agent` and a working inference key.
+
+### 8a. The agent — what the artifacts actually show
+
+| Claim | Evidence |
+|---|---|
+| 3 pilot runs attempted | `tmp/pilot01.log`, `tmp/pilot02.log`, `tmp/pilot03.log` |
+| all three failed the same way | each file is one line: *"nomad: model returned no content (a reasoning-only response); raise max_tokens or use a content-first model"* |
+| no completed agent step is recorded anywhere | `grep '"cmd"' results/runs/*/log.jsonl` → `Counter({'check': 9, 'init': 2})`. **No `cmd: "agent"` record exists in any log.** |
+| no token accounting | `tokens_used: null` in every `run.json` and every `diagnostics/latest.json` |
+| `pilot-03` started from the empty skeleton | `run.json`: `"start": "scratch"` |
+| `pilot-03` G0/G1/G2 admitted, 0 diagnostics | `log.jsonl` submissions 3–5 and 7–9: `gate: parse/static/verify, codes: [], exit: 0` |
+| `pilot-03` G3 rejection | `L-TEMPLATE`, `kernels/qkv_proj.pkir.yaml:55`, pointer `/body`, message **`"expected fill, for, copy, copy"`** |
+| the document uses portable spellings | `tier: scratch`, `tier: accumulator`, `workers: 4`, `worker_tile.unit: [32, 32]` — but `placement` keyed `sm86`, not `default` |
+
+> **Honesty note, and the one place the orchestrator brief and the artifacts disagree.** The brief
+> states "the agent authored a PKIR document admitted at G0, G1 and G2". **No artifact in this
+> repository attributes that document to the model.** The only agent-driver evidence is three logs
+> saying the model returned no content, and the run log contains no `agent` step. The paper
+> therefore reports the weaker, supported claim — *a from-scratch document is admitted through G2
+> and stopped by the template at G3* — and says plainly that authorship is unattributed. To make
+> the stronger claim, the agent driver must log the completion (model, tokens, the file it wrote)
+> into `log.jsonl`, and that run must be kept.
+
+---
+
+## 9. DeviceSpec honesty markers
+
+| Marker | Value | Source |
+|---|---|---|
+| `trn2.cost.peak_flops` | `{}` — **declared empty** | `src/nomad/devices/trn2.yaml:147` |
+| reason | no clock frequency or FLOP rate is stated by `neuronx-cc 2.29`, `nki 0.8.0`, or anything under `/opt/aws/neuron`; the structural half (128×128 systolic array → 32,768 FLOP/cycle/core) *is* sourced, the clock is the missing factor | same, lines 139–148 |
+| consequence | **any trn2 roofline is `null`**; `nomad cost` emits no roofline field at all | — |
+| fields marked `UNVERIFIED` | **3**: `capabilities.transcendental.max_rel_error` (1.0e-3, carried from the contract's own example), `capabilities.convert.rounding` (`nearest_even`; simulator yes, hardware not stated), `cost.peak_flops` | lines 117, 132, 147 |
+| `trn2.memory_tiers.register.capacity_bytes` | 256 — 64 × 32-bit registers per engine sequencer, scalars only | line 61 |
+| omitted on purpose | `workers_per_unit_max`, `lanes_per_block_max` — "skip a check rather than guess it" | lines 35–41 |
+| `trn2` LNC caveat | `neuron-ls` reports `logical-neuroncore-config: 2`; the file describes **LNC=1** (one physical NeuronCore). At LNC=2 on-chip capacities double — a different DeviceSpec. | lines 17–20 |
+
+### 9a. Where the implementation breaks its own rule
+
+`trn2.yaml` states that the cost model "must emit `occupancy_hint: null` rather than invent one"
+because trn2 declares no occupancy term. It does not:
+
+```
+$ nomad cost tmp/.../trn2b --group qkv_proj
+  "tier_bytes": {"sbuf": 37888, "psum": 16384},
+  "shared_bytes": 37888,
+  "register_bytes": 0,
+  "occupancy_hint": 774,        <-- should be null
+```
+
+`floor(29360128 / 37888) = 774` — the SBUF capacity divided by the region's scratch footprint.
+Trainium has no SM-style residency of multiple blocks per NeuronCore, so the quantity is
+meaningless there. **This is a live bug in `src/nomad/cost/model.py` (`_occupancy`), owned by
+another track**, reported in paper §6 rather than suppressed. The `sm86` value (2) is unaffected
+and still matches the worked example.
+
+### 9b. Documentation drift
+
+`nomad explain V-OOB` returns *"Verifier: a slot or operand names a buffer the region does not
+declare"* and `nomad explain V-DEADLOCK` returns *"slot cycle (reserved; the v0 slot verifier does
+not emit it yet)"* — both pre-implementation text. `src/nomad/harness/explain.py:53,58`. The
+verifier now emits both codes. Owned by another track.
+
+---
+
+## 10. Numbers the paper needs that DO NOT EXIST YET
+
+Ordered by how much the paper suffers without them.
+
+| # | Missing number | What has to run | Blocker |
+|---|---|---|---|
+| **G1** | **sm86 G4 correctness** for `qkv_proj` and `norm_qkv`: `max_abs_err` per shape, pass/fail | `nomad check <ws> --upto G4` on an sm86/A40 box; `pytest -m gpu` (20 tests, ready, never run) | no NVIDIA driver here |
+| **G2** | **sm86 G5 timing + E1 block latency**: all 31 `block_latency.csv` rows, and `geomean_speedup` vs eager / SDPA / `torch.compile` | `experiments/latency/block_latency.py --out ...` on the GPU box | same; **and** there is still no admitted `attention_block` workspace, so the `nomad` column stays empty even with a GPU (needs G3 below) |
+| **G3** | `split`, `attn`, `merge` lowerings, so the fused block exists end to end | PKIR layout + SDPA regions | the largest remaining engineering item |
+| **G4** | **`m11-skipped-k-tile` decided**: it is the one `full` mutant still `undecided` | re-run `run_study.py --only m11-skipped-k-tile` on the GPU box | needs G4 gate |
+| **G5** | **Compute Sanitizer arm of E2** — the proposal explicitly asks for "tests vs verifier vs Compute Sanitizer" | `compute-sanitizer` over the lowered `m13-missing-mask` extension | needs an NVIDIA driver; **this third column of experiment 2 does not exist in any CSV today** |
+| **G6** | **`trn2` rows in `cost_model.csv`** — the file has only `sm86`/`a40` rows, so "the trn2 half of experiment 1" is asserted in the README but not in the table | `experiments/latency/cost_model.py` against a trn2 workspace, **after** the `occupancy_hint` bug in §9a is fixed (otherwise the table publishes 774) | ordering |
+| **G7** | **Any agent result at all**: success rate, steps, tokens, and the kernel-only vs graph-level ablation the proposal's experiment 4 names | `run_ablation.py --agent` with a working `OPENROUTER_API_KEY`, and an agent driver that *logs the completion into `log.jsonl`* | the configured model returns reasoning-only responses; and even on success nothing is recorded, so a result would be unciteable |
+| **G8** | **Fused-region cost estimate** — `nomad cost` returns `status: symbolic` for `norm_qkv` | bind the fused region's params in a shape set, or teach the cost model the fused footprint | small |
+| **G9** | A **portable** fused document — `examples/norm_qkv.pkir.yaml` keys `placement` by `sm86`, so the portability result covers only the unfused GEMM | re-key to `default` + role tiers and re-admit on both devices | small, and it would strengthen §5.3 a lot |
+| **G10** | `trn2` **peak FLOPs / HBM bandwidth**, to produce any roofline | a sourced clock figure, or an on-device benchmark | deliberately empty until then; do **not** guess |
+| **G11** | **On-device Trainium execution** (proposal calls it a bonus) | `nki.runtime` binding system `libnrt` | user is handling separately |
+| **G12** | A **second block or a second shape family**, to say anything about generality | out of scope for this deadline | — |
+| **G13** | Refreshed `experiments/*.csv` matching `results/` (see the banner at the top) | the `cp` step in `experiments/README.md` §5 | ordering only |
+
+### Proposal items not addressed at all
+
+Stated plainly, from `docs/proposal.pdf`:
+
+1. **Symbolic equivalence of PKIR regions to the reference** (proposal §2(4), "equivalence of PKIR
+   regions to the reference (symbolic tile dataflow)"). `V-EQUIV` is a declared code with no
+   implementation. The proposal's own fallback — "static + differential checks" — is what exists.
+   This is the single largest gap against the promise.
+2. **Compute Sanitizer as a comparison point** (proposal §3(2)). Not run, not scripted, no column.
+3. **Volta gate on final CUDA kernels** (proposal §4, unbudgeted stretch). Not attempted.
+4. **Online softmax running state** (proposal scope line: "SDPA with online softmax"). Deferred by
+   design; `docs/portability-contract.md` §9.6 names it as explicitly not in v0.2.
+5. **RTX 3070 "for all measurements"** (proposal scope). No NVIDIA hardware of any kind was
+   available; the DeviceSpec is calibrated for an A40 and even that was never executed against.
+6. **Token accounting for the agent** (proposal task list: "Agent driver around harness CLI; token
+   accounting; pilot runs"). The field exists and is `null` everywhere.
+7. **`torch.export` generality.** The adapter recognizes one bias-free linear and the reference
+   block structurally; arbitrary models must supply `graph.yaml`. Scoped out in the midterm brief
+   and still true.

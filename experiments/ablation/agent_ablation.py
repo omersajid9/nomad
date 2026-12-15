@@ -20,9 +20,13 @@ Measurement notes, because they are the point:
     request and the response are the driver's own; nothing here changes the loop it measures.
     A field the provider omits is written as the empty string, never as an estimate.
   * **Cost is computed from the two list rates below**, which are recorded in every row so the
-    arithmetic is re-checkable without this file. `--credits` additionally reads OpenRouter's own
-    account usage before and after the matrix as a cross-check (see `credits.json`); that number
-    is account-wide, so it bounds this matrix's spend rather than attributing it.
+    arithmetic is re-checkable without this file. `provider_cost_usd` is what OpenRouter says it
+    charged (`usage.cost`, summed), and the two do not have to agree: OpenRouter routes the same
+    model id to several upstream providers whose unit prices differ, which shows up as a varying
+    implied rate in `usage.cost_details` per call. Both columns are reported; neither is dropped
+    in favour of the other. `--credits` additionally reads account usage before and after the
+    matrix (see `credits.json`); that number is account-wide, so it bounds this matrix's spend
+    rather than attributing it.
   * **G4 and G5 cannot run on a host with no NVIDIA driver.** An `sm86` run that is admitted at G3
     is then *rejected* at G4 with `D-UNAVAILABLE`, which is undecided, not failed. The `g4_*`
     columns carry the harness's own reason string for exactly that row.

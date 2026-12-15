@@ -919,7 +919,11 @@ def _check_carried(chk: _Check) -> None:
                 hint="update it from a step inside the loop that carries it, or drop `carry: true`",
             )
             continue
-        carrying = in_loop[0][1][-1]
+        # The carrying loop is the *deepest* loop that updates it, not the first one that writes
+        # it: with two levels of tiling the initialization itself sits inside the outer loop, and
+        # taking the first write's loop would blame a correct region for not initializing outside
+        # a loop it is supposed to be inside.
+        carrying = max(in_loop, key=lambda entry: len(entry[1]))[1][-1]
         if not any(
             carrying not in loops and _before(where, carrying.path) for where, loops, _ in entries
         ):

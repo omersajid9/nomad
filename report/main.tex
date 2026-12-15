@@ -199,7 +199,7 @@ Source: \code{experiments/bug\_injection/host.json}.}
 Gate & Codes & Runs here? \\
 \midrule
 G0 parse    & \code{P-*}  (2) & yes \\
-G1 static   & \code{S-*}  (8) & yes \\
+G1 static   & \code{S-*} (10) & yes \\
 G2 verify   & \code{V-*}  (4) & yes \\
 G3 lower    & \code{L-*}  (5) & yes (CUDA source $+$ PTX; NKI source $+$ NEFF) \\
 G4 difftest & \code{D-*}  (4) & \code{sm86}: no, \code{D-UNAVAILABLE}. \code{trn2}: yes, via CPU simulator \\
@@ -243,8 +243,10 @@ checks --- is the one we took.
 
 \paragraph{G3--G5.} G3 matches the region against a template and emits backend source: CUDA C++
 plus PTX for \code{sm86}, NKI Python plus a compiled NEFF for \code{trn2}. G4 executes the lowered
-kernel against a PyTorch reference over a shape table at $\textrm{atol}=\textrm{rtol}=2\!\times\!10^{-2}$;
-the \code{sm86} oracle is the device, the \code{trn2} oracle is \code{nki.simulate} on the CPU.
+kernel against an fp32 PyTorch reference over a shape table, counting an element mismatched when
+$|y-\mathrm{ref}| > \mathrm{atol} + \mathrm{rtol}\,|\mathrm{ref}|$ with
+$\mathrm{atol}=\mathrm{rtol}=2\!\times\!10^{-2}$; the \code{sm86} oracle is the device, the
+\code{trn2} oracle is \code{nki.simulate} on the CPU.
 G5 times, and never rejects. Every lowered artifact carries a \code{provenance} block recording
 \code{backend}, \code{toolchain} and \code{execution} (\code{device} vs \code{cpu-simulator}), so
 a reader of the artifact tree can tell a simulated verdict from a measured one without trusting
@@ -252,10 +254,11 @@ prose.
 
 \section{Implementation}
 
-NOMAD is 7{,}100 lines of Python across the DeviceSpec loader (307), PKIR models, expression and
-slice parsers, and static checker (1{,}525), the G2 verifier (634), two CUDA templates ---
-tiled GEMM (596) and fused RMSNorm$\rightarrow$GEMM (789) --- an NKI tiled-GEMM lowering (764), and
-the harness: workspace, gates, lowering, cost model, CLI (1{,}893). The agent's entire interface
+NOMAD is 7{,}140 lines of Python (by \code{wc -l}): the DeviceSpec loader (316); PKIR models,
+expression and slice parsers, and static checker (1{,}526); the G2 verifier (634); the CUDA
+backend (1{,}454 --- tiled GEMM 596, fused RMSNorm$\rightarrow$GEMM 789, dispatch 69); the NKI
+backend (798); and the harness --- workspace, gates, lowering, templates, cost model, CLI
+(2{,}412). The agent's entire interface
 is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
