@@ -494,9 +494,26 @@ two clearly-drawn ownership boundaries is still a gap.
   **`341 passed, 2 skipped, 61 deselected`, zero failures.**
 
   The evidence dict is worth keeping because it shows the bound was not fitted to the failure. The
-  floor came out at **0.34662** against ≈0.344 predicted from a CPU model of the emitted algorithm,
-  and the kernel's actual error is **0.125 — about 0.36 of its own bound**, i.e. nowhere near the
-  threshold that resolves it. The 3 elements that missed the old `2e-2` sit at `max |ref|` 0.282
+  kernel's actual error is **0.125 — about 0.36 of its own bound**, i.e. nowhere near the threshold
+  that resolves it.
+
+  **An earlier version of this paragraph also offered "0.34662 measured against ≈0.344 predicted
+  from a CPU model" as corroboration. Withdrawn: that agreement is inside the sampling noise and is
+  not evidence of anything.** The floor is a function of the operand draw (see §11), and twelve
+  independent draws at `128x1024x3072` span **0.332743–0.364049**, a 9.4% range with stdev 0.0083.
+  The CPU figure and the GPU figure differ by **0.76%** — an eighth of that spread, and better than
+  the typical separation between two draws. **Two numbers agreeing to 0.76% when any two draws agree
+  to ~9% is luck, not validation**, and it would read to a careful reviewer as a precise
+  corroboration that is not one. The CPU model may well be correct; this comparison cannot show it,
+  because the two runs did not use the same operands.
+
+  What *does* carry the anti-fitting argument, all of it draw-independent: the measured error is
+  **0.36 of the bound** where a tolerance chosen to go green would sit just above 1.0 of it; the
+  function's signature is `norm_gemm_atol(x, g, w, *, eps)`, **inputs only**, so it cannot see what
+  the kernel produced; and the bound scales *exactly* with `w` and `g` while being *exactly*
+  invariant under `x`, which is the behaviour the derivation predicts and almost no wrong formula
+  reproduces. Three independent arguments were available and the weakest, noise-limited one was the
+  one I reached for first. The 3 elements that missed the old `2e-2` sit at `max |ref|` 0.282
   (tenths) against `rms |ref|` 31.3 and `max |ref|` 154.9: cancelled dot products, where
   `atol + rtol*|ref|` collapses but the operand-proportional term does not. A tolerance chosen to go
   green would have landed just above 0.125; a derived one landed at 2.8x that for a stated reason.

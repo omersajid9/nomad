@@ -785,9 +785,9 @@ Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did 
 all 31 rows are \unavail{} for the host's reason; on Host B the 24 baseline rows are measured --- over
 the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by geomean of
 the per-shape medians --- and the NOMAD column is empty on both hosts.
-Appendix~\ref{sec:e1detail} carries the derivation: the four superseded generations of that reason
-string, the tolerance derivation, the cost model's analytic estimates, and the \code{torch.compile}
-baselines.
+Appendix~\ref{sec:e1detail} carries the derivation: the tolerance floor and its scaling check, the
+cost model's analytic estimates, the dated history of the fused difftest, and the
+\code{torch.compile} baselines.
 
 \textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
 \emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
@@ -849,8 +849,8 @@ gate set. Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which superse
 \end{table}
 
 Across \textbf{96 runs}, 184 API calls and 3{,}088{,}445 tokens, the agent authored a PKIR document
-admitted through G3 in \textbf{64}. Four results follow; the full tables and the per-contrast detail
-are in Appendix~\ref{sec:e4detail}.
+admitted through G3 in \textbf{64}. Four results follow; the per-contrast detail is in
+Table~\ref{tab:agentcontrasts} and the full account in Appendix~\ref{sec:e4detail}.
 
 \textbf{The ablation itself is a null, and structurally so.} \code{mode: graph} admits 18/24 against
 \code{mode: kernel}'s 23/32, Fisher $p = \mathbf{1.000}$ --- but \emph{not one of the 96 runs wrote
