@@ -4,7 +4,7 @@
   "mode": "graph",
   "start": "unfused",
   "created": "2026-12-15T20:54:16.600772+00:00",
-  "closed": false,
+  "closed": true,
   "submission": 1,
   "checks_used": 1,
   "tokens_used": null,

@@ -1333,6 +1333,54 @@ body-pattern complaints ("expected fill, for, elementwise, …") to a clean "no 
 region kind". Please say which of the two you got, because they mean different things about how much
 of the work is done.
 
+### Whole-block per-region G5 on silicon — **admitted**, geomean **1.6497** over 12 measured rows
+
+Run `gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall` (`nomad check --upto G5` then `submit`), report
+`block_g5_all.json` and `blkall/{result.json,snapshots/001}`. **Verdict `admitted` at gate `timing`.**
+`metrics.oracle = {backend: cuda, execution: device, simulated: false}` and
+`metrics.timing_source = {measured: true, estimated: false, source: cuda-events}`, so these are device
+numbers from real CUDA events, not a model. Coverage `rows_counted 12 / rows_total 12`, `excluded {}`;
+difftest `12/12 ok` (2 rows per region, all `mismatched 0`).
+
+| region | shape (D=1024) | kernel_ms | torch_ms | speedup | shape (D=256) | kernel_ms | torch_ms | speedup |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| `norm` | `154x1024x1024` | 0.142920 | 0.089692 | **0.6276** | `8x256x256` | 0.030748 | 0.071864 | 2.3372 |
+| `qkv` | `154x1024x3072` | 0.057670 | 0.046899 | **0.8132** | `8x256x768` | 0.010789 | 0.020686 | 1.9173 |
+| `split` | `154x3072` | 0.013838 | 0.065485 | 4.7323 | `8x768` | 0.013261 | 0.076834 | 5.7941 |
+| `attn` | `2x16x77x64x2x2` | 0.036840 | 0.025795 | **0.7002** | `1x8x8x32x1x1` | 0.014141 | 0.023990 | 1.6964 |
+| `merge` | `2x16x77x64` | 0.011817 | 0.020296 | 1.7175 | `1x8x8x32` | 0.013517 | 0.022436 | 1.6598 |
+| `out` | `154x1024x1024` | 0.024843 | 0.026366 | 1.0613 | `8x256x256` | 0.013402 | 0.024156 | 1.8024 |
+
+**`geomean_speedup = 1.649653895688604`** over the 12 rows (I recomputed it from the per-row speedups
+as a geometric mean and got 1.649654 — the number is not just carried through). This is the project's
+first whole-block number on hardware: all six regions of `block_v0`, at both bindings, passed G4 and
+then G5, in one admitted workspace.
+
+**Read it with the table, not instead of it.** Four of the twelve rows are *slower* than eager —
+`norm` at D=1024 is **0.628×**, `attn` **0.700×**, `qkv` **0.813×** — and the geomean is carried by
+`split` at **4.73×/5.79×**, which is a cheap elementwise-shaped region where eager dispatches several
+kernels. So the honest sentence is "admitted end to end at G5 with a per-region geomean of 1.65, driven
+by `split`; three of six regions are currently slower than eager at the D=1024 binding", not "the block
+is 1.65× faster than eager".
+
+**What this does not give you: the composed-block column.** `block_latency_nomad.csv` (written beside
+the run) carries the eager/sdpa/compile/best-baseline rows for `b1s128d1024h16` **and** a `nomad` row
+per shape that records:
+
+```text
+unavailable — .../blkall/result.json is admitted but this runner cannot yet assemble a whole-block
+callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read
+metrics.timing / metrics.geomean_speedup
+```
+
+So the composed-block latency is still empty, with a **new and correct** reason: the six regions are
+individually lowered and timed, but nothing yet links them into one callable that could be timed as a
+whole block. Do not put the 1.6497 in that column — it is a per-region geometric mean, not a
+whole-block speedup, and they differ by exactly the launch/glue cost this run cannot measure.
+
+**Artifacts:** `blkall/{result.json,snapshots/001,diagnostics/latest.json,log.jsonl,run.json}`,
+`block_g5_all.json`, `block_g4_d1024.json`, `block_g4_d256.json`, `block_latency_nomad.csv`, logs.
+
 ## T8 — `nomad agent` with G4 actually in the loop — **AUTHORIZED, run this one first**
 
 **Status:** done · **Why it matters:** this is the result the project is named after, and your box is

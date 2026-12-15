@@ -1,0 +1,32 @@
+shape,batch,seq,d_model,n_heads,causal,impl,device,dtype,timer,ms_median,ms_loop_mean,ms_p10,ms_p90,speedup_vs_best_baseline,max_abs_err,correct,status,reason
+b1s128d1024h16,1,128,1024,16,False,eager,cuda,float16,cuda_event,0.39328,0.42383,0.36771,0.4464,,8.545e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,sdpa,cuda,float16,cuda_event,0.24742,0.26834,0.22323,0.28755,,7.935e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,compile,cuda,float16,cuda_event,0.22154,0.23971,0.20378,0.24883,,4.883e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,best-baseline,cuda,float16,cuda_event,0.22154,0.23971,0.20378,0.24883,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s128d1024h16,1,128,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+b4s256d1024h16,4,256,1024,16,False,eager,cuda,float16,cuda_event,0.60211,0.61202,0.60006,0.62362,,1.465e-03,True,ok,
+b4s256d1024h16,4,256,1024,16,False,sdpa,cuda,float16,cuda_event,0.41779,0.42409,0.41581,0.41882,,9.766e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,compile,cuda,float16,cuda_event,0.4311,0.43789,0.43008,0.43418,,4.883e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,best-baseline,cuda,float16,cuda_event,0.41779,0.42409,0.41581,0.41882,,9.766e-04,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b4s256d1024h16,4,256,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+b4s1024d1024h16,4,1024,1024,16,False,eager,cuda,float16,cuda_event,3.44422,3.51171,3.4089,3.61677,,7.324e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,sdpa,cuda,float16,cuda_event,1.54061,1.56088,1.53395,1.55955,,9.766e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,compile,cuda,float16,cuda_event,1.59744,1.61752,1.5872,1.62714,,2.441e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,best-baseline,cuda,float16,cuda_event,1.54061,1.56088,1.53395,1.55955,,9.766e-04,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b4s1024d1024h16,4,1024,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+b1s2048d2048h16,1,2048,2048,16,False,eager,cuda,float16,cuda_event,4.20557,4.27025,4.16051,4.516,,3.052e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,sdpa,cuda,float16,cuda_event,2.74739,2.78116,2.74534,2.76992,,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,compile,cuda,float16,cuda_event,2.61534,2.65155,2.61325,2.64806,,1.221e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,best-baseline,cuda,float16,cuda_event,2.61534,2.65155,2.61325,2.64806,,1.221e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s2048d2048h16,1,2048,2048,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+b2s77d1024h16,2,77,1024,16,False,eager,cuda,float16,cuda_event,0.45974,0.48054,0.42368,0.51952,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,sdpa,cuda,float16,cuda_event,0.25779,0.28021,0.2304,0.29568,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,compile,cuda,float16,cuda_event,0.30226,0.33272,0.28061,0.34022,,4.883e-04,True,ok,
+b2s77d1024h16,2,77,1024,16,False,best-baseline,cuda,float16,cuda_event,0.25779,0.28021,0.2304,0.29568,,1.221e-03,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b2s77d1024h16,2,77,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+b2s256d1024h16c,2,256,1024,16,True,eager,cuda,float16,cuda_event,0.55552,0.56783,0.53146,0.6103,,2.930e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,sdpa,cuda,float16,cuda_event,0.28672,0.29182,0.2601,0.31539,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.3881,0.39741,0.38605,0.39014,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,best-baseline,cuda,float16,cuda_event,0.28672,0.29182,0.2601,0.31539,,1.953e-03,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b2s256d1024h16c,2,256,1024,16,True,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
+GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,no NOMAD measurement on any shape: gpu/out/20261215-145006-DESKTOP-B4P9GC3/blkall/result.json is admitted but this runner cannot yet assemble a whole-block callable from per-group lowered regions; time it through `nomad check --upto G5` instead and read metrics.timing / metrics.geomean_speedup
