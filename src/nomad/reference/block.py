@@ -164,6 +164,22 @@ def group_norm_gemm(
     return F.linear(h, w.float()).to(x.dtype)
 
 
+def eager_linear(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """Latency baseline for a `single` linear group: `F.linear` in the input dtype."""
+    return F.linear(x, w)
+
+
+def eager_norm_gemm(
+    x: torch.Tensor, g: torch.Tensor, w: torch.Tensor, *, eps: float = DEFAULT_EPS
+) -> torch.Tensor:
+    """Latency baseline for a `norm_gemm` group: eager RMSNorm then `F.linear`, no fusion.
+
+    This is what the fused region has to beat: two kernels, with `h` written to and read back from
+    global memory in between.
+    """
+    return F.linear(rmsnorm(x, g, eps=eps), w)
+
+
 #: Fusion pattern -> group reference, keyed by the op *kinds* the group covers, so a difftest
 #: harness dispatches on the group's structure and never on its id. The key order is the group's
 #: op order; the reference's positional arguments are the group's inputs in graph order, which is
@@ -171,6 +187,14 @@ def group_norm_gemm(
 GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
     ("linear",): group_linear,
     ("rmsnorm", "linear"): group_norm_gemm,
+}
+
+#: Fusion pattern -> eager latency baseline, same keys and argument order as `GROUP_REFERENCES`.
+#: `GROUP_REFERENCES` judges correctness, these are what a lowered region is timed against; using
+#: the fp32 oracle as a timing baseline would flatter every kernel measured against it.
+GROUP_BASELINES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
+    ("linear",): eager_linear,
+    ("rmsnorm", "linear"): eager_norm_gemm,
 }
 
 

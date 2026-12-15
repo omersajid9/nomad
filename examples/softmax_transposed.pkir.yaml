@@ -1,0 +1,70 @@
+# PKIR v0.2 program — the SAME function as examples/softmax_col.pkir.yaml (a softmax down each
+# column of s), written with the transposes as first-class `layout` steps instead of as an `axis:
+# col` reduction:
+#
+#   p[i, j] = exp(s[i, j] - max_i s[i, j]) / sum_i exp(s[i, j] - max_i s[i, j])
+#
+# Eleven steps: transpose the staged tile, run the ordinary nine-step row softmax on the transposed
+# tile, transpose the probabilities back. Every intermediate therefore has the transposed shape
+# [tile.n, tile.m], which is why this document declares its per-row statistics as rank-2 `[tile.n,
+# 1]`: in a region whose tiles are transposed, a bare rank-1 `[tile.n]` is ambiguous about which
+# axis it indexes, and contract §9.1 allows either spelling.
+#
+# Why both documents exist. `softmax_col` asks the *lowering* for a `tile_col` reduction and lets it
+# choose the realization (on Trainium: transpose, reduce, transpose back). This document makes the
+# same choice in the IR, where a graph-level agent can see and cost it. They must compute the same
+# numbers, and tests/nki/test_nki_norm.py checks exactly that — which is also the evidence that the
+# implicit `tile_col` realization is the transpose it claims to be.
+#
+# On Trainium a `layout: transpose` is an identity `nc_matmul` on the Tensor Engine (PSUM
+# destination, at most 128x128, destination dtype equal to the source's), so this region needs
+# `capabilities.matmul` even though it contains no `matmul` step. The lowering reports L-TARGET
+# naming that key on a device without it, rather than silently reordering nothing.
+pkir: 0
+kernel: softmax_transposed
+params: [M, N]
+assume: ["M <= 128"]
+tensors:
+  s: {shape: [M, N], dtype: f16}
+  p: {shape: [M, N], dtype: f16, out: true}
+tile: {m: 128, n: 128, k: 1}
+grid: {bm: "1", bn: "ceil_div(N, tile.n)"}
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+buffers:
+  Ss: {tier: scratch, shape: [tile.m, tile.n], dtype: f16}
+  St: {tier: scratch, shape: [tile.n, tile.m], dtype: f16}
+  mx: {tier: scratch, shape: [tile.n, 1], dtype: f32}
+  mb: {tier: scratch, shape: [tile.n, tile.m], dtype: f32}
+  Z: {tier: scratch, shape: [tile.n, tile.m], dtype: f32}
+  E: {tier: scratch, shape: [tile.n, tile.m], dtype: f32}
+  sm: {tier: scratch, shape: [tile.n, 1], dtype: f32}
+  sb: {tier: scratch, shape: [tile.n, tile.m], dtype: f32}
+  P: {tier: scratch, shape: [tile.n, tile.m], dtype: f32}
+  Pt: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+placement:
+  default: {workers: 1, specialize: false}
+body:
+  - copy:
+      role: load
+      src: "s[0 : tile.m, bn*tile.n : bn*tile.n + tile.n]"
+      dst: Ss
+      async: true
+      signal: [Ss.full]
+  - layout: {role: vec, src: Ss, dst: St, kind: transpose, perm: [1, 0], wait: [Ss.full]}
+  - reduce: {role: vec, src: St, dst: mx, op: max, axis: row}
+  - broadcast: {role: vec, src: mx, dst: mb, axis: row}
+  - elementwise: {role: vec, src: St, dst: Z, op: sub, operand: mb}
+  - elementwise: {role: vec, src: Z, dst: E, op: exp}
+  - reduce: {role: vec, src: E, dst: sm, op: add, axis: row, init: 0.0}
+  - broadcast: {role: vec, src: sm, dst: sb, axis: row}
+  - elementwise: {role: vec, src: E, dst: P, op: div, operand: sb}
+  - layout: {role: vec, src: P, dst: Pt, kind: transpose, perm: [1, 0], signal: [Pt.full]}
+  - copy:
+      role: load
+      src: Pt
+      dst: "p[0 : tile.m, bn*tile.n : bn*tile.n + tile.n]"
+      cast: f16
+      mask: true
+      wait: [Pt.full]

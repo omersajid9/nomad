@@ -1,0 +1,98 @@
+# PKIR v0.2 program — the same RMSNorm region as examples/rmsnorm.pkir.yaml, retiled so that BOTH
+# axes are ragged. It exists to make the pad/mask realization falsifiable:
+#
+#   * K = 200 with tile.k = 96 -> three free-axis trips, the last only 8 wide. The row sum of
+#     squares must cover exactly 200 elements, so a lowering that padded the final trip with
+#     anything but zero, or that reduced the whole 96-wide tile, gets a different mean. (`pad: zero`
+#     is realized here by clipping the slice: an out-of-extent element is never read, which
+#     contributes exactly what a zero contributes to a sum of squares.)
+#   * tile.m = 64 with a tensor whose M is not a multiple of 64 -> a ragged partition axis, where
+#     `mask: true` on the store is what keeps the rows past M untouched.
+#
+# The mean's divisor is 200.0 and `assume` pins K to 200; the Trainium lowering refuses the region
+# if the two ever disagree (L-RESOURCE at /assume), because the literal is the only spelling PKIR
+# v0.2 has for "the length of the normalized axis".
+#
+# Everything else — the step sequence, the slot edges, the roles — is byte-for-byte the structure of
+# examples/rmsnorm.pkir.yaml. `tile` is a schedule decision, not a device parameter (pkir-spec §1).
+pkir: 0
+kernel: rmsnorm_ragged
+params: [M, K]
+assume: ["K == 200"]
+tensors:
+  x: {shape: [M, K], dtype: f16}
+  y: {shape: [M, K], dtype: f16, out: true}
+tile: {m: 64, n: 1, k: 96}
+grid: {bm: "ceil_div(M, tile.m)", bn: "1"}
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+buffers:
+  Xs: {tier: scratch, shape: [tile.m, tile.k], dtype: f16, stages: 2}
+  Xsq: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+  sqt: {tier: scratch, shape: [tile.m], dtype: f32}
+  sq: {tier: scratch, shape: [tile.m], dtype: f32}
+  inv: {tier: scratch, shape: [tile.m], dtype: f32}
+  rs: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+  H: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+placement:
+  default: {workers: 1, specialize: false}
+body:
+  - fill: {role: vec, dst: sq, value: 0.0}
+  - for:
+      var: ks
+      trips: "ceil_div(K, tile.k)"
+      body:
+        - copy:
+            role: load
+            src: "x[bm*tile.m : bm*tile.m + tile.m, ks*tile.k : ks*tile.k + tile.k]"
+            dst: "Xs[ks]"
+            pad: zero
+            async: true
+            wait: [Xs.free]
+            signal: [Xs.full]
+        - elementwise:
+            role: vec
+            src: "Xs[ks]"
+            dst: Xsq
+            op: mul
+            operand: "Xs[ks]"
+            wait: [Xs.full]
+        - reduce: {role: vec, src: Xsq, dst: sqt, op: add, axis: row, init: 0.0}
+        - elementwise:
+            role: vec
+            src: sqt
+            dst: sq
+            op: add
+            operand: sq
+            signal: [Xs.free]
+  - elementwise: {role: vec, src: sq, dst: sq, op: div, operand: 200.0}
+  - elementwise: {role: vec, src: sq, dst: sq, op: add, operand: 1.0e-6}
+  - elementwise: {role: vec, src: sq, dst: inv, op: rsqrt, signal: [inv.full]}
+  - for:
+      var: kt
+      trips: "ceil_div(K, tile.k)"
+      body:
+        - copy:
+            role: load
+            src: "x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+            dst: "Xs[kt]"
+            pad: zero
+            async: true
+            wait: [Xs.free]
+            signal: [Xs.full]
+        - broadcast: {role: vec, src: inv, dst: rs, axis: row, wait: [inv.full]}
+        - elementwise:
+            role: vec
+            src: "Xs[kt]"
+            dst: H
+            op: mul
+            operand: rs
+            wait: [Xs.full]
+        - copy:
+            role: load
+            src: H
+            dst: "y[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+            cast: f16
+            mask: true
+            signal: [Xs.free]

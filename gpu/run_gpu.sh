@@ -206,13 +206,15 @@ fi
 if wants mutants; then
   # Worth running without a GPU too (it re-checks the static/verify gates), but the interesting
   # half is the mutants whose verdict needs a kernel to execute.
-  stage mutants mutants.csv run_py experiments/bug_injection/run_study.py \
-    --out "$OUT/mutants.csv" --workdir "$OUT/work/mutants"
+  # --out is a DIRECTORY here: the runner emits mutants.csv, summary.csv and gate_delta.csv.
+  stage mutants mutants/ run_py experiments/bug_injection/run_study.py \
+    --out "$OUT/mutants" --workdir "$OUT/work/mutants"
 fi
 
 if wants portability; then
-  stage portability retarget.csv run_py experiments/portability/retarget.py \
-    --arm portable --out "$OUT/retarget.csv" --workdir "$OUT/work/retarget"
+  # --out is a DIRECTORY here too: retarget.csv + retarget_summary.csv.
+  stage portability portability/ run_py experiments/portability/retarget.py \
+    --arm portable --out "$OUT/portability" --workdir "$OUT/work/retarget"
 fi
 
 if wants cost; then

@@ -1,0 +1,71 @@
+# PKIR v0.2 program — standalone row softmax, the attention block's second named region:
+#
+#   p[i, j] = exp(s[i, j] - max_j s[i, j]) / sum_j exp(s[i, j] - max_j s[i, j])
+#
+# Written entirely in the contract §9 constructs — `reduce max`, `broadcast`, `elementwise sub/exp`,
+# `reduce add`, `elementwise div` — and in the portable tier ROLE spelling with a `default`
+# placement, so retargeting edits no PKIR at all. Lowered for Trainium by
+# src/nomad/lowering/nki/softmax.py.
+#
+# Numerics: the maximum is subtracted before the exponential, so every exponent is <= 0 and `exp`
+# cannot overflow. The shift, the exponential and the normalizer are all fp32; the probabilities are
+# rounded to f16 exactly once, by the store.
+#
+# ONE TILE PER ROW, deliberately. Softmax normalizes over a *complete* axis, so the whole reduced
+# axis has to be resident: with N split across tiles the region would need running max/sum state
+# carried across trips with a rescale, which contract §9.6 defers. `assume: ["N <= 128"]` is what
+# makes that sound rather than silent, and it becomes a host-side check (pkir-spec §8); the Trainium
+# lowering refuses the region outright if the predicate is missing. N = 128 is a head dimension of
+# the reference block, and tile.n = 128 is also the NeuronCore partition count, so a transposed
+# variant of this region (examples/softmax_col.pkir.yaml) still fits.
+#
+# NO `pad: zero` on the staging copy, also deliberately: zeros would become the maximum of an
+# all-negative row. Both backends must realize the out-of-extent elements as *unread*, which the
+# Trainium lowering does by clipping every slice.
+#
+# tile.k and the unused grid key: this region has no contraction axis, and PKIR v0.2's `tile` is a
+# fixed (m, n, k) triple with a fixed (bm, bn) grid, so the unused axis is declared as the identity.
+pkir: 0
+kernel: softmax
+params: [M, N]
+assume: ["N <= 128"]
+tensors:
+  s: {shape: [M, N], dtype: f16}
+  p: {shape: [M, N], dtype: f16, out: true}
+tile: {m: 128, n: 128, k: 1}
+grid: {bm: "ceil_div(M, tile.m)", bn: "1"}
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+buffers:
+  Ss: {tier: scratch, shape: [tile.m, tile.n], dtype: f16}
+  mx: {tier: scratch, shape: [tile.m], dtype: f32}
+  mb: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  Z: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  E: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  sm: {tier: scratch, shape: [tile.m], dtype: f32}
+  sb: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  P: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+placement:
+  default: {workers: 1, specialize: false}
+body:
+  - copy:
+      role: load
+      src: "s[bm*tile.m : bm*tile.m + tile.m, 0 : tile.n]"
+      dst: Ss
+      async: true
+      signal: [Ss.full]
+  - reduce: {role: vec, src: Ss, dst: mx, op: max, axis: row, wait: [Ss.full]}
+  - broadcast: {role: vec, src: mx, dst: mb, axis: row}
+  - elementwise: {role: vec, src: Ss, dst: Z, op: sub, operand: mb}
+  - elementwise: {role: vec, src: Z, dst: E, op: exp}
+  - reduce: {role: vec, src: E, dst: sm, op: add, axis: row, init: 0.0}
+  - broadcast: {role: vec, src: sm, dst: sb, axis: row}
+  - elementwise: {role: vec, src: E, dst: P, op: div, operand: sb, signal: [P.full]}
+  - copy:
+      role: load
+      src: P
+      dst: "p[bm*tile.m : bm*tile.m + tile.m, 0 : tile.n]"
+      cast: f16
+      mask: true
+      wait: [P.full]

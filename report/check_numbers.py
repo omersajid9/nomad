@@ -128,10 +128,54 @@ def _cost_unsupported() -> int:
 
 
 def _ablation_editable(cell: str) -> str:
-    for row in _rows("ablation/ablation.csv"):
+    """Editable set, from the *older* ablation schema.
+
+    The agent matrix that landed 2026-12-15T08:16Z replaced this schema; the column survives only
+    in the curated ``experiments/`` copy, which is the file the paper cites for this claim.
+    """
+    path = ROOT / "experiments/ablation/ablation.csv"
+    with path.open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    if rows and "agent_editable" not in rows[0]:
+        raise KeyError(
+            "experiments/ablation/ablation.csv no longer carries 'agent_editable'; "
+            "the paper's action-space claim in Sec.5.5 needs a new source"
+        )
+    for row in rows:
         if row["cell"] == cell:
             return row["agent_editable"]
     raise KeyError(cell)
+
+
+def _agent_summary(cell: str, start: str, column: str) -> str:
+    for row in _rows("ablation/ablation_summary.csv"):
+        if row["cell"] == cell and row["start"] == start:
+            return row[column]
+    raise KeyError((cell, start))
+
+
+def _agent_status_counts() -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in _rows("ablation/ablation.csv"):
+        counts[row["agent_status"]] = counts.get(row["agent_status"], 0) + 1
+    return counts
+
+
+def _agent_totals() -> tuple[int, int, int, float]:
+    """(runs, api_calls, total_tokens, total_cost_usd) over the agent matrix."""
+    rows = _rows("ablation/ablation.csv")
+    calls = sum(int(r["api_calls"]) for r in rows if r["api_calls"])
+    tokens = sum(int(r["total_tokens"]) for r in rows if r["total_tokens"])
+    cost = sum(float(r["cost_usd"]) for r in rows if r["cost_usd"])
+    return len(rows), calls, tokens, round(cost, 6)
+
+
+def _agent_reasoning_share() -> int:
+    """Reasoning tokens as a whole-percent share of completion tokens."""
+    rows = _rows("ablation/ablation.csv")
+    reasoning = sum(int(r["reasoning_tokens"]) for r in rows if r["reasoning_tokens"])
+    completion = sum(int(r["completion_tokens"]) for r in rows if r["completion_tokens"])
+    return round(100 * reasoning / completion)
 
 
 def _trn2_text() -> str:
@@ -431,6 +475,56 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "kernels/qkv_proj.pkir.yaml",
         "Sec.5.5",
     ),
+    # ---- The agent matrix, Table 6 (results/ only; the schema landed 2026-12-15T08:16Z) --
+    (
+        "agent graph/full+scratch admitted",
+        lambda: (
+            _agent_summary("graph/full", "scratch", "admitted"),
+            _agent_summary("graph/full", "scratch", "runs"),
+        ),
+        ("2", "3"),
+        "Tab.6, abstract, Sec.5.5",
+    ),
+    (
+        "agent graph/full+scratch deepest gate",
+        lambda: _agent_summary("graph/full", "scratch", "deepest_gate_admitted"),
+        "G0x1;G3x2",
+        "Tab.6, Sec.5.5",
+    ),
+    (
+        "agent graph/full+unfused admitted",
+        lambda: _agent_summary("graph/full", "unfused", "admitted"),
+        "2",
+        "Tab.6",
+    ),
+    (
+        "agent graph/tests-only+unfused admitted",
+        lambda: _agent_summary("graph/tests-only", "unfused", "admitted"),
+        "3",
+        "Tab.6, Sec.5.5",
+    ),
+    (
+        "agent kernel/tests-only has no data",
+        lambda: (
+            _agent_summary("kernel/tests-only", "scratch", "agent_statuses"),
+            _agent_summary("kernel/tests-only", "unfused", "agent_statuses"),
+        ),
+        ("runner-errorx3", "runner-errorx3"),
+        "Tab.6, Sec.5.5",
+    ),
+    (
+        "agent status counts",
+        _agent_status_counts,
+        {"admitted": 10, "agent-error": 6, "runner-error": 8},
+        "Sec.5.5",
+    ),
+    (
+        "agent totals (runs, api_calls, tokens, usd)",
+        _agent_totals,
+        (24, 23, 408631, 0.069836),
+        "Tab.6, Sec.5.5",
+    ),
+    ("agent reasoning share of completion tokens (%)", _agent_reasoning_share, 96, "Sec.5.5"),
     # ---- DeviceSpec honesty markers ------------------------------------------------
     ("trn2 fields marked UNVERIFIED", _unverified_fields, 3, "Sec.2.3, Sec.6"),
     (
@@ -451,7 +545,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
 # Numbers in the paper that come from running a tool, not from a committed file.
 UNCHECKABLE: list[tuple[str, str]] = [
     (
-        "CPU suite: 209 passed, 37 deselected (at fca7536, 2026-12-15T08:08:58Z)",
+        "CPU suite: 257 passed, 37 deselected (at 3b6dc54, 2026-12-15T08:24:24Z)",
         '.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q',
     ),
     (
@@ -459,7 +553,7 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q",
     ),
     (
-        "6 new test files, 2197 insertions, 1 deletion since e8d9b5c",
+        "7 added test files (2923 insertions) + 1 modified (3 lines) since e8d9b5c",
         "git diff --stat e8d9b5c HEAD -- tests/",
     ),
     (

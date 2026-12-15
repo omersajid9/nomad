@@ -1,0 +1,67 @@
+# PKIR v0.2 program — softmax along the OTHER axis: the same nine steps as
+# examples/softmax.pkir.yaml with `axis: col` on every `reduce` and `broadcast`, so the region
+# normalizes each column instead of each row.
+#
+#   p[i, j] = exp(s[i, j] - max_i s[i, j]) / sum_i exp(s[i, j] - max_i s[i, j])
+#
+# This document exists to exercise `capabilities.reduce.scopes: [tile_col]`, which trn2.yaml
+# declares as *realizable but not a single instruction*: a NeuronCore reduces free dimensions only
+# ("must be free dimensions, not partition dimension (0)"), so a column reduction is a transpose, a
+# free-axis reduction, and a transpose back. The lowering owes that transpose and pays it —
+# src/nomad/lowering/nki/vector_region.py — and the three PSUM/SBUF tiles it needs are reported in
+# `meta["realization_scratch"]` rather than appearing from nowhere.
+#
+# The tile is the mirror image of the row document's: the reduced axis (M) must be resident, so M
+# lands on the 128 partitions whole (`assume: ["M <= 128"]`) and the grid trips over N. A column
+# reduction also has a hard shape ceiling the row version does not: `nc_transpose` on the Tensor
+# Engine handles at most a 128x128 tile, so neither tile axis may exceed 128 here. The lowering
+# reports L-RESOURCE naming the axis if one does.
+#
+# examples/softmax_transposed.pkir.yaml computes exactly this function with the transposes written
+# out as first-class `layout` steps instead. tests/nki/test_nki_norm.py checks that the two agree.
+pkir: 0
+kernel: softmax_col
+params: [M, N]
+assume: ["M <= 128"]
+tensors:
+  s: {shape: [M, N], dtype: f16}
+  p: {shape: [M, N], dtype: f16, out: true}
+tile: {m: 128, n: 128, k: 1}
+grid: {bm: "1", bn: "ceil_div(N, tile.n)"}
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+buffers:
+  Ss: {tier: scratch, shape: [tile.m, tile.n], dtype: f16}
+  # mx and sm are per-COLUMN statistics: one value per free-axis element, so a rank-1 buffer over
+  # tile.n. On a NeuronCore that is a (1, tile.n) tile — SBUF has no rank-1 tensor.
+  mx: {tier: scratch, shape: [tile.n], dtype: f32}
+  mb: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  Z: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  E: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  sm: {tier: scratch, shape: [tile.n], dtype: f32}
+  sb: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+  P: {tier: scratch, shape: [tile.m, tile.n], dtype: f32}
+placement:
+  default: {workers: 1, specialize: false}
+body:
+  - copy:
+      role: load
+      src: "s[0 : tile.m, bn*tile.n : bn*tile.n + tile.n]"
+      dst: Ss
+      async: true
+      signal: [Ss.full]
+  - reduce: {role: vec, src: Ss, dst: mx, op: max, axis: col, wait: [Ss.full]}
+  - broadcast: {role: vec, src: mx, dst: mb, axis: col}
+  - elementwise: {role: vec, src: Ss, dst: Z, op: sub, operand: mb}
+  - elementwise: {role: vec, src: Z, dst: E, op: exp}
+  - reduce: {role: vec, src: E, dst: sm, op: add, axis: col, init: 0.0}
+  - broadcast: {role: vec, src: sm, dst: sb, axis: col}
+  - elementwise: {role: vec, src: E, dst: P, op: div, operand: sb, signal: [P.full]}
+  - copy:
+      role: load
+      src: P
+      dst: "p[0 : tile.m, bn*tile.n : bn*tile.n + tile.n]"
+      cast: f16
+      mask: true
+      wait: [P.full]

@@ -1,3 +1,0 @@
-arm,from_device,to_device,phase,files_changed,files_changed_list,pkir_edits,deepest_admitted_gate,first_rejecting_gate,first_rejecting_codes,undecided_gates,reason
-portable,sm86,trn2,baseline-sm86 (placement -> `default`; buffer tiers -> portable role names),1,kernels/qkv_proj.pkir.yaml,1,G3,,,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost"
-portable,sm86,trn2,retarget-devicespec-only,1,devicespec.yaml,0,G3,,,,

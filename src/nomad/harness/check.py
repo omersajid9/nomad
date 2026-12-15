@@ -118,6 +118,7 @@ def _reject(
     checks_left: int,
     tokens_used: int | None,
     metrics: dict[str, Any] | None = None,
+    exit_code: int = 1,
 ) -> tuple[int, Report]:
     report = Report(
         submission=state["submission"],
@@ -130,8 +131,28 @@ def _reject(
     )
     write_report(run_dir / "diagnostics" / "latest.json", report)
     write_state(run_dir, state)
-    _write_and_log(run_dir, report, 1, state.get("hashes"))
-    return 1, report
+    _write_and_log(run_dir, report, exit_code, state.get("hashes"))
+    return exit_code, report
+
+
+#: The only G3 code the agent can act on: register or shared over-subscription, fixable by changing
+#: tiles or placement (agent-contract §6). Every other `L-*` after G1 and G2 passed is a lowering
+#: bug by definition (pkir-spec §8) and is ours to fix, not the agent's.
+_AGENT_FIXABLE_LOWERING = {"L-RESOURCE"}
+
+
+def _lower_exit_code(diagnostics: list[Diagnostic], gates_mode: str) -> int:
+    """Exit code for a G3 rejection (agent-contract §6).
+
+    `2` when G1 and G2 ran, passed, and the lowering still refused the region -- that combination is
+    a lowering bug, charged to us and logged for us to fix rather than reported as the agent's
+    mistake. `L-RESOURCE` is the stated exception, and under `gates: tests-only` G1 and G2 never
+    ran, so a G3 failure there says nothing about the lowering and stays a plain rejection.
+    """
+    if gates_mode != "full":
+        return 1
+    codes = {diag.code for diag in diagnostics}
+    return 1 if codes and codes <= _AGENT_FIXABLE_LOWERING else 2
 
 
 def _admit(
@@ -378,22 +399,24 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     try:
         backend = backend_for(device)
     except LoweringError as exc:
+        target = [
+            Diagnostic(
+                code=exc.code,
+                message=exc.message,
+                file="devicespec.yaml",
+                line=1,
+                pointer="/arch",
+                hint="declare `backend: cuda` or `backend: nki` in the DeviceSpec",
+            )
+        ]
         return _reject(
             run_dir,
             state,
             "lower",
-            [
-                Diagnostic(
-                    code=exc.code,
-                    message=exc.message,
-                    file="devicespec.yaml",
-                    line=1,
-                    pointer="/arch",
-                    hint="declare `backend: cuda` or `backend: nki` in the DeviceSpec",
-                )
-            ],
+            target,
             checks_left=checks_left,
             tokens_used=tokens_used,
+            exit_code=_lower_exit_code(target, gates_mode),
         )
     artifacts, g3 = lower_run(
         run_dir,
@@ -404,7 +427,13 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     )
     if g3:
         return _reject(
-            run_dir, state, "lower", g3, checks_left=checks_left, tokens_used=tokens_used
+            run_dir,
+            state,
+            "lower",
+            g3,
+            checks_left=checks_left,
+            tokens_used=tokens_used,
+            exit_code=_lower_exit_code(g3, gates_mode),
         )
     lower_metrics = artifact_metrics(artifacts, run_dir)
     if upto == "G3":
@@ -471,6 +500,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                     plan,
                     plan.group(group),
                     task,
+                    lowered=artifact.kernel,
                 )
             else:
                 results = run_group_nki(
@@ -604,6 +634,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 plan,
                 plan.group(group),
                 task,
+                lowered=artifact.kernel,
             )
         except Exception as exc:
             timing[group] = {"error": f"{type(exc).__name__}: {exc}"}

@@ -52,20 +52,26 @@ Source: `results/bug_injection/host.json`, `nvcc --version`, `ls /dev/nvidia*`, 
 
 | Number | Command | Output |
 |---|---|---|
-| **209 passed, 37 deselected** | `.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q` | `209 passed, 37 deselected in 20.13s` (2026-12-15T08:08:58Z, `fca7536`) |
-| **17 passed, 198 deselected** | `PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q` | `17 passed, 198 deselected, 9 warnings in 4.26s` |
-| 20 GPU tests collected, **0 run** | `pytest -m gpu --collect-only` | `20/246 tests collected (226 deselected)` |
-| lint clean | `.conda/nomad/bin/python -m ruff check src tests experiments` | `All checks passed!` |
+| **257 passed, 37 deselected** | `.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q` | `257 passed, 37 deselected in 23.84s` (2026-12-15T08:24:24Z, `3b6dc54`) |
+| **17 passed, 198 deselected** | `PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q` | `17 passed, 198 deselected, 9 warnings in 4.26s` (2026-12-15T08:10Z) |
+| 20 GPU tests collected, **0 run** | `pytest -m gpu --collect-only` | `20/246 tests collected (226 deselected)` (08:08Z) |
+| lint clean | `.conda/nomad/bin/python -m ruff check src tests experiments` | `All checks passed!` (08:05Z) |
 
-> The CPU count is a **moving number** — other tracks are landing tests concurrently. It read 208
-> at 08:04Z and 209 at 08:09Z. Always re-run and re-stamp before submission.
+> **These are moving numbers, and the tree was mid-landing while they were taken.** The CPU count
+> read 208 at 08:04Z, 209 at 08:09Z and 257 at 08:24Z. By 08:25Z `ruff check src tests experiments`
+> reported **4 `E501` errors** in the newly landed
+> `src/nomad/lowering/nki/vector_region.py` (lines 29, 878, 1373, 1430) and **pytest could not
+> collect at all**: `ImportError: cannot import name 'GROUP_BASELINES' from
+> 'nomad.reference.block'`, failing 9 test modules. That is a transient mid-edit state in another
+> track, not a regression in anything the REPORT track owns — **but every figure in this section
+> must be re-run and re-stamped once the tree is green again.**
 
-**"The original 73 pass unmodified"** — the precise version. `git diff --stat e8d9b5c HEAD --
-tests/` shows six new test files (`test_nki_lowering.py`, `test_backend_dispatch.py`,
-`test_lowering_fused.py`, `test_portability.py`, `test_trn2_spec.py`, `test_verifier_safety.py`,
-2,197 insertions) and **exactly one** pre-existing file changed: `tests/unit/test_agent_loop.py`,
-three lines, updating the asserted default agent-model string and adding `NOMAD_NO_DOTENV=1` so
-the key-required test is not satisfied by a `.env`. No test was weakened, skipped, or `xfail`ed.
+**"The original 73 pass unmodified"** — the precise version. `git diff --name-status e8d9b5c HEAD
+-- tests/` shows **seven added** test files (`tests/nki/test_nki_lowering.py`,
+`tests/unit/{test_backend_dispatch,test_lowering_fused,test_pkir_sdpa,test_portability,test_trn2_spec,test_verifier_safety}.py`;
+2,923 insertions) and **exactly one modified**: `tests/unit/test_agent_loop.py`, three lines,
+updating the asserted default agent-model string and adding `NOMAD_NO_DOTENV=1` so the
+key-required test is not satisfied by a `.env`. No test was weakened, skipped, or `xfail`ed.
 The 73 figure itself comes from `docs/midterm-brief.md` Appendix B and was **not** re-run here
 (`git checkout` is forbidden to agents by `AGENT_RULES.md` §4).
 

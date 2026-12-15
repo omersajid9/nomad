@@ -26,7 +26,7 @@ How the contract §9 constructs are realized on a NeuronCore-v3 (pkir-spec §4/�
 | `elementwise` binary | `nl.multiply` / `nl.add` / `nl.subtract` / `nl.maximum` |
 | `elementwise` `op: div` | **no divide exists on this device** -- see the caveat below |
 | `layout` `kind: transpose` | `nisa.nc_transpose` through PSUM (an identity `nc_matmul`) |
-| `layout` `kind: split/merge` | **not covered**; `match` reports `L-TEMPLATE` rather than guessing |
+| `layout` `kind: split/merge` | **not covered**; `match` says `L-TEMPLATE` rather than guessing |
 | `wait`/`signal` slots | the generated dataflow, as in the tiled-GEMM lowering: a `full` edge is |
 | | the read-after-write on the tile, a `free` edge the write-after-read |
 
@@ -56,6 +56,7 @@ Honest caveats, recorded in `meta` rather than hidden:
 from __future__ import annotations
 
 import re
+import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from string import Template
@@ -436,9 +437,7 @@ class VectorReader:
                 )
         else:
             axes = (tokens[0], tokens[1])
-        expect(
-            axes != ("1", "1"), f"{where}/shape", f"buffer {name!r} has no non-unit axis"
-        )
+        expect(axes != ("1", "1"), f"{where}/shape", f"buffer {name!r} has no non-unit axis")
         dtype = str(buf.get("dtype", ""))
         expect(dtype in NL_DTYPE, f"{where}/dtype", f"expected one of {', '.join(NL_DTYPE)}")
         stages = const_int(buf.get("stages", 1), self.tile_sizes, f"{where}/stages")
@@ -625,9 +624,7 @@ class VectorReader:
         body, pointer = self.step(steps, index, "reduce", base)
         expect(body.get("op") == op, f"{pointer}/op", f"expected op: {op}")
         got_axis = str(body.get("axis", ""))
-        expect(
-            axis is None or got_axis == axis, f"{pointer}/axis", f"expected axis: {axis}"
-        )
+        expect(axis is None or got_axis == axis, f"{pointer}/axis", f"expected axis: {axis}")
         expect(got_axis in AXIS_SCOPE, f"{pointer}/axis", "expected axis: row or col")
         self._require_reduce(op, got_axis, pointer)
         src, src_stage = self._buffer_ref(str(body["src"]), f"{pointer}/src")
@@ -720,9 +717,7 @@ class VectorReader:
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
             operand = float(raw)
             if op == "div":
-                expect(
-                    operand != 0.0, f"{pointer}/operand", "division by the literal zero"
-                )
+                expect(operand != 0.0, f"{pointer}/operand", "division by the literal zero")
                 self._div_realization[pointer] = (
                     f"multiply by the trace-time reciprocal 1/{operand!r}"
                 )
@@ -756,9 +751,7 @@ class VectorReader:
                 )
                 self._div_realization[pointer] = f"nl.reciprocal({name}) then multiply"
         elif raw is not None:
-            raise LoweringError(
-                "L-TEMPLATE", f"{pointer}/operand", f"unsupported operand {raw!r}"
-            )
+            raise LoweringError("L-TEMPLATE", f"{pointer}/operand", f"unsupported operand {raw!r}")
         expect(
             op in NL_ELEMENTWISE or op == "div",
             f"{pointer}/op",
@@ -918,7 +911,7 @@ class VectorReader:
     def _col_reduce_scratch(
         self, source: TileBuffer, target_buf: TileBuffer, pointer: str
     ) -> tuple[Scratch, ...]:
-        """The three tiles a `tile_col` reduction needs: transpose, column vector, transpose back."""
+        """The three tiles a `tile_col` reduction needs: transpose, column, transpose back."""
         n = len(self.scratch)
         flipped = (source.axes[1], source.axes[0])
         flipped_extents = (source.extents[1], source.extents[0])
@@ -981,7 +974,7 @@ class VectorReader:
                     "L-RESOURCE",
                     "/assume",
                     f"one tile covers all of {param} (tile.{axis} = {extent}), so the region is "
-                    f"only correct while {param} <= {extent}; declare `assume: [\"{param} <= "
+                    f'only correct while {param} <= {extent}; declare `assume: ["{param} <= '
                     f'{extent}"]`'
                     + ("" if pin is None else f" (the document pins {param} <= {pin})"),
                 )
@@ -1170,9 +1163,7 @@ def _emit_step(step: TileStep, region: VectorRegion) -> list[str]:
         cast = f", converting to {NL_DTYPE[step.cast]} in flight" if step.cast else ""
         mask = " (`mask: true`)" if step.mask else ""
         lines.append(f"# {step.pointer}: copy {step.src} -> {_tensor_slice(step)}{cast}{mask}")
-        lines.append(
-            f"nl.store({_tensor_slice(step)}, value={_tile_slice(src, step.src_stage)})"
-        )
+        lines.append(f"nl.store({_tensor_slice(step)}, value={_tile_slice(src, step.src_stage)})")
         return lines
     if step.kind == "reduce":
         return _emit_reduce(step, region)
@@ -1413,9 +1404,7 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
         body="\n".join(body),
         summary=_summary(region),
         realization="\n".join(_wrap(note) for note in _realization_notes(region)),
-        scratch_note=_wrap(
-            scratch_note or "none: every tile this region uses is declared in the PKIR"
-        ),
+        scratch_note=scratch_note or "none: every tile this region uses is declared in the PKIR",
         footprint=", ".join(
             f"{used} B of {role}" for role, used in sorted(region.footprint.items())
         ),
@@ -1425,8 +1414,9 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
 
 def _wrap(note: str) -> str:
     """One realization bullet, wrapped so the generated docstring stays readable."""
-    return textwrap.fill(" ".join(note.split()), width=98, initial_indent="  * ",
-                         subsequent_indent="    ")
+    return textwrap.fill(
+        " ".join(note.split()), width=98, initial_indent="  * ", subsequent_indent="    "
+    )
 
 
 #: tile axis -> its index in `region.tile`.
@@ -1481,7 +1471,9 @@ def region_meta(region: VectorRegion, device: DeviceSpec, target: NkiTarget) -> 
 
 
 def _summary(region: VectorRegion) -> str:
-    inputs = ", ".join(f"{name}[{', '.join(shape)}] {dtype}" for name, dtype, shape in region.inputs)
+    inputs = ", ".join(
+        f"{name}[{', '.join(shape)}] {dtype}" for name, dtype, shape in region.inputs
+    )
     name, dtype, shape = region.output
     return f"{inputs} -> {name}[{', '.join(shape)}] {dtype}"
 

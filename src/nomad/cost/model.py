@@ -40,7 +40,7 @@ from nomad.graph.schema import GraphDoc, OpDecl
 from nomad.graph.static import is_supported_group
 from nomad.harness.workspace import read_task
 from nomad.pkir.expr import try_eval
-from nomad.pkir.models import STEP_KINDS, Buffer, PkirDoc, Placement, parse_pkir
+from nomad.pkir.models import STEP_KINDS, Buffer, PkirDoc, Placement, parse_pkir, step_kind
 from nomad.yaml_lines import load_yaml
 
 _ELEM_BYTES = {"f16": 2, "f32": 4}
@@ -346,11 +346,11 @@ def _walk(
 def _step_of(step: Any) -> tuple[str | None, Any]:
     """The YAML kind and body of a parsed ``Step`` (each step model carries exactly one branch)."""
 
-    for yaml_key, attribute in STEP_KINDS.items():
-        payload = getattr(step, attribute, None)
-        if payload is not None:
-            return yaml_key, payload
-    return None, None
+    try:
+        kind = step_kind(step)
+    except TypeError:  # pragma: no cover - a step branch the schema does not know
+        return None, None
+    return kind, getattr(step, STEP_KINDS[kind])
 
 
 def _contribution(device: DeviceSpec, kind: str, work: _Work) -> dict[str, Any]:

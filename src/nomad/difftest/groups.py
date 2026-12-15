@@ -60,7 +60,8 @@ class GroupCase:
     shape_id: str
     names: tuple[str, ...]  # the graph tensor each positional argument carries
     inputs: tuple[torch.Tensor, ...]  # the candidate's positional arguments, in host-entry order
-    reference: torch.Tensor
+    reference: torch.Tensor  # the fp32 oracle, rounded to the activation dtype once
+    baseline: Callable[..., torch.Tensor] | None  # eager fp16 latency baseline, options bound
 
     @property
     def arity(self) -> int:
@@ -72,20 +73,51 @@ def shape_bindings(task: dict[str, Any]) -> list[dict[str, int]]:
     return [{str(k): int(v) for k, v in binding.items()} for binding in shapes]
 
 
-def kernel_inputs(kernel: Any) -> tuple[str, ...] | None:
-    """The input names a lowered artifact declares, or `None` when it declares none.
+#: A generated host entry: `torch::Tensor NAME(torch::Tensor a, torch::Tensor b)` (CUDA) or
+#: `def NAME(a, b)` (NKI). Used only to *read back* the arity a lowering already emitted.
+def _entry_pattern(function: str) -> re.Pattern[str]:
+    name = re.escape(function)
+    return re.compile(rf"(?:torch::Tensor\s+{name}|def\s+{name})\s*\(([^)]*)\)")
 
-    The kernel knows its own host entry; the harness asks rather than inferring it from the group's
-    id. `None` means "not declared", which is not the same as "no inputs" and must not be read as
-    an arity of zero.
+
+def entry_inputs(kernel: Any) -> tuple[str, ...] | None:
+    """The host entry's parameter names, read off the source a lowering generated.
+
+    A fallback for an artifact that does not declare `inputs`: the arity is already a fact of the
+    emitted entry point, so it can be read rather than assumed. Returns `None` when there is no
+    source, no entry point name, or nothing that parses -- never a guess.
+    """
+    source = getattr(kernel, "source", None)
+    function = getattr(kernel, "function", None)
+    if not isinstance(source, str) or not isinstance(function, str) or not function:
+        return None
+    match = _entry_pattern(function).search(source)
+    if match is None:
+        return None
+    names: list[str] = []
+    for argument in match.group(1).split(","):
+        words = argument.replace("*", " ").replace("&", " ").split()
+        if not words:
+            return None  # an empty or unparsable parameter: report nothing rather than a bad arity
+        names.append(words[-1])
+    return tuple(names)
+
+
+def kernel_inputs(kernel: Any) -> tuple[str, ...] | None:
+    """The input names a lowered artifact states, or `None` when it states none.
+
+    The kernel knows its own host entry; the harness asks rather than inferring the arity from the
+    group's id. An explicit `inputs` attribute wins; otherwise the entry point's own parameter list
+    is read back out of the generated source. `None` means "not stated", which is not the same as
+    "no inputs" and must never be read as an arity of zero.
     """
     declared = getattr(kernel, INPUTS_ATTR, None)
-    if declared is None or isinstance(declared, (str, bytes)):
-        return None
-    try:
-        return tuple(str(name) for name in declared)
-    except TypeError:
-        return None
+    if declared is not None and not isinstance(declared, (str, bytes)):
+        try:
+            return tuple(str(name) for name in declared)
+        except TypeError:
+            return None
+    return entry_inputs(kernel)
 
 
 def _shape(tensor_shape: list[Any], env: dict[str, int]) -> tuple[int, ...]:
@@ -113,10 +145,19 @@ def _inputs(
     tensors: list[torch.Tensor] = []
     for name in names:
         shape = _shape(graph.tensors[name].shape, binding)
-        tensors.append(
-            torch.randn(*shape, dtype=torch.float16, device=device, generator=generator)
-        )
+        tensors.append(torch.randn(*shape, dtype=torch.float16, device=device, generator=generator))
     return names, tuple(tensors)
+
+
+def _shape_id(inputs: tuple[torch.Tensor, ...]) -> str:
+    """`128x1024x3072` for `f(x[128,1024], w[3072,1024])`.
+
+    The activation's full shape, then each later input's leading extent: every independent extent
+    once, and for a two-input linear region exactly the `MxKxN` spelling G4 has always used.
+    """
+    extents = list(inputs[0].shape) if inputs else []
+    extents += [tensor.shape[0] for tensor in inputs[1:] if tensor.dim()]
+    return "x".join(str(int(extent)) for extent in extents)
 
 
 def _eps(graph: GraphDoc, group: Group) -> float:
@@ -154,20 +195,22 @@ def group_case(
             f"reference in nomad.reference.block; G4 covers {covered}"
         )
     names, inputs = _inputs(graph, plan, group, binding, device=device, seed=seed)
-    if len(names) != len(inputs):  # pragma: no cover - _inputs keeps them in step
-        raise GroupCaseError(f"group {group.id!r}: {len(names)} inputs, {len(inputs)} tensors")
-    kwargs: dict[str, Any] = {}
-    if "rmsnorm" in kinds:
-        kwargs["eps"] = _eps(graph, group)
+    options: dict[str, Any] = {"eps": _eps(graph, group)} if "rmsnorm" in kinds else {}
     try:
-        expected = reference(*inputs, **kwargs)
+        expected = reference(*inputs, **options)
     except (RuntimeError, TypeError) as exc:
         raise GroupCaseError(
             f"group {group.id!r}: its reference rejected inputs "
             f"{[tuple(t.shape) for t in inputs]}: {exc}"
         ) from exc
-    shape_id = "x".join(str(extent) for tensor in inputs for extent in tensor.shape)
-    return GroupCase(shape_id=shape_id, names=names, inputs=inputs, reference=expected)
+    eager = GROUP_BASELINES.get(kinds)
+    return GroupCase(
+        shape_id=_shape_id(inputs),
+        names=names,
+        inputs=inputs,
+        reference=expected,
+        baseline=partial(eager, **options) if eager is not None else None,
+    )
 
 
 def linear_case(
@@ -244,8 +287,7 @@ def _cases(
     device: str,
 ) -> list[GroupCase]:
     return [
-        group_case(graph, plan, group, binding, device=device)
-        for binding in shape_bindings(task)
+        group_case(graph, plan, group, binding, device=device) for binding in shape_bindings(task)
     ]
 
 
@@ -268,16 +310,14 @@ def run_group(
     arity is checked against the group's before the function is called.
     """
     fn = getattr(module, kernel)
-    declared = kernel_inputs(lowered if lowered is not None else module)
+    declared = kernel_inputs(lowered)
     results: list[ShapeResult] = []
     for case in _cases(graph, plan, group, task, device=device):
         problem = _arity_error(case, declared, group)
         if problem is not None:
             results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
-        results.append(
-            _run_case(fn, case, synchronize=device == "cuda", atol=atol, rtol=rtol)
-        )
+        results.append(_run_case(fn, case, synchronize=device == "cuda", atol=atol, rtol=rtol))
     return results
 
 
@@ -319,9 +359,7 @@ def run_group_nki(
             results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
         results.append(
-            _run_case(
-                simulate, case, synchronize=False, atol=atol, rtol=rtol, normalize=_as_tensor
-            )
+            _run_case(simulate, case, synchronize=False, atol=atol, rtol=rtol, normalize=_as_tensor)
         )
     return results
 
@@ -336,23 +374,25 @@ def time_group(
     *,
     lowered: Any = None,
 ) -> list[dict[str, Any]]:
-    """Time one lowered function against its group's PyTorch reference over the shape bindings."""
-    from functools import partial
+    """Time one lowered function against its group's eager fp16 baseline over the shape bindings.
 
+    The baseline is `GROUP_BASELINES`, not the fp32 oracle: the oracle judges correctness and would
+    flatter any kernel it was timed against (agent-contract §6 times against eager / SDPA /
+    `torch.compile`).
+    """
     from nomad.difftest.harness import time_ms
 
     fn = getattr(module, kernel)
-    kinds = tuple(group_kinds(graph, group))
-    baseline = GROUP_REFERENCES.get(kinds)
+    declared = kernel_inputs(lowered)
     rows: list[dict[str, Any]] = []
     for case in _cases(graph, plan, group, task, device="cuda"):
         row: dict[str, Any] = {"shape": case.shape_id}
-        problem = _arity_error(case, kernel_inputs(lowered), group)
+        problem = _arity_error(case, declared, group)
         if problem is not None:
             rows.append({**row, "error": problem})
             continue
         ours = time_ms(partial(fn, *case.inputs))
-        theirs = time_ms(partial(baseline, *case.inputs)) if baseline is not None else None
+        theirs = time_ms(partial(case.baseline, *case.inputs)) if case.baseline else None
         rows.append(
             {
                 **row,
@@ -362,8 +402,3 @@ def time_group(
             }
         )
     return rows
-
-
-def covered_patterns() -> Sequence[tuple[str, ...]]:
-    """The op-kind sequences G4 has a group reference for."""
-    return tuple(GROUP_REFERENCES)
