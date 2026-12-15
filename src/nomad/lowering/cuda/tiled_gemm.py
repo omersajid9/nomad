@@ -22,6 +22,14 @@ from typing import Any
 from nomad.devicespec.spec import DeviceSpec
 from nomad.lowering.common import LoweringError, const_int, to_cpp
 
+#: sm86's physical tiers and the portable roles each serves (portability contract §2). This is the
+#: fallback for a `CudaTarget` built without a DeviceSpec; `from_device` reads the real thing.
+SM86_TIERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("global", ("global",)),
+    ("shared", ("scratch",)),
+    ("register", ("register", "accumulator")),
+)
+
 
 @dataclass(frozen=True)
 class CudaTarget:
@@ -36,6 +44,8 @@ class CudaTarget:
     mma: tuple[int, int, int] = (16, 16, 16)  # capabilities.tensor_core_mma
     ldm_multiple_f16: int = 8
     ldm_multiple_f32: int = 4
+    #: `memory_tiers`, as (physical name, portable roles) pairs, in declaration order.
+    tiers: tuple[tuple[str, tuple[str, ...]], ...] = SM86_TIERS
 
     @classmethod
     def from_device(cls, device: DeviceSpec) -> CudaTarget:
@@ -50,6 +60,9 @@ class CudaTarget:
             shared = device.memory_tiers["shared"].max_per_block_bytes
             chunk = device.copy_engines.chunk_bytes
             ldm = device.capabilities.tensor_core_mma.ldm_multiple
+            tiers = tuple(
+                (name, tuple(tier.roles)) for name, tier in device.memory_tiers.items()
+            )
         except (AttributeError, IndexError, KeyError, TypeError) as exc:
             raise LoweringError("L-TARGET", "", f"incomplete DeviceSpec: {exc}") from exc
         if len(mma) != 3:
@@ -64,7 +77,24 @@ class CudaTarget:
             mma=(int(mma[0]), int(mma[1]), int(mma[2])),
             ldm_multiple_f16=ldm,
             ldm_multiple_f32=4,
+            tiers=tiers or SM86_TIERS,
         )
+
+    def resolve_tier(self, ref: str) -> str | None:
+        """A `buffers.*.tier` reference -> physical tier name, by name or portable role (§2).
+
+        Mirrors `DeviceSpec.tier_name_for`: an exact tier name first, then a tier carrying `ref`
+        as a role, so a *portable* document (`tier: scratch`, `tier: accumulator`) lowers here
+        unchanged even when this template is called without going through `lowering_view`.
+        Returns `None` when the device has no such tier, which the caller reports as `L-TEMPLATE`.
+        """
+        for name, _roles in self.tiers:
+            if ref == name:
+                return name
+        for name, roles in self.tiers:
+            if ref in roles:
+                return name
+        return None
 
 
 SM86 = CudaTarget()
@@ -121,6 +151,28 @@ def _flat(text: str) -> str:
 
 def _slots(step: Mapping, key: str) -> set[str]:
     return set(step.get(key) or [])
+
+
+def _placement(doc: Mapping, target: CudaTarget) -> tuple[Any, str]:
+    """`placement[device]`, falling back to the reserved `default` key (contract §3).
+
+    `lowering_view` normally resolves `default` onto the device before a lowering sees the
+    document; doing it here too means a *portable* document also lowers when this template is
+    called directly. The pointer names whichever key the document actually writes.
+    """
+    places = doc.get("placement") or {}
+    key = target.name if target.name in places else "default" if "default" in places else target.name
+    return places.get(key), f"/placement/{key}"
+
+
+def _worker_unit(place: Mapping, where: str) -> tuple[list, str]:
+    """The per-worker tile extents under whichever spelling the document writes (contract §3)."""
+    for tile_key, unit_key in (("warp_tile", "mma"), ("worker_tile", "unit")):
+        tile = place.get(tile_key)
+        if isinstance(tile, Mapping) and unit_key in tile:
+            return list(tile[unit_key]), f"{where}/{tile_key}/{unit_key}"
+    _expect(False, where, "expected warp_tile.mma (or its portable spelling worker_tile.unit)")
+    raise AssertionError  # pragma: no cover - _expect always raises
 
 
 def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
@@ -186,7 +238,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
 
     def buffer(name: str, tier: str, dtype: str, shape: tuple[int, int]) -> dict:
         buf, where = buffers[name], f"/buffers/{name}"
-        _expect(buf.get("tier") == tier and buf.get("dtype") == dtype, where, f"{tier} {dtype}")
+        resolved = target.resolve_tier(str(buf.get("tier")))
+        _expect(resolved == tier and buf.get("dtype") == dtype, where, f"{tier} {dtype}")
         got = tuple(const_int(d, tile, f"{where}/shape") for d in buf["shape"])
         _expect(got == shape, f"{where}/shape", f"expected {list(shape)}")
         return buf
@@ -216,22 +269,24 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     _expect(fill.get("dst") == acc, "/body/0/fill/dst", f"expected {acc}")
 
     # Placement: warp grid from warp_tile.mma; MMA shape, chunk width and ldm rules from target.
-    place = doc.get("placement", {}).get(target.name)
-    where = f"/placement/{target.name}"
+    place, where = _placement(doc, target)
     _expect(place, where, "required until DeviceSpec defaults land")
     _expect(not place.get("specialize"), f"{where}/specialize", "role specialization unsupported")
-    wm, wn = (const_int(e, tile, f"{where}/warp_tile/mma") for e in place["warp_tile"]["mma"])
+    unit, unit_where = _worker_unit(place, where)
+    wm, wn = (const_int(e, tile, unit_where) for e in unit[:2])
     mma_m, mma_n, mma_k = target.mma
     chunk = target.chunk_bytes // 2
-    _expect(bm % wm == 0 and bn % wn == 0, f"{where}/warp_tile/mma", "must divide the tile")
+    _expect(bm % wm == 0 and bn % wn == 0, unit_where, "must divide the tile")
     _expect(
         wm % mma_m == 0 and wn % mma_n == 0,
-        f"{where}/warp_tile/mma",
+        unit_where,
         f"must be a multiple of the {mma_m}x{mma_n} MMA shape",
     )
     _expect(bk % mma_k == 0 and bk % chunk == 0, "/tile/k", f"must be a multiple of {mma_k}")
     warps = (bm // wm, bn // wn)
-    _expect(warps[0] * warps[1] == place.get("warps"), f"{where}/warps", f"expected {warps}")
+    workers = place.get("warps", place.get("workers"))
+    workers_key = "warps" if "warps" in place else "workers"
+    _expect(warps[0] * warps[1] == workers, f"{where}/{workers_key}", f"expected {warps}")
 
     names = {m: "M", n: "N", k: "K", "tile.m": "BM", "tile.n": "BN", "tile.k": "BK"}
     region = GemmRegion(
@@ -259,7 +314,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     _expect(set(doc["grid"]) == {"bm", "bn"}, "/grid", "expected bm and bn")
     _expect(
         region.threads <= target.max_threads_per_block,
-        f"{where}/warps",
+        f"{where}/{workers_key}",
         "too many threads",
         "L-RESOURCE",
     )

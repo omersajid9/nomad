@@ -64,7 +64,13 @@ def is_supported_group(graph: GraphDoc, catalog: Catalog, group: Group) -> bool:
     pattern = catalog.pattern(group.pattern)
     if not pattern.supported:
         return False
-    return pattern.id == "single" and kinds == ["linear"]
+    if pattern.id == "single":
+        return kinds == ["linear"]
+    if pattern.id == "norm_gemm":
+        # Expressible in PKIR v0.2 (reduce + broadcast + elementwise). Template
+        # coverage is checked at G3 as L-TEMPLATE, not here.
+        return kinds == ["rmsnorm", "linear"]
+    return False
 
 
 def _diagnostic(

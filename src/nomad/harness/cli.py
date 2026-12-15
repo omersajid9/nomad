@@ -230,7 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent.add_argument("--upto", choices=["G0", "G1", "G2", "G3", "G4", "G5"], default="G1")
     agent.add_argument("--max-steps", type=int, default=8)
-    agent.add_argument("--max-tokens", type=int, default=4096)
+    agent.add_argument("--max-tokens", type=int, default=32768)
     agent.add_argument("--temperature", type=float, default=0.0)
     agent.set_defaults(func=_cmd_agent)
 

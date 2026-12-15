@@ -7,8 +7,11 @@ patterns:
     note: One op. A single linear is the only pattern PKIR v0.1 can lower.
   - id: norm_gemm
     ops: [rmsnorm, linear]
-    supported: false
-    note: Needs a reduction and a row-scale epilogue (pkir-spec §9).
+    supported: true
+    note: >-
+      Fused RMSNorm epilogue into the GEMM prologue. Expressible since PKIR v0.2
+      added reduce/broadcast/elementwise. Whether a given backend has a template
+      for it is a G3 question, not a G1 one.
   - id: attention
     ops: [layout, sdpa, layout]
     supported: false

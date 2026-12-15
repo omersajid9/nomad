@@ -33,6 +33,7 @@ import yaml
 
 from nomad.harness.check import run_check
 from nomad.harness.workspace import read_state
+from nomad.pkir.models import STEP_KINDS
 
 _UPDATE = re.compile(
     r"^###\s*FILE:\s*(?P<path>[^\s`]+)\s*$\n```(?:yaml|yml)?\s*\n(?P<body>.*?)^```",
@@ -162,7 +163,8 @@ Reply with ONLY the files you actually changed, each as:
 <the complete file>
 ```
 Do not re-emit a file you did not change. Do not add prose outside the fences.
-Gates stop at the FIRST failure, so if diagnostics are present, fix the first one.{budget}
+Target gate: {gate}. Gates stop at the FIRST failure, so if diagnostics are present, fix
+the first one.{budget}
 
 ## PKIR reference
 {cheatsheet}
@@ -237,7 +239,7 @@ def run_agent(
     files: list[str] = []
     last: dict | None = None
     for step in range(1, max_steps + 1):
-        text = complete(render_prompt(run_dir, gate=upto))
+        text = complete(render_prompt(run_dir, gate=upto, steps_left=max_steps - step + 1))
         updates = parse_updates(text)
         if not updates:
             return AgentRun(
@@ -281,7 +283,7 @@ class OpenAICompleter:
         model: str,
         *,
         api_key: str | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 32768,
         temperature: float = 0.0,
         timeout: float = 180.0,
         extra_headers: dict[str, str] | None = None,
@@ -372,7 +374,7 @@ class OpenRouterCompleter(OpenAICompleter):
         model: str | None = None,
         *,
         api_key: str | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 32768,
         temperature: float = 0.0,
         timeout: float = 180.0,
     ) -> None:
