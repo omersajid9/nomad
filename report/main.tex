@@ -238,9 +238,12 @@ tensor indexing, whose extents are symbolic in \code{params}, it instantiates sh
 that satisfy the region's \code{assume} predicates --- three divisibility cases per parameter
 (tile-aligned, element-aligned but tile-ragged, fully ragged), capped at 32 witnesses --- and
 every report is backed by a concrete trip, so it never flags a clean region. But over parametric
-shapes it is a bug finder at those witnesses, not a proof for all shapes. The symbolic
-equivalence core the proposal promised (\code{V-EQUIV}) is \textbf{not implemented}; numeric
-equivalence remains G4's job. The proposal's own stated fallback --- static plus differential
+shapes it is a bug finder at those witnesses, not a proof for all shapes. The tool says so itself:
+\code{nomad explain V-OOB} ends ``\emph{tensor indexing is checked against a bounded set of shape
+witnesses, so an absent diagnostic is not a proof of safety}''. The symbolic equivalence core the
+proposal promised (\code{V-EQUIV}) is \textbf{not implemented} --- \code{nomad explain V-EQUIV}
+returns ``\emph{symbolic equivalence is reserved; G4 currently supplies the oracle check}'' ---
+so numeric equivalence remains G4's job. The proposal's own stated fallback --- static plus differential
 checks --- is the one we took.
 
 \paragraph{G3--G5.} G3 matches the region against a template and emits backend source: CUDA C++
@@ -623,9 +626,6 @@ baseline. All Trainium correctness is from a CPU simulator whose transcendental 
 numpy and therefore says nothing about the Scalar Engine's lookup tables --- which is why
 \code{transcendental.max\_rel\_error} stays \code{UNVERIFIED} rather than being ``measured'' by
 the simulator. Trainium timing is a cost-model estimate with an empty \code{peak\_flops}.
-Documentation has drifted in one visible place: \code{nomad explain V-OOB} and
-\code{V-DEADLOCK} still return the pre-implementation text (``reserved; the v0 slot verifier does
-not emit it yet'').
 
 \paragraph{The agent table is incomplete.} Two of eight cells in Table~\ref{tab:agent} have no
 data, $n = 3$ per cell, and one model was tried. The proposal's experiment 4 --- kernel-only versus

@@ -9,7 +9,7 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 08:34:46
+**Last watchdog poll:** 2026-12-15 08:34:49
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
@@ -21,7 +21,7 @@ The block below is refreshed automatically by the watchdog on every poll.
 | FUSED-G4 | 4 | 1178 |
 | GRAPH-OPEN | 3 | 337 |
 
-**CPU suite:** `289 passed, 82 deselected in 27.66s`
+**CPU suite:** `289 passed, 82 deselected in 27.33s`
 <!-- AUTO:END -->
 
 ---
