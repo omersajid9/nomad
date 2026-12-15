@@ -135,6 +135,19 @@ Measured here at HEAD on a fresh workspace:
 **4 → 3 → 1.** `split` and `merge` lower through `layout`; `attn` lowers through `sdpa`. Please get
 that into an artifact — it is the clearest progress measure in the project right now.
 
+**GPU result (2026-12-15, run `20261215-040353-DESKTOP-B4P9GC3`, head `e636438`):** confirmed on
+hardware. `attention_block` `deepest_admitted` = **G2**; `--upto G3` exits 2 with exactly **one**
+`L-TEMPLATE`:
+
+```text
+L-TEMPLATE kernels/norm.pkir.yaml:150  the mean over D is declared as a literal div by 1.0;
+PKIR v0.2 cannot name D as an operand, so that literal is only sound while `assume` pins D ...
+```
+
+G4/G5 are still not reached, so `block_latency.csv`'s NOMAD column is still correctly empty with the
+corrected reason (no admitted workspace). `qkv_proj` still admits G5 in the same session. Artifacts:
+`gpu/out/20261215-040353-DESKTOP-B4P9GC3/{gates.csv,block_latency.csv,latency.log}`.
+
 **The one that remains is not a dispatch artifact, and this is the interesting part.** It is a real,
 correctly-routed complaint about the generated document:
 
