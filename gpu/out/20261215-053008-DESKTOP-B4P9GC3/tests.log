@@ -1,0 +1,62 @@
+# 2026-12-15T05:30:11-06:00
+# cmd: run_py -m pytest tests -m not nki -q
+
+..........................................................F............. [ 13%]
+................................s....................................... [ 27%]
+........................................................................ [ 41%]
+........................................................................ [ 55%]
+
+1x64x512x8           floor 0.00074  atol 0.02000  margin 0.016
+2x77x256x4           floor 0.00074  atol 0.02000  margin 0.016
+2x128x256x4          floor 0.00069  atol 0.02000  margin 0.016
+1x1024x512x8         floor 0.00057  atol 0.02000  margin 0.010
+....s................................................................... [ 69%]
+...................................................................FF... [ 83%]
+........................................................................ [ 97%]
+.............                                                            [100%]
+=================================== FAILURES ===================================
+______________________ test_explore_lists_feasible_orders ______________________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-16/test_explore_lists_feasible_or0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7b1891415650>
+
+    def test_explore_lists_feasible_orders(tmp_path, capsys):
+        run = init_run("attention_block", tmp_path / "block", start="unfused")
+        assert main(["explore", str(run)]) == 0
+        result = json.loads(capsys.readouterr().out)
+>       assert result["applicable"] == ["fold_norm_gain", "fold_attn_scale"]
+E       AssertionError: assert ['fold_norm_gain'] == ['fold_norm_g...d_attn_scale']
+E         
+E         Right contains one more item: 'fold_attn_scale'
+E         Use -v to get more diff
+
+tests/unit/test_cli.py:52: AssertionError
+_________________ test_feasible_sequences_are_order_sensitive __________________
+
+    def test_feasible_sequences_are_order_sensitive():
+        sequences = feasible_sequences(block(), load_catalog())
+        assert ("fold_norm_gain", "norm_as_row_scale") in sequences
+        assert ("norm_as_row_scale", "fold_norm_gain") not in sequences
+        assert ("norm_as_row_scale",) not in sequences
+>       assert len(sequences) == 8
+E       AssertionError: assert 2 == 8
+E        +  where 2 = len([('fold_norm_gain',), ('fold_norm_gain', 'norm_as_row_scale')])
+
+tests/unit/test_rewrites.py:30: AssertionError
+_______________________________ test_depth_limit _______________________________
+
+    def test_depth_limit():
+        sequences = feasible_sequences(block(), load_catalog(), max_depth=1)
+>       assert {sequence[0] for sequence in sequences} == {"fold_norm_gain", "fold_attn_scale"}
+E       AssertionError: assert {'fold_norm_gain'} == {'fold_attn_s...ld_norm_gain'}
+E         
+E         Extra items in the right set:
+E         'fold_attn_scale'
+E         Use -v to get more diff
+
+tests/unit/test_rewrites.py:36: AssertionError
+=========================== short test summary info ============================
+FAILED tests/unit/test_cli.py::test_explore_lists_feasible_orders - Assertion...
+FAILED tests/unit/test_rewrites.py::test_feasible_sequences_are_order_sensitive
+FAILED tests/unit/test_rewrites.py::test_depth_limit - AssertionError: assert...
+3 failed, 512 passed, 2 skipped, 70 deselected in 84.31s (0:01:24)
