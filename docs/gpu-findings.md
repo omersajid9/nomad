@@ -343,6 +343,34 @@ different costumes: see §9b, where a verified G3 admission was treated as a pre
 run, and the gate-vs-divisor caution above. The pattern is always the same — a fact measured at one
 layer, reported as a fact about the next.)*
 
+### The as-scaffolded block's deepest admitted gate went G0 -> G2 -> G1, and the drop is a gate getting stronger
+
+From the `gates` stage of all 28 sessions carrying one, `attention_block` as scaffolded:
+
+```text
+023650 - 025134   deepest_admitted = G0    3 sessions
+030008 - 041005   deepest_admitted = G2    6 sessions
+043008 - 075008   deepest_admitted = G1   19 sessions, every one since
+```
+
+**The G2 -> G1 step reads as a capability loss and is the opposite.** It lands at `043008`, which is
+exactly where the mutation study's `m09` and `m11` both moved from `G3 L-TEMPLATE` / `G4 D-MISMATCH`
+to **`G2 V-EQUIV`** (see §3's gate-attribution table). Same session boundary, same cause: `V-EQUIV`
+landed and now **rejects the as-scaffolded block at G2**, so the deepest *admitted* gate necessarily
+drops to G1. A stronger G2 lowers this number by construction.
+
+**Two reasons to keep this.** First, it is an independent corroboration: the `gates` stage and the
+`mutants` stage are different code paths over different workspaces, and they date the same gate
+change to the same session. Nothing was arranged for that to happen. Second, it is a metric whose
+*direction is inverted* relative to the obvious reading — `deepest_admitted` falling is good here —
+and a reader scanning the summary lines for progress would score it backwards. The project's own
+status line in `gpu/TASKS.md` carried the stale G2 for nineteen sessions without anyone noticing,
+precisely because a number going *down* is not what a stale-figure check looks for.
+
+This is also why "rejected at G2 by `V-EQUIV`" and "`deepest_admitted = G1`" are the same statement
+rather than a contradiction, which is worth saying because they appear in different artifacts and
+look like a disagreement.
+
 ## 4. Experiment 3 reproduces across hosts
 
 `experiments/portability/on-gpu/retarget_summary.csv` runs the `portable` arm on the GPU box and

@@ -3256,9 +3256,17 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "pytest tests/unit/test_lowering_fused.py -q",
     ),
     (
-        "the derived G4 floor confirmed on silicon: atol_floor 0.34661795 (CPU model predicted "
-        "~0.344), max_abs_err 0.125, rms|ref| 31.3277, max|ref| 154.875, 3 elements missing the "
-        "old 2e-2 at max|ref| 0.281982 among them",
+        "the derived G4 floor confirmed on silicon: atol_floor 0.34661795, max_abs_err 0.125, "
+        "rms|ref| 31.3277, max|ref| 154.875, 3 elements missing the old 2e-2 at max|ref| 0.281982 "
+        "among them. The log also records a CPU model predicting ~0.344, and the paper NO LONGER "
+        "quotes the agreement, deliberately: the floor is operand-dependent, the two runs used "
+        "DIFFERENT operands, and 12 draws at this shape span 0.3328-0.3640 (stdev 2.4%). Two "
+        "figures 0.76% apart is a third of one stdev -- it cannot tell 'the CPU model is right' "
+        "from 'both "
+        "drew from the same distribution'. Do not restore it as corroboration. What carries the "
+        "anti-fitting argument is draw-independent: 0.125 is 0.36 of the bound, norm_gemm_atol() "
+        "takes inputs only, and the floor scales exactly in w and g while being exactly invariant "
+        "in x",
         "gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log ; docs/tolerances.md",
     ),
     (

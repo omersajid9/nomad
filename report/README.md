@@ -81,13 +81,23 @@ device contrast (24/27 vs 17/29, p = 0.015), both halves of the prompt fix (6/22
 *and* admission flat at p = 0.557), the cross-check (15 of 33 at G1), and the in-loop result
 (5/6 vs 0/6, p = 0.015, repaired 0 of 7). `Table~\ref{tab:agent}` stays in the body.
 
+E1's derivation, the Limitations detail and E2's per-mutant account followed it, as
+`\subsection{E1 in full}` (`\label{sec:e1detail}`), `\subsection{Limitations in full}`
+(`\label{sec:limitsfull}`) and `\subsection{E2 in full}` (`\label{sec:e2detail}`). E2's move was the
+largest single one: 145 lines, **1,904 body words**, leaving the header, `\label{sec:gatestudy}`,
+both floats and a ~100-word summary that names what the table cannot — `m12` admitted at G5 with
+`exit 0`, `m06` as a race no difftest can catch at any tolerance, `m04` invisible to execution on
+any host, `m13`'s dependence on which shapes the task binds, the four unpredicted migrations, and
+the two manifest predictions left unedited.
+
 | | excl. floats | incl. floats (PDF-comparable) |
 |---|---:|---:|
-| **body** (counts against the limit) | **11,789** | **12,825** |
-| appendix (does not) | 5,316 | 5,748 |
+| **body** (counts against the limit) | **7,889** | **8,941** |
+| appendix (does not) | 10,676 | 11,108 |
 
-Against the coordinator's ~3,650-word calibration the body is still **~3.5× over**, so the structural
-lever remains the binding one. **No page count in this project is measured** — there is no LaTeX on
+Against the coordinator's ~3,750-word calibration the body is still **~2.4× over**, so the structural
+lever remains the binding one. The appendix now carries **more words than the body**, which is the
+intended end state: nothing measured was deleted to get here. **No page count in this project is measured** — there is no LaTeX on
 this host and `acmart.cls` is not in the repo — so ~3,650 is a calibration from one six-page acmart
 sample with a different float density, and should be quoted as an estimate wherever it appears.
 Next candidates by evidence-to-words: the E2 prose the tables already state.
@@ -228,6 +238,23 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | tolerance floor quoted as "**0.3466 at K = 1024**" | **≈0.35 for these bindings**, with 0.34662 attributed to its run | Self-contradicting: the same paragraph argues the error scales with `sum_k |h||w|`, *a property of the operands*. Verified here — at fixed `K`, scaling `w` or `g` by `s` scales the floor by exactly `s`, while scaling the activation leaves it **exactly** unmoved. The `x`-invariance is the falsifiable arm; the five-draw spread alone reads as noise and is not quoted. |
 | "two of our own **three** pre-registrations were wrong" vs "**three** refuted pre-registrations are in the appendix" | **10 of 13 matched; `m12`/`m13` caught *earlier* than registered; `m11` undecidable; one (`m12`) simply wrong** | Neither sentence was a slice of anything: there are **thirteen** registered predictions, and the appendix contained no such list (an unkept forward promise, now removed). "Caught earlier" and "wrong" are *opposite* outcomes — the first is the gate stack beating its own registration — so collapsing them hid that most misses went the honest way. Pinned by `_mutant_prediction_agreement`. |
 | appendix quoted `attn` as "**0.5574 and 0.6316**" | **0.5574–0.8012**, sign quotable, magnitude not | Those were the two *lowest* of four observations, understating the best by 27% **in our favour**. The appendix paragraph had drifted one generation behind the body, which stated it correctly. The new check pins **min and max**, so quoting any proper subset of the sessions as the range now drifts. |
+| "a CPU model predicted ≈0.344; the GPU measured **0.34662**" offered as corroboration | **dropped**; `0.125 is 0.36 of the bound` carries the argument alone | The agreement is noise. Verified here: 12 draws at `128x1024x3072` span 0.3328–0.3640, stdev **2.40%**; the two figures are **0.76%** apart — a third of one stdev — and both sit inside the range. The runs used *different operands*, so it cannot distinguish "the CPU model is right" from "both drew from the same distribution". It also contradicted the sentence added in the same round telling readers they *should* get a different number. The three surviving arms are all draw-independent. Recorded in `UNCHECKABLE` with "do not restore it as corroboration". |
+
+### Three defects in one round that no artifact check can see
+
+The checker guards **artifact ↔ prose**. Nothing guards **prose ↔ prose**, and all three of this
+round's subtlest defects lived there:
+
+1. a **stale duplicate** — the appendix `attn` paragraph one generation behind the body's;
+2. an **unkept promise** — "three refuted pre-registrations are in Appendix E4-in-full", where the
+   appendix had no such list, plus a second promising the appendix carried the four superseded
+   reason-string generations that sit in the body's own Table 5 caption;
+3. a **noise-limited corroboration** that read as precision and contradicted a correct sentence
+   eighty lines away.
+
+A number cannot drift without a check firing; a *promise* can. Both unkept promises were found by
+grepping every `\ref` that introduces content with a phrase like "are in" and then opening the
+target. That audit is cheap and worth repeating before submission — it is not automated.
 
 ## Known re-stamps pending
 1. **Two tables diverge between `experiments/` and `results/`.**

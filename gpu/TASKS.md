@@ -53,11 +53,19 @@ nothing else changed.
 
 ---
 
-## T1 — Compute Sanitizer: tell us the real error
+## T1 — Compute Sanitizer: you answered it; the remainder needs the machine's owner
 
-**Status:** blocked — unavailable on WSL2 · **Why it matters:** the proposal names Compute Sanitizer explicitly as a
-comparison point, and **no CSV anywhere has that column.** It is the single largest unaddressed item
-in our evaluation, and only you can produce it.
+**Status:** **you are done here — nothing further is asked of this box.** The cause is identified and
+the remedy is known, and it is a question for the machine's owner rather than for you or us (see "The
+remedy is now known" below). ~~blocked — unavailable on WSL2~~ — **corrected: the cause is not WSL2.**
+It is **WDDM**, Windows' display driver model, blocking the debugger interface the tool attaches
+through; your verbatim error names it and its own fix. The earlier wording was our inference from your
+hostname and paths, and it was wrong in a way your raw output corrected.
+
+**Why it matters:** the proposal names Compute Sanitizer explicitly as a comparison point, and **no
+CSV anywhere has that column.** It is the single largest unaddressed item in our evaluation — and
+the reason it is still unaddressed is now a one-time administrator action on a personal machine, not
+a technical unknown.
 
 Your runner records `sanitizer: skipped — compute-sanitizer cannot attach on this host`. We need the
 verbatim failure, not the summary:
@@ -691,11 +699,18 @@ was never going to pass G4 either. **One defect behind two plans.**
 Still worth keeping the arms separate when you report: a pass on the fused plan is not a pass on the
 unfused block, and the unfused one is what the §3(1) table needs.
 
-**Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
-`8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
-exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN again — the G4 references
-landed, so re-run the pinned block to G4 and report per region. See "FLIPPED 2026-12-15" below; it is
-the highest-value run available to you and would be the project's first whole-block G4 row.** Expect
+**Status:** **both halves done — nothing here is asked of you.** ~~`latency` half: OPEN again — re-run
+the pinned block to G4 and report per region; it is the highest-value run available to you and would
+be the project's first whole-block G4 row.~~ **SUPERSEDED: the whole-block G4 row exists and has
+reproduced** — four sessions are curated in `experiments/latency/on-gpu/block_g4.csv` (132 rows, 84
+own-binding, all pass, 0 mismatch), and the block has since been admitted and timed at G5. Struck
+rather than annotated for the same reason as T10's sequencing note: a reader working down the page
+should not find a live "run this" under a header that says done.
+
+**`gates` half:** measured 2026-12-15 at `e636438`, which already contains `8e9d683`, so the ask was
+satisfied from a *newer* commit — `--upto G3` exits 2 with **exactly one** `L-TEMPLATE`, `norm`.
+**That measurement recorded `deepest_admitted` = G2 and the current value is G1.** That is not a
+regression and not a bad pull: see below. Expect
 four real verdicts, one `attn` mismatch and one `attn` crash — both known and both ours. We
 over-promised this entry once already; read "CORRECTION 2026-12-15" for what that was. · **Why it matters:** experiment 1 is the proposal's headline, and
 its NOMAD column is **empty at every shape** in your `block_latency.csv` — your baselines are real and
@@ -1618,17 +1633,24 @@ on us. **Run it whenever the box is free — it is the last unrun experiment on 
 > 12-run matrix should land near **$0.30**, against **~$3.77 remaining**. That is comfortable — which
 > is exactly when to keep the discipline rather than drop it. Report the account delta either way.
 
-**Sequencing: T5 (the block G4 re-run) comes first.** It is cheap, it is the only thing blocking the
-proposal's §3(1) table, and it costs no API budget. T10 spends real money and answers a question that
-will still be there in an hour — and its probe has now answered the feasibility half for free.
+> ~~**Sequencing: T5 (the block G4 re-run) comes first.** It is cheap, it is the only thing blocking
+> the proposal's §3(1) table, and it costs no API budget. T10 spends real money and answers a
+> question that will still be there in an hour.~~ **SUPERSEDED — T5 is done and nothing is ahead of
+> T10.** Struck rather than deleted, per this file's rule, but struck rather than merely annotated
+> because a reader working down the page would otherwise hit "T5 comes first" after the header says
+> "RUN IT" and reasonably stop. **If two statements in this file ever contradict each other about
+> whether to run something, the later-dated one wins and the earlier one is wrong — tell us, do not
+> try to reconcile them.**
 
 **The question.** Across T8 and T9 the agent was shown a numeric `D-MISMATCH` and asked to fix it
 **7 times, and repaired it 0 times.** That looks damning, and it is the single most quotable number
 we have — which is exactly why it should not be quoted yet. Every one of those 7 died on the
 empty/malformed-completion seam (`gpu/REQUESTS.md` entry 5): the model returned no usable content and
-`src/nomad/agent/driver.py` aborted the step instead of re-calling. **0-of-7 is currently a
-measurement of our driver, not of the agent's ability to repair a mismatch.** A dedicated track is
-landing a bounded retry; after it lands, the question becomes askable for the first time.
+`src/nomad/agent/driver.py` aborted the step instead of re-calling. **0-of-7 was a
+measurement of our driver, not of the agent's ability to repair a mismatch.** ~~A dedicated track is
+landing a bounded retry; after it lands, the question becomes askable for the first time.~~
+**It landed — `MAX_RETRIES = 2` is at HEAD and your probe `053444` already ran on it. The question is
+askable now, which is why this task is open.**
 
 **Third independent sighting of the same seam, found 2026-12-15.** `experiments/ablation/
 ablation_block.csv` — the E4 matrix re-run on the six-op block, 12 runs — ends **0 admitted**, with
@@ -1650,6 +1672,15 @@ the proof.
 1. **Pull to current HEAD first.** Same reason as the block run: `20261215-045008` was at `1691124`
    and would have reproduced a blocker we had already fixed. A stale driver here wastes the run *and*
    the budget.
+
+   **Re-verified against current HEAD `17415ae`, not against the commit this entry was written at.**
+   The table above was checked at `65ea721` and many commits have landed since, several of them in
+   `src/`, so the figures were re-derived rather than assumed: `driver.py`'s committed
+   sha256[:16] is still **`c9e85fe119f17ca7`** (unmoved — today's `src/` work touched
+   `difftest/groups.py` and `reference/block.py`, not the driver), `MAX_RETRIES = 2` is at
+   `driver.py:75`, `agent_ablation.py` still carries `--max-retries`, and the single-run
+   `nomad agent --max-retries` flag is **still uncommitted**, so the warning below still stands.
+   **Nothing in this entry has gone stale and the matrix is runnable as written.**
 2. **These runs cannot pool with T8/T9.** The retry moves `driver_sha256` off `a913070cbb60e2fa`,
    which is the knob-identity hash that made the T8+T9 seeds poolable in the first place. This is a
    **new experiment with its own table** — do not merge the rows, and do not recompute the Fisher
