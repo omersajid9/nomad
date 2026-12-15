@@ -1,0 +1,5 @@
+# 2026-12-15T07:14:15-06:00
+# cmd: run_py experiments/latency/block_g4.py --run-dir /home/hk/nomad/gpu/out/20261215-071008-DESKTOP-B4P9GC3/blkall --all-bindings --upto G5 --out /home/hk/nomad/gpu/out/20261215-071008-DESKTOP-B4P9GC3/block_g5_all.json
+
+# ALL declared bindings, one document per (region, binding):
+#   /home/hk/nomad/gpu/out/20261215-071008-DESKTOP-B4P9GC3/blkall has no graph.yaml/plan.yaml: is this a workspace?

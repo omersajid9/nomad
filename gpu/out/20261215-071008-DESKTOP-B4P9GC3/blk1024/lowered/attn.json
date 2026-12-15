@@ -1,0 +1,36 @@
+{
+  "unguarded_reads": [],
+  "tile": [
+    64,
+    32,
+    64
+  ],
+  "stages": 2,
+  "warps": [
+    2,
+    2
+  ],
+  "threads": 128,
+  "shared_bytes": 66304,
+  "group": "attn",
+  "document": "kernels/attn.pkir.yaml",
+  "backend": "cuda",
+  "kernel": "attn",
+  "module": "nomad_attn_fa056582c4dc",
+  "source": "lowered/attn.cu",
+  "binary": "lowered/attn.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/attn.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}
