@@ -140,6 +140,10 @@ _SWEEP_MIGRATED = ("m09-no-transpose", "m11-skipped-k-tile")
 #: defect that needed a device difftest until this sweep and is refused statically from here on.
 _SWEEP_MIGRATION = "20261215-043008"
 
+#: The block G4 session in which `attn` still carried its arithmetic defect (one mismatched row).
+#: Every later session is clean, and Sec.5.4's repair claim needs both halves to stay true.
+_SESSION_BLOCK_G4_PRE_REPAIR = "20261215-050410-DESKTOP-B4P9GC3"
+
 #: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
 #: three bindings. Sec.5.4 quotes a RANGE over all of them rather than one session's triple: a
 #: single triple cannot answer "does 0.448 reproduce?", and the drift between sessions is itself
@@ -1200,6 +1204,51 @@ def _full_arm_sweep_reproducibility() -> dict[str, object]:
     }
 
 
+def _block_g4_reproduces_since_repair() -> dict[str, object]:
+    """Sec.5.4/Sec.6: the block's G4 result reproduces in EVERY session since the `attn` repair.
+
+    Read across every committed block session rather than the two pinned ones, because the paper's
+    claim is universally quantified and a two-session tally went stale within the afternoon: more
+    sessions landed while the sentence said "two independent sessions". A quantifier is also the
+    STRONGER claim -- "every session we have run" asserts more than any particular count of them --
+    so the prose carries the quantifier and the magnitude lives here.
+
+    The pre-repair session is kept in the result rather than filtered out, because it is the
+    contrast that makes the claim mean anything: _SESSION_BLOCK_G4_PRE_REPAIR is the run where
+    `attn` still carried its arithmetic defect, and it reports exactly one mismatched row. If that
+    session ever reads 0 mismatched, the repair claim has lost its before-picture and the sentence
+    in Sec.5.4 about hardware finding the defect no longer has an artifact behind it.
+
+    This check deliberately does NOT re-derive the paper's "12 of 12", which is a per-binding slice
+    already checked exactly by _block_g4_by_region. Summing raw cases across both runs gives a
+    DIFFERENT and larger tally (qkv and out pass at both bindings, so each run reports 8 passes and
+    4 refusals), and publishing two differently-sliced counts of the same thing is how a reader ends
+    up unable to reconcile either. So the assertion here is reproduction only: every post-repair
+    session carries zero mismatches and an identical tally to the others.
+    """
+    per_session: dict[str, dict[str, int]] = {}
+    for path in sorted((ROOT / "gpu/out").glob("*/blk*/diagnostics/latest.json")):
+        session = path.parts[-4]
+        tally = per_session.setdefault(session, {"ok": 0, "mismatched": 0, "refused": 0})
+        for cases in json.loads(path.read_text(encoding="utf-8"))["metrics"]["difftest"].values():
+            for case in cases:
+                if case.get("numel") == 0:
+                    tally["refused"] += 1
+                elif case.get("mismatched", 0) == 0:
+                    tally["ok"] += 1
+                else:
+                    tally["mismatched"] += 1
+    since = {s: t for s, t in per_session.items() if s > _SESSION_BLOCK_G4_PRE_REPAIR}
+    pre = per_session.get(_SESSION_BLOCK_G4_PRE_REPAIR, {})
+    tallies = {tuple(sorted(t.items())) for t in since.values()}
+    return {
+        "sessions since the repair (floor 4)": len(since) >= 4,
+        "every one is 0 mismatched": all(t["mismatched"] == 0 for t in since.values()),
+        "all of them report the identical tally": len(tallies) == 1,
+        "the pre-repair session still carries a mismatch": pre.get("mismatched", 0) >= 1,
+    }
+
+
 def _block_latency_runner_declines() -> bool:
     """Sec.5.4 quotes the runner refusing to time a whole block; this pins the quote to its source.
 
@@ -2107,6 +2156,17 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "m11 worst": ["30.25"],
         },
         "Sec.5.2",
+    ),
+    (
+        "block G4 reproduces in EVERY session since the attn repair (quantifier, not a tally)",
+        _block_g4_reproduces_since_repair,
+        {
+            "sessions since the repair (floor 4)": True,
+            "every one is 0 mismatched": True,
+            "all of them report the identical tally": True,
+            "the pre-repair session still carries a mismatch": True,
+        },
+        "Sec.5.4, Sec.6",
     ),
     (
         "full-arm 13/13 reproduces across sweeps, but the gate under it moved -- Sec.5.2",
@@ -3025,6 +3085,21 @@ def main() -> int:
             )
         elif args.show:
             print(f"ok     {label:48s} = {actual!r}   [{where}]")
+
+    # Sec.4 states the number of checks this script runs, which makes the paper's own sentence a
+    # figure that drifts every time a check is added -- and it drifted twice in one afternoon
+    # (140 -> 141 -> 142), silently, because no check covered it. It does now. Kept out of CHECKS
+    # and run here instead, since it has to count CHECKS and cannot be an element of it.
+    stated = re.search(
+        r"\\textbf\{(\d+) figures, all matching\}", (ROOT / "report/main.tex").read_text()
+    )
+    if stated is None:
+        failures.append("ERROR  Sec.4's 'N figures, all matching' sentence is missing [Sec.4]")
+    elif int(stated.group(1)) != len(CHECKS):
+        failures.append(
+            f"DRIFT  Sec.4's check count [Sec.4]: artifact says {len(CHECKS)}, "
+            f"paper says {stated.group(1)}"
+        )
 
     print()
     if failures:

@@ -83,8 +83,26 @@ def rows_for(ws: Path, session: str) -> list[dict]:
 
     # `blk1024` -> 1024. The report does not carry the pinned D, so the directory name is the only
     # record of it; say so rather than guessing when the name does not encode one.
-    match = re.search(r"(\d+)$", ws.name)
-    d_pinned = match.group(1) if match else ""
+    #
+    # **`blkall` is a different kind of workspace and must not be read with this rule.** It carries
+    # a document per region *per binding*, so every binding is served by a document selection
+    # actually resolved -- there is no "other" binding to refuse, and every row is at its own
+    # binding by construction. The directory-name rule would give it `d_pinned = ""`, which compares
+    # unequal to every declared `D`, silently marking all twelve of its rows off-binding and
+    # corrupting the own-binding tally this file exists to protect. Found before it fired: `071008`
+    # failed `blkall` at `init` so no directory existed, and the next successful sweep would have
+    # been the first to produce one. The `blk*` glob in `main` matches both names.
+    if ws.name == "blkall":
+        kind, d_pinned = "all-bindings", ""
+    elif match := re.search(r"(\d+)$", ws.name):
+        kind, d_pinned = "per-binding", match.group(1)
+    else:
+        # Neither shape. Refuse rather than invent an own-binding verdict for rows we cannot place.
+        sys.stderr.write(
+            f"{ws.name}: not `blk<D>` and not `blkall`, so which binding each row belongs to is "
+            "unknown; emitting rows with `own_binding` blank rather than guessing\n"
+        )
+        kind, d_pinned = "unknown", ""
 
     run = {}
     if (ws / "run.json").is_file():
@@ -139,7 +157,11 @@ def rows_for(ws: Path, session: str) -> list[dict]:
             )
         for index, row in enumerate(shape_rows):
             shape = str(row.get("shape", ""))
-            if bindings and len(shape_rows) == len(bindings):
+            if kind == "all-bindings":
+                # Every binding has its own covering document here, so every row is a verdict about
+                # a document built for the shape it was given.
+                own = "yes"
+            elif kind == "per-binding" and bindings and len(shape_rows) == len(bindings):
                 own = "yes" if bindings[index] == d_pinned else "no"
             else:
                 own = ""

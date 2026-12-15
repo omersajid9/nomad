@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{140 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{142 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -905,7 +905,8 @@ be read differently:
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
 GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
-session that ran this comparison (seventeen when this was written, and still growing), with a geomean
+session that ran this comparison (\emph{at least seventeen} committed sessions; the sweep is still
+running, so read the quantifier rather than a tally), with a geomean
 in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ slower}, because a
 ``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
@@ -1228,7 +1229,8 @@ now measured on the device rather than produced by that model.
 halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
 \code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
 \textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
-region$\times$binding rows, 0 mismatched, reproduced across two independent sessions. The block is
+region$\times$binding rows, 0 mismatched, reproduced in \emph{every} committed session since the
+\code{attn} repair landed. The block is
 nevertheless \code{rejected} at G4 with \code{timing: null}, because each workspace carries one
 document per region while the task declares two bindings, so every cross-binding row refuses by name
 (\S\ref{sec:e1}). So the

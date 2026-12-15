@@ -202,7 +202,29 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > `--run-dir` flag on `latency`. **Nothing for you yet** — we will say when it is at HEAD, verified
 > from the pushed tree as usual.
 >
-> #### `blkall` is at HEAD as of `83ed6b8` and **is NOT yet runnable — do not request it.**
+> #### FLIPPED — `blkall` is **OPEN and runnable at HEAD `172f26a`**. No request needed; your next sweep picks it up.
+>
+> `block_all()` now runs `init attention_block` before `block_g4.py`, mirroring `block_binding()`.
+> **Verified from the pushed tree, as a path and not a component**: I extracted `block_all()`
+> verbatim from `git show HEAD:gpu/run_gpu.sh` and ran it through HEAD's own `stage()` with the real
+> script — **`[blkall] ok (exit 0)`**, 10 regions emitting, no diagnostics, report written. Nothing
+> for you to do: `blkall` is in `ALL_STAGES` and you pull before each session, so **please do not run
+> anything extra for it.**
+>
+> What to look for in the next sweep: **`block_g5_all.json`**, and a `nomad` row in
+> `block_latency.csv` that stops reading `unavailable`. If it still reads `unavailable`, **send the
+> `reason` string verbatim rather than paraphrased** — it names whatever precondition is next, and
+> its own words have been more accurate than our guesses three times running.
+>
+> **Your `071008` caught the bug before the fix landed, and it proved the containment.** That session
+> recorded `blkall,FAILED,1` with the string *"has no graph.yaml/plan.yaml: is this a workspace?"* —
+> byte for byte what we had reproduced here — **and then `mutants`, `portability`, `cost` and
+> `sanitizer` all ran anyway.** One stage lost, not a session. That is the subshell fix from
+> `6842899` doing exactly the job it was added for, and it is worth saying that the containment was
+> built *before* the defect it contained. Nothing in that session needs re-running except `blkall`
+> itself, which the next sweep handles.
+>
+> #### (superseded) `blkall` at `83ed6b8` was **NOT runnable** — kept for the record
 >
 > Held at the pushed-tree check, which is what that check is for. The stage runs `block_g4.py
 > --run-dir "$OUT/blkall"` but **nothing creates `$OUT/blkall`** — unlike `blk`, whose

@@ -48,7 +48,8 @@ ran a few hundred words low; the figures below supersede them.
 | `644e52e` | 15,658 | block G4 passing at both bindings (compressed 806→573w), UB-count classifier, 17-session containment |
 | `83ed6b8` | 15,782 | sweep-reproducibility paragraph (+124) |
 | — | 15,783 | one clause reworded so no sentence pins a count that grows |
-| working tree | **15,652** | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
+| — | 15,652 | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
+| working tree | **15,668** | three stale tallies converted to quantifiers |
 
 The last three rows were measured with a **reimplementation** of the counting rule, not the original
 script, so the series is comparable only to within about a hundred words: the reimplementation reads
@@ -110,7 +111,7 @@ target that is still **2.8× over**. Narration compression cannot close a 3× ov
 compressible subset it is a 6–7% lever on the whole paper.
 
 So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
-The rest is a scope decision. Note also that every one of the 141 checks mirrors a specific sentence,
+The rest is a scope decision. Note also that every one of the 142 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.
 
@@ -220,10 +221,20 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **141** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **142** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.
+
+**One class of drift the checker could not see, and now can.** A sentence that counts a *running*
+series goes stale while every check keeps passing, because the checks assert floors and the prose
+asserts a tally. Three such sentences were found and converted to quantifiers: the `torch.compile`
+session count (said "seventeen", artifact had 19), the block-G4 reproduction ("two independent
+sessions", artifact had four), and the sweep count. The rule is now: **a claim about the present
+carries a quantifier, not a count** — a frozen population may be counted, and a historical series
+keeps its counts because the movement is the point. The paper's own "N figures, all matching"
+sentence was the same bug one level up; it drifted 140 → 141 → 142 unnoticed, so `main()` now
+re-derives it from `len(CHECKS)` and fails on mismatch.
 
 Seven checks are worth knowing about, because each is the form a *claim* takes rather than a
 restatement of a cell:

@@ -112,7 +112,8 @@ Each of these cost real time or real money to establish. None is obvious from th
   the document as written and reproducing **153,543** against the measured **153,435** on 157,696
   elements — 108 apart. A layout bug cannot match a count to four significant figures.
 - **RESOLVED: all 12 block region×binding rows pass G4 on real silicon** (`20261215-062004`, oracle
-  `execution: device`, reproduced again in `064005`). `attn` 0 of 157,696 at max **0.000488**,
+  `execution: device`, and **bit-identical in every session since**). `attn` 0 of 157,696 at max
+  **0.000488**,
   against a pass criterion of `sdpa_atol = 0.000899` **registered before the run**. The four layout
   rows are **bit-exact**. Every cross-binding row is a loud host refusal by name, and **no guard was
   weakened** — the `TORCH_CHECK`s are the same checks, satisfied rather than relaxed. Supersedes
@@ -132,9 +133,24 @@ Each of these cost real time or real money to establish. None is obvious from th
   broke the file's own documented guarantee and cost session `061005` four stages including
   `mutants`. Also: `local d="$1" ws="$OUT/blk$d"` is a bug — bash expands all of `local`'s arguments
   before performing any assignment, and `bash -n` cannot catch it.
-- **`blk` must precede `latency` in `ALL_STAGES`.** `block_latency.py --run-dir` needs the admitted
-  workspace `blk` produces; in the old order every NOMAD latency row reported "there is no admitted
-  attention_block workspace" and the next stage in the same session then created one.
+- **RETRACTED: "`blk` must precede `latency` because `block_latency.py --run-dir` needs its
+  workspace."** I wrote that here and wired the flag on that theory. It is wrong three ways and each
+  was checked: `blk1024` ends `verdict: rejected, gate: difftest` and writes **no `result.json`**;
+  **nothing in the runner runs `nomad submit`**, which is what would write one; and even given one,
+  `block_latency.py:267` says it "cannot yet assemble a whole-block callable from per-group lowered
+  regions". The flag was reverted. `blk` does run early, for a real but much cheaper reason — it
+  carries the headline G4 result at ~35 s while `latency` and `mutants` are the long stages, so the
+  result that matters most is on disk before a later stage can die. The whole-block timed row comes
+  from `blkall` (G5 on an admitted all-bindings workspace), not from here. **The lesson is that a
+  plausible mechanism I had not executed outranked three facts I could have checked in two minutes.**
+- **A test double verifies the call you expected to make; only the real call verifies the call you
+  needed to make.** The `blkall` stage shipped broken because nothing created its workspace, and it
+  survived review twice: `--all-bindings` was confirmed present at HEAD (a real check of the flag)
+  and the wrapper was exercised with a stubbed `run_py` (a real check of the wrapper), which emits
+  the right command and records `ok` without ever running the script a missing workspace is visible
+  to. The real box then failed it with the exact predicted string. **Seventh instance of "a part
+  works ≠ the path works" in this project** — but the first one contained to a single stage rather
+  than a session, because the subshell fix above was already in place.
 - **Results that read as findings about the agent are findings about our driver.** Two populations,
   not three — an earlier version of this line double-counted. **(a)** 0-of-7 hardware-mismatch
   repairs, from the T8/T9 GPU sessions. **(b)** 12-of-12 aborts on `attention_block`, which is E4's
@@ -169,6 +185,22 @@ Each of these cost real time or real money to establish. None is obvious from th
   cell died at step 1 having written nothing. Ledger reconciles: `api_calls 10 == steps 8 + retries 2`.
 - The honest additional lever is `max_tokens`, deliberately held fixed so the measured population
   stays comparable — if it is ever raised, that is a new population and must not be pooled.
+- **E2: the count reproduces, the attribution underneath it does not — say which one you mean.**
+  13/13 holds on **every sweep since `030008`** — written as a quantifier, not a count, because a
+  count goes stale by the next push and **no check catches that class**: a floor check keeps passing
+  while the prose reads wrong. An earlier line here said "four consecutive", which counted the
+  sessions someone had curated rather than the series, and that is a sampling error wearing a
+  measurement's clothes. The three sweeps before that report 12 **because
+  `m09` returned `harness_error`** — the harness failing, not a gate missing a mutant; reading them
+  as weaker detection describes a change that never happened. And within the stable run the gates
+  moved: through `041005`, `m09` is caught at G3 `L-TEMPLATE` and `m11` at G4 `D-MISMATCH`; from
+  `043008` on, **both at G2 `V-EQUIV`**. Same total, different gates. **A headline that holds still
+  across eighteen runs is not evidence that the per-gate account beneath it holds still.** Phrase
+  every count as "at the time of writing" or "every sweep since X" so it cannot go stale.
+- **`m11` moving `D-MISMATCH` → `V-EQUIV` is itself a result.** A defect that needed a built kernel,
+  a device, and a numeric oracle became one refused by reasoning over the document alone. That is the
+  project's thesis happening to one of our own mutants mid-series, and the per-sweep gate attribution
+  dates it.
 - **`pad: zero` is not a generic fix for a `V-OOB` overhang.** It is safe exactly when the padded
   lane is never read by a reduction a valid element depends on. The NKI lowering **refuses it
   outright** and clips instead.

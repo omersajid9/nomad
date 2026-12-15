@@ -47,8 +47,9 @@ Three things worth reading carefully:
 
 ## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
 
-Every mechanism the proposal promised now exists and runs. The remaining work is not construction —
-it is two numeric defects behind the last gate, and a paper that is 2.4x its page limit.
+Every mechanism the proposal promised now exists and runs, and **both numeric defects behind the last
+gate are closed and reproduced on silicon**. One thing stands between us and submission: the paper is
+**~15,745 words against a 5-page target**. Nothing else on this page is blocking.
 
 | Proposal promise | State | Evidence |
 |---|---|---|
@@ -56,16 +57,19 @@ it is two numeric defects behind the last gate, and a paper that is 2.4x its pag
 | Gate stack G0–G5 | **done** | all six gates run; G5 never rejects |
 | CUDA/sm86 backend | **done** | 5 templates registered |
 | NKI/Trainium backend | **done, on real silicon** | G4 0 mismatched of 393,216; G5 9.09/73.26/0.024 ms, `nrtpy-device-benchmark` |
-| **Full-block lowering** | **done** | all 6 regions of `attention_block` emit `.cu` + nvcc `.ptx` |
+| **Full-block lowering** | **done, correct on silicon** | 12 of 12 region×binding rows pass G4 on a 3070, every session since `062004` |
 | `V-EQUIV` symbolic equivalence | **done** | catches `m11` at G2 in 0.03 s with **no hardware** — it needed a G4 difftest before |
-| E2 gate study | **measured** | 13/13 caught full vs 10/13 tests-only |
+| E2 gate study | **measured, reproduced** | 13/13 full vs 10/13 tests-only, on every sweep since `030008` |
 | E3 portability | **measured** | retarget matrix complete |
-| E4 agent ablation | **undecided, honestly** | the treatment was never applied — see below |
+| E4 agent ablation | **in flight, 5 of 6 rows down** | retry policy works on evidence: 4 of 4 retry cells reach 8–9 steps vs `ctrl0`'s 3 |
 | Agent loop + verifier feedback | **measured, significant** | 5/5 vs 0/5, Fisher p = 0.0079 |
 
 ### The three things that actually finish this
 
-1. **`attn` is numerically wrong at G4 — diagnosed, fix verified, awaiting silicon.** 153,435 of
+1. ~~**`attn` is numerically wrong at G4**~~ — **CLOSED, and reproduced bit-identically in every
+   GPU session since `20261215-062004`.** Measured residual **0.00048828125** against a pass
+   criterion of `sdpa_atol = 0.000899` registered *before* the run, and better than the CPU model's
+   own prediction of ~0.001. Kept below because the diagnosis is the transferable part. 153,435 of
    157,696 elements (97.3%), worst |err| 4.048. **Cause: the scaffold declared no score scale at
    all.** `group_sdpa` applies `1/sqrt(Dh)` before the softmax; the region scored `Q·Kᵀ` raw. A CPU
    model of the document as written reproduces **153,543** against the measured **153,435** on the
@@ -87,9 +91,11 @@ it is two numeric defects behind the last gate, and a paper that is 2.4x its pag
      at `tile.k = 64` and is *refused* at 32 — at binding 1, `tile.n` happens to equal `tile.k / 2`.
      The semantically correct expression is `[tile.m/2, tile.k/2]`, identical in value at 64. A
      constant that is right for the wrong reason survives exactly until the second binding.
-3. **The paper is ~11,811 words against a 5-page target.** With the binding-2 refusals closed this is
-   now the dominant *submission* risk and no amount of care fixes it — it needs a restructure, which
-   is authorised and in flight.
+3. **The paper is ~15,745 words against a 5-page target, and it is now the ONLY blocking item.**
+   Every other row on this page is measured. §5 alone is ~62% of the body, so narration compression
+   inside §5 is the whole lever; Table 3 and Table 6a move to an appendix. **Decided: do not cut an
+   experiment.** We would be deleting measured results to fit a page count, which is the one edit
+   that makes the paper less true rather than shorter.
 4. **The three-region fused plan now lowers too, and nobody had it on a list.** `split → sdpa →
    merge` folded into `attention` was previously refused at G3 for *every* binding, including the
    first: the flattened entry takes one tensor, so `ceil_div(S, tile.m) x B*H` cannot be recovered
@@ -260,23 +266,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 13:16:09
+**Last watchdog poll:** 2026-12-15 13:22:04
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5591 |
+| REPORT | 5 | 5680 |
 | AGENT-EVAL | 11 | 2314 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 5173 |
+| GPU-LIAISON | 39 | 5195 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 170.60s (0:02:50)`
+**CPU suite:** `556 passed, 92 deselected in 167.98s (0:02:47)`
 <!-- AUTO:END -->
 
 ---
@@ -343,6 +349,45 @@ three-region "efficient" plan was never going to pass G4 either, for the identic
 no gate said so. We had shipped, inside our own action space, the exact defect class the paper is
 about. The hazard then *inverted* once the scaffold started scaling — any later consumer folding
 into `w_qkv` would have double-scaled.
+
+### The count reproduced; the account underneath it did not
+
+The E2 headline is **13/13 on every sweep since `030008`** — stated as a quantifier, never a count,
+because a count is wrong by the next push and **no check catches that class**: the floor check keeps
+passing while the prose reads stale, so it is invisible to exactly the machinery we spent the day
+strengthening. One afternoon's audit found three tallies that had gone stale this way (compile ranges
+14→17→19, sweep count 4→17→18, block-G4 repeats 2→3→4). Ten live tallies are now quantifiers, and
+that is **rule 4** in `experiments/README.md` §0. The quantifier is also the *stronger* claim, which
+is what we had missed in treating it as a hedge.
+
+Two corrections underneath that headline, both ours:
+
+- The three earlier sweeps reporting 12 were **`m09` returning `harness_error`** — the harness
+  failing, not a gate missing a mutant. Quoting them as weaker detection describes a change that
+  never happened.
+- Within the stable run, **the gates moved while the total stood still**: through `041005`, `m09` is
+  caught at G3 `L-TEMPLATE` and `m11` at G4 `D-MISMATCH`; from `043008` on, both at G2 `V-EQUIV`.
+  **A headline that holds still across every sweep is not evidence that the per-gate account beneath
+  it holds still, and ours did not.** Any reproducibility sentence has to name which quantity
+  reproduced.
+
+And `m11` moving `D-MISMATCH` → `V-EQUIV` is itself a result: a defect that required a built kernel,
+a device and a numeric oracle is now refused by reasoning over the document alone. That is this
+project's thesis happening to one of our own mutants, mid-series, with the sweep that dates it.
+
+### A test double verifies the call you expected to make
+
+The `blkall` stage — the one that produces the whole-block *timed* row — shipped broken: nothing
+created its workspace, so it died on `has no graph.yaml/plan.yaml: is this a workspace?`. It survived
+review **twice**, and both reviews were real: `--all-bindings` was confirmed present at HEAD, and the
+wrapper was exercised with a stubbed `run_py`. A stub emits the right command and records `ok`
+without ever running the script a missing workspace is visible to. Only the real call verifies the
+call you *needed* to make. Seventh instance of "a part works ≠ the path works" here.
+
+One thing went right, and it is the part worth keeping: `071008` recorded `blkall,FAILED,1` and then
+ran `mutants`, `portability`, `cost` and `sanitizer` anyway — **one stage lost, not twelve.** The
+subshell fix that contained it was written for a bug we had already paid for, and the first thing it
+caught was a bug that did not exist yet.
 
 ### G2 now catches a defect that previously needed a GPU and a ragged shape
 
