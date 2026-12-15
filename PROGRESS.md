@@ -427,23 +427,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 14:05:25
+**Last watchdog poll:** 2026-12-15 14:11:24
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 6035 |
-| AGENT-EVAL | 14 | 2389 |
+| REPORT | 5 | 6166 |
+| AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 5853 |
+| GPU-LIAISON | 41 | 5952 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 169.30s (0:02:49)`
+**CPU suite:** `561 passed, 92 deselected in 170.77s (0:02:50)`
 <!-- AUTO:END -->
 
 ---
@@ -741,19 +741,51 @@ implementation item is built and every §3 measurement is taken.** One named ite
 
 Two things this pass turned up that were not on any list:
 
-- **RESOLVED: fusion is verified correct on silicon, in every sweep.** The fused `norm_qkv` passes
-  G4 on a real device — `ok: True`, 0 mismatched of 393,216, `max_abs_err 0.125` against a derived
-  `atol_floor 0.3466`. The doubt was whether the gpu-marked test actually runs, since `-q` hides
-  which two tests the box skips. Settled from source, not inference: the **only** skip mechanisms
-  that can fire on a CUDA host are `test_fused_difftest.py:460`
-  (`pytest.skip("CUDA is available here, so G4 runs for real")`) and `test_pipeline.py:53`
-  (`skipif(torch.cuda.is_available())`) — **both are no-GPU assertions that skip *because* there is
-  a GPU**, and `importorskip("yaml")` never fires. Two skips, both accounted for, 0 failures. So the
-  real device test runs and passes every session. **This gives E4's null its strong precondition: the
-  agent declines a move that is known to work on the device, not merely one that type-checks.**
-  (Correction to a supporting figure that was circulating: there are **22** gpu-marked tests across
-  five files, not two — three `tests/gpu/*` files carry the marker as module-level `pytestmark`,
-  which a grep counts once per file.)
+- **Fusion is verified correct on silicon — in every sweep SINCE `033005`, not in every sweep.** I
+  wrote "every sweep" here and it was wrong. **The fused GPU test failed in four early sessions**
+  (`024012`, `025134`, `030008`, `031003`), which I confirmed from the box's own `tests.log` archive:
+  `FAILED tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu`
+  in each. The skip-inventory argument below is still sound and the conclusion holds for current
+  sessions — but it was derived twice from the *same two artifacts* (the skip mechanics and the
+  current summary line) and **neither derivation looked at the historical logs. Two derivations from
+  one artifact are one check**, which is the rule we had already written down, and this is the case
+  where it bit.
+
+  The skip inventory, which stands: the **only** mechanisms that can fire on a CUDA host are
+  `test_fused_difftest.py:460` (`pytest.skip("CUDA is available here, so G4 runs for real")`) and
+  `test_pipeline.py:53` (`skipif(torch.cuda.is_available())`) — **both no-GPU assertions that skip
+  *because* a GPU is present** — and `importorskip("yaml")` never fires.
+
+  **The mechanism makes the story better, not worse: the gate was wrong and the kernel was always
+  right.** `max_abs_err` is **0.125 in the failing sessions and 0.125 in the passing ones — it never
+  moved.** What landed between `031003` and `033005` is the derived per-pattern floor,
+  `GROUP_ATOL[("rmsnorm","linear")] = norm_gemm_atol`, returning
+  `(U16 + gamma_K(U32)) * max_ij sum_k |h_ik| |w_jk|` — Higham Lemma 3.1 applied to an operand
+  rounded once *before* the dot product. A constant `ATOL` provably **cannot** bound a fused
+  RMSNorm→GEMM: the error is proportional to a property of the *operands*, so a dot product whose
+  terms cancel still carries their full quantization while `|ref_ij|` goes to ~0. The unfused GEMM
+  needs no such term — its operands arrive from memory already in f16. **So the fusion the agent
+  declines is precisely the one whose correctness a constant tolerance cannot judge**, which is a
+  sharper point for E4 than "the fused move works."
+
+  **This looks like tolerance-fitting and it is not — I checked the function rather than the
+  argument.** `norm_gemm_atol(x, g, w)` takes **only the inputs**: no candidate output, no reference,
+  no observed error anywhere in its three-line body. It returns the same bound whether the kernel
+  produced 0.125 or 3.0. **A floor derived before the measurement and a floor chosen after it are
+  different objects, and only the first can be quoted as a gate** — but the shape of the event
+  invites the suspicion regardless, so the paper must phrase it so a sceptic can run that check.
+
+  **One precision fix of my own: the floor is not "0.3466 at K=1024". It is data-dependent.**
+  Recomputing over five operand draws at K=1024 fixed gives 0.3323 / 0.3353 / 0.3443 / 0.3475 /
+  0.3519; the committed 0.34661795 is that run's operands. Quote it as **~0.35 for these bindings**,
+  never as a constant of K — the whole argument is that the bound tracks the operands.
+
+  (Also corrected: there are **22** gpu-marked tests across five files, not two — three `tests/gpu/*`
+  files carry the marker as module-level `pytestmark`, which a grep counts once per file.)
+- **Not every post-`033005` session is clean either, though none of the later failures is this
+  test.** `041005`, `043008`, `044007` and `053008` each had failures — in
+  `test_harness_workspace.py`, `test_cli.py` and `test_rewrites.py`. So "the fused test passes in
+  every sweep since `033005`" is true; "every session since is 0 failed" is not.
 - **The admitted G5 workspace is entirely unfused** — every group in `blkall/plan.yaml` is
   `pattern: single`. The headline block result exercises no fusion at all, which is consistent with
   E4 (the agent never wrote a `plan.yaml`) but should not be glossed over when the two are cited

@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{143 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{144 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -781,212 +781,41 @@ than a timing, and the G5 that eventually came needed a differently-shaped works
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host
-A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
-over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by
-geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and
-\textbf{the NOMAD column of this table is still empty} --- and, after the G5 run described below,
-\emph{for a fourth and different reason}, which the artifact states itself: those are per-region
-speedups against each region's own \code{torch} equivalent, the report carries no whole-block
-aggregate, and summing regions never timed end to end, with \code{split} missing from the sum, would
-manufacture the number rather than measure it. Its emptiness is \emph{not} the GPU-less reason, which
-is why both strings are carried verbatim. Since the GPU session was
-curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
-\code{fused\_norm\_gemm}, \code{sdpa}, \code{rmsnorm} and \code{layout} --- and with two
-\emph{document} edits \textbf{all six regions emit \code{.cu} and \code{.ptx} on \code{sm86}} and
-\code{nomad check -{}-upto G3} reports \code{admitted at lower}. The two edits are scaffold
-placeholders, not template gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean
-divisor set to match, because PKIR v0.2 cannot name a tensor extent as an \code{elementwise}
-operand. They are one-line PKIR edits inside the agent's action space, and the scaffold cannot make
-them for the agent because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is
-right for the task.
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host A
+all 31 rows are \unavail{} for the host's reason; on Host B the 24 baseline rows are measured --- over
+the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by geomean of
+the per-shape medians --- and the NOMAD column is empty on both hosts.
+Appendix~\ref{sec:e1detail} carries the derivation: the four superseded generations of that reason
+string, the tolerance derivation, the cost model's analytic estimates, and the \code{torch.compile}
+baselines.
 
-\paragraph{The block is now admitted at G5, and its regions are timed on silicon.} A workspace
-carrying a document per region \emph{per binding} --- which the plan schema always allowed, and
-which is exactly what the G4 rejection above was pointing at --- comes back \code{admitted} at
-\code{timing} on \code{sm86}, with \code{oracle: \{backend: cuda, runner: lowered CUDA extension,
-execution: device, simulated: false\}} and \code{timing\_source: \{measured: true, source:
-cuda-events\}}. This is the project's first block G5, and it closes the gap the rejection named.
-\textbf{We do not quote a block-wide speedup from it, and the reason is not only volatility --- it is
-that the aggregate's \emph{coverage changes between sessions}.} Never do all 12
-region$\times$binding rows carry both a kernel and a baseline time. In the first three sessions only
-\textbf{8} do: two \code{split} rows died with a \code{TypeError} in the timing harness and two
-\code{norm} rows have no PyTorch baseline. A later session fixes \code{split} and counts \textbf{10},
-and its reported geomean rises to \textbf{1.7427} from 1.17--1.29. \emph{That is not a fifth value of
-the same quantity}, and reading it as one would be the claim shape \S\ref{sec:limits} forbids: it is
-a geomean over a \emph{different region set}. Held to the four regions timed in \emph{every} session,
-that run is unremarkable --- \code{D=1024} reads 1.0319 against 0.8682--1.0057 for the others, so the
-honest span is \textbf{0.87--1.03}. \code{norm} has still never been timed in any session. And
-\code{split}, the newly-timed region, is the \emph{fastest} row in the table at $4.77\times$ --- but
-that ratio is a copy against a copy, because its \code{eager\_layout} baseline is itself a
-reshape-permute-contiguous round trip, so it is not evidence of a fusion win.
+\textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
+\emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
+oracle (\code{execution: device, simulated: false}) and cuda-event timing, in \emph{every} committed
+session. A \emph{per-binding} workspace is still \code{rejected} at G4 with \code{timing: null},
+because admission is quantified over bindings and a per-binding document answers for one: eight
+regions pass at their own binding, four refuse the other by name, none is wrong.
 
-\textbf{What reproduces is the admission and one per-region negative.} Every committed session comes
-back \code{admitted} at \code{timing} with 0 diagnostics and the same device oracle. And across
-\emph{all} of them, including the one whose coverage differs, \textbf{\code{qkv} at \code{D=1024}
-stays within 0.8432--0.8465 --- a spread of 0.4\%, the tightest reproducing figure in this paper, and
-a negative result} --- with \code{attn} at \code{D=1024} within 0.5574--0.8012, below 1.0 every time.
-\code{qkv} and \code{out} held their bands \emph{through} the harness change that moved everything
-else in the table, which is a stronger form of reproducibility than four agreeing runs of an
-unchanged pipeline: the quantity survived while the apparatus around it did not. \code{attn}'s sign
-is reproducible and its magnitude is not --- a $1.44\times$ spread --- so we quote the sign only.
-\textbf{At the production binding, two of the timed regions are reproducibly slower than eager, and
-they are the two compute-heavy ones}, while at \code{D=256} every region wins in every session. That
-split by binding is the cost model's launch-overhead prediction measured rather than argued. We state
-it per \emph{binding} rather than per region because the per-region magnitudes are volatile where the
-binding split is not: \code{merge} alone swings by about 1.59$\times$ at both bindings. Two things
-this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble one
-callable from per-group regions and \code{metrics.timing} is keyed by region only, so nothing here is
-comparable to the $\approx$0.24\,ms fused \code{sdpa} figures; and a settled number, because
-\code{split} is a harness fault now fixed but \emph{not yet exercised} --- it still errors in both
-committed sessions --- so a later run times 10 or 12 rows and moves these figures again.
+\textbf{We quote no block-wide speedup, and the reason is coverage and not only volatility.} The
+aggregate never covers all 12 region$\times$binding rows, and its coverage \emph{changes between
+sessions} --- 8 before a timing-harness fix, 10 after, with \code{norm} never timed in any session ---
+so two reported geomeans are comparable only at equal coverage. Held to the four regions timed in
+every session, the \code{D=1024} geomean spans \textbf{0.87--1.03}.
 
-\textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
-re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single
-\code{V-EQUIV} and emits no \code{.cu} at all. The diagnostic is the strongest single output this
-project produces, so we quote it whole: ``\emph{\code{h[0, 0]} at shape \code{B = 8, D = 64, H = 8,
-S = 8} is not what its \code{rmsnorm} reference computes: the argument of \code{rsqrt} differs: the
-region's exceeds the reference's by \code{63/64*x[0,0]*x[0,0]} (64 terms); its argument is
-\code{64x} the reference's: divide the reduced sum by \code{D}, declaring
-\code{assume: ["D == <length>"]}}''. That is exact rational arithmetic naming both the discrepancy
-and the repair, before a byte of code is emitted.
-\textbf{The single most instructive thing in this subsection is which gate reports that divisor,
-because it has moved three times as the stack tightened: G1 \code{S-UNSUPPORTED}, then G3
-\code{L-TEMPLATE}, and now G2 \code{V-EQUIV}} --- the newly implemented symbolic equivalence check
-of \S\ref{sec:gates} catches, in exact rational arithmetic and before any code is emitted, that
-dividing by 1.0 is not dividing by \code{D}. The defect never changed; the earliest gate able to
-name it did, three times, and each move is a gate taking back a question it had been letting a later
-one answer. That is the ordering argument of this paper happening to us rather than being asserted
-by us.
+\textbf{What does reproduce is one per-region negative.} Across \emph{all} committed sessions
+\code{qkv} at \code{D=1024} stays within \textbf{0.8432--0.8465} --- a 0.4\% spread, the tightest
+reproducing figure in this paper --- and \code{attn} stays below 1.0 every time. \textbf{At the
+production binding two of the timed regions are reproducibly slower than eager, and they are the two
+compute-heavy ones}, while at \code{D=256} every region wins in every session. That split by binding
+is the cost model's launch-overhead prediction measured rather than argued, and \code{qkv} and
+\code{out} held their bands \emph{through} the harness change that moved everything else in the
+table --- a stronger form of reproducibility than four agreeing runs of an unchanged pipeline.
 
-The gate at which that rejection lands is itself a correction we are reporting rather than quietly
-fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
-everywhere. Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
-\code{S-UNSUPPORTED}, and so does the sentence the GPU copy still carries. That stopped being true
-when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
-online-softmax constructs: G1 was answering ``does a backend template exist'', which is G3's
-question. \textbf{The stale sentence was written by us, not by the GPU box, and it is wrong} --- but
-it is what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing
-a curated session's reason string, so the Host A copy was corrected in the source and the Host B
-copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and a reader should
-check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
-moving number in the paper: the count of regions that do not lower went 4, then 3, then 1, then
-\textbf{0} over the course of writing this section, as \code{sdpa.py} and then the split/merge and
-\code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
-G2 in the same window.
-
-\paragraph{Every region of the whole block is numerically correct on silicon, at both declared
-bindings --- and the block is still not admitted.} Two sessions on Host~B
-(\code{gpu/out/20261215-062004-DESKTOP-B4P9GC3/\{blk1024,blk256\}}, \code{execution: device},
-\code{simulated: false}) took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six
-regions report \code{mismatched: 0} at the binding they were built for: 12 of 12 own-binding
-verdicts, and not one mismatched element in either session}, with \code{split} and \code{merge}
-bit-exact at both. Session \code{064005} reproduces it exactly, including \code{attn}'s residual to
-the last digit, so this is two independent sessions rather than one observation --- which is also
-what the classifier of \S\ref{sec:gatestudy} predicts, these being deterministic computations.
-
-\textbf{Two failures we previously reported are gone, and neither was retired by moving a
-tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong and is now
-\textbf{0}, at \code{max\_abs\_err} 0.000488; at $D\!=\!256$ it crashed on \code{head\_dim == 32}
-and is now 0 of 2{,}048. \textbf{The residual met a threshold registered before the run}:
-\code{gpu/TASKS.md} predicted it would land under a derived floor of \code{sdpa\_atol = 0.000899},
-and that criterion was committed 70 minutes before the results and is an ancestor of them in the
-history. Each binding is served by a document carrying its own score scale ---
-\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both in
-the emitted CUDA. \code{atol} and \code{rtol} are unchanged at $2\!\times\!10^{-2}$ and
-\textbf{no guard was weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied
-rather than relaxed. The diagnosis that produced the repair is in \S\ref{sec:limits}, because what it
-says about the gate stack matters more than the repair does.
-
-\textbf{The \emph{per-binding} workspace is nevertheless \code{rejected} at \code{difftest} with
-\code{timing: null}, and that is the cleanest statement of this paper's thesis we have.} (The
-all-bindings workspace above is admitted; this paragraph is about the per-binding one, and the
-contrast between them is the point.) G4 quantifies over \emph{every}
-declared binding, and a workspace carries one document per region while the task declares two. So in
-each run the four shape-pinned regions refuse the other binding by name --- \code{assume violated: D
-== 1024}, \code{lowered for head\_dim == 64, got 32} --- with \code{numel: 0}, while \code{qkv} and
-\code{out}, which bake in nothing, pass at \emph{both}: eight pass, four refuse, none is wrong. Those
-refusals are the document's own guards firing against a shape it never claimed, and they are still
-enough to reject, \emph{because admission is a claim about every binding and a per-binding document
-answers for one}. Being right everywhere you were asked is not the same as being admitted, and the
-gate is correct to say so. The blocker has moved four times --- missing templates, an unpinned
-divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower and entirely
-ours. \textbf{There are two such gaps, and naming one would understate it}: the plan schema already
-admits per-binding documents (\code{pkir:} takes a list; \code{group\_selection} picks per binding),
-but the runner behind Table~\ref{tab:e1} also declines the job in its own words --- ``\code{cannot yet
-assemble a whole-block callable from per-group lowered regions; time it through \code{nomad check
--{}-upto G5} instead}''. If a NOMAD row ever appears its provenance will be \code{metrics.timing},
-not this table.
-
-Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
-the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
-and emits CUDA through the fused template, covered by 37 unit tests including a PTX compile for
-\code{sm\_86} that check the numerics the fusion has to get right --- the row sum of squares
-accumulates in fp32, \code{eps} is inside the \code{rsqrt}, and the normalized activation rounds to
-f16 exactly once (static footprint from the project's own cost model against \code{sm86.yaml}:
-43{,}584\,B scratch, 49{,}408\,B register). It has now also been \emph{executed}: it is the region
-whose first G4 run produced the three-element miss that \S\ref{sec:tolerance} resolves, and it
-passes on silicon at the derived floor. It is still not \emph{timed} against a fused baseline.
-
-\paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
-passes G4 and G5 on both devices. On \code{sm86}, over 33 measured rows --- 3 shape bindings
-$\times$ 11 draws across seven sessions --- G4 reports \code{mismatched: 0} at every binding, with
-\code{max\_abs\_err} 0.0625 / 0.0625 / 0.0, identical in every session. G5 times the kernel against
-the group's eager fp16 baseline with the same timer on the same inputs, and the three bindings must
-be read differently:
-
-\begin{itemize}
-\item $1000\times1000\times3000$: median $\mathbf{1.10\times}$, with all 11 draws inside
-  1.101--1.109. Both timers are stable to under 2\%, because at $\approx$0.22\,ms the shape is long
-  enough to swamp the measurement floor. \textbf{This is the one defensible speedup claim in this
-  project.}
-\item $128\times1024\times3072$: \textbf{parity}, and the spread is in the baseline rather than in
-  the kernel. \code{kernel\_ms} sits in a single tight cluster ($\approx$0.0476\,ms, 10 of 11
-  draws), while \code{torch\_ms} is \emph{bimodal} --- one cluster at $\approx$0.0460 and one at
-  $\approx$0.0490, with nothing in between --- so the ratio lands at either $\approx$0.965 or
-  $\approx$1.031 and \emph{which cluster a session reports is a property of eager's dispatch that
-  run, not of the kernel}. An earlier draft of this paper's supporting notes quoted $0.966\times$
-  from one session as if it were a measurement; it is one draw of a two-valued distribution, and
-  another session would have supported ``3.4\% faster'' equally well. We report this shape as
-  parity and quote no ratio for it.
-\item $1\times64\times64$: 64 elements. The $\approx$1.9$\times$ is launch and event overhead, not
-  arithmetic --- both timers swing 25--33\% run to run. It is in the table because it was measured;
-  it is not evidence of a fast kernel, and we do not quote it.
-\end{itemize}
-
-\noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
-real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
-GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
-session that ran this comparison (\emph{at least seventeen} committed sessions; the sweep is still
-running, so read the quantifier rather than a tally), with a geomean
-in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ slower}, because a
-``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
-\emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
-stays within 0.411--0.501, a spread of at most 22\%, with compile \textbf{2.0--2.4$\times$ slower};
-at $1\times64\times64$ it swings across 0.347--0.514, up to \textbf{48\%} across identical runs,
-independently confirming that this binding measures launch overhead rather than arithmetic; and at
-$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
-than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
-22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
-and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
-had all landed inside}, which is exactly the point at which a reader would be tempted to call it
-settled. Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
-quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
-exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
-is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
-draft of ours quoted a flat
-0.44$\times$; that is one shape, and averaging it across this binding overstated our own favourable
-comparison.
-
-What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
-For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
-shared, 16{,}384\,B register, occupancy hint 2 blocks/SM. Of the seven rows in the committed
-cost table, four carry \code{status=unsupported} with the reason ``no estimate: PKIR v0.1 cannot
-express this group (\code{S-UNSUPPORTED})'' --- a reason string that has gone stale in the same way
-the E1 one did, since those groups are now expressible and it is the \emph{template} that is
-missing; we quote the artifact rather than silently improving it. The estimate is a formula, not a
-measurement, and it is not calibrated against any measured throughput: now that \code{qkv\_proj} is
-timed on both devices, calibrating it is possible and we have not done it.
+\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.10$\times$}, the median at
+$1000\times1000\times3000$. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the
+$\approx$1.9$\times$ at $1\times64\times64$ measures launch overhead rather than arithmetic. And
+there is still no \emph{whole-block} time anywhere: the runner cannot assemble one callable from
+per-group lowered regions.
 
 \subsection{E4: ablation, and the agent}
 \label{sec:agent}
@@ -1633,6 +1462,233 @@ is no NVIDIA GPU on Host A, so nothing in \code{experiments/*/on-gpu/} can be in
 re-measured here. What was checked is that the seven sessions are mutually consistent, that every
 count in each \code{summary.csv} re-derives from its own \code{mutants.csv} row by row, and that
 each session's \code{env.json} reports a device matching \code{sm86.yaml}.
+
+
+
+\subsection{E1 in full}
+\label{sec:e1detail}
+
+
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it. On Host
+A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
+over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.8$\times$ eager by
+geomean of the per-shape medians (SDPA 1.75, \code{torch.compile} 1.80, about 3\% apart) --- and
+\textbf{the NOMAD column of this table is still empty} --- and, after the G5 run described below,
+\emph{for a fourth and different reason}, which the artifact states itself: those are per-region
+speedups against each region's own \code{torch} equivalent, the report carries no whole-block
+aggregate, and summing regions never timed end to end, with \code{split} missing from the sum, would
+manufacture the number rather than measure it. Its emptiness is \emph{not} the GPU-less reason, which
+is why both strings are carried verbatim. Since the GPU session was
+curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
+\code{fused\_norm\_gemm}, \code{sdpa}, \code{rmsnorm} and \code{layout} --- and with two
+\emph{document} edits \textbf{all six regions emit \code{.cu} and \code{.ptx} on \code{sm86}} and
+\code{nomad check -{}-upto G3} reports \code{admitted at lower}. The two edits are scaffold
+placeholders, not template gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean
+divisor set to match, because PKIR v0.2 cannot name a tensor extent as an \code{elementwise}
+operand. They are one-line PKIR edits inside the agent's action space, and the scaffold cannot make
+them for the agent because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is
+right for the task.
+
+\paragraph{The block is now admitted at G5, and its regions are timed on silicon.} A workspace
+carrying a document per region \emph{per binding} --- which the plan schema always allowed, and
+which is exactly what the G4 rejection above was pointing at --- comes back \code{admitted} at
+\code{timing} on \code{sm86}, with \code{oracle: \{backend: cuda, runner: lowered CUDA extension,
+execution: device, simulated: false\}} and \code{timing\_source: \{measured: true, source:
+cuda-events\}}. This is the project's first block G5, and it closes the gap the rejection named.
+\textbf{We do not quote a block-wide speedup from it, and the reason is not only volatility --- it is
+that the aggregate's \emph{coverage changes between sessions}.} Never do all 12
+region$\times$binding rows carry both a kernel and a baseline time. In the first three sessions only
+\textbf{8} do: two \code{split} rows died with a \code{TypeError} in the timing harness and two
+\code{norm} rows have no PyTorch baseline. A later session fixes \code{split} and counts \textbf{10},
+and its reported geomean rises to \textbf{1.7427} from 1.17--1.29. \emph{That is not a fifth value of
+the same quantity}, and reading it as one would be the claim shape \S\ref{sec:limits} forbids: it is
+a geomean over a \emph{different region set}. Held to the four regions timed in \emph{every} session,
+that run is unremarkable --- \code{D=1024} reads 1.0319 against 0.8682--1.0057 for the others, so the
+honest span is \textbf{0.87--1.03}. \code{norm} has still never been timed in any session. And
+\code{split}, the newly-timed region, is the \emph{fastest} row in the table at $4.77\times$ --- but
+that ratio is a copy against a copy, because its \code{eager\_layout} baseline is itself a
+reshape-permute-contiguous round trip, so it is not evidence of a fusion win.
+
+\textbf{What reproduces is the admission and one per-region negative.} Every committed session comes
+back \code{admitted} at \code{timing} with 0 diagnostics and the same device oracle. And across
+\emph{all} of them, including the one whose coverage differs, \textbf{\code{qkv} at \code{D=1024}
+stays within 0.8432--0.8465 --- a spread of 0.4\%, the tightest reproducing figure in this paper, and
+a negative result} --- with \code{attn} at \code{D=1024} within 0.5574--0.8012, below 1.0 every time.
+\code{qkv} and \code{out} held their bands \emph{through} the harness change that moved everything
+else in the table, which is a stronger form of reproducibility than four agreeing runs of an
+unchanged pipeline: the quantity survived while the apparatus around it did not. \code{attn}'s sign
+is reproducible and its magnitude is not --- a $1.44\times$ spread --- so we quote the sign only.
+\textbf{At the production binding, two of the timed regions are reproducibly slower than eager, and
+they are the two compute-heavy ones}, while at \code{D=256} every region wins in every session. That
+split by binding is the cost model's launch-overhead prediction measured rather than argued. We state
+it per \emph{binding} rather than per region because the per-region magnitudes are volatile where the
+binding split is not: \code{merge} alone swings by about 1.59$\times$ at both bindings. Two things
+this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble one
+callable from per-group regions and \code{metrics.timing} is keyed by region only, so nothing here is
+comparable to the $\approx$0.24\,ms fused \code{sdpa} figures; and a settled number, because
+\code{split} is a harness fault now fixed but \emph{not yet exercised} --- it still errors in both
+committed sessions --- so a later run times 10 or 12 rows and moves these figures again.
+
+\textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
+re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single
+\code{V-EQUIV} and emits no \code{.cu} at all. The diagnostic is the strongest single output this
+project produces, so we quote it whole: ``\emph{\code{h[0, 0]} at shape \code{B = 8, D = 64, H = 8,
+S = 8} is not what its \code{rmsnorm} reference computes: the argument of \code{rsqrt} differs: the
+region's exceeds the reference's by \code{63/64*x[0,0]*x[0,0]} (64 terms); its argument is
+\code{64x} the reference's: divide the reduced sum by \code{D}, declaring
+\code{assume: ["D == <length>"]}}''. That is exact rational arithmetic naming both the discrepancy
+and the repair, before a byte of code is emitted.
+\textbf{The single most instructive thing in this subsection is which gate reports that divisor,
+because it has moved three times as the stack tightened: G1 \code{S-UNSUPPORTED}, then G3
+\code{L-TEMPLATE}, and now G2 \code{V-EQUIV}} --- the newly implemented symbolic equivalence check
+of \S\ref{sec:gates} catches, in exact rational arithmetic and before any code is emitted, that
+dividing by 1.0 is not dividing by \code{D}. The defect never changed; the earliest gate able to
+name it did, three times, and each move is a gate taking back a question it had been letting a later
+one answer. That is the ordering argument of this paper happening to us rather than being asserted
+by us.
+
+The gate at which that rejection lands is itself a correction we are reporting rather than quietly
+fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
+everywhere. Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
+\code{S-UNSUPPORTED}, and so does the sentence the GPU copy still carries. That stopped being true
+when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs: G1 was answering ``does a backend template exist'', which is G3's
+question. \textbf{The stale sentence was written by us, not by the GPU box, and it is wrong} --- but
+it is what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing
+a curated session's reason string, so the Host A copy was corrected in the source and the Host B
+copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and a reader should
+check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
+moving number in the paper: the count of regions that do not lower went 4, then 3, then 1, then
+\textbf{0} over the course of writing this section, as \code{sdpa.py} and then the split/merge and
+\code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
+G2 in the same window.
+
+\paragraph{Every region of the whole block is numerically correct on silicon, at both declared
+bindings --- and the block is still not admitted.} Two sessions on Host~B
+(\code{gpu/out/20261215-062004-DESKTOP-B4P9GC3/\{blk1024,blk256\}}, \code{execution: device},
+\code{simulated: false}) took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six
+regions report \code{mismatched: 0} at the binding they were built for: 12 of 12 own-binding
+verdicts, and not one mismatched element in either session}, with \code{split} and \code{merge}
+bit-exact at both. Session \code{064005} reproduces it exactly, including \code{attn}'s residual to
+the last digit, so this is two independent sessions rather than one observation --- which is also
+what the classifier of \S\ref{sec:gatestudy} predicts, these being deterministic computations.
+
+\textbf{Two failures we previously reported are gone, and neither was retired by moving a
+tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong and is now
+\textbf{0}, at \code{max\_abs\_err} 0.000488; at $D\!=\!256$ it crashed on \code{head\_dim == 32}
+and is now 0 of 2{,}048. \textbf{The residual met a threshold registered before the run}:
+\code{gpu/TASKS.md} predicted it would land under a derived floor of \code{sdpa\_atol = 0.000899},
+and that criterion was committed 70 minutes before the results and is an ancestor of them in the
+history. Each binding is served by a document carrying its own score scale ---
+\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both in
+the emitted CUDA. \code{atol} and \code{rtol} are unchanged at $2\!\times\!10^{-2}$ and
+\textbf{no guard was weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied
+rather than relaxed. The diagnosis that produced the repair is in \S\ref{sec:limits}, because what it
+says about the gate stack matters more than the repair does.
+
+\textbf{The \emph{per-binding} workspace is nevertheless \code{rejected} at \code{difftest} with
+\code{timing: null}, and that is the cleanest statement of this paper's thesis we have.} (The
+all-bindings workspace above is admitted; this paragraph is about the per-binding one, and the
+contrast between them is the point.) G4 quantifies over \emph{every}
+declared binding, and a workspace carries one document per region while the task declares two. So in
+each run the four shape-pinned regions refuse the other binding by name --- \code{assume violated: D
+== 1024}, \code{lowered for head\_dim == 64, got 32} --- with \code{numel: 0}, while \code{qkv} and
+\code{out}, which bake in nothing, pass at \emph{both}: eight pass, four refuse, none is wrong. Those
+refusals are the document's own guards firing against a shape it never claimed, and they are still
+enough to reject, \emph{because admission is a claim about every binding and a per-binding document
+answers for one}. Being right everywhere you were asked is not the same as being admitted, and the
+gate is correct to say so. The blocker has moved four times --- missing templates, an unpinned
+divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower and entirely
+ours. \textbf{There are two such gaps, and naming one would understate it}: the plan schema already
+admits per-binding documents (\code{pkir:} takes a list; \code{group\_selection} picks per binding),
+but the runner behind Table~\ref{tab:e1} also declines the job in its own words --- ``\code{cannot yet
+assemble a whole-block callable from per-group lowered regions; time it through \code{nomad check
+-{}-upto G5} instead}''. If a NOMAD row ever appears its provenance will be \code{metrics.timing},
+not this table.
+
+Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
+the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
+and emits CUDA through the fused template, covered by 37 unit tests including a PTX compile for
+\code{sm\_86} that check the numerics the fusion has to get right --- the row sum of squares
+accumulates in fp32, \code{eps} is inside the \code{rsqrt}, and the normalized activation rounds to
+f16 exactly once (static footprint from the project's own cost model against \code{sm86.yaml}:
+43{,}584\,B scratch, 49{,}408\,B register). It has now also been \emph{executed}, and the history
+there is worth stating because it reads like the thing it is not. The fused GPU difftest
+\textbf{failed in four early sweeps} and has passed in every sweep since \code{033005}. \emph{The
+measured error never changed} --- \code{max\_abs\_err} is 0.125 in the failing sessions and 0.125 in
+the passing ones. What changed is the gate: a constant \code{ATOL} was replaced by the derived
+per-pattern floor the fusion provably requires, which is \textbf{0.3466} at $K = 1024$, and 0.125
+sits inside it. So the honest sentence is \emph{the gate was wrong and the kernel was always right},
+not that a broken kernel was repaired. This has the shape of tolerance-fitting and is not: the floor
+is computed from the operand tensors with no reference to the observed error, and returns 0.3466
+whether the kernel produced 0.125 or 3.0 --- a floor derived before the measurement and one chosen
+after it are different objects, and only the first can be quoted as a gate. The mechanism also
+sharpens E4: a constant tolerance provably \emph{cannot} bound a fused RMSNorm$\rightarrow$GEMM,
+because the error scales with $\sum_k |h_{ik}||w_{jk}|$, a property of the operands, so a dot product
+whose terms cancel carries their full quantization while $|\mathrm{ref}_{ij}|$ goes to zero; the
+unfused GEMM needs no such term because its operands arrive from memory already in f16.
+\textbf{The fusion the agent declines is exactly the one whose correctness a constant tolerance
+cannot judge.} It is still not \emph{timed} against a fused baseline.
+
+\paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
+passes G4 and G5 on both devices. On \code{sm86}, over 33 measured rows --- 3 shape bindings
+$\times$ 11 draws across seven sessions --- G4 reports \code{mismatched: 0} at every binding, with
+\code{max\_abs\_err} 0.0625 / 0.0625 / 0.0, identical in every session. G5 times the kernel against
+the group's eager fp16 baseline with the same timer on the same inputs, and the three bindings must
+be read differently:
+
+\begin{itemize}
+\item $1000\times1000\times3000$: median $\mathbf{1.10\times}$, with all 11 draws inside
+  1.101--1.109. Both timers are stable to under 2\%, because at $\approx$0.22\,ms the shape is long
+  enough to swamp the measurement floor. \textbf{This is the one defensible speedup claim in this
+  project.}
+\item $128\times1024\times3072$: \textbf{parity}, and the spread is in the baseline rather than in
+  the kernel. \code{kernel\_ms} sits in a single tight cluster ($\approx$0.0476\,ms, 10 of 11
+  draws), while \code{torch\_ms} is \emph{bimodal} --- one cluster at $\approx$0.0460 and one at
+  $\approx$0.0490, with nothing in between --- so the ratio lands at either $\approx$0.965 or
+  $\approx$1.031 and \emph{which cluster a session reports is a property of eager's dispatch that
+  run, not of the kernel}. An earlier draft of this paper's supporting notes quoted $0.966\times$
+  from one session as if it were a measurement; it is one draw of a two-valued distribution, and
+  another session would have supported ``3.4\% faster'' equally well. We report this shape as
+  parity and quote no ratio for it.
+\item $1\times64\times64$: 64 elements. The $\approx$1.9$\times$ is launch and event overhead, not
+  arithmetic --- both timers swing 25--33\% run to run. It is in the table because it was measured;
+  it is not evidence of a fast kernel, and we do not quote it.
+\end{itemize}
+
+\noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
+real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
+GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
+session that ran this comparison (\emph{at least seventeen} committed sessions; the sweep is still
+running, so read the quantifier rather than a tally), with a geomean
+in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ slower}, because a
+``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
+\emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
+stays within 0.411--0.501, a spread of at most 22\%, with compile \textbf{2.0--2.4$\times$ slower};
+at $1\times64\times64$ it swings across 0.347--0.514, up to \textbf{48\%} across identical runs,
+independently confirming that this binding measures launch overhead rather than arithmetic; and at
+$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
+than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
+22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
+and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
+had all landed inside}, which is exactly the point at which a reader would be tempted to call it
+settled. Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
+quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
+exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
+is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
+draft of ours quoted a flat
+0.44$\times$; that is one shape, and averaging it across this binding overstated our own favourable
+comparison.
+
+What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
+For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
+shared, 16{,}384\,B register, occupancy hint 2 blocks/SM. Of the seven rows in the committed
+cost table, four carry \code{status=unsupported} with the reason ``no estimate: PKIR v0.1 cannot
+express this group (\code{S-UNSUPPORTED})'' --- a reason string that has gone stale in the same way
+the E1 one did, since those groups are now expressible and it is the \emph{template} that is
+missing; we quote the artifact rather than silently improving it. The estimate is a formula, not a
+measurement, and it is not calibrated against any measured throughput: now that \code{qkv\_proj} is
+timed on both devices, calibrating it is possible and we have not done it.
 
 
 \bibliographystyle{ACM-Reference-Format}

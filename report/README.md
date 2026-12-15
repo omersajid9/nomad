@@ -161,7 +161,7 @@ target that is still **2.8× over**. Narration compression cannot close a 3× ov
 compressible subset it is a 6–7% lever on the whole paper.
 
 So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
-The rest is a scope decision. Note also that every one of the 143 checks mirrors a specific sentence,
+The rest is a scope decision. Note also that every one of the 144 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.
 
@@ -271,7 +271,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **143** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **144** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

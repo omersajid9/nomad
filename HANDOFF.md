@@ -183,8 +183,22 @@ Each of these cost real time or real money to establish. None is obvious from th
 - **The retry policy is confirmed to work, on evidence, not inference.** Stage-1 row 1 (`graph/full`)
   took 2 `empty-content` retries and ran the **full 8 steps**, where all 3 generation-1 runs of that
   cell died at step 1 having written nothing. Ledger reconciles: `api_calls 10 == steps 8 + retries 2`.
-- The honest additional lever is `max_tokens`, deliberately held fixed so the measured population
-  stays comparable — if it is ever raised, that is a new population and must not be pooled.
+- **RESOLVED: `max_tokens` is a measured non-fix, not an untried lever.** Doubling it to 65,536 over
+  two seeds gave 2.2x the tokens, 2.2x the cost, **five calls that consumed the entire new ceiling
+  with zero content**, no `plan.yaml` either time, and seed 2 ending *below* its own start state.
+  Whatever the ceiling is, a reasoning-only response consumes all of it. Report this with E4's null:
+  it is the objection a reviewer raises, answered by measurement rather than argument. Separate
+  population (`ablation_mt65536.csv`), never pooled with gen-2b.
+- **The 95% upper bound on a zero rate is `3/n`, and ours is the SIX-run figure, not the per-arm
+  one.** `3/6 = 0.50`, so "roughly one in two" is correct across all six runs; **`3/3 = 1.00`, so at
+  three runs per arm the per-mode comparison bounds nothing at all.** Both of us wrote "the ~1-in-2
+  bound at n=3" for a while, which is **a hedge that is itself overstated** — the worst kind, because
+  it reads as caution while claiming more than the data supports. Correct form: *"across all six runs
+  the 95% upper bound on a zero rate is roughly one in two, and at three runs per arm the per-mode
+  comparison bounds nothing."*
+- **`p = 1.000` on 0/3 vs 0/3 is arithmetically forced and should be cut before `0 of 6` is.** It
+  cannot distinguish "no effect" from "no data", and quoted without its n it actively invites reading
+  a null as proven equivalence.
 - **E2: the count reproduces, the attribution underneath it does not — say which one you mean.**
   13/13 holds on **every sweep since `030008`** — written as a quantifier, not a count, because a
   count goes stale by the next push and **no check catches that class**: a floor check keeps passing

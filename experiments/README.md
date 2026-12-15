@@ -1744,8 +1744,12 @@ pristine start and still carries the six single-op groups `norm, qkv, split, att
 
 The two modes are **indistinguishable on every measure here**: same step count, same deepest gate,
 same final diagnostic, and `plan.yaml` untouched in both. Fisher two-tailed **p = 1.000** for both
-`plan.yaml` written and admitted-at-G3 (0/3 against 0/3). With 3 runs per arm the 95% upper bound
-on a zero rate is about 1 in 2, so this bounds nothing tightly — **it is a null, not a negative.**
+`plan.yaml` written and admitted-at-G3 (0/3 against 0/3) — a value that is arithmetically forced at
+this n and cannot tell "no effect" apart from "no data", so it should never be quoted without its
+denominator. By the rule of three the 95% upper bound on a zero rate is about `3/n`: **roughly 1 in
+2 across all six runs, and 1 in 1 — no bound at all — at the 3 runs per arm the mode comparison
+actually has.** An earlier version of this paragraph attached the 1-in-2 figure to the per-arm n,
+which overstated the very hedge it was making. **It is a null, not a negative.**
 What makes it worth stating is the precondition above: both advertised fusions were verified
 reachable on *this* scaffold before any tokens were spent, so "the agent never fused" is a claim
 about the agent and not about the action space. Pooled with the 12 `attention_block` runs of

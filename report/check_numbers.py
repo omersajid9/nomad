@@ -88,6 +88,9 @@ _EXPERIMENT_FILES = {
     "ablation/ablation_summary.csv",
     "ablation/ablation_crosscheck.csv",
     "ablation/ablation_block.csv",
+    # The output-budget probe. A SEPARATE POPULATION from ablation.csv: different driver_sha256 and
+    # max_tokens 65536 against the matrix's 32768, so its rows are never pooled with the 96.
+    "ablation/ablation_mt65536.csv",
 }
 
 #: GPU-session tables, which have no ``results/`` counterpart: the GPU box pushes to ``gpu/out/``
@@ -1283,6 +1286,31 @@ def _block_g4_reproduces_since_repair() -> dict[str, object]:
     }
 
 
+def _max_tokens_probe() -> dict[str, object]:
+    """Sec.5.5: doubling the output budget is a MEASURED non-fix, not an untried lever.
+
+    This is the first objection a reader raises against E4's null -- "you just ran out of tokens" --
+    so the answer belongs next to the null rather than in a footnote. What makes it a non-fix is not
+    that the runs failed but WHERE they failed: the saturating-call signature reappears unchanged at
+    twice the ceiling, so the claim generalises past the two settings measured instead of being a
+    statement about 32,768.
+
+    n = 2 and the check says so. A separate population from the 96-run matrix (different
+    `driver_sha256`, different `max_tokens`), so these rows must never be pooled with it.
+    """
+    rows = _rows("ablation/ablation_mt65536.csv")
+    return {
+        "runs": len(rows),
+        "every run at max_tokens 65536": {r["max_tokens"] for r in rows} == {"65536"},
+        "none admitted": not any(r["admitted"] == "True" for r in rows),
+        "none wrote plan.yaml": not any("plan.yaml" in r["files_written"] for r in rows),
+        "every run hit max-steps": {r["agent_status"] for r in rows} == {"max-steps"},
+        "a separate driver from the matrix": {r["driver_sha256"] for r in rows}.isdisjoint(
+            {"a913070cbb60e2fa"}
+        ),
+    }
+
+
 def _block_g5() -> dict[str, object]:
     """Sec.5.4: the block's first G5. The ADMISSION reproduces; the SPEEDUP does not.
 
@@ -2280,6 +2308,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.2",
     ),
     (
+        "doubling max_tokens is a MEASURED non-fix, n=2 -- Sec.5.5",
+        _max_tokens_probe,
+        {
+            "runs": 2,
+            "every run at max_tokens 65536": True,
+            "none admitted": True,
+            "none wrote plan.yaml": True,
+            "every run hit max-steps": True,
+            "a separate driver from the matrix": True,
+        },
+        "Sec.5.5",
+    ),
+    (
         "block G5: the ADMISSION reproduces, the SPEEDUP does not -- Sec.5.4",
         _block_g5,
         {
@@ -3042,6 +3083,17 @@ UNCHECKABLE: list[tuple[str, str]] = [
     (
         "CPU suite: 354 passed, 92 deselected (at 7fc0150, 2026-12-15T09:45Z)",
         '.conda/nomad/bin/python -m pytest -m "not gpu and not nki" -q',
+    ),
+    (
+        "The appendix's '37 unit tests' for the fused norm_gemm template is "
+        "tests/unit/test_lowering_fused.py, which collects exactly 37. Re-derive it from THAT "
+        "file: "
+        "`-k fused` across tests/unit collects 112 and test_fused_difftest.py collects 32, so the "
+        "figure is only reproducible against the named file. Never obtain a test count by grepping "
+        "for a marker: three files carry a module-level `pytestmark`, so grepping "
+        "`pytest.mark.gpu` "
+        "undercounts the gpu suite to 5 where `--collect-only` reports 22 of 653",
+        ".conda/nomad/bin/python -m pytest tests/unit/test_lowering_fused.py --collect-only -q",
     ),
     (
         "Neuron suite: 66 passed, 4 skipped -- the 4 are the on-device tests, which skip in this "

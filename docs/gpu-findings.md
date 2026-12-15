@@ -1133,7 +1133,15 @@ So the only trustworthy figure is the account delta from `--credits`, and any bu
 `cost_usd` is understated by nearly half. Ceiling was $0.25 and was not approached on any of the
 three measures.
 
-## 11. The block is admitted and timed, and the headline needs three caveats to stay true
+## 11. The block is admitted and timed. Four of my own claims about it did not survive the next sweep.
+
+Everything in this section is about the first whole-block G5 results and what it cost to report them
+honestly. The structure is deliberate: **each subsection that names a result is followed by the
+correction the next session forced**, because four separate claims here — "parity at D=1024", "the
+geomean will fall", "exactly two gpu tests", "verified in every sweep" — were published and
+withdrawn within hours of each other. Read it as a record of a measurement stabilising, not as a
+settled table. The two things that have held are `qkv` and `out` at D=1024, and they held through a
+harness change rather than through repetition.
 
 Session `20261215-072005` produced the project's **first admitted whole-block workspace**. §3 of this
 file has said since it was written that experiment 1's NOMAD column is empty; §9b and §9c tracked the
@@ -1245,13 +1253,68 @@ one session, the second because the same single session is what made me call it 
 ### A grep that counts decorators is not a count of tests
 
 Asked whether the fused region is device-*verified* or only device-*reachable*, this track traced
-the skip inventory and got the right answer: `tests/unit/test_fused_difftest.py:460` is the file's
-only `pytest.skip` and it fires **because** CUDA is available (it asserts the no-GPU path), the
-suite's other skip is `tests/unit/test_pipeline.py:53` with the same condition, and the box reports
-`576 passed, 2 skipped, 0 failed` every session. Both skips are therefore accounted for, neither is
-the gpu-marked fused test, and `run_gpu.sh:190` selects it with `-m "not nki"`. **So the fused
-`norm_qkv` region is numerically verified on silicon in every sweep, not once in December** — which
-is the precondition E4's null needs: the agent declines a move *known to work on the device*.
+the skip inventory: `tests/unit/test_fused_difftest.py:460` is that file's only `pytest.skip` and it
+fires **because** CUDA is available (it asserts the no-GPU path), the suite's other skip is
+`tests/unit/test_pipeline.py:53` with the same condition, and `run_gpu.sh:190` selects the
+gpu-marked fused test with `-m "not nki"` rather than deselecting it. Both skips are accounted for
+and neither is the fused test, so when a session reports `0 failed` that test passed in it.
+
+**The answer is yes, with a date — and the date is the interesting part.** I first wrote "verified in
+every sweep". It is **every sweep since `033005`**, and the four before it *failed*:
+
+```text
+024012  1 failed  test_the_fused_kernel_matches_its_reference_on_the_gpu  max_abs_err 0.125, ok False
+025134  1 failed  (same test, same figure)
+030008  1 failed  (same test)
+031003  1 failed  (same test)
+033005  341 passed, 0 failed   <- first clean session
+...     every session since is 0 failed, and the last six are 576-579 passed, 2 skipped
+```
+
+**The measured error never changed. `max_abs_err` is 0.125 in the failing sessions and 0.125 in the
+passing evidence log.** What changed is that the comparison gained a **derived per-pattern floor**:
+`GROUP_ATOL[("rmsnorm", "linear")] = norm_gemm_atol`, which returns
+`(U16 + gamma_K(U32)) * max_ij sum_k |h_ik| |w_jk|` — Higham, *Accuracy and Stability of Numerical
+Algorithms* 2nd ed. Lemma 3.1, applied to an operand rounded once before the dot product. At
+`K = 1024` that is **0.3466**, and 0.125 sits inside it.
+
+**So the honest sentence is not "a broken fused kernel was fixed". It is "the gate was wrong and the
+kernel was always right."** A constant `ATOL` provably cannot bound a fused RMSNorm→GEMM: the error
+is proportional to `sum_k |h_ik| |w_jk|`, a property of the *operands*, and a dot product whose terms
+cancel still carries their full quantization while `|ref_ij|` goes to ~0. The unfused GEMM needs no
+such term because its operands arrive from memory already in f16. The fusion the agent declines is
+exactly the one whose correctness cannot be judged by a constant.
+
+**What keeps this from being tolerance-fitting, which is the obvious suspicion.** The floor is
+computed from the operand tensors by a published bound, with no reference to the observed error — it
+would return 0.3466 at `K = 1024` whether the kernel had produced 0.125 or 3.0. The check a sceptic
+should run is whether `0.125 <= 0.3466` was necessity or luck, and the derivation is in
+`docs/tolerances.md` with the probabilistic alternative that was deliberately not taken. **A floor
+derived before the measurement and a floor chosen after it are different objects**, and only the
+first can be quoted as a gate.
+
+**And the honest version of "read their logs" is weaker than the case that prompted it.** Having
+argued from one dramatic find that the box's `tests.log` carries unfiled findings, I swept every red
+session rather than stopping at the one that supported the argument. Eight sessions report failures:
+
+```text
+024012 025134 030008 031003   the fused GPU test -- the real finding above
+041005                        test_the_block_lowers_once_the_normalized_axis_is_pinned
+043008 044007                 the same, plus two more in workspace/fused-difftest
+053008                        test_cli.py and test_rewrites.py -- unrelated to the block
+```
+
+**Seven of the eight are transient breakage from pulling mid-development commits**, all resolved,
+none worth filing then or now; every session from `055008` onward is `0 failed`. So the real ratio is
+one finding in eight red sessions, not a rich seam. **Reading their logs is still right — a finding
+that only shows up there is worth more than the seven that do not — but "their archive is full of
+things we missed" would be an overclaim built from the single case that happened to pay off**, which
+is the same error as quoting one session's geomean.
+
+This is the precondition E4's null needs — the agent declines a move *known to work on the device* —
+but the claim must carry its date and its mechanism. "Verified on silicon in every sweep since
+`033005`, against a derived error floor the fusion pattern provably requires" is defensible.
+"Verified in every sweep" is not, and I wrote it before checking the logs.
 
 **But a supporting detail in that argument was wrong, and it was the most quotable part.** I wrote
 that the suite contains "exactly two `@pytest.mark.gpu` tests". It contains **22**, across five

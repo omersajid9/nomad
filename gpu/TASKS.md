@@ -200,9 +200,28 @@ discovery — and we would rather be contradicted than agree with ourselves.** W
   `@pytest.mark.skipif(torch.cuda.is_available(), ...)` — also a no-GPU assertion, also correctly
   skipped on your box. Those two account for the whole `2 skipped`.
 
-**If that is what you see, fusion is device-verified in every session and we will say so.** If
-instead the GPU test is the skip, say so loudly — it would mean the fused region has one device
-verification from an old commit and none since, and a claim in the paper would have to come out.
+**If that is what you see, fusion is device-verified in every session since `033005` and we will say
+so.** If instead the GPU test is the skip, say so loudly — it would mean the fused region has one
+device verification from an old commit and none since, and a claim in the paper would have to come
+out.
+
+**Your own logs already answered half of this and we had not read them.** Grepping `tests.log` across
+your sessions: `test_the_fused_kernel_matches_its_reference_on_the_gpu` **FAILED** in `024012`,
+`025134`, `030008` and `031003` at `max_abs_err 0.125, ok: False`, and has passed in **every session
+from `033005` onward**. So the claim is dated, not universal, and your archive is what dates it —
+nothing was filed about those failures at the time because the runner's summary line was not being
+read for them. We also swept every red session of yours rather than
+stopping at the one that made our point: **eight carry failures and seven are transient breakage
+from mid-development pulls** (`041005`, `043008`, `044007`, `053008`, all resolved, every session
+from `055008` on is `0 failed`). So one real finding in eight, not a rich seam — worth saying because
+"your archive is full of things we missed" would be an overclaim built from the single case that
+paid off. We will keep reading your logs per session; we are not going to pretend that is a gold
+mine.
+
+Nothing there needs action from you. The error did not change between the failing and passing runs —
+0.125 in both — so no kernel was repaired; what landed was the **derived tolerance floor** the fusion
+pattern provably requires (`0.3466` at `K = 1024`, from a published bound over the operands). The
+gate was wrong, not the kernel.
 
 **While you are there, one command that covers the whole GPU arm at once:**
 
