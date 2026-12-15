@@ -31,7 +31,7 @@ from nomad.harness.workspace import (
 from nomad.lowering import LoweringError, backend_for
 from nomad.pkir.models import PkirDoc, parse_pkir
 from nomad.pkir.static import check_pkir
-from nomad.verifier import verify_region
+from nomad.verifier import equivalence_report, verify_region_detail
 from nomad.yaml_lines import LineMap, YamlLoadError, load_yaml, loc_line, loc_pointer, normalize_loc
 
 GATES = ("G0", "G1", "G2", "G3", "G4", "G5")
@@ -395,6 +395,10 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
     if gates_mode == "tests-only" and upto in {"G1", "G2"}:
         raise HarnessError("gates: tests-only starts at G3; use --upto G3, G4 or G5")
 
+    #: What G2 could not decide, per group. Carried into every later gate's metrics so an
+    #: un-instantiated check is never indistinguishable from a passing one (agent-contract §7).
+    verify_metrics: dict[str, Any] = {}
+
     if gates_mode == "full":
         # G1: plan legality, then supported PKIR regions.
         g1 = check_plan(plan, graph, catalog, run_dir, plan_lines)
@@ -420,21 +424,39 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
                 run_dir, state, "static", checks_left=checks_left, tokens_used=tokens_used
             )
 
-        # G2: slot discipline for every supported region.
+        # G2: slot discipline, memory safety, deadlock freedom, and symbolic equivalence of the
+        # region to its group's reference. `verify_region_detail` and `equivalence_report` return
+        # what they could *not* instantiate alongside their diagnostics; that goes into `metrics`
+        # rather than into the diagnostic list, because failing to decide is not a rejection.
         g2: list[Diagnostic] = []
         for group in plan.groups:
             if not is_supported_group(graph, catalog, group):
                 continue
             doc = docs[group.id]
             _, lines = load_yaml(run_dir / group.pkir)
-            g2.extend(verify_region(doc, group, group.pkir, lines))
+            detail = verify_region_detail(doc, group, group.pkir, lines)
+            equivalence = equivalence_report(doc, group, graph, plan, group.pkir, lines)
+            g2.extend(detail.diagnostics)
+            g2.extend(equivalence.diagnostics)
+            verify_metrics[group.id] = {**detail.as_dict(), "equivalence": equivalence.as_dict()}
         if g2:
             return _reject(
-                run_dir, state, "verify", g2, checks_left=checks_left, tokens_used=tokens_used
+                run_dir,
+                state,
+                "verify",
+                g2,
+                checks_left=checks_left,
+                tokens_used=tokens_used,
+                metrics={"verify": verify_metrics},
             )
         if upto == "G2":
             return _admit(
-                run_dir, state, "verify", checks_left=checks_left, tokens_used=tokens_used
+                run_dir,
+                state,
+                "verify",
+                checks_left=checks_left,
+                tokens_used=tokens_used,
+                metrics={"verify": verify_metrics},
             )
 
     # G3: lower every region for the device's backend and write its source artifact (+ the compiled
@@ -478,7 +500,7 @@ def run_check(run_dir: str | Path, upto: str = "G1") -> tuple[int, Report]:
             tokens_used=tokens_used,
             exit_code=_lower_exit_code(g3, gates_mode),
         )
-    lower_metrics = artifact_metrics(artifacts, run_dir)
+    lower_metrics = {**artifact_metrics(artifacts, run_dir), "verify": verify_metrics}
     if upto == "G3":
         return _admit(
             run_dir,

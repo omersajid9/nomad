@@ -559,12 +559,23 @@ manifest already predicts, and both carry a `hint` naming the repair.
 `reduce`, `broadcast`, `elementwise`, `rescale` and `mask` take no `wait`/`signal`. That was a
 deliberate simplification in v0.2 — vector steps were read as operating inside one worker's own
 tile, which needs no cross-worker handshake — and `examples/sdpa.pkir.yaml` consequently declares
-no slot on any of its fifteen vector steps.
+no slot on any of its thirteen steps of those five kinds (12 in the K-loop body of 20, plus the
+top-level `rescale acc/l`). Its `copy Pf->Ph` and `layout` steps are `role: vec` too, but are
+`copy`/`layout` kinds, which do take slots and do declare them — the role and whether a step bears
+slots are independent, and conflating them overstates the gap.
 
-**The sm86 attention lowering falsifies the premise.** sm86 has no row-addressable accumulator
-tier, so a `reduce` over a `register`-role score tile has to pass through shared memory, and the
-producer/consumer handoff needs a fence. Four barriers per K-trip are therefore emitted
-*unconditionally*, as a property of the realization rather than of the document. They are commented
+**The sm86 attention lowering falsifies the premise**, for two distinct reasons that are worth
+separating, because only the first is about the tier:
+
+1. *register -> scratch.* A `reduce ... axis: row` over a `register`-role score tile must pass
+   through shared memory, because a WMMA fragment's element-to-row mapping is not public API — so
+   the worker that *wrote* a score is not the worker that reduces its row.
+2. *Row vectors read across workers.* `mnew`, `alpha` and the carried `l` are `[tile.m]` vectors
+   produced by one worker's rows and read by all four on the next step. This is intrinsic to
+   splitting a 1-D row vector across workers whose `worker_tile.unit` tiles a 2-D accumulator.
+
+Four barriers per K-trip are therefore emitted *unconditionally*, as a property of the realization
+rather than of the document. They are commented
 `realization fence` in the emitted source and are never attributed to a document edge, which is the
 honest treatment available — but it has a measurable consequence worth stating rather than filing
 as an implementation detail:
@@ -575,14 +586,23 @@ as an implementation detail:
 > declares. So "G2 `V-RACE` catches dropped synchronization" is demonstrated for the slots the
 > document carries, and is **untested** for these four fences.
 
-This is a real gap in coverage, not a gap in soundness: the fences are emitted unconditionally, so
-they cannot be *dropped* by a document edit either. The region is safe; the claim about why it is
-safe is narrower than it reads.
+Sharper than "untested": these fences are **unverifiable by any gate we have**. G2's `V-RACE`
+analysis reasons over declared slots, so it can neither flag a missing fence nor confirm a present
+one. This is still a gap in coverage rather than in soundness — the fences are emitted
+unconditionally, so no document edit can drop them — but what holds that soundness up is a template
+author having placed them correctly, and nothing downstream checks that. The region is safe; the
+claim about *why* it is safe is narrower than it reads, and the warrant is a human, not an
+instrument.
 
 **Decision: v0.3 stays frozen, and this stays a stated limitation.** Adding optional slots to the
 vector steps is the right v0.4 change — it would let a document say where a fence is required and
-let the mutation study reach it — but it widens the schema every backend matches against, three
-CUDA templates and the NKI templates all match on exact step sequences today, and the deadline does
-not have room to re-verify that surface. Recording the reasoning so the next person does not have
-to rediscover why the steps look asymmetric: it is not that vector steps are inherently
-slot-free, it is that v0.2 assumed a tier that sm86 does not have.
+let the mutation study reach it — but it widens the schema every backend matches against, five CUDA
+templates (`tiled_gemm`, `fused_norm_gemm`, `sdpa`, `layout`, `rmsnorm`) and the NKI templates all
+match on exact step sequences today, and the deadline does not have room to re-verify that surface.
+That the registered surface has grown from three to five since this was first written strengthens
+the case for freezing rather than weakening it.
+
+If v0.4 is ever scoped from this text, note the split above: "give the accumulator tier row
+addressing" fixes cause (1), which is two of the four fences. Cause (2) survives it. Recording the
+reasoning so the next person does not have to rediscover why the steps look asymmetric: it is not
+that vector steps are inherently slot-free, it is that v0.2 assumed a tier that sm86 does not have.

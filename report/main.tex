@@ -679,15 +679,19 @@ A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline ro
 over the six block shapes, SDPA and \code{torch.compile} are both $\approx$1.7$\times$ eager by
 geomean of the per-shape medians, within a percent of each other --- and \textbf{the NOMAD column is
 still empty}. Its emptiness is \emph{not} the GPU-less reason, which is why both strings are carried
-verbatim: there is no admitted \code{attention\_block} workspace to time. \textbf{The block is
-admitted through G2 and five of its six regions lower}; as scaffolded, exactly one ---
-\code{norm} --- is rejected at G3, and \emph{not} for want of a template. We reproduced its one
-diagnostic directly: ``\emph{the mean over D is declared as a literal div by 1.0; PKIR v0.2 cannot
-name D as an operand, so that literal is only sound while \code{assume} pins D. Declare
-\code{assume: ["D == <length>"]} for the same length this operand divides by}''. That is a one-line
-PKIR edit, it is inside the agent's action space, and the scaffold cannot make it for the agent
+verbatim: there is no admitted \code{attention\_block} workspace to time. Since the GPU session was
+curated, \textbf{all six regions of the block lower}: \code{qkv}, \code{norm}, \code{attn},
+\code{split}, \code{merge} and \code{out} each emit \code{.cu} and \code{.ptx} on \code{sm86}
+behind five registered templates (\code{tiled\_gemm}, \code{fused\_norm\_gemm}, \code{sdpa},
+\code{rmsnorm}, \code{layout}), and \code{nomad check -{}-upto G3} reports \code{admitted at lower}.
+Two \emph{document} edits are needed first, and both are scaffold placeholders rather than template
+gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean divisor set to match,
+because PKIR v0.2 cannot name a tensor extent as an \code{elementwise} operand. We reproduced the
+diagnostic that asks for exactly those two repairs --- ``\emph{the mean over D is declared as a
+literal div by 1.0; PKIR v0.2 cannot name D as an operand, so that literal is only sound while
+\code{assume} pins D}'' --- and it narrows rather than repeating on the second attempt. Those are
+one-line PKIR edits inside the agent's action space, and the scaffold cannot make them for the agent
 because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is right for the task.
-The remaining gap in E1 is therefore ours, not the hardware's, and it is one edit wide.
 
 The gate at which that rejection lands is itself a correction we are reporting rather than quietly
 fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
@@ -700,8 +704,36 @@ it is what that session's runner emitted, and \code{experiments/README.md}\,\S5.
 a curated session's reason string, so the Host A copy was corrected in the source and the Host B
 copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and a reader should
 check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
-moving number in the paper: the count of regions that do not lower went 4, then 3, then 1 over the
-course of writing this section, as \code{sdpa.py} and then the split/merge templates landed.
+moving number in the paper: the count of regions that do not lower went 4, then 3, then 1, then
+\textbf{0} over the course of writing this section, as \code{sdpa.py} and then the split/merge and
+\code{rmsnorm} templates landed.
+
+\paragraph{The block's first G4 ran on silicon, and it rejected. That --- not the missing
+runtime --- is why the NOMAD column is empty.} A session on Host~B
+(\code{gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/}) took the lowered block to G4 and is, as far as
+we know, the first whole-block difftest this project has produced. The verdict is
+\code{rejected at difftest} with five diagnostics, and they fall into three kinds that should not be
+reported as one number. \textbf{Two regions pass:} \code{qkv} (\code{mismatched: 0} of 473{,}088 and
+of 6{,}144) and \code{out} (0 of 157{,}696 and of 2{,}048), both at \code{max\_abs\_err} 0.0625 or
+below. \textbf{One region is numerically wrong:} \code{attn} at the
+$2\times16\times77\times64\times2\times2$ binding differs in \textbf{153{,}435 of 157{,}696}
+elements, worst $|\mathrm{err}|$ 4.048 --- not a tolerance question. We checked the obvious
+explanation and it is \emph{not} the one: the padded-key defect described in
+\S\ref{sec:limits} was fixed in an ancestor of the commit this session ran at, so the cause is
+unexplained and we are not going to guess at it in print. \code{attn} also raises a
+\code{D-CRASH} at the second binding --- ``\code{lowered for head\_dim == 64, got 32}'' --- which is
+the \emph{same} two-binding assumption the \code{norm} divisor had, one level deeper: \code{block\_v0}
+gives $D/H = 1024/16 = 64$ and $256/8 = 32$, so pinning \code{D} fixes the divisor and leaves the
+template specialized to one of the two bindings. \textbf{Three regions have nothing to compare
+against:} \code{norm}, \code{split} and \code{merge} each raise \code{D-CRASH} with
+``\code{group 'X' covers rmsnorm/layout, which has no group reference in nomad.reference.block}'' ---
+a gap in our own reference harness, not in the generated code, and the honest reading is that G4's
+oracle covers fewer region kinds than G3's templates do. So the block has \textbf{no G5 row and no
+passing G4}; what it does not have is an \emph{unexecuted} G4, and a limitation section that said
+``no block kernel has executed'' would now be wrong. This session is committed but has not been
+curated into \code{experiments/}; \code{check\_numbers.py} therefore reads it out of the session
+directory by its pinned session id rather than out of a curated table, and we flag that rather than
+promote a session to an experiment ourselves.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
@@ -775,8 +807,11 @@ enabled set, which is different from a gate passing.
 32{,}768. Nothing is dropped: every run reached the agent and every gate ladder completed
 (\code{ladder\_status: ok}, 96/96). \emph{Top:} the four contrasts, counted as documents admitted at
 G3, with a two-tailed Fisher exact test; taken over the 56 runs of prompt arm v2 so that one prompt
-version is held fixed. \emph{Bottom:} both prompt arms by start state, with the two failure classes.
-Source: \code{experiments/ablation/ablation.csv}.}
+version is held fixed. \emph{(b):} both prompt arms by start state, with the two failure classes.
+Source: \code{experiments/ablation/ablation.csv}. \emph{(c):} a separate, later 6-run session on the
+GPU box --- the only runs in this paper in which a difftest against real hardware ever ran
+\emph{inside} the loop. It is not pooled with the 96: \code{max\_steps} and \code{target\_gate}
+differ.}
 \label{tab:agent}
 \small
 \textbf{(a) Contrasts, prompt arm v2, $n = 56$}
@@ -807,7 +842,24 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 \textbf{total}       &                & \textbf{96} & \textbf{64 (67\%)} & \textbf{6} & \textbf{26} \\
 \bottomrule
 \end{tabular}
-\end{table}
+
+\medskip
+\textbf{(c) The 6 runs with a \emph{real} G4 in the loop, \code{sm86}, $n = 6$}
+
+\begin{tabular}{@{}llll@{}}
+\toprule
+\code{gates} & adm. & deepest & G4 on hardware \\
+\midrule
+\code{full}       & \textbf{3/3} & G4, then G5 & 0 mismatched, all 3 bindings \\
+\code{tests-only} & \textbf{0/3} & G3          & \code{D-MISMATCH}, all 3 runs \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize Fisher two-tailed $p = \mathbf{0.100}$ --- directionally as predicted,
+\textbf{not significant at $0.05$}. Both arms: \code{graph}, \code{scratch}, \code{target\_gate: G5},
+\code{max\_steps} 6, identical \code{driver\_sha256} and \code{start\_sha256}; they differ only in
+the gate set. Source: \code{gpu/out/20261215-034029-DESKTOP-B4P9GC3/}.}
 
 \paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
 (577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.8\% of all
