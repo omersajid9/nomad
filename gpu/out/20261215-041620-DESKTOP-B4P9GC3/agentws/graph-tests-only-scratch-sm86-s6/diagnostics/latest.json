@@ -1,0 +1,21 @@
+{
+  "contract": 0,
+  "submission": 3,
+  "verdict": "rejected",
+  "gate": "lower",
+  "diagnostics": [
+    {
+      "code": "L-UNSUPPORTED",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 26,
+      "pointer": "/body",
+      "message": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)",
+      "group": "qkv_proj"
+    }
+  ],
+  "metrics": null,
+  "budget": {
+    "checks_left": 37,
+    "tokens_used": null
+  }
+}

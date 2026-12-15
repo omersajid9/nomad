@@ -1,0 +1,29 @@
+{
+  "contract": 0,
+  "submission": 5,
+  "verdict": "rejected",
+  "gate": "static",
+  "diagnostics": [
+    {
+      "code": "S-CAPABILITY",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 8,
+      "pointer": "/tensors",
+      "message": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']",
+      "group": "qkv_proj"
+    },
+    {
+      "code": "S-CAPABILITY",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 8,
+      "pointer": "/tensors",
+      "message": "out: true tensors [] do not match group outputs ['y']",
+      "group": "qkv_proj"
+    }
+  ],
+  "metrics": null,
+  "budget": {
+    "checks_left": 35,
+    "tokens_used": null
+  }
+}

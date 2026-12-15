@@ -1,0 +1,33 @@
+graph: qkv_proj
+params:
+- M
+- K
+- N
+assume:
+- K % 8 == 0
+tensors:
+  x:
+    shape:
+    - M
+    - K
+    dtype: f16
+  w:
+    shape:
+    - N
+    - K
+    dtype: f16
+    weight: true
+  y:
+    shape:
+    - M
+    - N
+    dtype: f16
+    out: true
+ops:
+- id: qkv_proj
+  kind: linear
+  in:
+  - x
+  - w
+  out:
+  - y

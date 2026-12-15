@@ -1,0 +1,91 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s6",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 6,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "a913070cbb60e2fa",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/graph-tests-only-scratch-sm86-s6",
+    "reason": "model request failed: Expecting value: line 5 column 1 (char 22)",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-TEMPLATE",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 0,
+    "submissions_used": 0,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 7.6,
+    "cost_usd": 0.0,
+    "api_calls": 0,
+    "prompt_tokens": "",
+    "completion_tokens": "",
+    "total_tokens": "",
+    "reasoning_tokens": "",
+    "cached_prompt_tokens": "",
+    "provider_cost_usd": "",
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G0",
+    "first_rejecting_gate": "G3",
+    "first_rejecting_gate_name": "lower",
+    "first_rejecting_codes": "L-UNSUPPORTED",
+    "gate_ladder": "G0=admitted;G3=rejected(L-UNSUPPORTED);G4=rejected(L-UNSUPPORTED);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "L-UNSUPPORTED",
+    "g4_reason": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)"
+  },
+  "usage_per_call": [],
+  "driver_total_tokens": 0,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "lower",
+      "codes": [
+        "L-UNSUPPORTED"
+      ],
+      "reason": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)",
+      "status": "rejected"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "lower",
+      "codes": [
+        "L-UNSUPPORTED"
+      ],
+      "reason": "no CUDA template covers a region whose body declares no steps; sm86 covers `rescale` (attention), `matmul` with a `reduce` (fused RMSNorm -> GEMM), `matmul` alone (tiled GEMM), a `reduce` with an `rsqrt` (RMSNorm), and a body of `copy` steps alone (a boundary head split/merge)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "2eed05060129f35e"
+}

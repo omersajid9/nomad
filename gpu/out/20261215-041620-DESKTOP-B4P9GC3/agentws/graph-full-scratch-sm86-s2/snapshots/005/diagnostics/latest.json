@@ -1,0 +1,27 @@
+{
+  "contract": 0,
+  "submission": 6,
+  "verdict": "admitted",
+  "gate": "lower",
+  "diagnostics": [],
+  "metrics": {
+    "lowered": {
+      "qkv_proj": {
+        "backend": "cuda",
+        "source": "lowered/qkv_proj.cu",
+        "binary": "lowered/qkv_proj.ptx",
+        "ptx": "lowered/qkv_proj.ptx",
+        "compiled": false,
+        "shared_bytes": 32768,
+        "threads": 512,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    }
+  },
+  "budget": {
+    "checks_left": 34,
+    "tokens_used": null
+  }
+}

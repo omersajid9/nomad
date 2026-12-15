@@ -1,0 +1,18 @@
+{
+  "run_id": "graph-full-scratch-sm86-s4",
+  "tag": "",
+  "cell": "graph/full",
+  "mode": "graph",
+  "gates": "full",
+  "task": "qkv_proj",
+  "start": "scratch",
+  "device": "sm86",
+  "seed": 4,
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "target_gate": "G5",
+  "max_steps": 6,
+  "max_tokens": 32768,
+  "timeout": 600.0,
+  "jobs": 1,
+  "force": false
+}

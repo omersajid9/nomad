@@ -1,0 +1,98 @@
+{
+  "contract": 0,
+  "submission": 4,
+  "verdict": "rejected",
+  "gate": "difftest",
+  "diagnostics": [
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "128x1024x3072: 300936 of 393216 elements differ; worst |err| 178.4 at (77, 1191)",
+      "group": "qkv_proj",
+      "where": {
+        "shape": "128x1024x3072",
+        "index": [
+          77,
+          1191
+        ]
+      }
+    },
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "1000x1000x3000: 2839660 of 3000000 elements differ; worst |err| inf at (256, 2039)",
+      "group": "qkv_proj",
+      "where": {
+        "shape": "1000x1000x3000",
+        "index": [
+          256,
+          2039
+        ]
+      }
+    }
+  ],
+  "metrics": {
+    "lowered": {
+      "qkv_proj": {
+        "backend": "cuda",
+        "source": "lowered/qkv_proj.cu",
+        "binary": "lowered/qkv_proj.ptx",
+        "ptx": "lowered/qkv_proj.ptx",
+        "compiled": false,
+        "shared_bytes": 20480,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "difftest": {
+      "qkv_proj": [
+        {
+          "shape": "128x1024x3072",
+          "ok": false,
+          "error": null,
+          "max_abs_err": 178.4375,
+          "mismatched": 300936,
+          "numel": 393216,
+          "worst_index": [
+            77,
+            1191
+          ]
+        },
+        {
+          "shape": "1000x1000x3000",
+          "ok": false,
+          "error": null,
+          "max_abs_err": Infinity,
+          "mismatched": 2839660,
+          "numel": 3000000,
+          "worst_index": [
+            256,
+            2039
+          ]
+        },
+        {
+          "shape": "1x64x64",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 64,
+          "worst_index": [
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  },
+  "budget": {
+    "checks_left": 36,
+    "tokens_used": null
+  }
+}
