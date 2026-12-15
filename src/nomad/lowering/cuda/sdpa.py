@@ -65,16 +65,34 @@ kernel scores unscaled, which is what the document says and is **not** what the 
 Like `tiled_gemm` and `fused_norm_gemm`, the template realizes what the document declares and
 nothing more (docs/pkir-spec.md §8): a slot edge becomes a barrier only where a step waits on it,
 `pad: zero` becomes the zero-filling copy predicate, `mask: true` the bounds-checked store, `async`
-the `cp.async` pipeline, and `assume` host-side `TORCH_CHECK`s. Barriers that are **not** backed by
-a declared slot are the handful the realization itself needs -- sm86 has no row-addressable
-accumulator tier, so a `reduce` over a register-tier score tile has to pass through shared memory
-and the producer/consumer handoff needs a fence that the v0.3 vector steps carry no slot for. Every
-one of those is commented `realization fence` in the emitted source and is never attributed to a
-document edge. In the other direction, exactly one declared slot in the reference region has **no**
-realization and it is named here rather than quietly dropped: `wait: [Qs.free]` on the query copy,
-which is the first and only write to a loop-invariant buffer, so there is no prior consumer to
-drain and no barrier the edge could become. Every other declared `wait` in the region becomes a
-barrier, and removing it removes that barrier.
+the `cp.async` pipeline, and `assume` host-side `TORCH_CHECK`s. In the other direction, exactly one
+declared slot in the reference region has **no** realization and it is named here rather than
+quietly dropped: `wait: [Qs.free]` on the query copy, which is the first and only write to a
+loop-invariant buffer, so there is no prior consumer to drain and no barrier the edge could become.
+Every other declared `wait` in the region becomes a barrier, and removing it removes that barrier.
+
+**A contract finding, not a workaround: §10's vector steps carry no slots, and four barriers per
+trip have no document edge to come from.** `copy`, `matmul` and the staged loads all take `wait` and
+`signal`, and every one of those edges is realized here. The v0.3 vector steps -- `reduce`,
+`broadcast`, `elementwise`, `rescale`, `mask` -- do not, and `examples/sdpa*.pkir.yaml` accordingly
+declare none on any of them. A single-worker realization would not care, but this region's
+`placement` declares four, and then two handoffs in the K-loop genuinely need a block barrier:
+
+1. **register tier -> scratch tier.** sm86 has no row-addressable accumulator tier (a WMMA
+   fragment's element-to-row mapping is not public API), so a `reduce ... axis: row` over a
+   register-tier score tile has to pass through shared memory first, and the worker that *wrote*
+   a score is not the worker that *reduces* its row.
+2. **row vectors read across workers.** `mnew`, `alpha` and the carried `l` are `[tile.m]` vectors
+   produced by one worker's rows and read by all four on the next step.
+
+So the emitted loop carries four `__syncthreads()` that no `wait` in the document accounts for.
+They are commented `realization fence` in the source and are never attributed to a document edge,
+and the consequence is stated plainly: **the mutation study has no slot-mutation sensitivity on the
+vector steps of this region** -- deleting a slot from a `reduce` cannot change the emitted source,
+because there is no slot there to delete. Only the matmul/copy edges are mutable, and those are the
+ones `tests/unit/test_lowering_sdpa.py` exercises. Whether v0.4 should give the vector steps slots
+is a contract question (the cost is that a single-worker backend would then declare edges it does
+not need); either way, nothing here silently invents a document edge to cover the gap.
 
 **Two covered index-map forms.** The same region serves two groups, and the template matches the
 canonical slices of each exactly:

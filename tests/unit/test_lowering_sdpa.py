@@ -295,7 +295,9 @@ def test_the_two_index_map_forms_emit_their_own_host_entry(doc, target):
 
 @needs_nvcc
 @pytest.mark.parametrize(
-    ("path", "masked"), [(EXAMPLE, True), (CAUSAL, True), (EXAMPLE, False)], ids=["key", "cau", "no"]
+    ("path", "masked"),
+    [(EXAMPLE, True), (CAUSAL, True), (EXAMPLE, False)],
+    ids=["key-edge", "causal", "unmasked"],
 )
 def test_the_emitted_device_source_compiles_for_sm86(path, masked, target, tmp_path):
     doc = with_scale(read(path))
@@ -499,34 +501,19 @@ def test_a_gemm_document_is_not_mistaken_for_an_attention_region(target):
 # ------------------------------------------------------------------------------ the GPU handover
 
 
-def sdpa_atol_floor(q, k, v) -> float:
-    """The absolute error a correct tensor-core online-softmax realization cannot avoid.
+def test_the_derived_tolerance_for_this_pattern_is_registered():
+    """The floor is production data, not a number this test invented: `GROUP_ATOL[("sdpa",)]`.
 
-    `docs/tolerances.md` §7's recipe, applied to this region. The realization must round `P` into
-    an f16 MMA operand while the oracle keeps it in fp32, so for one output element the candidate
-    computes `sum_j fl16(P_ij) V_jd / l_i` against the oracle's `sum_j P_ij V_jd / l_i`. With
-    `|fl16(P) - P| <= U16 * P` and `P >= 0`,
-
-        |o_id - ref_id| <= (U16 + gamma_S(U32)) * sum_j P_ij |V_jd| / l_i    (+ what RTOL covers)
-
-    The structural difference from `norm_gemm_atol` is in what that sum is proportional to. There
-    the weights are arbitrary operand magnitudes, so the term grows with the reduction length and
-    no constant can be right. Here `sum_j P_ij / l_i == 1` by construction, so the bound is a
-    *softmax-weighted mean of |V|* -- it is bounded by `max|V|` however long the key axis is, and
-    it shrinks as attention spreads. Modelled over the block's bindings it is 7e-4 to 1.7e-3, i.e.
-    more than ten times below the standing `ATOL`, so unlike the fused region this one needs no
-    raised floor -- but the floor is still computed per case here, so the claim is checked against
-    the hardware's own numbers rather than asserted.
+    `docs/tolerances.md` §7 asks for a floor derived from the case's own operands. It lives in
+    `nomad.difftest.groups.sdpa_atol`, keyed exactly as `GROUP_REFERENCES[("sdpa",)]` is, so G4
+    picks it up for any `sdpa` group without a caller choosing a constant. This test needs no GPU:
+    it checks the wiring, and the GPU handover below checks the number.
     """
-    import torch
+    from nomad.difftest.groups import GROUP_ATOL, sdpa_atol
+    from nomad.reference.block import GROUP_REFERENCES
 
-    from nomad.difftest.groups import U16, U32, _gamma
-
-    seq = q.shape[-2]
-    scores = (q.float() @ k.float().transpose(-1, -2)) / math.sqrt(q.shape[-1])
-    weights = torch.softmax(scores, dim=-1)  # the oracle's own weights, already divided by l
-    worst = float((weights @ v.float().abs()).max())
-    return (U16 + _gamma(int(seq), U32)) * worst
+    assert ("sdpa",) in GROUP_REFERENCES
+    assert GROUP_ATOL[("sdpa",)] is sdpa_atol
 
 
 @pytest.mark.gpu
@@ -536,7 +523,7 @@ def test_difftest_against_the_group_reference(capsys):
     This is the judgement this box cannot make. It builds the region lowered from
     `examples/sdpa.pkir.yaml` **plus the score scale the reference applies**, runs it over the
     block's own shape bindings and compares against `GROUP_REFERENCES[("sdpa",)]` at
-    `max(ATOL, sdpa_atol_floor(...))` -- derived per case, never a constant picked to pass.
+    `max(ATOL, GROUP_ATOL[("sdpa",)](...))` -- derived per case, never a constant picked to pass.
 
     Two things are stated here rather than hidden, because they are properties of the *document*,
     not of the kernel, and a failure should be read as such:
@@ -557,7 +544,7 @@ def test_difftest_against_the_group_reference(capsys):
     """
     import torch
 
-    from nomad.difftest.groups import RTOL
+    from nomad.difftest.groups import RTOL, sdpa_atol
     from nomad.difftest.harness import ATOL, compare
     from nomad.reference.block import group_sdpa
 
@@ -585,7 +572,7 @@ def test_difftest_against_the_group_reference(capsys):
         got = getattr(module, doc["kernel"])(q, k, v)
         torch.cuda.synchronize()
         reference = group_sdpa(q, k, v)
-        floor = sdpa_atol_floor(q, k, v)
+        floor = sdpa_atol(q, k, v)  # GROUP_ATOL[("sdpa",)], the derived floor G4 itself applies
         atol = max(ATOL, floor)
         shape_id = f"{batch}x{seq}x{model}x{heads}"
         result = compare(got, reference, shape_id, atol=atol, rtol=RTOL)

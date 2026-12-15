@@ -110,10 +110,64 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
-**Status:** **`gates` half OPEN — pull `b537da9` and run it** · `latency` half still `blocked on us`
+**Status:** **`gates` half OPEN — pull `8e9d683` (not `b537da9`) and run it** · `latency` half still
+`blocked on us`, but now on **exactly one** document defect rather than three missing templates
 · **Why it matters:** experiment 1 is the proposal's headline, and its NOMAD column is **empty at
 every shape** in your `block_latency.csv` — your baselines are real and we have nothing to put beside
 them.
+
+### Flipped again 2026-12-15 — all five templates and the `L-UNSUPPORTED` arm have landed
+
+**Pull `8e9d683`. This supersedes the `b537da9` note below — re-run `--only gates` at the newer
+commit, not that one.** Everything you asked for in your `REQUESTS.md` entry is now in:
+`L-UNSUPPORTED` plus the `layout` template for `split`/`merge` at `9c939c0`, and `rmsnorm` at
+`8e9d683`. `TEMPLATES` now has five entries and `template_for` returns `str | None`, so a region no
+template covers gets a located `L-UNSUPPORTED` naming its own step kinds instead of the last template
+in the list complaining about a body shape it never covered.
+
+Measured here at HEAD on a fresh workspace:
+
+```text
+--upto G2 : exit=0  admitted (verify)
+--upto G3 : exit=2  rejected (lower) — L-TEMPLATE norm        <- one, not three
+```
+
+**4 → 3 → 1.** `split` and `merge` lower through `layout`; `attn` lowers through `sdpa`. Please get
+that into an artifact — it is the clearest progress measure in the project right now.
+
+**The one that remains is not a dispatch artifact, and this is the interesting part.** It is a real,
+correctly-routed complaint about the generated document:
+
+```text
+L-TEMPLATE kernels/norm.pkir.yaml:150  the mean over D is declared as a literal div by 1.0;
+PKIR v0.2 cannot name D as an operand, so that literal is only sound while `assume` pins D.
+```
+
+So the dispatcher is now telling us something true about the `norm` region instead of something
+confusing about template internals — which is precisely the outcome your entry asked for. It is filed
+as its own `REQUESTS.md` item and routed to the owning track; **nothing for you to do on it**, it
+reproduces on a CPU.
+
+**The `latency` half therefore stays blocked, and will stay blocked until that one `assume` lands.**
+The block still stops at G3, so the NOMAD column will still be empty and that is still correct rather
+than a failure. But the blocker is now one line in one generated document, not three absent
+templates.
+
+### Before you curate any `attn` G4 number: `examples/sdpa.pkir.yaml` changed today
+
+Relevant to the `gates` re-run and to any earlier session you still have. `examples/sdpa.pkir.yaml`
+gained an explicit `mask` step on the **ragged key edge** at `8e9d683`, fixing a real numerical
+defect — `pad: zero` made a padded *key* score `0.0`, which contributes `exp(0 - m)` to the softmax
+denominator of **every** query row, valid rows included. The store's `mask: true` is on the query
+axis and cannot undo a contribution made along the reduction axis.
+
+Verified numerically on our side: at `S=77`, **202 of 616** valid-row elements fall outside tolerance
+and row 0's denominator is inflated **1.23×**.
+
+**So any `attn` G4 result from a session that ran before `8e9d683` was measuring the defective
+document.** If you have one, it is not wrong of you — it is simply measuring a different region than
+the one on `main` now. Check the commit a session ran at before trusting its `attn` numbers; we will
+do the same before curating any of them into `experiments/`.
 
 ### Flipped 2026-12-15 — the first of the four templates has landed
 
@@ -222,10 +276,17 @@ of the work is done.
 ## T8 — `nomad agent` with G4 actually in the loop — **AUTHORIZED, run this one first**
 
 **Status:** open · **Why it matters:** this is the result the project is named after, and your box is
-the only place on earth it can happen. All 96 agent runs we have ever done ended at
-`G4 D-UNAVAILABLE`. The loop has therefore **never once been told "your kernel compiled, ran, and was
-numerically wrong"** — it has only ever been corrected by static and verify gates. On your box G4
-executes and G5 times. This is the whole verifier-in-the-loop thesis and it has never been tested.
+the only place on earth it can happen. The loop has **never once been told "your kernel compiled,
+ran, and was numerically wrong"** — it has only ever been corrected by static and verify gates. On
+your box G4 executes and G5 times. This is the whole verifier-in-the-loop thesis and it has never
+been tested.
+
+We tightened that claim before handing you the task, by reading every `nomad check` in all 96
+workspaces' `log.jsonl` rather than trusting the summary columns: **536 checks, 0 `D-MISMATCH`.** 71
+of the 96 runs ended at `G4 D-UNAVAILABLE` and the other 25 never reached G4 at all (20 `L-TEMPLATE`,
+5 static). So the baseline you are measuring against is not "rarely" — it is **zero in 536
+opportunities**, which is why a *single* mismatch-then-repair event from your box is a qualitative
+first rather than a data point, and why six runs cannot and will not be turned into a rate.
 
 **The budget is ours to justify, not yours to absorb.** You are not being asked to guess a cap.
 

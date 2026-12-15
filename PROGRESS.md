@@ -1,7 +1,7 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 08:25 · **Deadline:** 3 days
-**Tests:** 257 passed, 0 failed, 37 deselected (started at 73 — the original 73 still pass unmodified)
+**Updated:** 2026-12-15 10:05 · **Deadline:** 3 days
+**Tests:** 407 passed, 4 failed, 92 deselected (started at 73 — the original 73 still pass unmodified). The 4 failures are tests asserting a region is *not yet* lowerable, which landing templates made false; their owner is updating them.
 
 Progress % is my estimate from real diff size + files landed. It is **not verified** until the
 track reports and `pytest` passes. Treat anything below 100% as "in flight, unproven".
@@ -9,23 +9,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 09:56:47
+**Last watchdog poll:** 2026-12-15 10:00:43
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6228 |
+| CUDA-FUSED | 10 | 6246 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 2712 |
+| REPORT | 5 | 3312 |
 | AGENT-EVAL | 7 | 1779 |
-| FUSED-G4 | 5 | 1438 |
+| FUSED-G4 | 5 | 1484 |
 | GRAPH-OPEN | 3 | 1318 |
 | TRN-DEVICE | 12 | 2375 |
-| FUSED-ACC | 4 | 1537 |
-| GPU-LIAISON | 31 | 3373 |
-| CUDA-SDPA | 2 | 2035 |
+| FUSED-ACC | 4 | 1583 |
+| GPU-LIAISON | 31 | 3399 |
+| CUDA-SDPA | 2 | 2040 |
 
-**CPU suite:** `4 failed, 407 passed, 92 deselected in 54.33s`
+**CPU suite:** `5 failed, 407 passed, 92 deselected in 52.04s`
 <!-- AUTO:END -->
 
 ---
@@ -34,11 +34,19 @@ The block below is refreshed automatically by the watchdog on every poll.
 
 | # | Item | Track | Progress | ETA | One-liner |
 |---|---|---|---|---|---|
-| 11 | NKI RMSNorm + softmax + `layout` lowering | NKI-NORM | 70% | ~25 min | Trainium side of the fused story; `transpose` also unblocks column reductions. |
-| 12 | Online-softmax running state + causal masks | SDPA | 65% | ~25 min | Plus the two missing G1 checks (`stages` agreement, buffer stride). |
-| 13 | ASPLOS 5-page report + results tables | REPORT | 45% | ~45 min | Wired only to artifacts that exist; gaps listed, never filled in. |
-| 14 | Experiment 4 — agent ablation, measured | AGENT-EVAL | 35% | ~35 min | First real token spend. One cell costed before the full matrix. |
-| 15 | Fused region G4 path + cost rules for v0.2 constructs | FUSED-G4 | 25% | ~45 min | Today the fused estimate omits the whole prologue and reports the GEMM's cost. |
+| 16 | `V-EQUIV` symbolic equivalence at G2 | V-EQUIV | 70% | ~30 min | The proposal's largest unimplemented promise. Already closed a **false-clean** in the witness generator on the way in. |
+| 17 | `norm`/`split`/`merge` CUDA templates + dispatcher arm | CUDA-BLOCK | 90% | ~15 min | **All six block regions now lower**; finishing the `COVERED` test split and the `norm` divisor placeholder. |
+| 18 | ASPLOS report §5.5 + Table 6 rewrite | REPORT | 50% | ~40 min | Around the 96-run agent matrix. Must reach **zero** `check_numbers.py` drifts without loosening a check. |
+| 19 | GPU channel (standing) | GPU-LIAISON | — | continuous | Answers `gpu/REQUESTS.md`, dispatches `gpu/TASKS.md`. **T8 in flight on the box.** |
+| 20 | SDPA test reconciliation | CUDA-SDPA | 60% | ~20 min | 4 tests whose step indices shifted when the key-edge `mask` landed. |
+
+**Blocked behind CUDA-BLOCK:** re-running the agent ablation on `attention_block`. Experiment 4 is
+currently a **null result for a structural reason** — `qkv_proj` has one op, so graph mode's extra
+action space is empty and **0 of 96 runs ever wrote `plan.yaml`**. E4 cannot be answered without a
+genuinely multi-op task.
+
+**Not started, deliberately:** Volta third device (proposal *stretch*), and the artifact /
+reproducibility README (writing it before the numbers settle guarantees it is stale).
 
 ## Done
 

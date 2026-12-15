@@ -146,6 +146,32 @@ are execution-visible and some are not, difftest cannot tell you which kind you 
 thing that decides `m06` is G2. One of two races slipping through is a 50% miss rate on the defect
 class the proposal cares most about.
 
+### The witness-generator fix is the same shape of claim, on the static side
+
+Worth recording next to `m06` because it is the same argument pointed at our own verifier rather than
+at difftest. The `Gs.free` deadlock was being used by another track as a test fixture and changed
+underneath them mid-run: **clean** at `assume: K == 1024` before the witness-generator fix, and
+afterwards reported at every pin — *"the 1 initial credit of `Gs` covers only 1 of 32
+acquisitions"*.
+
+That is a **soundness** improvement, not a coverage one. The gate was not missing a case it had never
+been pointed at; it was looking straight at a real deadlock and returning clean, because with `K`
+pinned it could not construct a witness and `src/nomad/verifier/__init__.py:461` takes the silent
+branch — the comment there says it outright: *"we cannot show the loops outrun the credits, so we say
+nothing"*. An `assume` that narrows the state space was therefore converting "unprovable" into
+"fine".
+
+The connection to `m06` is the thing to keep: **a check that reports clean because it could not run
+is worse than one that admits it covers nothing**, because the first is indistinguishable from a pass
+and the second is not. `m06` is that failure on the dynamic side — G4 returns "admitted" for a kernel
+whose synchronisation is wrong, because one interleaving happened to be correct. This was the same
+failure on the static side. The difference is that this one was fixable, and was fixed.
+
+Verified here only to the extent that it can be: the diagnostic string and the silent branch are in
+the committed source at the lines above, and the arithmetic is consistent (`K == 1024` over
+`tile.k == 32` is 32 trips against a single un-staged credit). The mid-run observation itself is the
+other track's, not re-measured here.
+
 ### `m13` — an argument about shape witnesses, not about tolerances
 
 `m13-missing-mask` drops the output mask and *is* caught at G4 under `tests-only` — but only at the

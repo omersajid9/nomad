@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import re
+import statistics
 import sys
 from pathlib import Path
 
@@ -53,6 +55,20 @@ _EXPERIMENT_FILES = {
     "latency/block_latency.csv",
     "latency/cost_model.csv",
     "ablation/ablation.csv",
+    "ablation/ablation_summary.csv",
+    "ablation/ablation_crosscheck.csv",
+}
+
+#: GPU-session tables, which have no ``results/`` counterpart: the GPU box pushes to ``gpu/out/``
+#: and ``experiments/README.md`` §5.1 curates them into ``experiments/*/on-gpu/``. They are read
+#: through ``_on_gpu`` and are deliberately exempt from ``--source``: there is only one copy, and
+#: overwriting a GPU-less table with a GPU one (or the reverse) is the thing §5.1 forbids.
+_ON_GPU_FILES = {
+    "bug_injection/on-gpu/summary.csv",
+    "bug_injection/on-gpu/mutants.csv",
+    "bug_injection/on-gpu/gate_delta.csv",
+    "latency/on-gpu/qkv_g4_g5.csv",
+    "latency/on-gpu/block_latency.csv",
 }
 
 
@@ -62,12 +78,22 @@ def _resolve(relative: str) -> Path:
     return ROOT / "experiments" / relative
 
 
-def _rows(relative: str) -> list[dict[str, str]]:
-    path = _resolve(relative)
+def _read(path: Path) -> list[dict[str, str]]:
     if not path.is_file():
         raise FileNotFoundError(f"missing artifact: {path.relative_to(ROOT)}")
     with path.open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
+
+
+def _rows(relative: str) -> list[dict[str, str]]:
+    return _read(_resolve(relative))
+
+
+def _on_gpu(relative: str) -> list[dict[str, str]]:
+    """A curated GPU-session table. Always read from ``experiments/``; see ``_ON_GPU_FILES``."""
+    if relative not in _ON_GPU_FILES:
+        raise KeyError(f"{relative} is not a declared on-gpu table")
+    return _read(ROOT / "experiments" / relative)
 
 
 # --------------------------------------------------------------------------------------------
@@ -157,32 +183,74 @@ def _ablation_editable(cell: str) -> str:
     raise KeyError(cell)
 
 
-def _agent_summary(cell: str, start: str, column: str) -> str:
-    for row in _rows("ablation/ablation_summary.csv"):
-        if row["cell"] == cell and row["start"] == start:
-            return row[column]
-    raise KeyError((cell, start))
+def _agent_runs() -> list[dict[str, str]]:
+    return _rows("ablation/ablation.csv")
+
+
+def _arm(row: dict[str, str]) -> str:
+    """``v1`` or ``v2``, from the authoritative ``prompt_arm`` column.
+
+    ``prompt_arm`` is one of ``v{1,2}-{inferred,measured}``. Do NOT infer the arm from the
+    ``--v2`` run-id suffix instead: 8 rows were created after the prompt edit without carrying the
+    suffix, so the two groupings differ (33 tests-only documents split 10/23 by ``prompt_arm`` and
+    16/17 by suffix), and only ``prompt_arm`` is what the runner measured.
+    """
+    return "v1" if row["prompt_arm"].startswith("v1") else "v2"
+
+
+def _admitted(rows: list[dict[str, str]]) -> int:
+    return sum(1 for r in rows if r["admitted"] == "True")
+
+
+def _fisher(a: int, b: int, c: int, d: int) -> float:
+    """Two-tailed Fisher exact p for [[a, b], [c, d]], by exact enumeration (stdlib only)."""
+    n, r1, r2, c1 = a + b + c + d, a + b, c + d, a + c
+
+    def point(x: int) -> float:
+        y, z = r1 - x, c1 - x
+        w = r2 - z
+        if min(x, y, z, w) < 0:
+            return 0.0
+        return math.comb(r1, x) * math.comb(r2, z) / math.comb(n, c1)
+
+    observed = point(a)
+    total = sum(
+        p for x in range(min(r1, c1) + 1) if (p := point(x)) <= observed * (1 + 1e-9)
+    )
+    return min(1.0, total)
 
 
 def _agent_status_counts() -> dict[str, int]:
     counts: dict[str, int] = {}
-    for row in _rows("ablation/ablation.csv"):
+    for row in _agent_runs():
         counts[row["agent_status"]] = counts.get(row["agent_status"], 0) + 1
     return counts
 
 
 def _agent_totals() -> tuple[int, int, int, float]:
-    """(runs, api_calls, total_tokens, total_cost_usd) over the agent matrix."""
-    rows = _rows("ablation/ablation.csv")
+    """(runs, api_calls, total_tokens, list-rate cost_usd) over the agent matrix."""
+    rows = _agent_runs()
     calls = sum(int(r["api_calls"]) for r in rows if r["api_calls"])
     tokens = sum(int(r["total_tokens"]) for r in rows if r["total_tokens"])
     cost = sum(float(r["cost_usd"]) for r in rows if r["cost_usd"])
     return len(rows), calls, tokens, round(cost, 6)
 
 
+def _agent_cost_two_ways() -> tuple[float, float, float]:
+    """(list-rate cost, provider's own summed ``usage.cost``, their ratio).
+
+    The paper reports both columns and picks neither: the provider routes one model id to several
+    upstream providers at different unit prices, so the implied rate is not constant across calls.
+    """
+    rows = _agent_runs()
+    listed = sum(float(r["cost_usd"]) for r in rows if r["cost_usd"])
+    provider = sum(float(r["provider_cost_usd"]) for r in rows if r["provider_cost_usd"])
+    return round(listed, 6), round(provider, 6), round(provider / listed, 2)
+
+
 def _agent_token_sums() -> tuple[int, int, int]:
     """(prompt, completion, reasoning) tokens summed over the agent matrix."""
-    rows = _rows("ablation/ablation.csv")
+    rows = _agent_runs()
 
     def total(column: str) -> int:
         return sum(int(r[column]) for r in rows if r[column])
@@ -191,28 +259,98 @@ def _agent_token_sums() -> tuple[int, int, int]:
 
 
 def _agent_reached() -> tuple[int, int, int]:
-    """(runs that drove the agent, admitted, agent-error) -- excludes harness failures."""
-    rows = [
-        r
-        for r in _rows("ablation/ablation.csv")
-        if r["agent_status"] in ("admitted", "agent-error")
-    ]
+    """(runs that drove the agent, admitted, agent-error) -- excludes harness failures.
+
+    With the 4x matrix nothing died in the harness, so this must equal (96, 64, 32); a
+    ``runner-error`` reappearing would make the first element drop below the row count and the
+    check fires.
+    """
+    rows = [r for r in _agent_runs() if r["agent_status"] in ("admitted", "agent-error")]
     admitted = sum(1 for r in rows if r["agent_status"] == "admitted")
     return len(rows), admitted, len(rows) - admitted
 
 
+def _agent_arm_table() -> dict[tuple[str, str], tuple[int, int, int, int]]:
+    """(prompt arm, start) -> (runs, admitted at G3, invalid-YAML aborts, reasoning-only aborts).
+
+    This is Table 6(b) in full. The two failure classes are read from the driver's own ``reason``
+    string, and the four numbers per cell must account for every run: a run is admitted, or it
+    aborted in one of these two ways. ``_schedule_rejections`` pins that there is no third class.
+    """
+    rows = _agent_runs()
+    out: dict[tuple[str, str], tuple[int, int, int, int]] = {}
+    for arm in ("v1", "v2"):
+        for start in ("scratch", "unfused"):
+            same = [r for r in rows if _arm(r) == arm and r["start"] == start]
+            out[(arm, start)] = (
+                len(same),
+                _admitted(same),
+                sum(1 for r in same if "invalid YAML" in r["reason"]),
+                sum(1 for r in same if "no content" in r["reason"]),
+            )
+    return out
+
+
+def _agent_contrast(key: str, lo: str, hi: str, arm: str | None = "v2") -> tuple[str, str, float]:
+    """One row of Table 6(a): ("adm/n", "adm/n", two-tailed Fisher p)."""
+    rows = [r for r in _agent_runs() if arm is None or _arm(r) == arm]
+    a = [r for r in rows if r[key] == lo]
+    b = [r for r in rows if r[key] == hi]
+    if not a or not b:
+        raise KeyError(f"no rows for {key} in ({lo!r}, {hi!r})")
+    pa, pb = _admitted(a), _admitted(b)
+    return (
+        f"{pa}/{len(a)}",
+        f"{pb}/{len(b)}",
+        round(_fisher(pa, len(a) - pa, pb, len(b) - pb), 3),
+    )
+
+
+def _agent_yaml_fix() -> tuple[str, str, float]:
+    """The prompt fix, as the paper states it: v1 scratch vs v2 scratch invalid-YAML aborts."""
+    rows = _agent_runs()
+    v1 = [r for r in rows if _arm(r) == "v1" and r["start"] == "scratch"]
+    v2 = [r for r in rows if _arm(r) == "v2" and r["start"] == "scratch"]
+    bad = lambda g: sum(1 for r in g if "invalid YAML" in r["reason"])  # noqa: E731
+    return (
+        f"{bad(v1)}/{len(v1)}",
+        f"{bad(v2)}/{len(v2)}",
+        round(_fisher(bad(v1), len(v1) - bad(v1), bad(v2), len(v2) - bad(v2)), 3),
+    )
+
+
+def _agent_yaml_by_start_v1() -> tuple[str, str, float]:
+    """The mechanism: under v1 the failure class is start-state-specific."""
+    rows = [r for r in _agent_runs() if _arm(r) == "v1"]
+    s = [r for r in rows if r["start"] == "scratch"]
+    u = [r for r in rows if r["start"] == "unfused"]
+    bad = lambda g: sum(1 for r in g if "invalid YAML" in r["reason"])  # noqa: E731
+    return (
+        f"{bad(s)}/{len(s)}",
+        f"{bad(u)}/{len(u)}",
+        round(_fisher(bad(s), len(s) - bad(s), bad(u), len(u) - bad(u)), 3),
+    )
+
+
+def _agent_admission_did_not_move() -> tuple[str, str, float]:
+    """The other half of the prompt-fix result: admission on ``scratch``, v1 vs v2."""
+    rows = _agent_runs()
+    v1 = [r for r in rows if _arm(r) == "v1" and r["start"] == "scratch"]
+    v2 = [r for r in rows if _arm(r) == "v2" and r["start"] == "scratch"]
+    return (
+        f"{_admitted(v1)}/{len(v1)}",
+        f"{_admitted(v2)}/{len(v2)}",
+        round(_fisher(_admitted(v1), len(v1) - _admitted(v1), _admitted(v2), len(v2) - _admitted(v2)), 3),
+    )
+
+
 def _yaml_failures_by_start() -> dict[str, tuple[int, int]]:
-    """start -> (invalid-YAML failures, runs that drove the agent)."""
-    rows = [
-        r
-        for r in _rows("ablation/ablation.csv")
-        if r["agent_status"] in ("admitted", "agent-error")
-    ]
+    """start -> (invalid-YAML failures, runs) over the whole matrix."""
+    rows = _agent_runs()
     out: dict[str, tuple[int, int]] = {}
     for start in sorted({r["start"] for r in rows}):
         same = [r for r in rows if r["start"] == start]
-        bad = sum(1 for r in same if "invalid YAML" in r["reason"])
-        out[start] = (bad, len(same))
+        out[start] = (sum(1 for r in same if "invalid YAML" in r["reason"]), len(same))
     return out
 
 
@@ -225,17 +363,309 @@ def _schedule_rejections() -> int:
     pre_gate = ("invalid YAML", "no content")
     return sum(
         1
-        for r in _rows("ablation/ablation.csv")
+        for r in _agent_runs()
         if r["agent_status"] == "agent-error" and not any(m in r["reason"] for m in pre_gate)
     )
 
 
-def _agent_reasoning_share() -> int:
-    """Reasoning tokens as a whole-percent share of completion tokens."""
-    rows = _rows("ablation/ablation.csv")
+def _agent_reasoning_share() -> float:
+    """Reasoning tokens as a share of completion tokens, to one decimal place."""
+    rows = _agent_runs()
     reasoning = sum(int(r["reasoning_tokens"]) for r in rows if r["reasoning_tokens"])
     completion = sum(int(r["completion_tokens"]) for r in rows if r["completion_tokens"])
-    return round(100 * reasoning / completion)
+    return round(100 * reasoning / completion, 1)
+
+
+def _agent_plan_writes() -> tuple[int, int]:
+    """(runs that wrote ``plan.yaml``, runs that wrote anything).
+
+    This is the whole of why E4 is a null result: ``mode: graph`` adds ``plan.yaml`` to the
+    editable set and no run in either mode ever used it, because ``qkv_proj``'s graph has one op.
+    If this ever stops being (0, n) the paper's structural explanation is wrong.
+    """
+    rows = _agent_runs()
+    wrote = [r for r in rows if r["files_written"]]
+    return sum(1 for r in wrote if "plan.yaml" in r["files_written"]), len(wrote)
+
+
+def _agent_start_states_identical() -> dict[tuple[str, str], int]:
+    """(start, device) -> number of DISTINCT start documents across the two modes.
+
+    All four must be 1: the two arms of E4 began from byte-identical documents, which is what makes
+    the (null) comparison clean rather than confounded.
+    """
+    rows = _agent_runs()
+    out: dict[tuple[str, str], int] = {}
+    for start in ("scratch", "unfused"):
+        for device in ("sm86", "trn2"):
+            same = [r for r in rows if r["start"] == start and r["device"] == device]
+            out[(start, device)] = len({r["start_sha256"] for r in same})
+    return out
+
+
+def _agent_ladder_health() -> tuple[int, int, int]:
+    """(rows with ``ladder_status: ok``, rows with a ladder error, self-inconsistent rows).
+
+    The third element is the bug the earlier draft of Sec.5.5 had to confess to: a row claiming
+    ``admitted`` while recording ``deepest_gate_admitted: none``. The schema now carries
+    ``ladder_status``/``ladder_error`` so "the ladder could not run" is statable, and the count
+    must be 0.
+    """
+    rows = _agent_runs()
+    ok = sum(1 for r in rows if r["ladder_status"] == "ok")
+    errored = sum(1 for r in rows if r["ladder_error"])
+    bad = sum(
+        1
+        for r in rows
+        if r["admitted"] == "True" and r["deepest_gate_admitted"] in ("", "none", "unknown")
+    )
+    return ok, errored, bad
+
+
+def _agent_g4_undecided() -> tuple[int, int]:
+    """(rows undecided at G4, distinct harness reasons for it). G4 never ran in the agent matrix."""
+    rows = [r for r in _agent_runs() if r["g4_status"] == "undecided"]
+    if any(r["g4_codes"] != "D-UNAVAILABLE" for r in rows):
+        raise AssertionError("an undecided G4 row without D-UNAVAILABLE")
+    return len(rows), len({r["g4_reason"] for r in rows})
+
+
+def _agent_steps_from_scratch() -> dict[str, tuple[int, int, int]]:
+    """device -> (admitted from ``scratch``, runs, minimum steps among the admitted).
+
+    The measured mechanism behind the device contrast: authoring for ``trn2`` from the empty
+    skeleton never succeeded in under four steps.
+    """
+    rows = [r for r in _agent_runs() if r["start"] == "scratch"]
+    out: dict[str, tuple[int, int, int]] = {}
+    for device in ("sm86", "trn2"):
+        same = [r for r in rows if r["device"] == device]
+        steps = [int(r["steps_used"]) for r in same if r["admitted"] == "True"]
+        out[device] = (len(steps), len(same), min(steps))
+    return out
+
+
+# -- Experiment 2's agent half: re-gating a tests-only loop's own output ----------------------
+
+
+def _crosscheck_rows() -> list[dict[str, str]]:
+    return _rows("ablation/ablation_crosscheck.csv")
+
+
+def _crosscheck_counts() -> tuple[int, int, int]:
+    """(tests-only runs re-gated, of those admitted at G3, how many the full stack rejects at G1).
+
+    A re-gated run that the full stack also admits stops at G2, because ``crosscheck.py`` probes
+    G0-G2 only -- that is the point: this claim needs no GPU. So "rejected" is read off
+    ``crosscheck_first_rejecting_gate``, never off ``crosscheck_deepest_gate_admitted != G3``.
+    """
+    regated = [r for r in _crosscheck_rows() if r["crosscheck_gates"] == "full"]
+    at_g3 = [r for r in regated if r["as_run_deepest_gate_admitted"] == "G3"]
+    rejected = [r for r in at_g3 if r["crosscheck_first_rejecting_gate"] == "G1"]
+    return len(regated), len(at_g3), len(rejected)
+
+
+def _crosscheck_defects() -> dict[str, int]:
+    """What the full stack rejected those documents for, one entry per document.
+
+    Keyed by the *first* code, because a G1 report carries up to five and the paper counts
+    documents rather than diagnostics. ``slot-name`` splits the ``S-CAPABILITY`` bucket by the
+    harness's own message, which is the distinction the paper draws (a malformed slot name is a
+    different defect from a copy-granule violation).
+    """
+    regated = [r for r in _crosscheck_rows() if r["crosscheck_gates"] == "full"]
+    rejected = [
+        r
+        for r in regated
+        if r["as_run_deepest_gate_admitted"] == "G3"
+        and r["crosscheck_first_rejecting_gate"] == "G1"
+    ]
+    out: dict[str, int] = {}
+    for row in rejected:
+        first = row["crosscheck_first_rejecting_codes"].split("|")[0]
+        key = "S-CAPABILITY (slot name)" if "slot " in row["reason"] else first
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
+def _crosscheck_agent_authored() -> tuple[int, int]:
+    """(agent-authored documents rejected at G1, agent-authored documents admitted at G3).
+
+    Two of the 15 rejections re-gate the *start* scaffold, because the agent produced no document
+    at all. The paper reports both the 15/33 figure and this 13/31 one rather than only the
+    flattering or only the conservative one.
+    """
+    regated = [r for r in _crosscheck_rows() if r["crosscheck_gates"] == "full"]
+    at_g3 = [
+        r
+        for r in regated
+        if r["as_run_deepest_gate_admitted"] == "G3" and r["document_changed"] == "yes"
+    ]
+    return sum(1 for r in at_g3 if r["crosscheck_first_rejecting_gate"] == "G1"), len(at_g3)
+
+
+def _crosscheck_split(column: str) -> dict[str, tuple[int, int]]:
+    """``column`` value -> (rejected at G1, admitted at G3), to show the effect is not one cell."""
+    regated = [r for r in _crosscheck_rows() if r["crosscheck_gates"] == "full"]
+    at_g3 = [r for r in regated if r["as_run_deepest_gate_admitted"] == "G3"]
+    by_id = {r["run_id"]: r for r in _agent_runs()}
+    out: dict[str, tuple[int, int]] = {}
+    for row in at_g3:
+        key = _arm(by_id[row["run_id"]]) if column == "prompt_arm" else row[column]
+        hit, total = out.get(key, (0, 0))
+        out[key] = (hit + (row["crosscheck_first_rejecting_gate"] == "G1"), total + 1)
+    return out
+
+
+# -- Host B, the sm86 GPU box ----------------------------------------------------------------
+
+
+def _gpu_summary(gates: str, klass: str, column: str) -> int:
+    for row in _on_gpu("bug_injection/on-gpu/summary.csv"):
+        if row["gates"] == gates and row["class"] == klass:
+            return int(row[column])
+    raise KeyError(f"no on-gpu summary row for gates={gates} class={klass}")
+
+
+def _gpu_delta_field(mutant: str, column: str) -> str:
+    for row in _on_gpu("bug_injection/on-gpu/gate_delta.csv"):
+        if row["mutant_id"] == mutant:
+            return row[column]
+    raise KeyError(mutant)
+
+
+def _gpu_mutant_field(mutant: str, gates: str, column: str) -> str:
+    for row in _on_gpu("bug_injection/on-gpu/mutants.csv"):
+        if row["mutant_id"] == mutant and row["gates"] == gates:
+            return row[column]
+    raise KeyError((mutant, gates))
+
+
+def _gpu_admitted_under_tests_only() -> list[str]:
+    """Which mutants a tests-only loop admits on silicon. The headline of Sec.5.2."""
+    return sorted(
+        row["mutant_id"]
+        for row in _on_gpu("bug_injection/on-gpu/mutants.csv")
+        if row["gates"] == "tests-only"
+        and row["status"] == "admitted"
+        and row["mutant_id"] != "m00-control-no-mutation"
+    )
+
+
+def _gpu_g4_clean() -> tuple[int, set[str], set[str]]:
+    """(measured rows, distinct ``mismatched`` values, distinct ``max_abs_err`` values).
+
+    ``qkv_proj``'s G4 verdict is identical in every session, which is why the paper is willing to
+    state it flatly. Appending another session must not change the second or third element.
+    """
+    rows = _on_gpu("latency/on-gpu/qkv_g4_g5.csv")
+    if any(r["g4_ok"] != "True" for r in rows):
+        raise AssertionError("a G4 row on sm86 is not ok")
+    return len(rows), {r["mismatched"] for r in rows}, {r["max_abs_err"] for r in rows}
+
+
+def _gpu_speedup(shape: str) -> tuple[int, float, float, float]:
+    """(draws, median, min, max) of the measured G5 speedup at one shape binding.
+
+    Rounded to 3 dp. Pinning more digits than that would make the check fire on a new session
+    rather than on a changed claim -- and the claims the paper makes at these three shapes
+    ("1.10x", "parity", "launch overhead") are each checked separately below.
+    """
+    values = sorted(
+        float(r["speedup"]) for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == shape
+    )
+    if not values:
+        raise KeyError(shape)
+    return (
+        len(values),
+        round(statistics.median(values), 3),
+        round(values[0], 3),
+        round(values[-1], 3),
+    )
+
+
+def _gpu_parity_is_bimodal() -> tuple[bool, bool, int]:
+    """The three facts behind calling ``128x1024x3072`` parity rather than ``0.966x``.
+
+    (1) the measured ratio straddles 1.0, so no single draw is quotable;
+    (2) ``torch_ms`` is bimodal -- every draw is either below 0.0470 or above 0.0485 ms, with a
+        gap in between -- so the spread is the baseline's, not the kernel's;
+    (3) how many of the draws sit in the fast ``torch_ms`` cluster.
+    If the gap ever closes, the paper's explanation is wrong and this check fires.
+    """
+    rows = [
+        r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "128x1024x3072"
+    ]
+    ratios = [float(r["speedup"]) for r in rows]
+    torch_ms = [float(r["torch_ms"]) for r in rows]
+    straddles = min(ratios) < 1.0 < max(ratios)
+    gapped = all(t < 0.0470 or t > 0.0485 for t in torch_ms)
+    return straddles, gapped, sum(1 for t in torch_ms if t < 0.0470)
+
+
+def _gpu_block_latency() -> tuple[int, int, int]:
+    """(rows, measured, unavailable) in the GPU copy of the block-latency table."""
+    rows = _on_gpu("latency/on-gpu/block_latency.csv")
+    return (
+        len(rows),
+        sum(1 for r in rows if r["status"] == "ok"),
+        sum(1 for r in rows if r["status"] == "unavailable"),
+    )
+
+
+def _gpu_nomad_column_reason() -> bool:
+    """Every unavailable row in the GPU table blames the missing template, not the missing GPU.
+
+    This is ``experiments/README.md`` §5.1 rule 3: a GPU session's reason string is never replaced
+    by the GPU-less host's reason for the same gap. The two tables are empty in the NOMAD column
+    for different reasons and both strings are carried.
+    """
+    rows = [
+        r
+        for r in _on_gpu("latency/on-gpu/block_latency.csv")
+        if r["status"] == "unavailable"
+    ]
+    return bool(rows) and all("no admitted attention_block workspace" in r["reason"] for r in rows)
+
+
+# -- Trainium on silicon ----------------------------------------------------------------------
+
+
+def _trn2_device_rows(name: str) -> list[dict[str, str]]:
+    path = ROOT / "experiments/trn2_device" / name
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"missing artifact: experiments/trn2_device/{name} -- Sec.5.3's silicon claim has "
+            "no source"
+        )
+    return _read(path)
+
+
+def _trn2_g4() -> tuple[int, set[str], set[str], set[str]]:
+    """(bindings, ``mismatched``, ``execution``, ``simulated``) for G4 on an attached NeuronCore."""
+    rows = _trn2_device_rows("g4_difftest.csv")
+    if any(r["ok"] != "True" for r in rows):
+        raise AssertionError("a trn2 device G4 binding is not ok")
+    return (
+        len(rows),
+        {r["mismatched"] for r in rows},
+        {r["execution"] for r in rows},
+        {r["simulated"] for r in rows},
+    )
+
+
+def _trn2_g5() -> tuple[set[str], set[str], set[str]]:
+    """(``measured``, ``source``, ``speedup``) for G5 on the device.
+
+    ``speedup`` must stay empty: there is no device-side baseline to divide by, and a host-side
+    eager number is not a Trainium number (``docs/blockers.md`` B1).
+    """
+    rows = _trn2_device_rows("g5_timing.csv")
+    return (
+        {r["measured"] for r in rows},
+        {r["source"] for r in rows},
+        {r["speedup"] for r in rows},
+    )
 
 
 def _trn2_text() -> str:
@@ -437,9 +867,173 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ),
     ("m09 full gate", lambda: _delta_field("m09-no-transpose", "full_gate"), "G3", "Tab.3"),
     ("m01 full gate", lambda: _delta_field("m01-unknown-key", "full_gate"), "G0", "Tab.3"),
-    # ---- E1, Table 5 (latency) ----------------------------------------------------------------
-    ("E1 total rows", lambda: _latency_counts()[0], 31, "Tab.5, abstract"),
-    ("E1 unavailable rows", lambda: _latency_counts()[1], 31, "Tab.5, abstract"),
+    # ---- E2 on sm86 SILICON (Host B) -- the row the paper says matters -----------------------
+    # 12-vs-7 is what a host that cannot run G4 reports. On silicon `full` is 13/13 and
+    # `tests-only` is 10/13 with THREE ADMITTED, so the advantage is 3 mutants, not 5. Both pairs
+    # are pinned here because the paper states both and calls the difference the result.
+    (
+        "E2 sm86 full (caught, undecided, admitted)",
+        lambda: (
+            _gpu_summary("full", "all", "caught"),
+            _gpu_summary("full", "all", "undecided"),
+            _gpu_summary("full", "all", "admitted"),
+        ),
+        (13, 0, 0),
+        "Tab.2, abstract, Sec.5.2",
+    ),
+    (
+        "E2 sm86 tests-only (caught, undecided, admitted)",
+        lambda: (
+            _gpu_summary("tests-only", "all", "caught"),
+            _gpu_summary("tests-only", "all", "undecided"),
+            _gpu_summary("tests-only", "all", "admitted"),
+        ),
+        (10, 0, 3),
+        "Tab.2, abstract, Sec.5.2",
+    ),
+    (
+        "E2 sm86 full structural/semantic caught",
+        lambda: (
+            _gpu_summary("full", "structural", "caught"),
+            _gpu_summary("full", "semantic", "caught"),
+        ),
+        (6, 7),
+        "Tab.2",
+    ),
+    (
+        "E2 sm86 tests-only structural/semantic caught",
+        lambda: (
+            _gpu_summary("tests-only", "structural", "caught"),
+            _gpu_summary("tests-only", "semantic", "caught"),
+        ),
+        (5, 5),
+        "Tab.2",
+    ),
+    (
+        "E2 sm86: WHICH mutants a tests-only loop admits",
+        _gpu_admitted_under_tests_only,
+        ["m04-plan-pattern", "m06-missing-store-wait", "m12-missing-pad"],
+        "Tab.3, abstract, Sec.5.2",
+    ),
+    (
+        "m06 on sm86: lowered artifact differs, and tests-only still admits it at G5",
+        lambda: (
+            _gpu_delta_field("m06-missing-store-wait", "tests_only_gate"),
+            _gpu_delta_field("m06-missing-store-wait", "tests_only_status"),
+            _gpu_mutant_field("m06-missing-store-wait", "tests-only", "lowered_vs_control"),
+        ),
+        ("G5", "admitted", "differs"),
+        "Tab.3, Sec.5.2 (the V-RACE argument)",
+    ),
+    (
+        "m05 on sm86: the OTHER race, which difftest does catch",
+        lambda: (
+            _gpu_delta_field("m05-dropped-barrier", "tests_only_gate"),
+            _gpu_delta_field("m05-dropped-barrier", "tests_only_codes"),
+        ),
+        ("G4", "D-MISMATCH|D-MISMATCH|D-MISMATCH"),
+        "Sec.5.2 (keeps the V-RACE claim honest)",
+    ),
+    (
+        "m05 on sm86: the mismatch count the paper quotes",
+        lambda: _gpu_mutant_field("m05-dropped-barrier", "tests-only", "reason"),
+        "128x1024x3072: 384508 of 393216 elements differ; worst |err| inf at (0, 0)",
+        "Sec.5.2",
+    ),
+    (
+        "m13 on sm86: ONE D-MISMATCH against three bound shapes",
+        lambda: (
+            _gpu_delta_field("m13-missing-mask", "tests_only_codes"),
+            _gpu_mutant_field("m13-missing-mask", "tests-only", "reason"),
+        ),
+        (
+            "D-MISMATCH",
+            "1000x1000x3000: 4925 of 3000000 elements differ; worst |err| 118.6 at (237, 3)",
+        ),
+        "Tab.3, Sec.5.2 (the shape-witness argument)",
+    ),
+    (
+        "m12 on sm86: predicted G4, ADMITTED, prediction left unedited",
+        lambda: (
+            _gpu_mutant_field("m12-missing-pad", "tests-only", "expected_first_gate"),
+            _gpu_mutant_field("m12-missing-pad", "tests-only", "status"),
+            _gpu_mutant_field("m12-missing-pad", "tests-only", "agreement"),
+        ),
+        ("G4", "admitted", "MISS: admitted"),
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "m04 on sm86: admitted, and byte-identical to the control",
+        lambda: (
+            _gpu_mutant_field("m04-plan-pattern", "tests-only", "status"),
+            _gpu_mutant_field("m04-plan-pattern", "tests-only", "lowered_sha256"),
+            _gpu_mutant_field("m00-control-no-mutation", "tests-only", "lowered_sha256"),
+        ),
+        ("admitted", "e45f3f1dceddc91a", "e45f3f1dceddc91a"),
+        "Tab.3, abstract, Sec.5.2",
+    ),
+    (
+        "m11 on sm86: the full stack's one undecided row is decided here",
+        lambda: (
+            _gpu_delta_field("m11-skipped-k-tile", "full_gate"),
+            _gpu_delta_field("m11-skipped-k-tile", "full_status"),
+        ),
+        ("G4", "caught"),
+        "Tab.3",
+    ),
+    # ---- E1, Table 5 (latency), BOTH hosts ----------------------------------------------------
+    ("E1 total rows (Host A)", lambda: _latency_counts()[0], 31, "Tab.5, Sec.5.4"),
+    ("E1 unavailable rows (Host A)", lambda: _latency_counts()[1], 31, "Tab.5, Sec.5.4"),
+    (
+        "E1 on sm86 (rows, measured, unavailable)",
+        _gpu_block_latency,
+        (31, 24, 7),
+        "Tab.5, Sec.5.4",
+    ),
+    (
+        "E1 on sm86: the empty NOMAD column blames the template, not the GPU",
+        _gpu_nomad_column_reason,
+        True,
+        "Tab.5, Sec.5.4",
+    ),
+    # ---- qkv_proj on sm86 silicon: G4 and the one quotable speedup ---------------------------
+    (
+        "qkv G4 on sm86 (rows, mismatched, max_abs_err)",
+        _gpu_g4_clean,
+        (33, {"0"}, {"0.0625", "0.0"}),
+        "Sec.5.4",
+    ),
+    (
+        "qkv G5 1000x1000x3000 -- the one defensible speedup (n, median, min, max)",
+        lambda: _gpu_speedup("1000x1000x3000"),
+        (11, 1.103, 1.101, 1.109),
+        "Sec.5.4, abstract",
+    ),
+    (
+        "qkv G5 128x1024x3072 is PARITY: ratio straddles 1.0, torch_ms is bimodal",
+        _gpu_parity_is_bimodal,
+        (True, True, 7),
+        "Sec.5.4, abstract",
+    ),
+    (
+        "qkv G5 1x64x64 is launch overhead, recorded and not quoted (n, median, min, max)",
+        lambda: _gpu_speedup("1x64x64"),
+        (11, 1.879, 1.646, 2.05),
+        "Sec.5.4",
+    ),
+    # ---- Trainium on silicon -------------------------------------------------------------------
+    (
+        "trn2 G4 on device (bindings, mismatched, execution, simulated)",
+        _trn2_g4,
+        (3, {"0"}, {"device"}, {"False"}),
+        "Sec.5.3, abstract",
+    ),
+    (
+        "trn2 G5 measured, and speedup deliberately empty",
+        _trn2_g5,
+        ({"True"}, {"nrtpy-device-benchmark"}, {""}),
+        "Sec.5.3",
+    ),
     # ---- E1, cost model ------------------------------------------------------------------------
     ("cost qkv flops", lambda: int(_cost_field("qkv_proj", "flops")), 805306368, "Sec.5.4"),
     (

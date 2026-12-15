@@ -1,4 +1,4 @@
-"""G2 verifier: slot discipline, loop-dependent memory safety and deadlock freedom.
+"""G2 verifier: slot discipline, memory safety, deadlock freedom and symbolic equivalence.
 
 Every check is phrased in PKIR names (`A.full`, buffer and step ids, JSON Pointers) and never in
 device instructions, so the same diagnostics serve every backend.
@@ -32,9 +32,19 @@ device instructions, so the same diagnostics serve every backend.
   signal of its slot in program order -- the cyclic wait ordering a mis-rotated pipeline produces,
   where each stage waits for a publication that only a later stage makes. Both are distinct from
   `V-RACE`, which reports a *missing* edge rather than an unsatisfiable one.
+* **Equivalence** (`V-EQUIV`, `nomad.verifier.equiv`). Whether the body computes the function its
+  group's reference computes. The region is instantiated at one small admissible shape and
+  interpreted **exactly** -- each buffer element holds a symbolic expression over symbolic
+  input-tensor elements, canonicalized as a multiset of rational-weighted products, so
+  reassociating or recommuting an accumulation is never a difference and no tolerance exists to
+  tune. Agreement is decided for the probed shape and is **not** a proof for every shape; anything
+  outside the covered class skips, and a skip is not a pass. That module's docstring states the
+  class, and `nomad explain V-EQUIV` states the limit.
 
-Missing pad/mask semantics and numeric equivalence (`V-EQUIV`) are still G4's job, because only a
-reference comparison can decide them.
+What is *not* decided here: rounding. Every `cast`, every buffer `dtype` and the reference's own
+final rounding are treated as the identity, because holding a fused region to an intermediate it
+deliberately never materializes would reject a correct kernel. Floating-point agreement is G4's,
+against the tolerance `difftest.groups` derives.
 
 Step walking is deliberately generic: a step's body is whichever of its model fields is set, and
 anything carrying `var`/`trips`/`body` is treated as a loop. New PKIR v0.2 step kinds (`reduce`,

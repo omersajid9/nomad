@@ -291,14 +291,17 @@ is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
 \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
 
 At \code{7fc0150} the CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite is
-\textbf{66 passed, 4 skipped}. Relative to the midterm commit \code{e8d9b5c}, which recorded 73
-passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8 deleted, and two
-pre-existing files were extended. Nothing was skipped or marked \code{xfail}. One assertion was
-\emph{inverted}, and we flag it rather than counting it as an addition:
-\code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that all four non-linear
-regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being true when
-PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and the online-softmax
-constructs. It is now
+\textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
+environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
+\S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
+reason is the same discipline we apply to gates. Relative to the midterm commit \code{e8d9b5c},
+which recorded 73 passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8
+deleted, and two pre-existing files were extended. Nothing was weakened to pass and nothing is
+marked \code{xfail}. One assertion was \emph{inverted}, which we flag rather than count as an
+addition: \code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
+non-linear regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being
+true when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs. It is now
 \code{test\_attention\_block\_unfused\_is\_admitted\_at\_g1}, which pins the opposite with zero
 diagnostics, \emph{plus} a second test that pins ``no backend template covers this region'' as a G3
 question --- so the check moved gates rather than disappearing.
@@ -704,12 +707,15 @@ GEMM: on the same shape, \code{torch.compile} measures \emph{slower} than eager
 (\code{qkv\_baselines.csv}, 0.44$\times$) --- though we note that that particular CSV cannot be
 traced to a logged command and is the one GPU artifact we treat as uncorroborated.
 
-What can be produced is the analytic estimate, marked \code{estimated=true} on every row. For
-\code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
+What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
+For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
 shared, 16{,}384\,B register, occupancy hint 2 blocks/SM. Of the seven rows in the committed
 cost table, four carry \code{status=unsupported} with the reason ``no estimate: PKIR v0.1 cannot
-express this group''. It is a formula, not a measurement, and it is not calibrated against any
-measured throughput.
+express this group (\code{S-UNSUPPORTED})'' --- a reason string that has gone stale in the same way
+the E1 one did, since those groups are now expressible and it is the \emph{template} that is
+missing; we quote the artifact rather than silently improving it. The estimate is a formula, not a
+measurement, and it is not calibrated against any measured throughput: now that \code{qkv\_proj} is
+timed on both devices, calibrating it is possible and we have not done it.
 
 \subsection{E4: ablation, and the agent}
 \label{sec:agent}

@@ -234,14 +234,60 @@ def norm_gemm_atol(
     return (U16 + _gamma(int(x.shape[-1]), U32)) * worst
 
 
+def sdpa_atol(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, *, causal: bool = False) -> float:
+    """The absolute error a *correct* online-softmax attention realization cannot avoid, bounded.
+
+    Same shape of argument as `norm_gemm_atol`, same cause: the oracle
+    (`reference.block.group_sdpa`) keeps the softmax weights `P` in fp32, because a fused region
+    never materializes them, while every tensor-core realization must round `P` into an f16 MMA
+    operand before `P @ V`. The realization's two reductions are *not* symmetric about this -- the
+    running row sum `l` is accumulated from the fp32 scores and the numerator from the f16
+    operand -- which is exactly what flash-attention does and what the region declares. So for one
+    output element, with `|fl16(P) - P| <= U16 * P`, `P >= 0`, and an fp32 accumulator over the
+    key axis,
+
+        |o_id - ref_id| <= (U16 + gamma_S(U32)) * sum_j P_ij |V_jd| / l_i   (+ terms RTOL covers)
+
+    The difference from `norm_gemm_atol` is in what that sum is proportional to, and it is a
+    structural one worth stating rather than a smaller constant. There, the weights are arbitrary
+    operand magnitudes, so the term grows with the reduction length and no constant can be right.
+    Here `sum_j P_ij / l_i == 1` by construction, so the bound is a *softmax-weighted mean of
+    |V|* -- bounded by `max |V|` however long the key axis is, and smaller the more attention
+    spreads. Over the block's bindings it comes out at 7e-4 to 1.7e-3, i.e. more than ten times
+    below `ATOL`, so this pattern's floor **raises nothing and changes no verdict**. It is
+    recorded anyway because a tolerance that was derived is checkable and a constant that happens
+    to pass is not: if a future schedule rounds something else, or a longer key axis moves the
+    `gamma_S(U32)` term, this function says so instead of the suite quietly still passing.
+
+    What it does *not* catch, per docs/tolerances.md §7.5: `ATOL` sits ~12x above this floor, so
+    there is a band in which a genuine precision defect at a heavily cancelled output element
+    would pass. What holds that band is not the tolerance -- it is G1 refusing a region that
+    declares an f16 accumulator (`S-CAPABILITY` on the declared fp32 tiers) and the source-level
+    obligations the lowering tests pin. The tolerance is the last line, not the first.
+
+    `causal` is accepted to mirror `group_sdpa`'s signature; it only ever *lowers* the bound (a
+    masked position contributes nothing to either side), so the unmasked weights are a safe
+    envelope and are what this returns.
+    """
+    scale = q.shape[-1] ** -0.5
+    scores = (q.float() @ k.float().transpose(-2, -1)) * scale
+    weights = scores.softmax(-1)  # the oracle's own weights: already divided by `l`
+    worst = float((weights @ v.float().abs()).max())  # max_id sum_j P_ij |V_jd| / l_i
+    return (U16 + _gamma(int(q.shape[-2]), U32)) * worst
+
+
 #: Fusion pattern -> the absolute floor *that pattern's realization* provably needs, derived from
 #: the case's own operands. Same keys and argument order as `GROUP_REFERENCES`. A pattern absent
 #: here has no operand-quantization term and keeps `ATOL` alone; a pattern present here is one
 #: whose realization must round an intermediate the oracle deliberately keeps in fp32, and the
 #: floor is how much that costs. The floor only ever *raises* a caller's `atol` (`max` in
 #: `_run_case`): it is what a correct realization cannot do better than, so asking for less is a
-#: false failure, not a stricter test.
-GROUP_ATOL: dict[tuple[str, ...], Callable[..., float]] = {("rmsnorm", "linear"): norm_gemm_atol}
+#: false failure, not a stricter test. A floor below `ATOL` therefore changes no verdict -- see
+#: `sdpa_atol`, which is recorded precisely so that it is checked rather than assumed.
+GROUP_ATOL: dict[tuple[str, ...], Callable[..., float]] = {
+    ("rmsnorm", "linear"): norm_gemm_atol,
+    ("sdpa",): sdpa_atol,
+}
 
 
 def group_case(

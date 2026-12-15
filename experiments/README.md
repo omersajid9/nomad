@@ -226,7 +226,16 @@ marked `estimated`"), so it is the trn2 half of experiment 1 until NEFF timing l
 uv run python experiments/portability/retarget.py --to trn2 --out results/portability
 uv run python experiments/portability/retarget.py --to sm86     # no-op retarget: self-test
 uv run python experiments/portability/retarget.py --to trn2 --device-spec path/to/spec.yaml
+
+# the fused region, as its own task: writes retarget_norm_qkv*.csv instead of retarget*.csv
+uv run python experiments/portability/retarget.py --to trn2 --task norm_qkv
 ```
+
+`--task` selects the region under test. The default is the tiled GEMM and lands in
+`retarget.csv` / `retarget_summary.csv`; `--task norm_qkv` is the RMSNorm-fused-into-GEMM region and
+lands in `retarget_norm_qkv.csv` / `retarget_norm_qkv_summary.csv`. The two tasks share every column
+and every arm, so the files are directly comparable — which is the point, because the fused region is
+where the portable spelling stops being sufficient (below).
 
 Builds an admitted `sm86` workspace, writes the target `DeviceSpec` over `devicespec.yaml` **and
 nothing else**, re-pins the harness hash set, then runs every gate in its own fresh process. Files
@@ -247,12 +256,29 @@ After the swap, if a gate rejects, the runner applies the minimal repair the dia
 (`placement-rekey` for `S-PLACEMENT`, `tier-roles` for `S-CAPACITY`/`S-CAPABILITY`) and re-measures,
 so the table reads as a cost ladder rather than a pass/fail.
 
+**`source-recheck` rows: how a retarget is told apart from a fork.** A repair that gets the region
+admitted on the target is only a *retarget* if the repaired document is still admitted on the device
+it came from. Otherwise it is a **fork** — two documents that have to be maintained separately — and
+reporting it as a one-file retarget would be false. So after each repair the runner swaps the
+*source* DeviceSpec back and re-runs that arm's baseline gate on the repaired document. The row
+records what the source device now says:
+
+- **No rejection** (`first_rejecting_gate` empty, reason `the repaired region is still admitted on
+  sm86: one workspace`) — a genuine retarget. One document covers both devices.
+- **A rejection** — a fork. The repair bought the target at the cost of the source, and the row names
+  the code that broke: `S-PLACEMENT` when re-keying `placement` to the target left no entry for the
+  source, `L-TEMPLATE` when a buffer the source's template needed in registers was moved to scratch.
+
+The GEMM task gained three such rows (`retarget_summary.csv`): two `as-scaffolded` placement-rekey
+rows that break the source with `S-PLACEMENT`, and one `default-placement` `tier-roles` row that does
+**not** — the contrast case, and the only phase in either task that is a retarget by this test.
+
 ### `retarget.csv` / `retarget_summary.csv`
 
 | column | meaning |
 |---|---|
 | `arm`, `from_device`, `to_device` | which spelling, and the retarget direction |
-| `phase` | `baseline-<device>`, `retarget-devicespec-only`, `retarget-after-<repair>[+<repair>]` |
+| `phase` | `baseline-<device>`, `retarget-devicespec-only`, `retarget-after-<repair>[+<repair>]`, `source-recheck-after-<repair>[+<repair>]` |
 | `gate`, `verdict`, `codes`, `exit`, `status` | per-gate outcome, each from its own process |
 | `files_changed`, `files_changed_list` | **measured** count and names, relative to the admitted baseline |
 | `pkir_edits` | of those, how many are `kernels/*.pkir.yaml` — the number the proposal wants at 0 |
@@ -266,6 +292,30 @@ so the table reads as a cost ladder rather than a pass/fail.
 The headline — **files changed = 1, PKIR edits = 0** — is the `portable` arm's
 `retarget-devicespec-only` row. Read it next to `first_rejecting_gate`: the *mechanics* of the swap
 cost one file, which is a separate question from whether the retargeted region is admitted.
+
+### What the fused arm measured, stated as the mixed result it is
+
+`retarget_norm_qkv_summary.csv` must not be read as a clean win. The portable spelling does what it
+claims on the mechanics and then the region is rejected anyway, for a reason that is not a
+portability defect. Both halves are in the table:
+
+- **The portable arm retargets for 1 file changed, 0 PKIR edits, 0 plan edits**, and `S-PLACEMENT`
+  drops out of the rejection set entirely — compare `as-scaffolded`'s `S-CAPACITY|S-PLACEMENT` with
+  `portable`'s bare `S-CAPACITY` on the same `retarget-devicespec-only` phase. That is the
+  `portability-contract` doing exactly what it is for.
+- **It is admitted only to `G0` on trn2, and rejected at G1 with `S-CAPACITY`.** The fused region
+  declares five `register`-role buffers totalling **33,024 B** (`examples/norm_qkv.pkir.yaml`), and
+  trn2's `register` role is **256 B** of engine-sequencer scalars.
+
+**That rejection is not a portability leak and must not be filed as one.** The two devices do not
+disagree about how to *spell* the region; they disagree about whether 33 KB of per-tile register
+state exists at all, and on trn2 it does not. No re-keying fixes that, which is why the `tier-roles`
+repair reports `no PKIR field matched, so no minimal edit exists; this rejection is not a re-keying
+problem` rather than silently counting an edit.
+
+The `register`→`scratch` repair then reaches **G2 on trn2** and **breaks sm86's G3** (`L-TEMPLATE`,
+reason `register f32`) — so by the `source-recheck` test above it is a **fork, not a retarget**, and
+is reported as one. The full reasoning is `docs/blockers.md` §B8; it is not restated here.
 
 ---
 

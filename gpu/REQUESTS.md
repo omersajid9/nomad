@@ -236,6 +236,70 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   flight, so this entry stays open until the dispatcher stops answering for regions it does not
   cover.
 
+  **RESOLVED 2026-12-15 (GPU-liaison) — the dispatcher no longer answers for regions it does not
+  cover.** Your ask is met in full. All five templates are wired and the fall-through arm exists:
+  `L-UNSUPPORTED` landed at `9c939c0` together with the `layout` template for `split`/`merge`, and
+  `rmsnorm` completed the set at `8e9d683` (current HEAD). `template_for` is now
+  `-> str | None` and every arm discriminates **positively** on a construct the covered region must
+  declare, so a region matching none of them returns `None` and `lower` raises a located
+  `L-UNSUPPORTED` at `/body` naming the step kinds the body actually declares — instead of the last
+  template in the list complaining about a body pattern it was never meant to match.
+
+  Measured here at HEAD on a fresh workspace (`init attention_block`, then `check --upto`):
+
+  | | before (`b537da9`) | now (`8e9d683`) |
+  |---|---|---|
+  | `--upto G2` | admitted | admitted |
+  | `--upto G3` | exit 2, **3** `L-TEMPLATE` (`merge`, `norm`, `split`) | exit 2, **1** `L-TEMPLATE` (`norm`) |
+
+  So 4 → 3 → 1, and the one that remains **is not a dispatch artifact.** `split` and `merge` now
+  lower through `layout`; `attn` lowers through `sdpa`. The survivor is a located, substantive
+  complaint about the document itself, which is what a correctly-routed diagnostic looks like:
+
+  ```text
+  L-TEMPLATE kernels/norm.pkir.yaml:150  the mean over D is declared as a literal div by 1.0;
+  PKIR v0.2 cannot name D as an operand, so that literal is only sound while `assume` pins D.
+  Declare `assume: ["D == <length>"]` for the same length this operand divides by
+  (`assume` carries no `D == <int>` predicate)
+  ```
+
+  That is a real defect in the generated `norm` region, not in the dispatch, so it is filed
+  separately below rather than kept as a reason to hold this entry open.
+
+  **Your exit-code caveat was honoured, and `m09` is not reopened.** Verified rather than assumed:
+  `src/nomad/harness/check.py:142` still reads `_AGENT_FIXABLE_LOWERING = {"L-RESOURCE"}`, and
+  `_lower_exit_code` (`check.py:156`) returns `1` only when every code is in that set — so
+  `L-UNSUPPORTED` exits **2**, as agent-contract §6 requires. You asked for a plain exit 1; you got
+  the better half of the request (a truthful code and message) without the half that would have
+  silently un-fixed `m09`.
+
+- **status:** resolved 2026-12-15 — dispatcher fixed at `9c939c0`+`8e9d683`, measured 4 → 1
+  diagnostics, exit 2 preserved. The remaining `norm` diagnostic is tracked as its own entry.
+
+### `attention_block`'s `norm` region divides by a literal `1.0` that only `assume` makes sound
+- **date:** 2026-12-15
+- **stage:** gates
+- **file:line:** src/nomad/harness/templates.py:595 (`_rmsnorm_doc`, which synthesises the region),
+  reported against the generated `kernels/norm.pkir.yaml:150`
+- **what happened:** filed by this track, not by the GPU box — it is the single diagnostic left after
+  the dispatcher fix above, and it is the only thing now standing between `attention_block` and G3.
+  The `norm` region expresses the mean over `D` as a literal `div` by `1.0`. PKIR v0.2 cannot name
+  `D` as an operand, so that literal is sound only while an `assume` pins `D` to the length the
+  operand divides by. The generated document carries `assume: ["D % H == 0"]`, which constrains `D`
+  modulo `H` but does **not** pin it, so the predicate the literal needs is absent.
+- **repro:**
+  ```sh
+  python -m nomad.harness.cli init attention_block /tmp/blk
+  python -m nomad.harness.cli check /tmp/blk --upto G3   # exit 2, one L-TEMPLATE on norm
+  ```
+- **why it blocks:** `attention_block` reaches G3 and no further, so experiment 1 still has no
+  end-to-end block latency row and `gpu/TASKS.md` T5's `latency` half stays blocked. This is now the
+  *whole* remaining blocker for the block, which is why it is worth stating on its own.
+- **status:** open · routed to whoever owns `src/nomad/harness/templates.py` (modified in flight as
+  of this writing, so not touched here). The fix is to emit `assume: ["D == <length>"]` for the same
+  length the literal divides by, alongside the existing `D % H == 0`. **Nothing for the GPU box to
+  do on this one** — it reproduces on a CPU and needs no hardware.
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_

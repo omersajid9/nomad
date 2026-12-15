@@ -1,6 +1,38 @@
-# Pipeline status: QKV end to end, full block still PKIR v0.2
+# Pipeline status: QKV end to end on two devices; the full block lowers on sm86
 
-**Updated 2026-11-15** after merging `origin/hkohli/lower-cuda` and wiring the gate stack.
+**Updated 2026-12-15.** Supersedes the 2026-11-15 note below, which was written when the block was
+blocked at G1 and PKIR could not express attention at all.
+
+## Headline
+
+**All six regions of `attention_block` now lower on sm86.** Measured on a fresh
+`attention_block / sm86 / unfused` workspace: `nomad check --upto G3` reports **`admitted at
+lower`**, emitting `.cu` and `.ptx` for `qkv`, `norm`, `attn`, `split`, `merge` and `out`. Five CUDA
+templates are registered: `tiled_gemm`, `fused_norm_gemm`, `sdpa`, `rmsnorm`, `layout`.
+
+Two document edits are required, and both are *scaffold placeholders* rather than template gaps —
+the `norm` region needs `assume: ["D == <n>"]` and its literal mean divisor set to the same `n`,
+because PKIR v0.2 cannot name a tensor extent as an `elementwise` operand. The G3 diagnostic names
+both repairs, and narrows on the second attempt rather than repeating itself (it goes from "`assume`
+carries no `D == <int>` predicate" to "`assume` carries `D == 1024`" while the operand still divides
+by 1.0). This is the top item for a v0.3→v0.4 schema change; see `docs/portability-contract.md`.
+
+**On Trainium**, `qkv_proj` is admitted through **G5 on real silicon** (`provenance.execution:
+device`), with G4 correctness and G5 latency both measured — see `docs/blockers.md` §B1. The fused
+region reaches only G0 on trn2, for a reason that is *not* a portability leak; see §B8.
+
+### What is NOT established
+
+- **No block kernel has executed.** This host has no NVIDIA GPU. Compilation is not correctness, and
+  the fused region's 3-mismatches-in-393,216 on real hardware is the standing reminder.
+- **The block has no G4 or G5 row anywhere**, so there is no end-to-end block latency number yet.
+- The attention template's predicted occupancy is ~8% (66 KB shared per block, 128 threads), so
+  against FlashAttention it is expected to lose. That is the document's tile choice, which an agent
+  can change, not a template limit.
+
+---
+
+## The 2026-11-15 note, kept for history
 
 ## What now works
 
