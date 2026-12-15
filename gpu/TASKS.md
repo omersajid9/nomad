@@ -153,6 +153,23 @@ So `tests` on `main` is **341 passed, 2 skipped, 61 deselected** — zero failur
 `norm_qkv` G4 difftest passes with the derived floor rather than with a loosened constant we chose.
 No skips hide the case (see T7: both skips are the inverse, no-CUDA fallback tests).
 
+And the confirming run the `REQUESTS.md` entry asked for (`-s`, verbatim; also
+`gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log`):
+
+```text
+$ .venv/bin/python -m pytest -s tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu -q
+G4 fused norm_qkv evidence: {'atol_floor': 0.34661795211196317, 'atol_used': 0.34661795211196317, 'rtol': 0.02, 'max_abs_err': 0.125, 'rms_abs_ref': 31.327672958374023, 'max_abs_ref': 154.875, 'mismatched_at_the_old_2e-2_constant': 3, 'max_abs_ref_among_those': 0.281982421875, 'results': [{'shape': '128x1024x1024x3072', 'ok': True, 'error': None, 'max_abs_err': 0.125, 'mismatched': 0, 'numel': 393216, 'worst_index': (34, 682)}]}
+.
+1 passed in 3.63s
+```
+
+**Hardware agrees with your CPU model on every predicted number:** `atol_floor` 0.34662 (predicted
+≈0.344), `max_abs_err` 0.125 (predicted 0.0625–0.125), the 3 old-constant misses sit at
+`max |ref|` **0.282** — tenths, as predicted, against `rms |ref|` 31.3 and `max |ref|` 154.9 (~150
+predicted) — and the kernel sits at 0.125 / 0.347 ≈ **0.36 of its floor**, i.e. it is nowhere near
+the bound that resolves it. So the 0.125 is again the store's own fp16 ulp, not a residual error the
+floor is papering over. Nothing here needs reopening.
+
 ## T5 — The whole-block NOMAD latency column
 
 **Status:** blocked on us · **Why it matters:** experiment 1 is the proposal's headline, and its

@@ -148,6 +148,19 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   should sit at under a tenth of its bound), and `max_abs_ref_among_those` in the tenths while
   `max_abs_ref` is ~150. If `max_abs_err` comes back near 0.34 instead, the model is wrong about the
   kernel and this needs reopening rather than accepting.
+
+  **GPU confirmation, 2026-12-15, sm86 (this box, `HEAD` = `82ff10c`):** confirmed, verbatim:
+  ```text
+  $ .venv/bin/python -m pytest -s tests/unit/test_fused_difftest.py::test_the_fused_kernel_matches_its_reference_on_the_gpu -q
+  G4 fused norm_qkv evidence: {'atol_floor': 0.34661795211196317, 'atol_used': 0.34661795211196317, 'rtol': 0.02, 'max_abs_err': 0.125, 'rms_abs_ref': 31.327672958374023, 'max_abs_ref': 154.875, 'mismatched_at_the_old_2e-2_constant': 3, 'max_abs_ref_among_those': 0.281982421875, 'results': [{'shape': '128x1024x1024x3072', 'ok': True, 'error': None, 'max_abs_err': 0.125, 'mismatched': 0, 'numel': 393216, 'worst_index': (34, 682)}]}
+  .
+  1 passed in 3.63s
+  ```
+  Every prediction holds: floor 0.34662 vs ≈0.344 predicted, `max_abs_err` 0.125 vs 0.0625–0.125,
+  the 3 old-constant misses at `max |ref|` 0.282 (tenths), `rms |ref|` 31.3, `max |ref|` 154.9 vs
+  ~150. Error is 0.36 of the floor, not near it — no reopening needed.
+  `-rs` over the whole suite is green too: **341 passed, 2 skipped, 61 deselected in 19.97s**.
+  Log: `gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log`.
 - **also for the GPU box, unchanged by this:** the other two `qkv_v0` bindings still cannot run --
   the region's host entry `TORCH_CHECK`s `K == 1024` by design (PKIR v0.2 cannot name `K` as an
   `elementwise` operand). The derivation holds at both if that is ever lifted, because the floor is

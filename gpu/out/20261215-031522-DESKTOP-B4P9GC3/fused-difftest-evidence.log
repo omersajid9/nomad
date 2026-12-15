@@ -1,0 +1,4 @@
+
+G4 fused norm_qkv evidence: {'atol_floor': 0.34661795211196317, 'atol_used': 0.34661795211196317, 'rtol': 0.02, 'max_abs_err': 0.125, 'rms_abs_ref': 31.327672958374023, 'max_abs_ref': 154.875, 'mismatched_at_the_old_2e-2_constant': 3, 'max_abs_ref_among_those': 0.281982421875, 'results': [{'shape': '128x1024x1024x3072', 'ok': True, 'error': None, 'max_abs_err': 0.125, 'mismatched': 0, 'numel': 393216, 'worst_index': (34, 682)}]}
+.
+1 passed in 2.22s
