@@ -4,6 +4,11 @@ v0.2 widens v0.1 additively (``docs/portability-contract.md`` §3, §9): placeme
 worker-generic with the CUDA spellings kept as aliases, ``buffers.*.tier`` may name a portable
 tier *role*, ``placement`` accepts the reserved ``default`` key, and ``reduce`` / ``broadcast`` /
 ``elementwise`` / ``layout`` join ``fill`` / ``copy`` / ``matmul`` / ``for`` as step branches.
+
+v0.3 adds the two constructs the fused attention region needs (contract §10), again additively:
+``buffers.*.carry`` declares loop-carried running state (online softmax's row max and row sum),
+and ``rescale`` / ``mask`` join the step branches -- the per-trip rescale of carried state, and a
+tile masked by an affine predicate over bound tile-local indices.
 """
 
 from __future__ import annotations

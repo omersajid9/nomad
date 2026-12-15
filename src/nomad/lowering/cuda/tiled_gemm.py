@@ -140,9 +140,23 @@ class GemmRegion:
         return self.warps[0] * self.warps[1] * SM86.threads_per_warp
 
     @property
-    def shared_bytes(self) -> int:
+    def smem_parts(self) -> tuple[int, ...]:
+        """Shared bytes per buffer, in declaration order (docs/pkir-spec.md §6's footprint)."""
         bm, bn, _ = self.tile
-        return 2 * self.stages * (bm * self.lda + bn * self.ldb) + self.epilogue_bytes
+        return (
+            2 * self.stages * bm * self.lda,
+            2 * self.stages * bn * self.ldb,
+            self.epilogue_bytes,
+        )
+
+    @property
+    def shared_bytes(self) -> int:
+        return sum(self.smem_parts)
+
+    @property
+    def shared_bytes_aligned(self) -> int:
+        """`shared_bytes` with each buffer's base rounded up to 16 B, which is what a launch asks."""
+        return sum(-(-part // 16) * 16 for part in self.smem_parts)
 
     @property
     def epilogue_bytes(self) -> int:
@@ -357,7 +371,7 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
         "L-RESOURCE",
     )
     _expect(
-        region.shared_bytes <= target.max_shared_bytes,
+        region.shared_bytes_aligned <= target.max_shared_bytes,
         "/buffers",
         f"{region.shared_bytes} B of shared memory exceeds "
         f"memory_tiers.shared.max_per_block_bytes {target.max_shared_bytes} B",
@@ -431,6 +445,91 @@ def _load(buf: str, ld: str, src: str, rows: str, row0: str, async_copy: bool, p
     if pad:
         return f"{guard}*reinterpret_cast<uint4*>({smem}) = ok ? {load} : make_uint4(0, 0, 0, 0);"
     return f"*reinterpret_cast<uint4*>({smem}) = {load};  // no pad declared: unguarded"
+
+
+#: One shared buffer to declare: (C type, name, C++ dimensions, bytes, static alignment).
+SmemDecl = tuple[str, str, str, int, int]
+
+
+def smem_block(decls: list[SmemDecl], dynamic: bool) -> str:
+    """The kernel's shared-memory declarations, static or sliced out of one dynamic block.
+
+    Over 48 KiB a `__shared__` array does not compile, so a region whose footprint G1 admitted
+    against `memory_tiers.shared.max_per_block_bytes` (101,376 B on sm86) has to take its shared
+    memory dynamically and have the host raise `cudaFuncAttributeMaxDynamicSharedMemorySize`.
+    Emitting that above the static limit is what makes G1's ceiling and G3's agree.
+    """
+    if not dynamic:
+        return "\n".join(
+            f"  __shared__ __align__({align}) {ctype} {name}{dims};"
+            for ctype, name, dims, _size, align in decls
+        )
+    lines = [
+        "  // The declared footprint is over the 48 KiB static limit, so shared memory is taken",
+        "  // dynamically; the host raises cudaFuncAttributeMaxDynamicSharedMemorySize to match.",
+        "  extern __shared__ __align__(16) char nomad_smem[];",
+    ]
+    offset = 0
+    for ctype, name, dims, size, _align in decls:
+        rest = dims[dims.index("]") + 1 :] if dims else ""
+        base = "nomad_smem" if offset == 0 else f"nomad_smem + {offset}"
+        if rest:
+            lines.append(
+                f"  {ctype} (*{name}){rest} = reinterpret_cast<{ctype} (*){rest}>({base});"
+            )
+        else:
+            lines.append(f"  {ctype}* {name} = reinterpret_cast<{ctype}*>({base});")
+        offset += -(-size // 16) * 16
+    return "\n".join(lines)
+
+
+def smem_setup(kernel: str, bytes_: int, dynamic: bool) -> tuple[str, str]:
+    """`(host prologue, launch argument)` for the kernel's shared memory."""
+    if not dynamic:
+        return "", "0"
+    return (
+        f"  C10_CUDA_CHECK(cudaFuncSetAttribute({kernel},\n"
+        f"      cudaFuncAttributeMaxDynamicSharedMemorySize, {bytes_}));\n",
+        str(bytes_),
+    )
+
+
+def _epilogue(r: GemmRegion, target: CudaTarget, store: str) -> str:
+    """The epilogue block: the declared scratch tile, or a per-warp fragment staging when merged."""
+    if not r.merged_epilogue:
+        out_wait = (
+            "__syncthreads();  // epilogue `full`: every warp's fragments are in Cs"
+            if r.out_edge
+            else "// the store declares no `full` wait: none emitted"
+        )
+        return f"""#pragma unroll
+  for (int i = 0; i < FM; ++i)
+#pragma unroll
+    for (int j = 0; j < FN; ++j)
+      wmma::store_matrix_sync(&Cs[warp_m * WM + i * MMA_M][warp_n * WN + j * MMA_N], acc[i][j],
+                              LDC, wmma::mem_row_major);
+  {out_wait}
+  for (int idx = tid; idx < BM * BN; idx += THREADS) {{
+    const int r = idx / BN, c = idx % BN;
+    {store}
+  }}"""
+    return f"""  // Merged epilogue (`copy {{src: acc, dst: <tensor>}}`): the document declares no scratch
+  // tile, so each warp stages one MMA fragment at a time -- the sm86 realization of a
+  // register -> memory accumulator move (pkir-spec §4) -- and writes it out converted and masked.
+  const int lane = tid % {target.threads_per_warp};
+#pragma unroll
+  for (int i = 0; i < FM; ++i)
+#pragma unroll
+    for (int j = 0; j < FN; ++j) {{
+      wmma::store_matrix_sync(&Fs[warp][0][0], acc[i][j], LDC, wmma::mem_row_major);
+      __syncwarp();  // the fragment is in this warp's staging tile
+      for (int idx = lane; idx < MMA_M * MMA_N; idx += {target.threads_per_warp}) {{
+        const int r = warp_m * WM + i * MMA_M + idx / MMA_N;
+        const int c = warp_n * WN + j * MMA_N + idx % MMA_N;
+        {store}
+      }}
+      __syncwarp();  // the staging tile is free for the next fragment
+    }}"""
 
 
 def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:

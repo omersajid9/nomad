@@ -320,3 +320,207 @@ row max/sum). Footprint accounting treats rank-1 like any other buffer.
 
 These are named here only so nobody designs them into v0.2 by accident. They arrive after the
 `reduce`/`elementwise` constructs are green on both backends.
+
+## 10. PKIR v0.3 constructs: carried state and predicated tiles (frozen schema)
+
+§9.6 deferred two constructs until `reduce`/`elementwise` were green on both backends. They are
+green, so these land here. Together they make the **fused attention region** (`RMSNorm → QKV →
+SDPA → out-proj`) expressible as PKIR: without carried state, online softmax needs a second pass
+over the scores; without a predicate, a causal tile has to be cut into rectangles.
+
+As in §9, the **schema and the G1 static checks** are owned by the NEUTRAL/SDPA track; the two
+lowerings code against exactly these shapes. Both additions are **additive**: `carry` defaults to
+`false`, the two step kinds are new `Step` branches with the same `wait`/`signal` slot fields as
+`copy`/`matmul`, and every v0.1/v0.2 document keeps its meaning byte-for-byte.
+
+### 10.1 `carry` — loop-carried running state
+
+```yaml
+buffers:
+  m:   {tier: scratch,     shape: [tile.m], dtype: f32, carry: true}   # running row max
+  l:   {tier: scratch,     shape: [tile.m], dtype: f32, carry: true}   # running row sum
+  acc: {tier: accumulator, shape: [tile.m, tile.k], dtype: f32, carry: true}
+```
+
+`carry: true` declares that the buffer holds **one running value that survives every trip of the
+loop that updates it**, instead of being re-initialized per trip. That is the whole construct: the
+proposal's online softmax is exactly "a max and a sum carried across K-trips, with a rescale".
+
+Why a buffer flag and not a separate `state:` block: everything else a running value needs — a
+tier, a shape, a dtype, a footprint — is already a buffer's, and `reduce`/`broadcast`/
+`elementwise` already read and write buffers by name. A second declaration would double the
+grammar and force every step to know two namespaces. The flag adds exactly the one fact the
+checker cannot otherwise infer: *this buffer's value crosses a trip boundary*.
+
+**"Register-resident" is a realization, not the contract.** The spec calls this
+"register-resident running state" after its CUDA form. The portable contract is weaker and is
+deliberately so: the state is *resident for the region and carried across trips*, and which tier
+holds it stays a schedule decision like every other `buffers.*.tier`. A device whose `register`
+role holds only scalars (so no tile or vector buffer can live there at all) must be able to carry
+the same state in its `scratch` or `accumulator` tier, so **G1 does not constrain a carried
+buffer's tier.** Constraining it to the `register` role would make the construct unportable, which
+is the exact failure §0 exists to remove.
+
+A carried buffer may not declare `stages`: staging rotates a slot array per trip, which is the
+opposite of carrying one value across trips. Both keys together is `P-SCHEMA`.
+
+#### What G1 proves about a carried buffer
+
+Let its **carrying loop** be the innermost `for` enclosing the first step that writes it. Writes
+are the `dst` of any step and the `acc` of a `matmul`; reads are `src`, `a`, `b`, `operand` and
+`factor`. For every buffer declared `carry: true`:
+
+|obligation|diagnostic|located at|
+|---|---|---|
+|some step **inside a loop** writes it — otherwise it is loop-invariant and `carry` is a false declaration|`S-CAPABILITY`|`/buffers/<name>/carry`|
+|some step **outside that loop and before it** writes it — the initialization|`S-CAPABILITY`|`/buffers/<name>/carry`|
+|**no `fill` inside the carrying loop** targets it — a `fill` sets a constant, which destroys the carry every trip|`S-CAPABILITY`|the offending `fill`'s `dst`|
+|some step **reads** it — otherwise the carry is dead|`S-CAPABILITY`|`/buffers/<name>/carry`|
+
+Three honest notes on this table, because a checker that rejects a valid program is worse than
+none:
+
+1. **"updated exactly once per trip" is not the obligation, and must not be.** A running
+   accumulator is legitimately written *twice* per trip — once by the `rescale` and once by the
+   `matmul` that accumulates into it. The defect that "exactly once" was aiming at is
+   *re-initialization*, which row 3 catches exactly and decidably.
+2. **"read after the loop" is not the obligation either.** A running row max is consumed only
+   *inside* the loop, by the rescale factor it computes; requiring a read after the loop would
+   reject a correct flash-attention region. G1 therefore proves the decidable half — the carry is
+   consumed somewhere — and whether the epilogue actually normalizes by the carried denominator is
+   a numeric fact only G4's differential test can judge.
+3. No new `S-*` code is introduced. `S-CAPABILITY` is already this file's code for "the region is
+   structurally not something this stack can run" (`unknown role`, `fill destination is not a
+   buffer`, `loop variable shadows an existing name`), and every message below names the PKIR
+   pointer and the repair.
+
+### 10.2 `rescale` — scale carried state by a per-row vector
+
+```yaml
+- rescale:
+    role: <role name>
+    dst: <buffer[slice]>        # must be declared `carry: true`; rescaled in place
+    factor: <buffer[slice] | float>
+    axis: row | col             # row = one factor per row (indexes axis 0)
+    op: mul | div               # optional, default `mul`
+    wait: [...]
+    signal: [...]
+```
+
+Semantics, for `axis: row`: `dst[i, j] ← dst[i, j] ∘ factor[i]`, where `∘` is `op`. For
+`axis: col` the factor indexes axis 1. A rank-1 `dst` takes `axis: row` and the operation is
+elementwise. A float `factor` scales uniformly.
+
+Why this is not `broadcast` + `elementwise mul`: it is, *semantically* — and that composition is
+the right spelling for an ordinary tile (§9.2/§9.3). What it is not is the same program. The
+composition materializes a full tile-shaped buffer of the broadcast factor, which is precisely
+what an online-softmax region must not do: the factor is one value per row, the target is carried
+accumulator state, and the per-trip rescale is the step whose cost the whole construct exists to
+avoid. `rescale` names that read-modify-write directly, so both backends can realize it inside
+their accumulator tier with no staging buffer, and so the checker has a single step to hang the
+carry obligations on.
+
+`rescale` requires **no new capability**: it is a multiply (or divide) by a broadcast operand, and
+every device that can run §9's `elementwise` can run it. Restricting `dst` to a carried buffer is
+deliberate — for a non-carried tile, use `broadcast` + `elementwise`.
+
+G1 checks, beyond the shared role/slot checks:
+
+|check|code|
+|---|---|
+|`dst` names a declared buffer|`S-CAPABILITY`|
+|`dst` is declared `carry: true`|`S-CAPABILITY`|
+|`axis` is in range for `dst`'s rank (`col` on a rank-1 `dst` is not)|`S-SLICE`|
+|a buffer `factor` is rank-1, or rank-2 with a unit axis|`S-SLICE`|
+|the `factor`'s length equals `dst`'s extent on the axis `axis` names|`S-SLICE`|
+
+### 10.3 `mask` — a tile masked by a predicate
+
+```yaml
+- mask:
+    role: <role name>
+    src: <buffer[slice]>        # optional; absent means in place (src = dst)
+    dst: <buffer[slice]>
+    index: [q_idx, k_idx]       # one name per axis of `dst`, in axis order
+    where: "bm*tile.m + q_idx >= kt*tile.n + k_idx"
+    value: -.inf                # written where the predicate is FALSE
+    wait: [...]
+    signal: [...]
+```
+
+Semantics: `dst[i0, i1, ...] ← src[i0, i1, ...] if where else value`, with `index[a]` bound to the
+tile-local index of axis `a` of `dst`. A causal mask is the one-liner above: `index` names the
+query and key axes of the score tile, and `where` states the condition in **global** coordinates,
+built from the block and loop indices the region already has in scope. Nothing else in the grammar
+changes — a slice stays rectangular, and the predicate is what makes the *tile* non-rectangular.
+
+This is §3's slice grammar extended by an explicitly **bound** index, which matters: writing the
+predicate over free names inside the slice string would leave "what is `q_idx`?" to each lowering
+to guess. `index` binds it to an axis, once, in the document.
+
+`where` is an ordinary PKIR affine predicate (spec §3's expression grammar: comparisons, `&&`,
+`||`, `!`), so it needs no new expression support. Its free names may be the `index` names,
+`params`, `tile.*`, `bm`/`bn`, and any enclosing loop variable.
+
+**`mask` (the step) is not `copy`'s `mask: true` (the flag).** The flag predicates a store on the
+*destination tensor extent* — the ragged-edge rule from v0.1. The step predicates a tile on an
+*affine condition over its own indices*. They compose; neither replaces the other.
+
+No capability gates `mask`. A predicated select is realizable on every target, and this file's
+standing rule (§9.3's note, and `static.py`'s comment on `copy_engines`) is that a *realization
+strategy* is not an admission gate: a backend that cannot realize one says so at G3 with
+`L-TEMPLATE`, never at G1.
+
+G1 checks, beyond the shared role/slot checks:
+
+|check|code|
+|---|---|
+|`index` names one name per axis of `dst`|`S-SLICE`|
+|`index` names are distinct|`S-CAPABILITY`|
+|no `index` name shadows a `param`, `tile.*`, `bm`/`bn` or an enclosing loop variable|`S-CAPABILITY`|
+|`where` parses, and is a **predicate** (a comparison or a boolean combination), not an arithmetic expression|`S-SLICE`|
+|`where` uses only the names above|`S-SLICE`|
+|`src` and `dst` name the same rectangle, when both are given|`S-SLICE`|
+
+**Numerics, which is G4's to judge, not G1's.** `value: -.inf` makes the subsequent `exp` return
+exactly zero, which is what a masked softmax means. A row in which *every* element is masked then
+has no finite maximum, and `exp(m - m)` on two infinities is NaN. With `where: q_idx >= k_idx` and
+equal query/key tiling the diagonal tile always has unmasked elements, but a tile strictly above
+the diagonal is entirely masked, and a region must not visit one (a causal schedule stops the
+K-loop at the diagonal). That is a schedule obligation the differential test judges; G1 cannot see
+it, and does not pretend to.
+
+### 10.4 The worked region
+
+`examples/sdpa.pkir.yaml` is the normative online-softmax region (carried `m`/`l`/`acc`, a
+`rescale` per trip, no mask — the reference block's `attn` op is `causal: false`), and
+`examples/sdpa_causal.pkir.yaml` is the same region plus the one `mask` step, so a lowering author
+can read the causal variant as a diff. Both are written with portable tier **roles** and a
+`default` placement, so they retarget with zero PKIR edits.
+
+### 10.5 Two G1 checks the mutation study found missing
+
+Neither is an SDPA construct; both are static facts about any document that the CUDA template was
+catching at G3 by string match, which means the NKI backend was not catching them at all
+(`mutants/manifest.yaml` predicts G1 for both). Both reuse `S-CAPABILITY`, which is the code the
+manifest already predicts, and both carry a `hint` naming the repair.
+
+1. **Co-consumed staged buffers agree on `stages`** (`m07-stages-mismatch`). Among the operand
+   buffers of one `matmul`, those that declare `stages` must declare the *same* depth: one
+   consumer cannot drain two slot arrays of different lengths per trip. Operands that declare no
+   `stages` are exempt — mixing a staged operand with an unstaged one is legal and the fused
+   RMSNorm→GEMM region does exactly that. Located at the disagreeing buffer's own `stages` key.
+
+2. **Buffer row strides respect the device's alignment rules** (`m08-bad-stride`). Two rules, each
+   **skipped when the DeviceSpec omits its input** (§7):
+   - a declared `stride[0]`, in bytes, must be a multiple of `copy_engines.chunk_bytes` — the
+     granule a tile copy moves, which is why the reference region pads its rows to
+     `tile.k + 8` halves;
+   - a `matmul` operand's leading dimension (its `stride[0]`, or its row width when no stride is
+     declared), in elements, must be a multiple of `capabilities.matmul.ldm_multiple` when the
+     device declares one. `trn2.yaml` deliberately declares none, so the rule is not applied there
+     rather than guessed.
+
+   The first rule is applied only to a buffer that *declares* a stride, because `stride` is by
+   definition the padding a lowering must preserve (spec §3); an implied row width of a rank-1
+   statistic vector is not a copy granule and is not checked against one.
