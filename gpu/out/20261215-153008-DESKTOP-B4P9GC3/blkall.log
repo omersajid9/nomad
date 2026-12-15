@@ -1,0 +1,29 @@
+# 2026-12-15T15:34:17-06:00
+# cmd: block_all
+
+/home/hk/nomad/gpu/out/20261215-153008-DESKTOP-B4P9GC3/blkall
+admitted at timing
+report: /home/hk/nomad/gpu/out/20261215-153008-DESKTOP-B4P9GC3/blkall/diagnostics/latest.json
+# ALL declared bindings, one document per (region, binding):
+#   10 documents across 6 regions for [1024, 256]: norm(2) qkv(1) split(2) attn(2) merge(2) out(1)
+
+# nomad check --upto G5: exit 0, admitted at timing
+# regions emitting CUDA (10): attn.attn_d1024.cu attn.attn_d256.cu merge.merge_d1024.cu merge.merge_d256.cu norm.norm_d1024.cu norm.norm_d256.cu out.cu qkv.cu split.split_d1024.cu split.split_d256.cu
+# no diagnostics: every region passed this gate
+
+# G4 per region and binding:
+  attn    2x16x77x64x2x2     ok   0/157696 differ, max_abs_err 0.00048828125  [atol=0.02 rtol=0.02]
+  attn    1x8x8x32x1x1       ok   0/2048 differ, max_abs_err 0.0009765625  [atol=0.02 rtol=0.02]
+  merge   2x16x77x64         ok   0/157696 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  merge   1x8x8x32           ok   0/2048 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  norm    154x1024x1024      ok   0/157696 differ, max_abs_err 0.00390625  [atol=0.02 rtol=0.02]
+  norm    8x256x256          ok   0/2048 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  out     154x1024x1024      ok   0/157696 differ, max_abs_err 0.0625  [atol=0.02 rtol=0.02]
+  out     8x256x256          ok   0/2048 differ, max_abs_err 0.000244140625  [atol=0.02 rtol=0.02]
+  qkv     154x1024x3072      ok   0/473088 differ, max_abs_err 0.0625  [atol=0.02 rtol=0.02]
+  qkv     8x256x768          ok   0/6144 differ, max_abs_err 0.0078125  [atol=0.02 rtol=0.02]
+  split   154x3072           ok   0/473088 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+  split   8x768              ok   0/6144 differ, max_abs_err 0.0  [atol=0.02 rtol=0.02]
+
+# oracle: {'backend': 'cuda', 'runner': 'lowered CUDA extension', 'execution': 'device', 'simulated': False}
+# wrote /home/hk/nomad/gpu/out/20261215-153008-DESKTOP-B4P9GC3/block_g5_all.json
