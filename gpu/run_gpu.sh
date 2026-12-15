@@ -204,11 +204,27 @@ if wants latency; then
 fi
 
 if wants mutants; then
-  # Worth running without a GPU too (it re-checks the static/verify gates), but the interesting
-  # half is the mutants whose verdict needs a kernel to execute.
   # --out is a DIRECTORY here: the runner emits mutants.csv, summary.csv and gate_delta.csv.
-  stage mutants mutants/ run_py experiments/bug_injection/run_study.py \
-    --out "$OUT/mutants" --workdir "$OUT/work/mutants"
+  # Exit 1 is the study's *result* signal (a mutant was admitted or needs a harness fix), not a
+  # crash: the stage is ok once the CSVs exist, and the note carries the headline counts.
+  say "stage: mutants"
+  start=$(date +%s)
+  log="$OUT/mutants.log"
+  {
+    echo "# $(date -Is)"
+    echo "# cmd: run_study.py --out $OUT/mutants --workdir $OUT/work/mutants"
+    run_py experiments/bug_injection/run_study.py \
+      --out "$OUT/mutants" --workdir "$OUT/work/mutants"
+  } >"$log" 2>&1
+  rc=$?
+  end=$(date +%s)
+  if [ -f "$OUT/mutants/mutants.csv" ] && [ -f "$OUT/mutants/summary.csv" ]; then
+    note=$(awk -F, '$1=="full" && $2=="all" {printf "full %s/%s caught, %s error, %s%%", $4, $3, $7, $8}' \
+      "$OUT/mutants/summary.csv")
+    record mutants ok "$rc" "$((end - start))" mutants/ "$note (study exit $rc)"
+  else
+    record mutants FAILED "$rc" "$((end - start))" mutants/ "study produced no mutants.csv/summary.csv"
+  fi
 fi
 
 if wants portability; then
@@ -227,9 +243,21 @@ if wants sanitizer; then
   elif ! command -v compute-sanitizer >/dev/null 2>&1; then
     skip sanitizer "compute-sanitizer not on PATH (ships with the CUDA toolkit)"
   else
-    stage sanitizer - bash -c "
-      compute-sanitizer --tool memcheck --error-exitcode 1 \
-        '$([ -n "$PY" ] && echo "$PY" || echo python)' -m pytest tests -m gpu -q -x"
+    # Probe first: on WSL2 the sanitizer cannot attach to the device at all ("Failed to
+    # initialize WDDM debugger interface" / "Device not supported"). That is a host limit, not a
+    # kernel finding, so record it as skipped with the real output instead of FAILED.
+    SAN_PY="${PY:-python}"
+    probe_out=$(compute-sanitizer --tool memcheck "$SAN_PY" \
+      -c "import torch; torch.zeros(1, device='cuda')" 2>&1)
+    printf '%s\n' "$probe_out" > "$OUT/sanitizer-probe.log"
+    if printf '%s' "$probe_out" | grep -qE 'Device not supported|Failed to initialize WDDM'; then
+      reason=$(printf '%s' "$probe_out" | grep -m1 'Error:' | sed 's/========= //g')
+      skip sanitizer "compute-sanitizer cannot attach on this host: ${reason:-probe failed}"
+    else
+      stage sanitizer - bash -c "
+        compute-sanitizer --tool memcheck --error-exitcode 1 \
+          '$SAN_PY' -m pytest tests -m gpu -q -x"
+    fi
   fi
 fi
 
