@@ -163,14 +163,8 @@ number on it again until the owning track says so.
 Two tracks are working this right now: one is landing the `attn` template
 (`src/nomad/lowering/cuda/sdpa.py`, with an `sdpa` arm already added to `template_for`), a second has
 just started on `norm` / `split` / `merge` plus the `L-UNSUPPORTED` dispatcher arm you asked for.
-**T5 may flip within the hour.** When it does, this entry will name the commit; until then the status
-line above still says `blocked on us` and that is the only thing you need to check.
-
-**Measured progress, 2026-12-15 (not yet yours to run).** We re-checked an `attention_block`
-workspace on this box a few minutes ago: the `L-TEMPLATE` list is down from four groups to
-**three — `merge`, `norm`, `split`. `attn` now lowers.** So the `sdpa` template is working; it is
-simply not committed yet, which is why the status line is unchanged and why the partial result
-warned about below is the likely shape of your first run.
+**This has now partly happened — see the flip note at the top of this entry.** The `attn` template is
+in at `b537da9`; `merge`, `norm` and `split` are not. Pull and run `--only gates`.
 
 Do not poll `src/` to guess whether it landed — `git pull` and re-read this line. But when it says
 `open`, this is the run, and it needs no further instruction from us:

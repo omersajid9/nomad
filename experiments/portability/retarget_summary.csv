@@ -2,9 +2,12 @@ arm,from_device,to_device,phase,files_changed,files_changed_list,pkir_edits,deep
 as-scaffolded,sm86,trn2,baseline-sm86,0,,0,G3,,,,
 as-scaffolded,sm86,trn2,retarget-devicespec-only,1,devicespec.yaml,0,G0,G1,S-CAPACITY|S-CAPABILITY|S-CAPABILITY|S-CAPABILITY|S-PLACEMENT,,register footprint 16384 B exceeds memory_tiers.register.capacity_bytes 256 B
 as-scaffolded,sm86,trn2,retarget-after-placement-rekey,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,G0,G1,S-CAPACITY|S-CAPABILITY|S-CAPABILITY|S-CAPABILITY|S-CAPABILITY,,register footprint 16384 B exceeds memory_tiers.register.capacity_bytes 256 B
+as-scaffolded,sm86,trn2,source-recheck-after-placement-rekey,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,,G3,S-PLACEMENT,,placement has no entry for the target device 'sm86' and no 'default' entry; found ['trn2']
 as-scaffolded,sm86,trn2,retarget-after-placement-rekey+tier-roles,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,G3,,,,
+as-scaffolded,sm86,trn2,source-recheck-after-placement-rekey+tier-roles,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,,G3,S-PLACEMENT,,placement has no entry for the target device 'sm86' and no 'default' entry; found ['trn2']
 default-placement,sm86,trn2,baseline-sm86 (placement -> `default`),1,kernels/qkv_proj.pkir.yaml,1,G3,,,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost"
 default-placement,sm86,trn2,retarget-devicespec-only,1,devicespec.yaml,0,G0,G1,S-CAPACITY|S-CAPABILITY|S-CAPABILITY|S-CAPABILITY|S-CAPABILITY,,register footprint 16384 B exceeds memory_tiers.register.capacity_bytes 256 B
 default-placement,sm86,trn2,retarget-after-tier-roles,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,G3,,,,
+default-placement,sm86,trn2,source-recheck-after-tier-roles,2,devicespec.yaml;kernels/qkv_proj.pkir.yaml,1,G3,,,,the repaired region is still admitted on sm86: one workspace serves both devices
 portable,sm86,trn2,baseline-sm86 (placement -> `default`; buffer tiers -> portable role names),1,kernels/qkv_proj.pkir.yaml,1,G3,,,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost"
 portable,sm86,trn2,retarget-devicespec-only,1,devicespec.yaml,0,G3,,,,
