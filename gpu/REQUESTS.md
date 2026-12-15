@@ -507,6 +507,39 @@ preserved throughout. Both frozen hashes unmoved: `qkv_proj` `7e58cd27f888da60`,
 `513864c30326524e`. Suite 440 passed, lint and format clean repo-wide. Next boundary is the entry
 immediately above, which is G4's, not G3's.
 
+### New G2 `V-EQUIV` rejects the unpinned `norm`; 3 harness tests still assume it passes
+- **date:** 2026-12-15
+- **stage:** tests
+- **file:line:** `tests/unit/test_fused_difftest.py:478`, `tests/unit/test_harness_workspace.py:242`, `tests/unit/test_harness_workspace.py:280`; verifier at `src/nomad/verifier/equiv.py`
+- **what happened:** at `6fc8f0f`, `.venv/bin/python -m pytest tests -m "not nki" -q` = **3 failed, 457 passed, 2 skipped**. Exact assertions:
+
+  ```text
+  test_a_post_g2_lowering_failure_is_charged_to_the_harness
+    assert run_check(run, upto="G2")[0] == 0        -> 1 == 0
+
+  test_attention_block_unfused_reaches_the_lowering
+    assert code == 2                                 -> 1, "rejected at verify"
+    V-EQUIV kernels/norm.pkir.yaml:216 h[0, 0] at shape B=8, D=64, H=8, S=8: the argument of rsqrt
+    differs: the region's exceeds the reference's by 63/64*x[0,0]^2 + ... (64 terms)
+
+  test_the_block_lowers_once_the_normalized_axis_is_pinned
+    assert [d.code for d in report.bounded()] == ["D-UNAVAILABLE"]
+      -> ['D-CRASH', 'D-MISMATCH', 'D-CRASH', ...]
+  ```
+
+  The first two are the new equivalence check **doing its job**: the scaffold's mean is `div 1.0`
+  without pinning `D`, so G2 now rejects before G3. The tests need to pin `D` in their fixture or
+  assert the `V-EQUIV` rejection. The third is host-dependent: it assumes no CUDA and expects
+  `D-UNAVAILABLE`, but on this box G4 executes and returns the real block diagnostics; it should be
+  `gpu`-marked or branch on `torch.cuda.is_available()`.
+- **repro:** `bash gpu/run_gpu.sh --only tests` at `6fc8f0f` (log:
+  `gpu/out/20261215-043008-DESKTOP-B4P9GC3/tests.log`).
+- **why it blocks:** the suite is red on the only box with G4. It also changes the `gates` row:
+  `attention_block`'s scaffold now stops at **G1** (`G2 V-EQUIV`) rather than the G2 measured at
+  `e636438`; the pinned document still lowers all six regions, so this is the verifier tightening,
+  not a lowering regression.
+- **status:** open
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_
