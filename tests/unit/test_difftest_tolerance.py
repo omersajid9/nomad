@@ -18,7 +18,9 @@ one.
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,8 +47,6 @@ def fused_run(tmp_path: Path) -> Path:
     `graph_norm_qkv()` is the attention block's first two ops on their own, so the plan is a single
     `norm_gemm` group and the derived `GROUP_ATOL` floor applies to it.
     """
-    import shutil
-
     graph_path = tmp_path / "graph.yaml"
     graph_path.write_text(yaml.safe_dump(graph_norm_qkv(), sort_keys=False), encoding="utf-8")
     run = init_run("norm_qkv", tmp_path / "run", graph_path=graph_path)
@@ -75,6 +75,11 @@ def pieces(run: Path) -> tuple[Any, Any, Any, dict[str, Any]]:
 def faithful(x, g, w):
     """The group's own oracle as the candidate: every shape passes, so `ok` is not the subject."""
     return group_norm_gemm(x, g, w, eps=1.0e-6)
+
+
+def stand_in(name: str, fn) -> SimpleNamespace:
+    """A stand-in for a built extension module: one attribute, named like the PKIR kernel."""
+    return SimpleNamespace(**{name: fn})
 
 
 # ------------------------------------------------------------------- `compare` records both
@@ -107,7 +112,7 @@ def test_a_crash_records_no_tolerance() -> None:
     assert ShapeResult("s", ok=False, error="TypeError: boom").rtol is None
 
 
-def test_a_mismatch_records_the_threshold_it_failed(tmp_path: Path) -> None:
+def test_a_mismatch_records_the_threshold_it_failed() -> None:
     """The case the record exists for: a rejection must say what it was rejected against."""
 
     y, ref = torch.tensor([1.0]), torch.tensor([2.0])
@@ -132,7 +137,7 @@ def test_the_fused_group_records_its_derived_floor_not_the_constant(tmp_path: Pa
     bindings = shape_bindings(task)
 
     results = run_group(
-        type("M", (), {"norm_qkv": staticmethod(faithful)}),
+        stand_in("norm_qkv", faithful),
         "norm_qkv",
         graph,
         plan,
@@ -145,9 +150,10 @@ def test_the_fused_group_records_its_derived_floor_not_the_constant(tmp_path: Pa
     floors = [group_case(graph, plan, group, b, device="cpu").atol_floor for b in bindings]
     assert [result.atol for result in results] == [max(ATOL, floor) for floor in floors]
     assert all(result.rtol == RTOL for result in results)
-    # Not a constant: two of the three bindings are above `ATOL`, and they differ from each other.
-    above = [floor for floor in floors if floor > ATOL]
-    assert len(above) == 2 and above[0] != above[1]
+    # Not a constant: all three bindings sit above `ATOL` and all three differ, so a record
+    # carrying `2e-2` for any of them would be carrying the wrong number.
+    assert all(floor > ATOL for floor in floors)
+    assert len(set(floors)) == 3
 
 
 def test_an_unfused_group_records_the_plain_constant(tmp_path: Path) -> None:
@@ -163,7 +169,7 @@ def test_an_unfused_group_records_the_plain_constant(tmp_path: Path) -> None:
         return (x.float() @ w.float().T).to(x.dtype)
 
     results = run_group(
-        type("M", (), {"qkv_proj": staticmethod(linear)}),
+        stand_in("qkv_proj", linear),
         "qkv_proj",
         graph,
         plan,
@@ -181,7 +187,7 @@ def test_a_caller_may_raise_the_tolerance_and_the_record_says_so(tmp_path: Path)
     graph, plan, group, task = pieces(run)
     loose = 1.0e3
     results = run_group(
-        type("M", (), {"norm_qkv": staticmethod(faithful)}),
+        stand_in("norm_qkv", faithful),
         "norm_qkv",
         graph,
         plan,
@@ -206,7 +212,7 @@ def test_the_recorded_result_is_what_the_run_record_carries(tmp_path: Path) -> N
     run = fused_run(tmp_path)
     graph, plan, group, task = pieces(run)
     results = run_group(
-        type("M", (), {"norm_qkv": staticmethod(faithful)}),
+        stand_in("norm_qkv", faithful),
         "norm_qkv",
         graph,
         plan,
@@ -220,5 +226,5 @@ def test_the_recorded_result_is_what_the_run_record_carries(tmp_path: Path) -> N
         assert entry["atol"] == pytest.approx(result.atol)
         assert entry["rtol"] == pytest.approx(result.rtol)
         assert entry["ok"] is True
-        # The whole point: the verdict can be re-checked from the record alone.
-        assert entry["max_abs_err"] <= entry["atol"] + entry["rtol"] * 0.0 or entry["ok"]
+        # The whole point: the verdict is re-checkable from the record alone.
+        assert entry["max_abs_err"] <= entry["atol"]
