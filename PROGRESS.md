@@ -9,7 +9,7 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 08:24:41
+**Last watchdog poll:** 2026-12-15 08:24:27
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
@@ -18,9 +18,9 @@ The block below is refreshed automatically by the watchdog on every poll.
 | SDPA | 3 | 1945 |
 | REPORT | 5 | 1952 |
 | AGENT-EVAL | 4 | 1237 |
-| FUSED-G4 | 4 | 1080 |
+| FUSED-G4 | 4 | 1077 |
 
-**CPU suite:** `35 deselected, 9 errors in 1.56s`
+**CPU suite:** `257 passed, 37 deselected in 23.62s`
 <!-- AUTO:END -->
 
 ---

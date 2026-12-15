@@ -14,6 +14,10 @@ dist/
 # Raw experiment output (curated tables/figures are committed under experiments/)
 results/
 
+# GPU session scratch workspaces. The CSVs, logs and REPORT.md beside them ARE committed --
+# only the throwaway run directories are ignored.
+gpu/out/*/work/
+
 # In-root scratch and project-local conda envs (AGENT_RULES.md rule 2)
 tmp/
 .conda/

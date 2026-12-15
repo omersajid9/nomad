@@ -131,5 +131,27 @@ round-trip to ask for it costs a whole poll cycle.
 ## Current stage of the project
 
 <!-- GPU:AUTO:BEGIN -->
-_(refreshed automatically on every poll)_
+**Refreshed:** 2026-12-15 08:24:51 · **commit:** `f1b8488`
+
+**Test suite on the Trainium box** (GPU tests deselected there): `257 passed, 37 deselected in 23.62s`
+
+**Where we are:** the gate stack G0-G5 runs end to end. On the Trainium box a check
+reaches G3 and stops at G4 with `D-UNAVAILABLE`, because there is no NVIDIA driver there.
+G4 difftest and G5 timing have therefore **never executed**. That is your job.
+
+**Highest value for a GPU session, in order:**
+
+1. `--only env,gates` - first real G4 difftest + G5 timing. Nothing else needs a GPU more.
+2. `--only latency` - experiment 1: block latency vs eager / SDPA / `torch.compile`.
+3. `--only sanitizer` - races and out-of-bounds the verifier currently only argues about.
+4. `--only tests` - the `gpu`-marked tests, which have never run anywhere.
+
+**Known, expected, not a bug:** the fused RMSNorm-QKV region (`norm_gemm`) has never been
+executed by anyone. Its host half (`cudaFuncSetAttribute`, a 3-argument entry point) is
+compiled for the first time on your box, so a compile error there is a real finding -
+please file it in `gpu/REQUESTS.md` with the full `nvcc` output.
+
+**Also expected:** `attention_block` has regions that are still `S-UNSUPPORTED`, so a
+whole-block G5 row may be missing rather than slow. Record it as unsupported, not as a
+failure.
 <!-- GPU:AUTO:END -->

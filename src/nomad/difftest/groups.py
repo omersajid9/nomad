@@ -1,37 +1,91 @@
 """G4: differential-test one lowered group against its PyTorch reference.
 
-v0 covers the `single` linear region because that is the only PKIR v0.1 template. The shape
-bindings come from `task.yaml` (`shape_sets`), not from the lowering, so a wider tile or a different
-schedule is tested over the same block shapes.
+A group's reference is the composition of its ops' references (agent-contract §3); the table of
+them lives in `nomad.reference.block.GROUP_REFERENCES`, keyed by the op *kinds* the group covers.
+This module turns one into a runnable case: it builds the group's inputs from the graph's tensor
+shapes under one shape binding, calls the candidate with them, and compares.
 
-Both backends compare against the **same** reference (`F.linear` in fp32, cast back to fp16); only
-the way the candidate is run differs: `run_group` calls the built CUDA extension on the GPU,
-`run_group_nki` calls `LoweredNkiKernel.simulate()` on the CPU (portability contract §6). A result
-from the simulator is therefore a real correctness verdict, but not a measurement on silicon.
+**Input arity is the region's, not the harness's.** The `single` linear region's host entry is
+`f(x, w)`; the fused `norm_gemm` region's is `f(x, g, w)`, because the RMSNorm gain is a third
+input. The harness therefore never assumes two: a case's positional arguments are the group's
+inputs in graph order (`nomad.graph.static.group_inputs`), which is the order every lowering's host
+entry takes them, and a lowered artifact that *declares* its inputs (`LoweredKernel.inputs`, a tuple
+of names) is asked and cross-checked rather than guessed at. An artifact whose declared arity
+disagrees with the group's is reported as a `D-CRASH`-shaped result instead of being called with the
+wrong number of tensors.
+
+The shape bindings come from `task.yaml` (`shape_sets`), not from the lowering, so a wider tile or a
+different schedule is tested over the same block shapes.
+
+Both backends compare against the **same** reference; only the way the candidate is run differs:
+`run_group` calls the built CUDA extension on the GPU, `run_group_nki` calls
+`LoweredNkiKernel.simulate()` on the CPU (portability contract §6). A result from the simulator is
+therefore a real correctness verdict, but not a measurement on silicon.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import torch
-import torch.nn.functional as F
 
 from nomad.difftest.harness import ShapeResult, compare
 from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
+from nomad.graph.static import group_inputs, group_kinds
 from nomad.pkir.expr import try_eval
+from nomad.reference.block import DEFAULT_EPS, GROUP_BASELINES, GROUP_REFERENCES
 
 ATOL = RTOL = 2e-2
+
+#: Attribute a lowered artifact may carry to state its host entry's positional inputs, one name per
+#: argument (`("x", "w")` for the tiled GEMM, `("x", "g", "w")` for the fused RMSNorm -> GEMM). The
+#: harness asks for it; a lowering that does not declare it is read off the generated host entry
+#: instead, and failing that taken at the group's arity.
+INPUTS_ATTR = "inputs"
 
 
 class GroupCaseError(ValueError):
     """The group is not covered by the v0 G4 adapter."""
 
 
+@dataclass(frozen=True)
+class GroupCase:
+    """One shape's worth of a group's differential test."""
+
+    shape_id: str
+    names: tuple[str, ...]  # the graph tensor each positional argument carries
+    inputs: tuple[torch.Tensor, ...]  # the candidate's positional arguments, in host-entry order
+    reference: torch.Tensor
+
+    @property
+    def arity(self) -> int:
+        return len(self.inputs)
+
+
 def shape_bindings(task: dict[str, Any]) -> list[dict[str, int]]:
     shapes = task.get("shape_sets", {}).get(task.get("shapes"), [])
     return [{str(k): int(v) for k, v in binding.items()} for binding in shapes]
+
+
+def kernel_inputs(kernel: Any) -> tuple[str, ...] | None:
+    """The input names a lowered artifact declares, or `None` when it declares none.
+
+    The kernel knows its own host entry; the harness asks rather than inferring it from the group's
+    id. `None` means "not declared", which is not the same as "no inputs" and must not be read as
+    an arity of zero.
+    """
+    declared = getattr(kernel, INPUTS_ATTR, None)
+    if declared is None or isinstance(declared, (str, bytes)):
+        return None
+    try:
+        return tuple(str(name) for name in declared)
+    except TypeError:
+        return None
 
 
 def _shape(tensor_shape: list[Any], env: dict[str, int]) -> tuple[int, ...]:
@@ -44,6 +98,78 @@ def _shape(tensor_shape: list[Any], env: dict[str, int]) -> tuple[int, ...]:
     return tuple(out)
 
 
+def _inputs(
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    binding: dict[str, int],
+    *,
+    device: str,
+    seed: int,
+) -> tuple[tuple[str, ...], tuple[torch.Tensor, ...]]:
+    """The group's inputs in graph order, drawn from one generator so a shape is reproducible."""
+    names = tuple(group_inputs(graph, plan, group))
+    generator = torch.Generator(device=device).manual_seed(seed)
+    tensors: list[torch.Tensor] = []
+    for name in names:
+        shape = _shape(graph.tensors[name].shape, binding)
+        tensors.append(
+            torch.randn(*shape, dtype=torch.float16, device=device, generator=generator)
+        )
+    return names, tuple(tensors)
+
+
+def _eps(graph: GraphDoc, group: Group) -> float:
+    """The `eps` the group's rmsnorm declares, or the reference default."""
+    for op_id in group.ops:
+        op = graph.op(op_id)
+        if op.kind != "rmsnorm":
+            continue
+        declared = (op.model_extra or {}).get("eps")
+        if declared is not None:
+            return float(declared)
+    return DEFAULT_EPS
+
+
+def group_case(
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    binding: dict[str, int],
+    *,
+    device: str = "cuda",
+    seed: int = 0,
+) -> GroupCase:
+    """Build one group's differential-test case under one shape binding.
+
+    `device` is where the inputs and the reference are built: `cuda` for a lowered extension, `cpu`
+    for the NKI simulator or a CPU stand-in. The seed and the reference are identical either way.
+    """
+    kinds = tuple(group_kinds(graph, group))
+    reference = GROUP_REFERENCES.get(kinds)
+    if reference is None:
+        covered = "; ".join(" -> ".join(key) for key in GROUP_REFERENCES)
+        raise GroupCaseError(
+            f"group {group.id!r} covers {' -> '.join(kinds) or '(no ops)'}, which has no group "
+            f"reference in nomad.reference.block; G4 covers {covered}"
+        )
+    names, inputs = _inputs(graph, plan, group, binding, device=device, seed=seed)
+    if len(names) != len(inputs):  # pragma: no cover - _inputs keeps them in step
+        raise GroupCaseError(f"group {group.id!r}: {len(names)} inputs, {len(inputs)} tensors")
+    kwargs: dict[str, Any] = {}
+    if "rmsnorm" in kinds:
+        kwargs["eps"] = _eps(graph, group)
+    try:
+        expected = reference(*inputs, **kwargs)
+    except (RuntimeError, TypeError) as exc:
+        raise GroupCaseError(
+            f"group {group.id!r}: its reference rejected inputs "
+            f"{[tuple(t.shape) for t in inputs]}: {exc}"
+        ) from exc
+    shape_id = "x".join(str(extent) for tensor in inputs for extent in tensor.shape)
+    return GroupCase(shape_id=shape_id, names=names, inputs=inputs, reference=expected)
+
+
 def linear_case(
     graph: GraphDoc,
     plan: PlanDoc,
@@ -54,33 +180,73 @@ def linear_case(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, str]:
     """Return `(x, w, reference, shape_id)` for one single-linear group.
 
-    `device` is where the inputs and the reference are built: `cuda` for a lowered extension, `cpu`
-    for the NKI simulator. The seed and the reference computation are identical either way.
+    Kept as the two-input spelling the pre-v0.2 harness and its tests use; `group_case` is the
+    general form and the only one the gate calls.
     """
-    if len(group.ops) != 1 or graph.op(group.ops[0]).kind != "linear":
+    if tuple(group_kinds(graph, group)) != ("linear",):
         raise GroupCaseError(
-            f"group {group.id!r} is not a single linear; G4 v0 has no adapter for it"
+            f"group {group.id!r} is not a single linear; use group_case for a fused region"
         )
     op = graph.op(group.ops[0])
     if len(op.in_) != 2 or len(op.out_) != 1:
         raise GroupCaseError(f"linear {op.id!r} must have two inputs and one output")
-    x_name, w_name = op.in_
-    y_name = op.out_[0]
-    x_shape = _shape(graph.tensors[x_name].shape, binding)
-    w_shape = _shape(graph.tensors[w_name].shape, binding)
-    y_shape = _shape(graph.tensors[y_name].shape, binding)
-    if len(x_shape) != 2 or len(w_shape) != 2 or len(y_shape) != 2:
+    y_shape = _shape(graph.tensors[op.out_[0]].shape, binding)
+    case = group_case(graph, plan, group, binding, device=device)
+    x, w = case.inputs
+    if x.dim() != 2 or w.dim() != 2 or len(y_shape) != 2:
         raise GroupCaseError("G4 v0 supports 2-D linear regions only")
-    m, k = x_shape
-    n, k_w = w_shape
+    m, k = tuple(x.shape)
+    n, k_w = tuple(w.shape)
     if k_w != k or y_shape != (m, n):
-        raise GroupCaseError(f"linear shapes disagree: x{x_shape}, w{w_shape}, y{y_shape}")
-    shape_id = "x".join(str(v) for v in (m, k, n))
-    generator = torch.Generator(device=device).manual_seed(0)
-    x = torch.randn(m, k, dtype=torch.float16, device=device, generator=generator)
-    w = torch.randn(n, k, dtype=torch.float16, device=device, generator=generator)
-    ref = F.linear(x.float(), w.float()).half()
-    return x, w, ref, shape_id
+        raise GroupCaseError(
+            f"linear shapes disagree: x{tuple(x.shape)}, w{tuple(w.shape)}, y{y_shape}"
+        )
+    return x, w, case.reference, "x".join(str(v) for v in (m, k, n))
+
+
+def _arity_error(case: GroupCase, declared: tuple[str, ...] | None, group: Group) -> str | None:
+    """An explanation when the artifact's declared arity disagrees with the group's, else `None`."""
+    if declared is None or len(declared) == case.arity:
+        return None
+    return (
+        f"group {group.id!r} has {case.arity} inputs {list(case.names)} but its lowered artifact "
+        f"declares {len(declared)} ({list(declared)}); refusing to call it with the wrong arity"
+    )
+
+
+def _run_case(
+    call: Callable[..., Any],
+    case: GroupCase,
+    *,
+    synchronize: bool,
+    atol: float,
+    rtol: float,
+    normalize: Callable[[Any], torch.Tensor] | None = None,
+) -> ShapeResult:
+    """Call one candidate with the case's inputs and compare; a crash is a result, not an error."""
+    try:
+        y = call(*case.inputs)
+        if synchronize:
+            torch.cuda.synchronize()
+    except Exception as exc:
+        return ShapeResult(case.shape_id, ok=False, error=f"{type(exc).__name__}: {exc}")
+    if normalize is not None:
+        y = normalize(y)
+    return compare(y, case.reference, case.shape_id, atol=atol, rtol=rtol)
+
+
+def _cases(
+    graph: GraphDoc,
+    plan: PlanDoc,
+    group: Group,
+    task: dict[str, Any],
+    *,
+    device: str,
+) -> list[GroupCase]:
+    return [
+        group_case(graph, plan, group, binding, device=device)
+        for binding in shape_bindings(task)
+    ]
 
 
 def run_group(
@@ -93,19 +259,25 @@ def run_group(
     *,
     atol: float = ATOL,
     rtol: float = RTOL,
+    device: str = "cuda",
+    lowered: Any = None,
 ) -> list[ShapeResult]:
-    """Run a lowered extension function over every bound shape and compare to PyTorch."""
+    """Run a lowered extension function over every bound shape and compare to PyTorch.
+
+    `lowered` is the `LoweredKernel` the module was built from; when it declares `inputs`, its
+    arity is checked against the group's before the function is called.
+    """
     fn = getattr(module, kernel)
+    declared = kernel_inputs(lowered if lowered is not None else module)
     results: list[ShapeResult] = []
-    for binding in shape_bindings(task):
-        x, w, ref, shape_id = linear_case(graph, plan, group, binding)
-        try:
-            y = fn(x, w)
-            torch.cuda.synchronize()
-        except Exception as exc:
-            results.append(ShapeResult(shape_id, ok=False, error=f"{type(exc).__name__}: {exc}"))
+    for case in _cases(graph, plan, group, task, device=device):
+        problem = _arity_error(case, declared, group)
+        if problem is not None:
+            results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
-        results.append(compare(y, ref, shape_id, atol=atol, rtol=rtol))
+        results.append(
+            _run_case(fn, case, synchronize=device == "cuda", atol=atol, rtol=rtol)
+        )
     return results
 
 
@@ -139,15 +311,18 @@ def run_group_nki(
         raise GroupCaseError(
             f"the lowered kernel for {group.id!r} exposes no simulate(); G4 has no NKI oracle"
         )
+    declared = kernel_inputs(kernel)
     results: list[ShapeResult] = []
-    for binding in shape_bindings(task):
-        x, w, ref, shape_id = linear_case(graph, plan, group, binding, device="cpu")
-        try:
-            y = _as_tensor(simulate(x, w))
-        except Exception as exc:
-            results.append(ShapeResult(shape_id, ok=False, error=f"{type(exc).__name__}: {exc}"))
+    for case in _cases(graph, plan, group, task, device="cpu"):
+        problem = _arity_error(case, declared, group)
+        if problem is not None:
+            results.append(ShapeResult(case.shape_id, ok=False, error=problem))
             continue
-        results.append(compare(y, ref, shape_id, atol=atol, rtol=rtol))
+        results.append(
+            _run_case(
+                simulate, case, synchronize=False, atol=atol, rtol=rtol, normalize=_as_tensor
+            )
+        )
     return results
 
 
@@ -158,24 +333,37 @@ def time_group(
     plan: PlanDoc,
     group: Group,
     task: dict[str, Any],
+    *,
+    lowered: Any = None,
 ) -> list[dict[str, Any]]:
-    """Time one lowered function against PyTorch over the shape bindings."""
+    """Time one lowered function against its group's PyTorch reference over the shape bindings."""
     from functools import partial
 
     from nomad.difftest.harness import time_ms
 
     fn = getattr(module, kernel)
+    kinds = tuple(group_kinds(graph, group))
+    baseline = GROUP_REFERENCES.get(kinds)
     rows: list[dict[str, Any]] = []
-    for binding in shape_bindings(task):
-        x, w, _, shape_id = linear_case(graph, plan, group, binding)
-        ours = time_ms(partial(fn, x, w))
-        theirs = time_ms(partial(F.linear, x, w))
+    for case in _cases(graph, plan, group, task, device="cuda"):
+        row: dict[str, Any] = {"shape": case.shape_id}
+        problem = _arity_error(case, kernel_inputs(lowered), group)
+        if problem is not None:
+            rows.append({**row, "error": problem})
+            continue
+        ours = time_ms(partial(fn, *case.inputs))
+        theirs = time_ms(partial(baseline, *case.inputs)) if baseline is not None else None
         rows.append(
             {
-                "shape": shape_id,
+                **row,
                 "kernel_ms": ours,
                 "torch_ms": theirs,
-                "speedup": theirs / ours if ours > 0 else None,
+                "speedup": theirs / ours if theirs is not None and ours > 0 else None,
             }
         )
     return rows
+
+
+def covered_patterns() -> Sequence[tuple[str, ...]]:
+    """The op-kind sequences G4 has a group reference for."""
+    return tuple(GROUP_REFERENCES)

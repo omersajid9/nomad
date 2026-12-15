@@ -155,20 +155,76 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ("E2 full all undecided", lambda: _summary("full", "all", "undecided"), 1, "Tab.2"),
     ("E2 full all admitted", lambda: _summary("full", "all", "admitted"), 0, "Tab.2, abstract"),
     ("E2 full caught_pct", lambda: _summary_pct("full"), 92.3, "Tab.2"),
-    ("E2 full structural n/caught", lambda: (_summary("full", "structural", "mutants"), _summary("full", "structural", "caught")), (6, 6), "Tab.2"),
-    ("E2 full semantic n/caught", lambda: (_summary("full", "semantic", "mutants"), _summary("full", "semantic", "caught")), (7, 6), "Tab.2"),
-    ("E2 tests-only all caught", lambda: _summary("tests-only", "all", "caught"), 7, "Tab.2, abstract"),
+    (
+        "E2 full structural n/caught",
+        lambda: (
+            _summary("full", "structural", "mutants"),
+            _summary("full", "structural", "caught"),
+        ),
+        (6, 6),
+        "Tab.2",
+    ),
+    (
+        "E2 full semantic n/caught",
+        lambda: (_summary("full", "semantic", "mutants"), _summary("full", "semantic", "caught")),
+        (7, 6),
+        "Tab.2",
+    ),
+    (
+        "E2 tests-only all caught",
+        lambda: _summary("tests-only", "all", "caught"),
+        7,
+        "Tab.2, abstract",
+    ),
     ("E2 tests-only all undecided", lambda: _summary("tests-only", "all", "undecided"), 6, "Tab.2"),
     ("E2 tests-only all admitted", lambda: _summary("tests-only", "all", "admitted"), 0, "Tab.2"),
     ("E2 tests-only caught_pct", lambda: _summary_pct("tests-only"), 53.8, "Tab.2"),
-    ("E2 tests-only structural caught", lambda: _summary("tests-only", "structural", "caught"), 5, "Tab.2"),
-    ("E2 tests-only semantic caught", lambda: _summary("tests-only", "semantic", "caught"), 2, "Tab.2"),
+    (
+        "E2 tests-only structural caught",
+        lambda: _summary("tests-only", "structural", "caught"),
+        5,
+        "Tab.2",
+    ),
+    (
+        "E2 tests-only semantic caught",
+        lambda: _summary("tests-only", "semantic", "caught"),
+        2,
+        "Tab.2",
+    ),
     # ---- E2, Table 3 (gate delta) ------------------------------------------------------------
-    ("E2 'caught only with gates'", lambda: _delta_count("caught only with gates"), 5, "Tab.3, Sec.5.2"),
-    ("E2 'gates catch it earlier'", lambda: _delta_count("gates catch it earlier"), 3, "Tab.3, Sec.5.2"),
-    ("E2 'caught only without gates'", lambda: _delta_count("caught only without gates"), 0, "Sec.5.2"),
-    ("m04 full", lambda: (_delta_field("m04-plan-pattern", "full_gate"), _delta_field("m04-plan-pattern", "full_codes")), ("G1", "S-PATTERN"), "Tab.3"),
-    ("m04 tests-only gate", lambda: _delta_field("m04-plan-pattern", "tests_only_gate"), "G4", "Tab.3"),
+    (
+        "E2 'caught only with gates'",
+        lambda: _delta_count("caught only with gates"),
+        5,
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "E2 'gates catch it earlier'",
+        lambda: _delta_count("gates catch it earlier"),
+        3,
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "E2 'caught only without gates'",
+        lambda: _delta_count("caught only without gates"),
+        0,
+        "Sec.5.2",
+    ),
+    (
+        "m04 full",
+        lambda: (
+            _delta_field("m04-plan-pattern", "full_gate"),
+            _delta_field("m04-plan-pattern", "full_codes"),
+        ),
+        ("G1", "S-PATTERN"),
+        "Tab.3",
+    ),
+    (
+        "m04 tests-only gate",
+        lambda: _delta_field("m04-plan-pattern", "tests_only_gate"),
+        "G4",
+        "Tab.3",
+    ),
     (
         "m04 artifact identical to control",
         lambda: _delta_field("m04-plan-pattern", "visible_to_execution"),
@@ -184,10 +240,42 @@ CHECKS: list[tuple[str, object, object, str]] = [
         ("e45f3f1dceddc91a", "e45f3f1dceddc91a"),
         "Sec.5.2",
     ),
-    ("m05 full", lambda: (_delta_field("m05-dropped-barrier", "full_gate"), _delta_field("m05-dropped-barrier", "full_status")), ("G2", "caught"), "Tab.3"),
-    ("m06 full", lambda: (_delta_field("m06-missing-store-wait", "full_gate"), _delta_field("m06-missing-store-wait", "full_codes")), ("G2", "V-RACE"), "Tab.3"),
-    ("m12 full", lambda: (_delta_field("m12-missing-pad", "full_gate"), _delta_field("m12-missing-pad", "full_codes")), ("G2", "V-OOB"), "Tab.3, Sec.5.2"),
-    ("m13 full", lambda: (_delta_field("m13-missing-mask", "full_gate"), _delta_field("m13-missing-mask", "full_codes")), ("G2", "V-OOB"), "Tab.3, Sec.5.2"),
+    (
+        "m05 full",
+        lambda: (
+            _delta_field("m05-dropped-barrier", "full_gate"),
+            _delta_field("m05-dropped-barrier", "full_status"),
+        ),
+        ("G2", "caught"),
+        "Tab.3",
+    ),
+    (
+        "m06 full",
+        lambda: (
+            _delta_field("m06-missing-store-wait", "full_gate"),
+            _delta_field("m06-missing-store-wait", "full_codes"),
+        ),
+        ("G2", "V-RACE"),
+        "Tab.3",
+    ),
+    (
+        "m12 full",
+        lambda: (
+            _delta_field("m12-missing-pad", "full_gate"),
+            _delta_field("m12-missing-pad", "full_codes"),
+        ),
+        ("G2", "V-OOB"),
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "m13 full",
+        lambda: (
+            _delta_field("m13-missing-mask", "full_gate"),
+            _delta_field("m13-missing-mask", "full_codes"),
+        ),
+        ("G2", "V-OOB"),
+        "Tab.3, Sec.5.2",
+    ),
     (
         "m12/m13 predictions still say G4 (manifest unedited)",
         lambda: (
@@ -197,17 +285,48 @@ CHECKS: list[tuple[str, object, object, str]] = [
         ("G4", "G4"),
         "Sec.5.2",
     ),
-    ("m10 full", lambda: (_delta_field("m10-oob-tile", "full_gate"), _delta_field("m10-oob-tile", "full_codes")), ("G1", "S-SLICE"), "Tab.3, Sec.5.2"),
-    ("m10 tests-only gate", lambda: _delta_field("m10-oob-tile", "tests_only_gate"), "G3", "Tab.3, Sec.5.2"),
-    ("m11 full", lambda: (_delta_field("m11-skipped-k-tile", "full_gate"), _delta_field("m11-skipped-k-tile", "full_status")), ("G4", "undecided"), "Tab.3, Sec.5.2"),
+    (
+        "m10 full",
+        lambda: (
+            _delta_field("m10-oob-tile", "full_gate"),
+            _delta_field("m10-oob-tile", "full_codes"),
+        ),
+        ("G1", "S-SLICE"),
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "m10 tests-only gate",
+        lambda: _delta_field("m10-oob-tile", "tests_only_gate"),
+        "G3",
+        "Tab.3, Sec.5.2",
+    ),
+    (
+        "m11 full",
+        lambda: (
+            _delta_field("m11-skipped-k-tile", "full_gate"),
+            _delta_field("m11-skipped-k-tile", "full_status"),
+        ),
+        ("G4", "undecided"),
+        "Tab.3, Sec.5.2",
+    ),
     (
         "m11 artifact differs from control",
         lambda: _delta_field("m11-skipped-k-tile", "visible_to_execution"),
         "yes (lowered artifact differs from control)",
         "Sec.5.2",
     ),
-    ("m07 full gate (later than predicted)", lambda: _delta_field("m07-stages-mismatch", "full_gate"), "G3", "Sec.5.2"),
-    ("m08 full gate (later than predicted)", lambda: _delta_field("m08-bad-stride", "full_gate"), "G3", "Sec.5.2"),
+    (
+        "m07 full gate (later than predicted)",
+        lambda: _delta_field("m07-stages-mismatch", "full_gate"),
+        "G3",
+        "Sec.5.2",
+    ),
+    (
+        "m08 full gate (later than predicted)",
+        lambda: _delta_field("m08-bad-stride", "full_gate"),
+        "G3",
+        "Sec.5.2",
+    ),
     ("m09 full gate", lambda: _delta_field("m09-no-transpose", "full_gate"), "G3", "Tab.3"),
     ("m01 full gate", lambda: _delta_field("m01-unknown-key", "full_gate"), "G0", "Tab.3"),
     # ---- E1, Table 5 (latency) ----------------------------------------------------------------
@@ -215,9 +334,24 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ("E1 unavailable rows", lambda: _latency_counts()[1], 31, "Tab.5, abstract"),
     # ---- E1, cost model ------------------------------------------------------------------------
     ("cost qkv flops", lambda: int(_cost_field("qkv_proj", "flops")), 805306368, "Sec.5.4"),
-    ("cost qkv bytes/block", lambda: int(_cost_field("qkv_proj", "bytes_per_block")), 270336, "Sec.5.4"),
-    ("cost qkv shared", lambda: int(_cost_field("qkv_proj", "shared_bytes")), 37888, "Sec.5.3, Sec.5.4"),
-    ("cost qkv register", lambda: int(_cost_field("qkv_proj", "register_bytes")), 16384, "Sec.5.3, Sec.5.4"),
+    (
+        "cost qkv bytes/block",
+        lambda: int(_cost_field("qkv_proj", "bytes_per_block")),
+        270336,
+        "Sec.5.4",
+    ),
+    (
+        "cost qkv shared",
+        lambda: int(_cost_field("qkv_proj", "shared_bytes")),
+        37888,
+        "Sec.5.3, Sec.5.4",
+    ),
+    (
+        "cost qkv register",
+        lambda: int(_cost_field("qkv_proj", "register_bytes")),
+        16384,
+        "Sec.5.3, Sec.5.4",
+    ),
     ("cost qkv occupancy", lambda: int(_cost_field("qkv_proj", "occupancy_hint")), 2, "Sec.5.4"),
     ("cost rows unsupported", _cost_unsupported, 4, "Sec.5.4"),
     # ---- E3, Table 4 (portability) ---------------------------------------------------------------
@@ -255,9 +389,21 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "E3 as-scaffolded repaired cost",
         lambda: (
-            int(_retarget("as-scaffolded", "retarget-after-placement-rekey+tier-roles", "files_changed")),
-            int(_retarget("as-scaffolded", "retarget-after-placement-rekey+tier-roles", "pkir_edits")),
-            _retarget("as-scaffolded", "retarget-after-placement-rekey+tier-roles", "deepest_admitted_gate"),
+            int(
+                _retarget(
+                    "as-scaffolded", "retarget-after-placement-rekey+tier-roles", "files_changed"
+                )
+            ),
+            int(
+                _retarget(
+                    "as-scaffolded", "retarget-after-placement-rekey+tier-roles", "pkir_edits"
+                )
+            ),
+            _retarget(
+                "as-scaffolded",
+                "retarget-after-placement-rekey+tier-roles",
+                "deepest_admitted_gate",
+            ),
         ),
         (2, 1, "G3"),
         "Tab.4, Sec.5.3",
@@ -272,7 +418,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
         (2, 1, "G3"),
         "Tab.4",
     ),
-    # ---- E4 ablation ------------------------------------------------------------------------------
+    # ---- E4 ablation ---------------------------------------------------------------
     (
         "E4 graph/full editable set",
         lambda: _ablation_editable("graph/full"),
@@ -285,10 +431,20 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "kernels/qkv_proj.pkir.yaml",
         "Sec.5.5",
     ),
-    # ---- DeviceSpec honesty markers ------------------------------------------------------------------
+    # ---- DeviceSpec honesty markers ------------------------------------------------
     ("trn2 fields marked UNVERIFIED", _unverified_fields, 3, "Sec.2.3, Sec.6"),
-    ("trn2 peak_flops declared empty", lambda: "peak_flops: {}" in _trn2_text(), True, "Sec.2.3, Sec.5.3"),
-    ("trn2 register capacity 256 B", lambda: "capacity_bytes: 256" in _trn2_text(), True, "Sec.5.3"),
+    (
+        "trn2 peak_flops declared empty",
+        lambda: "peak_flops: {}" in _trn2_text(),
+        True,
+        "Sec.2.3, Sec.5.3",
+    ),
+    (
+        "trn2 register capacity 256 B",
+        lambda: "capacity_bytes: 256" in _trn2_text(),
+        True,
+        "Sec.5.3",
+    ),
 ]
 
 
@@ -308,15 +464,18 @@ UNCHECKABLE: list[tuple[str, str]] = [
     ),
     (
         "portable PKIR md5 654d986cfb6ce19a9ed14e71013174d3 admitted G3 on sm86 and G1 on trn2",
-        "nomad init qkv_proj <ws> --device {sm86,trn2}; cp the portable doc; nomad check <ws> --upto {G3,G1}",
+        "nomad init qkv_proj <ws> --device {sm86,trn2}; cp the portable doc; "
+        "nomad check <ws> --upto {G3,G1}",
     ),
     (
         "trn2 G5 admitted: NKI 3616 B, NEFF 6994 B, nki.simulate max_abs_err "
         "0.0625 / 0.0625 / 0.000244140625 over 3 shapes, 0 mismatched",
-        "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m nomad.harness.cli check <trn2-ws> --upto G5",
+        "PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python "
+        "-m nomad.harness.cli check <trn2-ws> --upto G5",
     ),
     (
-        "sm86 lowered: qkv_proj.cu 6893 B, qkv_proj.ptx 23074 B, .version 9.2 .target sm_86, nvcc 13.2.86",
+        "sm86 lowered: qkv_proj.cu 6893 B, qkv_proj.ptx 23074 B, "
+        ".version 9.2 .target sm_86, nvcc 13.2.86",
         "nomad check <sm86-ws> --upto G3 ; nvcc --version",
     ),
     (
@@ -330,11 +489,13 @@ UNCHECKABLE: list[tuple[str, str]] = [
     (
         "fused template: 789 lines, 9798 B CUDA, 31 unit tests pass, "
         "footprint 43584 B scratch / 49408 B register",
-        "wc -l src/nomad/lowering/cuda/fused_norm_gemm.py ; pytest tests/unit/test_lowering_fused.py -q",
+        "wc -l src/nomad/lowering/cuda/fused_norm_gemm.py ; "
+        "pytest tests/unit/test_lowering_fused.py -q",
     ),
     (
         "5 diagnostics when the legacy doc is retargeted to trn2 (the report cap is 5)",
-        "nomad init qkv_proj <ws> --device trn2; cp the sm86 scaffold over kernels/; nomad check <ws> --upto G1",
+        "nomad init qkv_proj <ws> --device trn2; cp the sm86 scaffold over kernels/; "
+        "nomad check <ws> --upto G1",
     ),
     (
         "3 agent pilots, all 'model returned no content'; no cmd:agent record in any log.jsonl",
@@ -345,7 +506,10 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "'expected fill, for, copy, copy'",
         "cat results/runs/pilot-03/log.jsonl results/runs/pilot-03/diagnostics/latest.json",
     ),
-    ("25 diagnostic codes", "grep -rhoE '\"[PSVLD]-[A-Z-]+\"' src/nomad --include=*.py | sort -u | wc -l"),
+    (
+        "25 diagnostic codes",
+        "grep -rhoE '\"[PSVLD]-[A-Z-]+\"' src/nomad --include=*.py | sort -u | wc -l",
+    ),
     ("line counts in Sec.4", "wc -l src/nomad/**/*.py"),
 ]
 
@@ -409,8 +573,14 @@ def main() -> int:
         print("\nFix the PAPER to match the artifact, or re-run the experiment. Never the reverse.")
         return 1
 
-    print(f"all {len(CHECKS)} artifact-backed numbers in report/main.tex match the {args.source!r} copy.")
-    print(f"\n{len(UNCHECKABLE)} further number(s) come from running a tool and must be re-run by hand:")
+    print(
+        f"all {len(CHECKS)} artifact-backed numbers in report/main.tex "
+        f"match the {args.source!r} copy."
+    )
+    print(
+        f"\n{len(UNCHECKABLE)} further number(s) come from running a tool "
+        "and must be re-run by hand:"
+    )
     for label, command in UNCHECKABLE:
         print(f"  - {label}\n      $ {command}")
     return 0

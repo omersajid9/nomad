@@ -1,0 +1,4 @@
+stage,status,exit,seconds,artifact,note
+env,ok,0,0,env.json,"cuda_available=no sm=unknown"
+portability,ok,0,12,retarget.csv,"# workspaces: /fsx/mosajid/projects/nomad/gpu/out/20261215-082236-compute1-st-queue2-4/work/retarget"
+cost,ok,0,2,cost_model.csv,"attention_block,sm86,a40,block_v0,out,ok,154,1024,1024,64,64,32,322961408,270336,37888,16384,2,True,"

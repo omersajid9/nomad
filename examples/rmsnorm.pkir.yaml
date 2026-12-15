@@ -1,0 +1,117 @@
+# PKIR v0.2 program — standalone RMSNorm, the region the proposal names as its fallback:
+#
+#   y[i, k] = x[i, k] * rsqrt(mean_k(x[i, k]^2) + eps)
+#
+# Written entirely in the contract §9 constructs — `reduce`, `elementwise`, `broadcast` — and in the
+# portable tier ROLE spelling with a `default` placement, so retargeting edits no PKIR at all.
+# Lowered for Trainium by src/nomad/lowering/nki/rmsnorm.py.
+#
+# The body is six top-level steps, in two passes over the normalized axis K:
+#
+#   0  fill         the row-statistic accumulator (fp32)
+#   1  for ks       pass 1: stage x, square it, reduce each row, carry the sum across K-tiles
+#   2  elementwise  mean = sum / K          (see "the mean" below)
+#   3  elementwise  + eps                   (inside the rsqrt, as the reference has it)
+#   4  elementwise  rsqrt                   -> the per-row scale, capabilities.transcendental
+#   5  for kt       pass 2: stage x again, broadcast the row scale over the tile, apply it, store
+#
+# Two passes, not one: the statistic is complete before pass 2 starts. Nothing is carried in
+# registers and rescaled — running softmax/norm state is contract §9.6's deferred work.
+#
+# Numerics, which is what the differential test judges (pkir-spec §5): the row sum of squares
+# accumulates in fp32; `eps` is inside the `rsqrt`; the scale is applied in fp32 and the normalized
+# activation is rounded to f16 exactly once, by the store. Rows past M are never read (the lowering
+# clips every slice) and are masked out of the store.
+#
+# The mean: `elementwise` divides the row sum by the length of the normalized axis, which is the
+# parameter `K`. PKIR v0.2 cannot name a parameter as an `elementwise` operand (a string operand
+# must be a declared tensor or buffer), so the divisor is written as a literal — and a literal is
+# only sound while `assume` pins that axis, which is why `K == 256` is declared here and becomes a
+# host-side check (pkir-spec §8). The NKI lowering *refuses* the region when the two disagree.
+#
+# tile.n and grid.bn: this region has no N axis. PKIR v0.2's `tile` is a fixed (m, n, k) triple and
+# `grid` a fixed (bm, bn) pair, so the unused axis is declared as the identity: `tile.n: 1` and
+# `grid.bn: "1"`. No step mentions either.
+pkir: 0
+kernel: rmsnorm
+params: [M, K]
+assume: ["K == 256", "K % 8 == 0"]
+tensors:
+  x: {shape: [M, K], dtype: f16}
+  y: {shape: [M, K], dtype: f16, out: true}
+tile: {m: 128, n: 1, k: 128}
+grid: {bm: "ceil_div(M, tile.m)", bn: "1"}
+roles:
+  load: {kind: move}
+  vec: {kind: vector}
+buffers:
+  Xs: {tier: scratch, shape: [tile.m, tile.k], dtype: f16, stages: 2}
+  Xsq: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+  sqt: {tier: scratch, shape: [tile.m], dtype: f32}
+  sq: {tier: scratch, shape: [tile.m], dtype: f32}
+  inv: {tier: scratch, shape: [tile.m], dtype: f32}
+  rs: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+  H: {tier: scratch, shape: [tile.m, tile.k], dtype: f32}
+placement:
+  # One worker: the region is a chain of lane-wise ops over one tile, with no parallel decomposition
+  # to place. On trn2 the five engine sequencers pipeline it; on sm86 it would be the block's warps.
+  default: {workers: 1, specialize: false}
+body:
+  - fill: {role: vec, dst: sq, value: 0.0}
+  - for:
+      var: ks
+      trips: "ceil_div(K, tile.k)"
+      body:
+        - copy:
+            role: load
+            src: "x[bm*tile.m : bm*tile.m + tile.m, ks*tile.k : ks*tile.k + tile.k]"
+            dst: "Xs[ks]"
+            pad: zero
+            async: true
+            wait: [Xs.free]
+            signal: [Xs.full]
+        - elementwise:
+            role: vec
+            src: "Xs[ks]"
+            dst: Xsq
+            op: mul
+            operand: "Xs[ks]"
+            wait: [Xs.full]
+        - reduce: {role: vec, src: Xsq, dst: sqt, op: add, axis: row, init: 0.0}
+        - elementwise:
+            role: vec
+            src: sqt
+            dst: sq
+            op: add
+            operand: sq
+            signal: [Xs.free]
+  - elementwise: {role: vec, src: sq, dst: sq, op: div, operand: 256.0}
+  - elementwise: {role: vec, src: sq, dst: sq, op: add, operand: 1.0e-6}
+  - elementwise: {role: vec, src: sq, dst: inv, op: rsqrt, signal: [inv.full]}
+  - for:
+      var: kt
+      trips: "ceil_div(K, tile.k)"
+      body:
+        - copy:
+            role: load
+            src: "x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+            dst: "Xs[kt]"
+            pad: zero
+            async: true
+            wait: [Xs.free]
+            signal: [Xs.full]
+        - broadcast: {role: vec, src: inv, dst: rs, axis: row, wait: [inv.full]}
+        - elementwise:
+            role: vec
+            src: "Xs[kt]"
+            dst: H
+            op: mul
+            operand: rs
+            wait: [Xs.full]
+        - copy:
+            role: load
+            src: H
+            dst: "y[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+            cast: f16
+            mask: true
+            signal: [Xs.free]

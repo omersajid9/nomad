@@ -176,8 +176,8 @@ class TileStep:
 
     kind: str  # fill | load | store | reduce | broadcast | elementwise | layout
     pointer: str
-    dst: str
-    src: str = ""
+    dst: str = ""  # the destination buffer; empty on a `store`, whose destination is a tensor
+    src: str = ""  # the source buffer; empty on a `load`/`fill`
     op: str = ""
     axis: str = ""
     operand: str | float | None = None
@@ -208,13 +208,18 @@ class TileLoop:
 
 @dataclass(frozen=True)
 class LoopHeader:
-    """What `VectorReader.loop` found: a template reads `steps` and rebuilds a `TileLoop`."""
+    """What `VectorReader.loop` found: a template reads `steps`, then rebuilds a `TileLoop`.
+
+    The trip count is checked in `loop()` rather than when the header is read, because which tensor
+    dimension the loop's axis spans is only known once the *slices inside the loop* have been read.
+    """
 
     var: str
     axis: str
-    param: str
     pointer: str
+    trips: str
     steps: Sequence
+    reader: VectorReader
 
     @property
     def base(self) -> str:
@@ -222,7 +227,18 @@ class LoopHeader:
         return f"{self.pointer}/body"
 
     def loop(self, *body: TileStep) -> TileLoop:
-        return TileLoop(self.var, self.axis, self.param, self.pointer, tuple(body))
+        param, _ = self.reader.axis_cover.get(self.axis, ("", ""))
+        expect(
+            param != "",
+            f"{self.pointer}/trips",
+            f"no slice in this loop blocks tile.{self.axis}, so a loop over it has no extent",
+        )
+        expect(
+            self.trips == f"ceil_div({param},tile.{self.axis})",
+            f"{self.pointer}/trips",
+            f"expected ceil_div({param}, tile.{self.axis})",
+        )
+        return TileLoop(self.var, self.axis, param, self.pointer, tuple(body))
 
 
 @dataclass(frozen=True)
@@ -244,6 +260,8 @@ class VectorRegion:
     params: tuple[str, ...]
     body: tuple[Any, ...]  # TileStep | TileLoop
     assume: tuple[str, ...]
+    #: param -> the value an `assume: ["P == v"]` predicate pins it to.
+    pins: dict[str, int]
     footprint: dict[str, int]
     slot_edges: dict[str, list[str]]
     notes: dict[str, Any] = field(default_factory=dict)
@@ -275,10 +293,15 @@ class VectorRegion:
         """The `(tensor, shape, dtype)` triples `compile_neff` traces this region at.
 
         One block of the region's own tile: every param takes the tile extent of the axis it spans,
-        so the traced NEFF covers exactly one grid step.
+        so the traced NEFF covers exactly one grid step -- *except* a param an `assume` predicate
+        pins to a value (RMSNorm's `K == 256`), which is traced at that value. Tracing a pinned
+        param at anything else would trip the generated `assert` instead of compiling.
         """
         extents = dict(zip(TILE_AXES, shape or self.tile, strict=True))
-        sizes = {param: extents[axis] for axis, (param, _) in self.axis_cover.items()}
+        sizes = {
+            param: self.pins.get(param, extents[axis])
+            for axis, (param, _) in self.axis_cover.items()
+        }
         return tuple(
             (name, tuple(sizes[param] for param in params), dtype)
             for name, dtype, params in self.inputs
@@ -322,6 +345,14 @@ class VectorReader:
         self.tensors: Mapping[str, Mapping] = doc["tensors"]
         self.params = tuple(str(p) for p in doc.get("params", []))
         self.assume = tuple(str(p) for p in doc.get("assume", []))
+        self._bounds = tuple(
+            (match.group(1), match.group(2), int(match.group(3)))
+            for match in (
+                re.fullmatch(r"\s*(\w+)\s*(==|<=)\s*([0-9]+)\s*", predicate)
+                for predicate in self.assume
+            )
+            if match is not None
+        )
         self.buffers: dict[str, TileBuffer] = {}
         self.scratch: list[Scratch] = []
         self.slot_edges: dict[str, list[str]] = {}
@@ -329,6 +360,8 @@ class VectorReader:
         self.notes: dict[str, Any] = {}
         self._div_realization: dict[str, str] = {}
         self._transcendental: list[str] = []
+        self.grid_keys = tuple(doc.get("grid") or {})
+        self._loop_vars: set[str] = set()
         self.declare_buffers()
 
     # ---------------------------------------------------------------- buffers
@@ -476,7 +509,16 @@ class VectorReader:
             whole = re.fullmatch(r"0:tile\.(\w+)", part)
             if blocked:
                 index, token = blocked.group(1), blocked.group(2)
-                cover = index
+                expect(
+                    index in self.grid_keys or index in self._loop_vars,
+                    pointer,
+                    f"{index!r} is neither a `grid` index nor an enclosing loop variable",
+                )
+                # A loop-blocked axis is covered by whichever trip the *enclosing* loop is on, so
+                # it is recorded as `loop` rather than by name: two passes over the same axis
+                # (RMSNorm's `ks` and `kt`) are the same cover, and the emitter reads the variable
+                # off the loop it is generating.
+                cover = index if index in self.grid_keys else "loop"
             elif whole:
                 token, cover = whole.group(1), "whole"
             else:
@@ -795,19 +837,20 @@ class VectorReader:
         body, pointer = self.step(steps, index, "for", base)
         var = str(body.get("var", ""))
         expect(re.fullmatch(r"[A-Za-z_]\w*", var), f"{pointer}/var", "must be an identifier")
-        param, _ = self.axis_cover.get(axis, ("", ""))
-        trips = flat(body.get("trips"))
         expect(
-            param != "",
-            f"{pointer}/trips",
-            f"no slice in this region blocks tile.{axis}, so a loop over it has no extent",
+            var not in self.grid_keys and var not in self.params,
+            f"{pointer}/var",
+            f"loop variable {var!r} shadows a grid index or a parameter",
         )
-        expect(
-            trips == f"ceil_div({param},tile.{axis})",
-            f"{pointer}/trips",
-            f"expected ceil_div({param}, tile.{axis})",
+        self._loop_vars.add(var)
+        return LoopHeader(
+            var=var,
+            axis=axis,
+            pointer=pointer,
+            trips=flat(body.get("trips")),
+            steps=body["body"],
+            reader=self,
         )
-        return LoopHeader(var=var, axis=axis, param=param, pointer=pointer, steps=body["body"])
 
     # ---------------------------------------------------------------- capability gates
 
@@ -912,14 +955,14 @@ class VectorReader:
     # ---------------------------------------------------------------- finishing up
 
     def pinned(self, param: str) -> int | None:
-        """The value an `assume` predicate pins `param` to, as `P == v` or `P <= v`."""
-        best: int | None = None
-        for predicate in self.assume:
-            match = re.fullmatch(r"\s*(\w+)\s*(==|<=)\s*([0-9]+)\s*", predicate)
-            if match and match.group(1) == param:
-                value = int(match.group(3))
-                best = value if best is None else min(best, value)
-        return best
+        """The tightest upper bound an `assume` predicate puts on `param` (`P == v` or `P <= v`)."""
+        bounds = [value for name, _, value in self._bounds if name == param]
+        return min(bounds) if bounds else None
+
+    @property
+    def pins(self) -> dict[str, int]:
+        """`param -> v` for every `assume: ["P == v"]`, which fixes the param exactly."""
+        return {name: value for name, op, value in self._bounds if op == "=="}
 
     def require_whole_axes(self) -> None:
         """Every axis one tile covers whole must be pinned by `assume` to fit that tile.
@@ -1068,6 +1111,7 @@ class VectorReader:
             params=self.params,
             body=tuple(body),
             assume=self.assume,
+            pins=self.pins,
             footprint=footprint,
             slot_edges=dict(self.slot_edges),
             notes=region_notes,
@@ -1260,16 +1304,16 @@ def _split_ref(ref: str) -> tuple[str, str]:
     return (match.group(1), match.group(2)) if match else (ref, "")
 
 
-def _declare(buf: TileBuffer | Scratch, comment: str) -> str:
+def _declare(buf: TileBuffer | Scratch, comment: str) -> list[str]:
     shape = f"({_const(buf.axes[0])}, {_const(buf.axes[1])})"
     allocation = f"nl.ndarray({shape}, dtype={_nl(buf.dtype)}, buffer=nl.{NL_BUFFER[buf.role]})"
     stages = getattr(buf, "stages", 1)
     if stages > 1:
         allocation = f"[{allocation} for _ in range(STAGES)]"
-    return f"{buf.name} = {allocation}  # {comment}"
+    return [f"# {comment}", f"{buf.name} = {allocation}"]
 
 
-def _axis_setup(region: VectorRegion, axis: str, indent: str) -> list[str]:
+def _axis_setup(region: VectorRegion, axis: str, indent: str, index: str = "") -> list[str]:
     """The offset/extent bindings for one tile axis, given how the region covers it."""
     param, cover = region.axis_cover[axis]
     const = _const(axis)
@@ -1279,7 +1323,7 @@ def _axis_setup(region: VectorRegion, axis: str, indent: str) -> list[str]:
             f"{indent}{_extent(axis)} = min({const}, {param})  # one tile covers all of {param}",
         ]
     return [
-        f"{indent}{axis}0 = {cover} * {const}",
+        f"{indent}{axis}0 = {index or cover} * {const}",
         f"{indent}{_extent(axis)} = min({const}, {param} - {axis}0)",
     ]
 
@@ -1310,7 +1354,7 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
                     f"{level}for {step.var} in range(({step.param} + {const} - 1) // {const}):"
                     f"  # {step.pointer}, trips = ceil_div({step.param}, tile.{step.axis})"
                 )
-                body.extend(_axis_setup(region, step.axis, level + "    "))
+                body.extend(_axis_setup(region, step.axis, level + "    ", step.var))
                 walk(step.body, level + "    ")
                 continue
             for line in _emit_step(step, region):
@@ -1321,11 +1365,11 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
     declarations: list[str] = []
     for name, buf in region.buffers.items():
         stages = f", {buf.stages} stage(s)" if buf.stages > 1 else ""
-        declarations.append(
-            _declare(buf, f"buffers.{name}: {buf.role} -> {buf.tier}{stages}, {buf.orientation}")
+        declarations += _declare(
+            buf, f"buffers.{name}: {buf.role} -> {buf.tier}{stages}, {buf.orientation}"
         )
     for scratch in region.scratch:
-        declarations.append(_declare(scratch, f"realization scratch: {scratch.purpose}"))
+        declarations += _declare(scratch, f"realization scratch: {scratch.purpose}")
 
     out_name, out_dtype, out_shape = region.output
     params: list[str] = []
@@ -1368,11 +1412,21 @@ def emit(region: VectorRegion, target: NkiTarget) -> str:
         declarations="\n".join(f"    {line}" for line in declarations),
         body="\n".join(body),
         summary=_summary(region),
-        realization="\n".join(f"  * {line}" for line in _realization_notes(region)),
-        scratch_note=scratch_note or "none: every tile this region uses is declared in the PKIR",
-        footprint=", ".join(f"{used} B of {role}" for role, used in sorted(region.footprint.items())),
+        realization="\n".join(_wrap(note) for note in _realization_notes(region)),
+        scratch_note=_wrap(
+            scratch_note or "none: every tile this region uses is declared in the PKIR"
+        ),
+        footprint=", ".join(
+            f"{used} B of {role}" for role, used in sorted(region.footprint.items())
+        ),
         partitions=target.partitions,
     )
+
+
+def _wrap(note: str) -> str:
+    """One realization bullet, wrapped so the generated docstring stays readable."""
+    return textwrap.fill(" ".join(note.split()), width=98, initial_indent="  * ",
+                         subsequent_indent="    ")
 
 
 #: tile axis -> its index in `region.tile`.

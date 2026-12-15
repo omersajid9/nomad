@@ -496,7 +496,21 @@ it, and does not pretend to.
 `rescale` per trip, no mask — the reference block's `attn` op is `causal: false`), and
 `examples/sdpa_causal.pkir.yaml` is the same region plus the one `mask` step, so a lowering author
 can read the causal variant as a diff. Both are written with portable tier **roles** and a
-`default` placement, so they retarget with zero PKIR edits.
+`default` placement, so they retarget with zero PKIR edits, and both pass G1 **and** G2 clean on
+sm86 and trn2 today.
+
+What a lowering actually receives, through `lowering_view` / `model_dump(by_alias=True,
+exclude_none=True)` — these are the exact keys to match on:
+
+```python
+{"tier": "shared", "shape": ["tile.m"], "dtype": "f32", "carry": True}      # buffers.m
+{"rescale": {"role": "vec", "dst": "l", "factor": "alpha", "axis": "row", "op": "mul"}}
+{"mask": {"role": "vec", "dst": "Sc", "index": ["q_idx", "k_idx"],
+          "where": "bm*tile.m + q_idx >= kt*tile.n + k_idx", "value": float("-inf")}}
+```
+
+`carry` is present on **every** buffer (`False` when unwritten, since it is not `None`), `op`
+defaults in as `"mul"`, and `src`/`wait`/`signal` are absent when the document omits them.
 
 ### 10.5 Two G1 checks the mutation study found missing
 

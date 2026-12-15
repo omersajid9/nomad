@@ -3,7 +3,8 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% The ledger is report/provenance.md (mirrored as docs/results-tables.md); the checker
+% The ledger is docs/results-tables.md -- it lists each number beside the artifact or command
+% that produced it, and (in its sec. 10) every number the paper still needs and does not have.
 % report/check_numbers.py re-derives every CSV-derived figure below and fails on drift.
 % A cell that could not be measured says `unavailable` and carries the artifact's own
 % reason string. Do not replace one with an interpolation.
@@ -11,6 +12,7 @@
 \documentclass[sigconf,nonacm,10pt]{acmart}
 
 \usepackage{booktabs}
+\usepackage{multirow}
 \usepackage{balance}
 
 \settopmatter{printacmref=false}
@@ -19,11 +21,10 @@
 \newcommand{\code}[1]{\texttt{\small #1}}
 \newcommand{\unavail}{\textsf{\footnotesize unavailable}}
 \newcommand{\estd}{\textsf{\footnotesize estimated}}
-\newcommand{\simd}{\textsf{\footnotesize simulated}}
 
 \begin{document}
 
-\title{NOMAD: Device-Agnostic, Verifier-in-the-Loop Admission of\\Agent-Authored Kernels}
+\title{NOMAD: A Device-Agnostic, Verifier-in-the-Loop\\Agentic Kernel Compiler}
 
 \author{Hemank Kohli}
 \affiliation{%
@@ -304,11 +305,12 @@ Thirteen mutants, each a single defect injected by JSON Pointer into a workspace
 confirmed \emph{admitted}, re-checked in a fresh process. \code{full} runs G0--G5; \code{tests-only}
 runs G0, G3, G4, G5 --- what a KernelBench-style loop sees. A \code{m00} control passes through the
 same pipeline unmutated, without which a \code{D-UNAVAILABLE} row would be unreadable.
+Table~\ref{tab:e2summary} gives the counts and Table~\ref{tab:e2delta} the per-mutant detail.
 
 \begin{table}[t]
 \caption{E2 outcomes. \code{undecided} means a gate could not execute here
 (\code{D-UNAVAILABLE}); it is never folded into \code{caught}. Source:
-\code{experiments/bug\_injection/summary.csv}.}
+\code{results/bug\_injection/summary.csv} (run 2026-12-15T07:50Z).}
 \label{tab:e2summary}
 \small
 \begin{tabular}{@{}llrrrr@{}}
@@ -331,7 +333,7 @@ Gates & Class & $n$ & caught & undecided & admitted \\
 \emph{Visible to execution?} is decided by hashing the generated backend source against the
 control's: if a mutant's artifact is byte-identical to the control's, no execution-based gate can
 distinguish it \emph{on any host}, GPU or not. Source:
-\code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv}.}
+\code{results/bug\_injection/\{gate\_delta,mutants\}.csv} (run 2026-12-15T07:50Z).}
 \label{tab:e2delta}
 \small
 \begin{tabular}{@{}llllll@{}}
@@ -355,7 +357,7 @@ Mutant & Class & \code{full} & \code{tests-only} & Delta & Visible to execution?
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:e2delta} is the project's most defensible result, and it says four things.
+Table~\ref{tab:e2delta} is the project's most defensible result, and it says five things.
 
 \textbf{Five of thirteen are caught only because the gates exist.} \code{m04}, \code{m05},
 \code{m06}, \code{m12} and \code{m13} are rejected at G1 or G2 under the full stack and reach
@@ -397,10 +399,10 @@ must respect the device's copy granule) that only the CUDA template notices, at 
 \caption{E3 retarget ladder, \code{sm86}$\rightarrow$\code{trn2}. Files changed and PKIR edits are
 \emph{counted} by hashing \code{plan.yaml}, \code{kernels/*.pkir.yaml} and \code{devicespec.yaml}
 before and after, never asserted. Source:
-\code{experiments/portability/retarget\_summary.csv}.}
+\code{results/portability/retarget\_summary.csv} (run 2026-12-15T07:55Z).}
 \label{tab:e3}
 \small
-\begin{tabular}{@{}lp{1.45cm}rrl@{}}
+\begin{tabular}{@{}lp{1.4cm}rrp{2.5cm}@{}}
 \toprule
 Arm & Phase & files & PKIR & Deepest admitted \\
 \midrule
@@ -419,8 +421,9 @@ Arm & Phase & files & PKIR & Deepest admitted \\
 The headline is the last row of Table~\ref{tab:e3}: a region authored portably --- \code{placement}
 under the reserved \code{default} key, buffer tiers named by role --- retargets
 \code{sm86}$\rightarrow$\code{trn2} for \textbf{one file changed (\code{devicespec.yaml}) and zero
-PKIR edits}, and is admitted through G3 on both. We verified this independently of the runner: the
-same file, md5 \code{654d986c\ldots}, is admitted at G3 on \code{sm86} (emitting
+PKIR edits}. We verified this independently of the runner: the
+same file, md5 \code{654d986c\ldots}, is admitted at G3 on \code{sm86} --- the deepest gate this
+host can run for CUDA --- (emitting
 \code{qkv\_proj.cu}, 6{,}893\,B, and \code{qkv\_proj.ptx}, 23{,}074\,B, \code{.version 9.2
 .target sm\_86}, from \code{nvcc 13.2.86}) and at G1 on \code{trn2}; with the Neuron toolchain on
 \code{PATH} it is admitted through \textbf{G5} on \code{trn2}, emitting \code{qkv\_proj.py}
@@ -458,7 +461,8 @@ first place''} --- and the cost of not having been is two files and one PKIR edi
 \code{nki.simulate}, which runs on the CPU. Over three shapes it reports
 \code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (0 of 393{,}216 elements mismatched),
 $0.0625$ at the ragged $1000\times1000\times3000$ (0 of 3{,}000{,}000), and
-$2.44\times10^{-4}$ at $1\times64\times64$. The report carries
+$2.44\times10^{-4}$ at $1\times64\times64$. ($0.0625$ is one f16 ULP at the output magnitude;
+the closeness rule is relative, which is why zero elements are mismatched.) The report carries
 \code{oracle: \{runner: nki.simulate, execution: cpu-simulator, simulated: true\}}, and the lowered
 artifact carries \code{provenance.execution: cpu-simulator}. \textbf{No Trainium result in this
 paper is from silicon}; \code{nki.runtime} does not bind the system \code{libnrt} on this box.
@@ -494,7 +498,7 @@ v0.1 lowers only single linear regions (\code{norm}/\code{split}/\code{attn}/\co
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:e1} is the experiment the proposal said never to cut, and we did not cut it: we ran
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it: we ran
 it and it returned 31 unavailable rows for two independent reasons, both recorded. The first is
 the host. The second is more interesting and would survive a GPU: there is no admitted
 \code{attention\_block} workspace to time, because four of its six regions are still rejected at
@@ -534,8 +538,8 @@ The configuration half of the kernel-versus-graph ablation is measured rather th
 runner \emph{reads back} each cell's editable set from the workspace's own read-only hash set.
 \code{graph} cells list \code{plan.yaml} and \code{kernels/qkv\_proj.pkir.yaml} as editable;
 \code{kernel} cells list only \code{kernels/qkv\_proj.pkir.yaml}, with \code{plan.yaml}
-hash-pinned --- so a \code{kernel}-mode agent provably cannot reach the \code{m04}-class defect, or
-the fusion win. Under \code{gates: tests-only}, G1 and G2 report \code{not-applicable} with the
+hash-pinned --- so a \code{kernel}-mode agent provably cannot introduce an \code{m04}-class plan
+defect, and equally cannot choose a fusion, which is where the graph-level win would come from. Under \code{gates: tests-only}, G1 and G2 report \code{not-applicable} with the
 reason naming the enabled set, which is different from a gate passing. All four cells reach G4 and
 stop at \code{D-UNAVAILABLE}.
 
@@ -574,8 +578,8 @@ and multi-region buffer sharing were deferred by design. The graph adapter recog
 bias-free linear and the reference block structurally, not arbitrary models.
 
 \paragraph{Soundness.} \code{V-EQUIV} is unimplemented. \code{V-OOB} is exact for buffer indexing
-and a 27-witness bug finder for tensor indexing; ``sound for all static shapes'' is not a claim we
-can make. \code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
+and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
+three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make. \code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
 
 \paragraph{Measurement.} No GPU number of any kind exists: no G4 correctness, no G5 timing, no
 baseline. All Trainium correctness is from a CPU simulator whose transcendental evaluation is

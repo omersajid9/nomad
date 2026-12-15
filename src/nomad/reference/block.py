@@ -7,17 +7,27 @@
   compiled        torch.compile over the eager block               (latency baseline)
 Only the oracle judges correctness; the baselines are what NOMAD's kernels are timed against.
 Keep torch.backends.cuda.matmul.allow_tf32 at its default (False) or the oracle loses ~3 digits.
+
+`GROUP_REFERENCES` is the other half: one reference per *fusion pattern* in the catalog, keyed by
+the op kinds a group covers. Agent-contract §3 fixes the rule -- "a group's reference is the
+composition of its ops' references" -- and that per-group reference is what lets a G4 failure name
+one group instead of the whole block. Each group reference follows `reference_fp32`'s convention:
+the math runs in fp32 and is rounded to the activation's dtype exactly once, at the end.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache, partial
 from typing import Any
 
 import torch
 import torch.nn.functional as F
+
+#: RMSNorm epsilon used when neither the graph op nor the caller declares one.
+DEFAULT_EPS = 1e-6
 
 
 @dataclass(frozen=True)
@@ -84,11 +94,20 @@ def make_inputs(
     return x.to(dtype), params.to(dtype)
 
 
+def rmsnorm(x: torch.Tensor, g: torch.Tensor, *, eps: float = DEFAULT_EPS) -> torch.Tensor:
+    """`rmsnorm` op reference: `x * rsqrt(mean_k(x^2) + eps) * g`, in whatever dtype it is given.
+
+    `eps` is inside the `rsqrt`, which is the obligation a lowering of this op inherits: adding it
+    to the reciprocal instead changes the result at small row norms.
+    """
+    return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * g
+
+
 def block(
     x: torch.Tensor, p: BlockParams, shape: BlockShape, *, attention: str = "explicit"
 ) -> torch.Tensor:
     """x [B, S, D] -> out_proj(attention(split_heads(rmsnorm(x) @ w_qkv^T))) [B, S, D]."""
-    h = x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + p.eps) * p.g
+    h = rmsnorm(x, p.g, eps=p.eps)
     q, k, v = (
         t.unflatten(-1, (shape.n_heads, shape.head_dim)).transpose(1, 2)  # [B, H, S, Dh]
         for t in F.linear(h, p.w_qkv).chunk(3, dim=-1)
@@ -121,6 +140,40 @@ def compiled(x: torch.Tensor, p: BlockParams, shape: BlockShape) -> torch.Tensor
 BASELINES = {"eager": block, "sdpa": partial(block, attention="sdpa"), "compile": compiled}
 
 
+# --------------------------------------------------------------- per-group references (§3)
+
+
+def group_linear(x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """`single` linear group: `y = x @ w^T`, computed in fp32 and rounded to `x.dtype` once."""
+    return F.linear(x.float(), w.float()).to(x.dtype)
+
+
+def group_norm_gemm(
+    x: torch.Tensor, g: torch.Tensor, w: torch.Tensor, *, eps: float = DEFAULT_EPS
+) -> torch.Tensor:
+    """`norm_gemm` group: `y = (x * rsqrt(mean_k(x^2) + eps) * g) @ w^T`.
+
+    The composition of the `rmsnorm` and `linear` op references (agent-contract §3), in fp32 and
+    rounded to `x.dtype` exactly once. The normalized activation `h` is *not* rounded on the way
+    into the GEMM: a fused realization keeps it on chip, so rounding it here would hold the kernel
+    to an intermediate the fusion deliberately never materializes. A realization that does round it
+    (the sm86 template rounds `h` once, into the mma operand tile) stays inside G4's 2e-2 tolerance,
+    which is the tolerance `capabilities.transcendental.max_rel_error` is justified against.
+    """
+    h = rmsnorm(x.float(), g.float(), eps=eps)
+    return F.linear(h, w.float()).to(x.dtype)
+
+
+#: Fusion pattern -> group reference, keyed by the op *kinds* the group covers, so a difftest
+#: harness dispatches on the group's structure and never on its id. The key order is the group's
+#: op order; the reference's positional arguments are the group's inputs in graph order, which is
+#: also the order a lowered region's host entry takes them.
+GROUP_REFERENCES: dict[tuple[str, ...], Callable[..., torch.Tensor]] = {
+    ("linear",): group_linear,
+    ("rmsnorm", "linear"): group_norm_gemm,
+}
+
+
 def graph_qkv_proj() -> dict[str, Any]:
     return {
         "graph": "qkv_proj",
@@ -132,6 +185,32 @@ def graph_qkv_proj() -> dict[str, Any]:
             "y": {"shape": ["M", "N"], "dtype": "f16", "out": True},
         },
         "ops": [{"id": "qkv_proj", "kind": "linear", "in": ["x", "w"], "out": ["y"]}],
+    }
+
+
+def graph_norm_qkv() -> dict[str, Any]:
+    """The `norm_gemm` pattern on its own: RMSNorm -> QKV projection, nothing else.
+
+    The attention block's first two ops, lifted into a graph a run can be initialized from, so the
+    fused region can be gated end to end without the SDPA groups (which G1 still rejects as
+    `S-UNSUPPORTED`) standing in the way. Its params are `M`, `N`, `K`, so the `qkv_v0` shape set
+    binds it.
+    """
+    return {
+        "graph": "norm_qkv",
+        "params": ["M", "N", "K"],
+        "assume": ["K % 8 == 0"],
+        "tensors": {
+            "x": {"shape": ["M", "K"], "dtype": "f16"},
+            "g": {"shape": ["K"], "dtype": "f16", "weight": True},
+            "w_qkv": {"shape": ["N", "K"], "dtype": "f16", "weight": True},
+            "h": {"shape": ["M", "K"], "dtype": "f16"},
+            "qkv": {"shape": ["M", "N"], "dtype": "f16", "out": True},
+        },
+        "ops": [
+            {"id": "norm", "kind": "rmsnorm", "in": ["x", "g"], "out": ["h"], "eps": 1.0e-6},
+            {"id": "qkv", "kind": "linear", "in": ["h", "w_qkv"], "out": ["qkv"]},
+        ],
     }
 
 

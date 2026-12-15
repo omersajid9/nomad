@@ -16,16 +16,20 @@ latexmk -pdf main.tex        # or: pdflatex main && bibtex main && pdflatex main
 
 **`acmart.cls` is not installed on this node, and there is no LaTeX toolchain here at all**
 (`pdflatex`, `xelatex`, `latexmk`, `tectonic` and `pandoc` are all absent). `main.tex` has
-therefore been written but **never compiled**, so its page count is an estimate from content
-volume, not a measured 5 pages. Before submission, on a box with TeX Live:
+therefore been written but **never compiled**. Its length is 5,531 words of source including
+markup, 5 tables (one `table*`) and 22 references — probably 5.5–6.5 typeset pages, so **expect
+to trim**. This is an estimate from content volume, not a measured page count; do not claim
+"5 pages" until it has been built. Before submission, on a box with TeX Live:
 
 ```sh
 tlmgr install acmart   # or drop acmart.cls + ACM-Reference-Format.bst next to main.tex
 latexmk -pdf main.tex
 ```
 
-Expect to trim: §5.2 and §5.3 are the longest sections and `\section{Related work}` is the first
-thing to compress if it runs over.
+What was written to be cut first, in order: `\section{Related work}` (four paragraphs, compress to
+two), then §5.5 (ablation), then the `verbatim` block in §5.4 (the four `S-UNSUPPORTED` lines can
+become one sentence). Everything in §5.2 and §5.3 and all of §6 is load-bearing — §6 in particular,
+because it is where the paper reports its own violated invariant.
 
 ## Check the numbers before you submit
 
