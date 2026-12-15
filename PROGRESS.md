@@ -79,7 +79,13 @@ including when coverage is total**, on the same principle as writing `unguarded_
 "every row counted" has to be distinguishable from "nobody looked". **Nothing may quote 1.2746
 without its 8-of-12 denominator, and it will be superseded by the re-run.**
 
-**The two `split` errors were our bug, fixed at `c657920`.** `time_group` asked `_arity_error`
+**The two `split` errors were our bug, fixed at `b720aeb`.** (Five files said `c657920` for most of
+a day. That is the *docs* commit three minutes later and it touches no `src/` file at all; its
+subject line describes the fix precisely, in the first person, which is exactly why it was believed.
+**A commit message is a claim; a diffstat is the artifact.** The archived copy under
+`gpu/out/20261215-075008-*/block_latency.csv` still says `c657920` and is **left alone on purpose**:
+the same wrong string is a defect in generated output and a faithful record in an archived
+measurement.) `time_group` asked `_arity_error`
 whether the call was legal and then invoked `fn` with `case.inputs`, discarding the trailing shape
 params `_call_args` resolves by exact name. `split`'s host entry is `(qkv, B, H)` — `[B*S, parts*D]`
 determines neither — so two arguments vanished. **`split` passed G4 byte-exact on silicon and failed
@@ -160,8 +166,15 @@ limitation stands.
 ## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
 
 Every mechanism the proposal promised now exists and runs, and **both numeric defects behind the last
-gate are closed and reproduced on silicon**. One thing stands between us and submission: the paper is
-**~15,745 words against a 5-page target**. Nothing else on this page is blocking.
+gate are closed and reproduced on silicon**. One thing stands between us and submission: **the body
+is 8.08 pages against a 5-page target.** Nothing else on this page is blocking.
+
+**That sentence used to be a word count, and now it is a page count.** B10 is RESOLVED: `tectonic`
+0.17.0 renders the paper, `report/build_pdf.sh` measures it, and the first render is **22 pages,
+body ending on page 9, 0 undefined refs, 0 unresolved citations**. The decided 3,750-word budget was
+**~800 words too tight** — 5 pages holds 4,400–4,600 at our float load — so the target is now 4,500,
+and the standing instruction is **cut until `BODY_PAGES` reads 5, re-rendering as you go. Do not cut
+to a word target.** A word budget is a model of the renderer; we have the renderer.
 
 | Proposal promise | State | Evidence |
 |---|---|---|
@@ -427,23 +440,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 14:47:30
+**Last watchdog poll:** 2026-12-15 14:53:49
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 6453 |
+| REPORT | 5 | 6503 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 6102 |
+| GPU-LIAISON | 41 | 6120 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 177.93s (0:02:57)`
+**CPU suite:** `561 passed, 92 deselected in 191.56s (0:03:11)`
 <!-- AUTO:END -->
 
 ---
@@ -477,6 +490,36 @@ someone doing correct work, and they will not know to question it. Three of thes
 file had one too. **Standing rule, project-wide: when two statements disagree about whether something
 may be done, the later-dated one wins, the earlier one is wrong, and the reader reports it rather
 than reconciling it.**
+
+### The other standing rules, all earned the same afternoon
+
+Kept here because every one of them cost us a real defect first, and none is checkable by a script.
+
+- **A commit message is a claim; a diffstat is the artifact.** Five files attributed the `split` fix
+  to `c657920`, the docs commit, because its subject line describes the fix precisely and in the
+  first person. We had been applying "an unchecked claim is not a fact" to every artifact *except
+  the ones we write ourselves*.
+- **Two numbers agreeing is not two checks agreeing.** The paper corroborated a predicted
+  `0.344` with a measured `0.34662` — 0.76% apart against a 2.40% stdev, a third of one standard
+  deviation, from different operands, both inside the same range. That is not agreement, it is
+  proximity. Same error shape as deriving fusion history twice from one artifact.
+- **The prose that explains a guard goes stale while the guard stays current, because only one of
+  them is executed.** Five instances in one afternoon — a docstring predicting "probably downward"
+  for a figure that moved up while its own inline comment recorded the rise; a README asserting
+  "both now quantify" nine lines above its own counter-example. In every case the *code* was right.
+- **Grep answers a question about lines.** When the unit of the fact is larger than a line (a wrapped
+  `.tex` sentence, a module-scope `pytestmark`) or smaller (a column within a CSV row), grep's
+  silence means nothing. De-wrap before sweeping `.tex`. Two tracks were bitten by the same line
+  break within one hour, and one nearly reported a present claim as missing.
+- **A column that never changes across sessions should prompt "am I reading a prediction rather than
+  an observation?"** — `mutants.csv` puts `expected_code` before `observed_codes`.
+- **Moving a derivation to the appendix is safe; moving the answer to a question the body raises is
+  not.** Six of seven body→appendix moves were clean. The discriminator was not size and not
+  measuredness: it was whether a sceptical reader stops on the claim left behind.
+- **Measure, do not model.** Held for the page count for months as an inference from someone else's
+  six-page sample. See B10.
+- **Two blockers always reported together can hide that one tool closes both** — and a fix abandoned
+  for the harder half is abandoned for the easier half too. Also B10.
 
 What it said while in force: the start tree was six documents, `per_binding` defaulting to `False`,
 and the unedited scaffold rejecting at G2 with `V-EQUIV kernels/norm.pkir.yaml:216` — still true at

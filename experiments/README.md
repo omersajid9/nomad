@@ -1075,6 +1075,31 @@ cp results/ablation/ablation.csv experiments/ablation/
 usable result (a mutant was admitted, or no latency row could be measured), so they are safe to run
 in CI as a smoke test.
 
+**`portability/retarget.csv` cannot be byte-compared across runs, so a divergence report naming it
+is not evidence of staleness.** It carries a `workspace` column recording the directory each phase
+ran in, and that path is different every time. Checked 2026-12-15 by re-running the runner: the raw
+and curated copies differ in `workspace` **and in no other column** — 30 rows, every gate, verdict,
+diagnostic and file-count field identical. Diff it by column, not by `cmp`, before concluding
+anything about it.
+
+**And the column is provenance you cannot follow from a clone, in either copy.** The committed table
+names `tmp/portable-fused/e3-gemm/...`; a re-run names `results/portability/ws-<UTC-timestamp>/...`.
+Both roots are gitignored (`.gitignore:22` and `:15`), and the committed one **no longer exists on
+this host** — so the `cp` above swaps one unresolvable path for another rather than degrading a good
+one, which is the weaker and more accurate claim. `--keep` preserves a run's workspaces, but only
+under those same ignored roots. Treat the column as a within-session breadcrumb and nothing more.
+
+*(An earlier version of this note asserted that the committed paths "point at a kept workspace" and
+that copying would therefore degrade them. That was written without checking either root's ignore
+status or whether the directory still existed; both checks take one command and both came back
+against it. Corrected rather than deleted, because the wrong version is the more intuitive one and
+the next reader is likely to arrive at it too.)*
+
+`retarget_summary.csv` has **no** `workspace` column and therefore *can* be compared — and it was
+genuinely stale, carrying 9 phase rows against the curated 12, missing all three `source-recheck-*`
+rows. A re-run of the documented command above fixed it; the two are now byte-identical. **For a
+real divergence the repair is a re-run, never a copy in the other direction.**
+
 The tables listed above were produced on a host with **no CUDA runtime** — see
 `bug_injection/host.json`. Nothing in any runner needs to change to run them on a GPU; §5.1 is where
 the output of that run goes.

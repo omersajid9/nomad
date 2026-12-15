@@ -245,7 +245,7 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
 
        **Never quote the geomean without its denominator**, and never compare two of them across a
        change of denominator. `norm` had no torch baseline (fixed at `786f8e3`) and `split` raised
-       `TypeError` in the timing path (fixed at `c657920`); `075008` is the first sweep carrying the
+       `TypeError` in the timing path (fixed at `b720aeb`); `075008` is the first sweep carrying the
        `split` half, which is why its reported figure is over 10 rows and is **not** comparable to
        the three before it.
 
@@ -321,10 +321,10 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "that workspace IS admitted at G5 with measured cuda-event timing. THE ADMISSION "
             "REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP DOES NOT -- every blkall session is "
             "admitted at gate timing with 0 diagnostics, and every one reports a different geomean "
-            "(over 8 of its 12 rows before c657920 and 10 of 12 after, so two reported geomeans "
+            "(over 8 of its 12 rows before b720aeb and 10 of 12 after, so two reported geomeans "
             "are comparable only at equal coverage: norm had no torch baseline, split raised "
             "TypeError in "
-            "the timing path, fixed at c657920). Per-session geomeans and the per-region spread "
+            "the timing path, fixed at b720aeb). Per-session geomeans and the per-region spread "
             "are in experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure "
             "as a property of the block. What holds in every session is per region, at the large "
             "binding: qkv at D=1024 and attn at D=1024 are both reproducibly SLOWER than eager. "

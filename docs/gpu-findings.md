@@ -1510,3 +1510,21 @@ The independent confirmation of the tight boundary comes from the sessions thems
 at `248251e`, which contains neither commit — `split` errored. `075008` ran at `3a11883`, which
 contains both — `split` timed. That dates the behaviour change to the interval, and the diffstat
 picks `b720aeb` out of it.
+
+**One copy of the wrong string is staying wrong, and the reason is the cleanest statement of a rule
+this whole track runs on.** `gpu/out/20261215-075008-DESKTOP-B4P9GC3/block_latency.csv` embeds
+`c657920` in six rows. It is **not** being corrected. That file is the archived output of what the
+box actually produced in that session, and the reason string is part of the record of what the code
+believed while it ran; rewriting it would be editing a measurement after the fact to agree with a
+later correction — the same move as rewriting a `max_abs_err`. The live
+`experiments/latency/block_latency.csv` is regenerated output and had to change; the `gpu/out/` copy
+is evidence and must not. **The same wrong string is a defect in one file and a faithful record in
+the other, and which one it is depends on nothing but whether the file is generated or archived.**
+(The distinction is the coordinator's; it is sharper than the version I was working with, which was
+just "don't touch `gpu/out/`".)
+
+That also makes the correction checkable in a way a prose fix usually is not: after regenerating, the
+reason field was read **back from disk** rather than quoted from the source that produced it —
+`'b720aeb' in reason` True, `'c657920' in reason` False — because the one time this track published a
+string it had not read back, the string in the artifact and the string in the editor had diverged by
+one unrun regeneration. See §11.

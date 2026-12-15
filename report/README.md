@@ -197,7 +197,7 @@ target that is still **2.8× over**. Narration compression cannot close a 3× ov
 compressible subset it is a 6–7% lever on the whole paper.
 
 So the measured remainder is: **10,402 words over target, with ~1,000 of it reachable by editing.**
-The rest is a scope decision. Note also that every one of the 144 checks mirrors a specific sentence,
+The rest is a scope decision. Note also that every one of the 146 checks mirrors a specific sentence,
 so each compression pass is a desynchronisation risk against the checker — the three above were each
 verified by re-running `check_numbers.py` immediately after.
 
@@ -266,6 +266,34 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | appendix quoted `attn` as "**0.5574 and 0.6316**" | **0.5574–0.8012**, sign quotable, magnitude not | Those were the two *lowest* of four observations, understating the best by 27% **in our favour**. The appendix paragraph had drifted one generation behind the body, which stated it correctly. The new check pins **min and max**, so quoting any proper subset of the sessions as the range now drifts. |
 | "a CPU model predicted ≈0.344; the GPU measured **0.34662**" offered as corroboration | **dropped**; `0.125 is 0.36 of the bound` carries the argument alone | The agreement is noise. Verified here: 12 draws at `128x1024x3072` span 0.3328–0.3640, stdev **2.40%**; the two figures are **0.76%** apart — a third of one stdev — and both sit inside the range. The runs used *different operands*, so it cannot distinguish "the CPU model is right" from "both drew from the same distribution". It also contradicted the sentence added in the same round telling readers they *should* get a different number. The three surviving arms are all draw-independent. Recorded in `UNCHECKABLE` with "do not restore it as corroboration". |
 
+### Is any of the appendix load-bearing for a body-only reader?
+
+Audited by probing the body for the support of each claim the body makes. **Answer: no, now — but
+one cluster was, and it is closed.**
+
+| appendix subsection | narration | load-bearing? |
+|---|---:|---|
+| `sec:e3detail` | 637 | no — body carries 0 mismatched at all three bindings and the three G5 times |
+| `sec:methodfull` | 634 | **was** — see below |
+| `sec:gatesfull` | 827 | no — body carries the three bounds that bear on reading results |
+| `sec:e2detail` | 2,078 | no — body carries 13-vs-10, advantage 3, and one line per mechanism |
+| `sec:e4detail` | 3,334 | no — body carries every headline with its *n* |
+| `sec:limitsfull` | 1,958 | no — all six paragraph headers have body counterparts, verified |
+| `sec:e1detail` | 3,248 | no — body carries parity, 1.10×, the reproducing band, and "no whole-block time" |
+
+**The one gap, and why it mattered most.** The body *made* the claim that G4's `atol` is "derived per
+shape binding from the case's own operands" and carried **none** of the evidence that it was derived
+rather than fitted: the formula, the 0.34662 measurement, the `0.36 of the bound` ratio, the
+inputs-only signature and the scaling arms were **all** appendix-only. So the body raised, and could
+not answer, the single most reviewer-salient integrity question in the paper — *did these people move
+their own tolerance to make a failing kernel pass?* Closed with 35 words in §4 carrying the cheapest
+decisive arm: the kernel that failed the old constant sits at **0.36 of the new bound**, where a
+tolerance chosen to go green would sit just above 1.0. Draw-independent, needs no formula.
+
+The lesson generalises past this instance: **moving a derivation to the appendix is safe; moving the
+answer to a question the body raises is not.** When a body summary keeps a claim and sheds its
+support, check whether the claim is one a sceptical reader will stop on.
+
 ### Three defects in one round that no artifact check can see
 
 The checker guards **artifact ↔ prose**. Nothing guards **prose ↔ prose**, and all three of this
@@ -330,7 +358,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **144** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **146** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.
@@ -353,18 +381,26 @@ a *fourth* reason the artifact states itself: these are per-region speedups agai
 never timed end to end — with `split` missing from the sum — would manufacture the number.
 
 What the paper quotes is the figure that reproduced, and it is negative: **`qkv` at `D=1024` stays
-within 0.8432–0.8465 across three independent sessions — a 0.4% spread, the tightest figure in the
-paper — and `attn` within 0.5574–0.6454, below 1.0 every time. Two of the four timed regions are
-reproducibly slower than eager at the production binding.** The aggregate is given as a range
-(1.17–1.27) with its **8-of-12** coverage and the bias in the exclusion set named: `split`, a global
-round trip, is dropped while its twin `merge` is kept. The `D=1024` geomean spans 0.87–1.01 and is
-below 1.0 in two of three sessions, so it straddles parity and is not quoted as a property of the
-block.
+within 0.8432–0.8465 across every committed session — a 0.4% spread, the tightest figure in the
+paper — and `attn` stays below 1.0 in all of them while ranging over 0.5574–0.8012, so its *sign*
+reproduces and its magnitude does not. Two of the timed regions are reproducibly slower than eager at
+the production binding.** No aggregate is quoted as a single figure: coverage **changes between
+sessions** (8 rows, then 10, with `norm` never timed in any of them), so two reported geomeans are
+comparable only at equal coverage, and the bias in the exclusion set is named. Held to the regions
+timed in *every* session the `D=1024` geomean spans **0.87–1.03**, straddling parity, and is not
+quoted as a property of the block.
+
+This paragraph was itself **five figures stale** until GPU-LIAISON caught it — an un-updated mirror
+of the appendix paragraph fixed earlier in the same round. Its `attn` range quoted *three of four*
+observations and understated the best by 24% **in our favour**: the identical error, in the identical
+direction, that `_block_g5`'s min/max guard exists to prevent. The guard pins the CSV against
+`main.tex` and **cannot see this file**. That is the cost of a third copy, and the reason this
+paragraph should state conclusions and point at the paper rather than restate its numbers.
 
 Three generations of this material needed re-stamping in one afternoon because both the paper and
 the artifact enumerated sessions. Both now quantify. Two constructions came out of it worth reusing:
-`_block_g5` asserts the **non-reproduction as the expectation** (`D=1024 geomean spans 0.87--1.01 --
-it does NOT reproduce`), so a future session that made those agree *fails* the check rather than
+`_block_g5` asserts the **non-reproduction as the expectation** (`D=1024 over the FIXED set spans
+0.87--1.03, straddling 1.0`), so a future session that made those agree *fails* the check rather than
 quietly becoming the headline; and `tmp/report/restamp_reason.py` re-stamps the Host A reason string
 from the artifact with an `ast.literal_eval` round-trip proving the rebuilt literal equals the field
 exactly — needed because the string contains both quote characters, so naive quoting corrupts the

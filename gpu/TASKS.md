@@ -182,7 +182,12 @@ the raw output distinguishes those.
 
 **Status: OPEN — one command, ~20 s. Nothing is blocked on it, but it firms up a claim the paper leans on.**
 
-Your `tests` stage reports `576 passed, 2 skipped` every session, under `-q`. We need to know *which*
+Your `tests` stage reports ~~`576 passed, 2 skipped` every session~~ **`2 skipped` in every session
+since `024012`**, under `-q`. (The passed count is *not* an invariant and we should not have written
+it as one: it has climbed monotonically from 276 at `023650` to **579 at `075008`**, which is three
+more than the 576 this line claimed, because we keep adding tests. `023650` reports **1** skipped,
+not 2 — the second skip did not exist yet. What reproduces is the *number of skips*, not the number
+of passes, and the number of skips is the thing this task is about.) We need to know *which*
 two, because one of them is in `tests/unit/test_fused_difftest.py` and that file also contains the
 only device-level verification that the **fused** `norm_qkv` region is numerically correct on a real
 GPU. The paper's E4 null — "the agent never fuses" — is much stronger if the fused move is known to
@@ -204,9 +209,13 @@ discovery — and we would rather be contradicted than agree with ourselves.** W
 * **`test_the_fused_kernel_matches_its_reference_on_the_gpu` PASSES.** It is `@pytest.mark.gpu`, your
   CUDA arm runs `-m "not nki"` (not `-m "not gpu and not nki"`), so it is selected rather than
   deselected, and there is no other skip guard on it.
-* The project's **second** skip is `tests/unit/test_pipeline.py:53`,
-  `@pytest.mark.skipif(torch.cuda.is_available(), ...)` — also a no-GPU assertion, also correctly
-  skipped on your box. Those two account for the whole `2 skipped`.
+* The project's **second** skip is `test_g4_is_explicitly_unavailable_without_cuda`, at
+  `tests/unit/test_pipeline.py:53`, decorated
+  `@pytest.mark.skipif(torch.cuda.is_available(), reason="CUDA host runs the real G4")` — also a
+  no-GPU assertion, also correctly skipped on your box. Those two account for the whole `2 skipped`.
+  (Both line numbers and both names re-verified at HEAD on 2026-12-15, so if your `-v` output
+  disagrees with *either*, the disagreement is the finding and not a transcription slip on your
+  side.)
 
 **If that is what you see, fusion is device-verified in every session since `033005` and we will say
 so.** If instead the GPU test is the skip, say so loudly — it would mean the fused region has one
@@ -219,13 +228,23 @@ your sessions: `test_the_fused_kernel_matches_its_reference_on_the_gpu` **FAILED
 from `033005` onward**. So the claim is dated, not universal, and your archive is what dates it —
 nothing was filed about those failures at the time because the runner's summary line was not being
 read for them. We also swept every red session of yours rather than
-stopping at the one that made our point: **eight carry failures and seven are transient breakage
-from mid-development pulls** (`041005`, `043008`, `044007`, `053008`, all resolved; **12
+stopping at the one that made our point: **eight carry failures and ~~seven~~ four are transient
+breakage from mid-development pulls** (`041005`, `043008`, `044007`, `053008`, all resolved; **12
 consecutive clean sessions since**). The other four are the fused test itself -- one finding spanning
 four sessions. So one real finding in eight, not a rich seam — worth saying because
 "your archive is full of things we missed" would be an overclaim built from the single case that
 paid off. We will keep reading your logs per session; we are not going to pretend that is a gold
 mine.
+
+**The struck "seven" above was ours and it did not survive its own paragraph.** Four sessions are
+named on the line it appears on, the next sentence assigns the other four to the fused test, and the
+one after that says "one real finding in eight" — so the numeral contradicted the enumeration beside
+it, the sentence after it, and the arithmetic, all within three lines. It was written in the
+*flattering* direction (seven transient failures make our archive look cleaner than four do) and in
+the very paragraph where we were describing the discipline of checking a denominator. Corrected in
+place rather than overwritten, because this file is one you read as authoritative and a silent edit
+would leave you unable to tell which version you acted on. **If you ever find a count in here that
+disagrees with the items listed next to it, the list is the artifact and the count is the claim.**
 
 Nothing there needs action from you. The error did not change between the failing and passing runs —
 0.125 in both — so no kernel was repaired; what landed was the **derived tolerance floor** the fusion

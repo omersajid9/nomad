@@ -237,9 +237,16 @@ _BLOCK_REASON_BODY = (
     "(--all-bindings, a document per region per binding): that workspace IS admitted at G5 "
     "with measured cuda-event timing. THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE "
     "SPEEDUP DOES NOT -- every blkall session is admitted at gate timing with 0 diagnostics, "
-    "and every one reports a different geomean (over 8 of its 12 rows before c657920 and 10 "
+    # NOTE, and it belongs here rather than in the quote: the `split` fix is b720aeb, which edits
+    # difftest/groups.py and harness/check.py. It is NOT c657920 -- that commit's subject describes
+    # the fix precisely and in the first person, and its diffstat touches no src/ file at all. Both
+    # this literal and main.tex said c657920 until the diffstats were read. A commit message is a
+    # claim; a diffstat is the artifact. Do not re-add this explanation INSIDE the string below:
+    # the string is a byte-exact quote of the CSV field and commentary in it is drift, which is
+    # exactly how this check caught the first attempt at this correction.
+    "and every one reports a different geomean (over 8 of its 12 rows before b720aeb and 10 "
     "of 12 after, so two reported geomeans are comparable only at equal coverage: norm had no "
-    "torch baseline, split raised TypeError in the timing path, fixed at c657920). "
+    "torch baseline, split raised TypeError in the timing path, fixed at b720aeb). "
     "Per-session geomeans and the per-region spread are in "
     "experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure as a property "
     "of the block. What holds in every session is per region, at the large binding: qkv at "
@@ -1388,23 +1395,30 @@ def _block_g5() -> dict[str, object]:
     Both halves are asserted because the paper makes both, and they are different kinds of claim.
     G4 is bit-identical across sessions because it compares a deterministic computation to a
     deterministic oracle; G5 is wall-clock on a desktop GPU, so a four-digit repeat would be
-    suspicious rather than reassuring. That asymmetry is why the aggregate is quoted as two session
-    values rather than a range, and why only the two sub-unity per-region figures are pinned as
-    points: they are the ones that reproduced (qkv at D=1024 to 0.4%).
+    suspicious rather than reassuring. That asymmetry is why the aggregate is never quoted as a
+    single figure, and why `qkv` at D=1024 is pinned as a tight range (0.4% across every session)
+    while `attn`'s magnitude is pinned only as a full extent: its sign reproduces and its magnitude
+    does not.
 
-    The exclusion set is asserted explicitly -- 8 of 12 contributing, 2 norm rows with no torch
-    baseline, 2 split rows with a harness TypeError -- because the geomean is over a subset chosen
-    by which rows worked, and that subset is biased in our favour: it drops `split`, a global round
-    trip, while keeping its twin `merge`. A coverage figure that is not stated next to the ratio is
-    how a reader ends up reading 1.27 as the block's number.
+    Coverage is asserted as CHANGING rather than as a constant. Four sessions are committed: the
+    earlier ones count 8 of 12 and the later ones 10, because `split` raised a harness TypeError in
+    the timing path until b720aeb, and `norm`'s two rows are STILL uncounted in every session for
+    want of an rmsnorm entry in GROUP_BASELINES. So no session reports all 12, the excluded rows are
+    biased in our favour, and two reported geomeans are comparable only at equal coverage -- which
+    is why the per-binding geomeans here are taken over the regions timed in EVERY session rather
+    than over whatever each session managed.
 
-    EXPECTED TO FIRE on the next session, and that firing is correct rather than a false positive.
-    Both committed sessions predate the `split` timing fix (c657920), so both report 8 of 12. A
-    post-fix session reports **10**, not 12 -- `norm`'s two rows stay uncounted until someone adds
-    an rmsnorm entry to GROUP_BASELINES -- and the geomean will move, probably downward, because
-    `split` is one of the two round-trip regions. When it fires: re-derive the counts and the
-    per-region points from the artifact, and do NOT widen `qkv`/`attn` into ranges without checking
-    whether they still agree, since their agreeing to 0.4% is the whole reason they are quoted.
+    THIS DOCSTRING ONCE PREDICTED THE GEOMEAN WOULD MOVE "PROBABLY DOWNWARD" WHEN `split` BEGAN
+    TIMING. IT MOVED UP. `split` came back as the FASTEST row (4.77x), because the reasoning behind
+    the prediction -- a region doing a global round trip must be slow -- is true absolutely and
+    irrelevant to a ratio: its `eager_layout` baseline pays the same round trip, so the ratio is
+    copy-against-copy. The prediction is kept here rather than deleted because it erred in the
+    direction that flattered us, and because it is the same mistake as quoting one session's
+    geomean -- reasoning about a numerator without looking at its denominator.
+
+    When this fires: re-derive the counts and the per-region points from the artifact, and do NOT
+    widen `qkv` into a range without checking the sessions still agree, since agreeing to 0.4% is
+    the whole reason it is quoted as a point.
     """
     rows = _on_gpu("latency/on-gpu/block_g5.csv")
     sessions: dict[str, list[dict[str, str]]] = {}

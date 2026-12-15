@@ -773,10 +773,20 @@ immediately above, which is G4's, not G3's.
     asserting different things on purpose.
 
   **The confirming evidence is your own, and it is stronger than a source read.** The `tests` stage
-  has come back clean in **twelve consecutive sessions** since `053008` — `065008` through `075008`
-  among them — on the only box that executes G4. The last sessions to carry these three failures are
+  has come back clean in **twelve consecutive sessions that ran it** since `053008` (`055008`,
+  `060006`, `061005`, `062004`, `064005`, `065008`, `070009`, `071008`, `072005`, `073006`, `074007`,
+  `075008`) — on the only box that executes G4. The last sessions to carry these three failures are
   `043008` and `044007`, which is where you filed them. Source says fixed; twelve green sweeps say
   fixed *on silicon*, and only the second of those is evidence about your box.
+
+  **The qualifier "that ran it" is load-bearing and we nearly left it out.** There are **thirteen**
+  session directories after `053008`, not twelve: `053444` has no `tests.log` at all, because it did
+  not run the stage. Eight of your thirty-four directories are in that category
+  (`031522`, `034029`, `040353`, `041509`, `041620`, `050410`, `053444`, `preflight-t8`), so the
+  honest denominator for any statement about the suite is **26 sessions, not 33**. A reader counting
+  directories and a reader counting `tests.log` files get different answers to "how many sessions,"
+  and only one of them is answering the question. **A session that skipped a stage is not a session
+  that passed it** — the same rule as §5.1's "preserve the reason string", one level up.
 
   **One loose end we are routing, not fixing, because `tests/**` is not this track's file.**
   `test_harness_workspace.py:198` still says *"`test_attention_block_unfused_reaches_the_lowering`

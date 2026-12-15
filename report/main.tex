@@ -494,7 +494,7 @@ block's \emph{measured} G4 and G5: ``\ldots\ \emph{RESOLVED} in run 20261215-072
 (\code{-{}-all-bindings}, a document per region per binding): that workspace \emph{IS} admitted at G5
 with measured cuda-event timing. \emph{THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP
 DOES NOT} --- every \code{blkall} session is admitted at gate timing with 0 diagnostics, and every
-one reports a different geomean (over 8 of its 12 rows before \code{c657920} and 10 of 12 after, so
+one reports a different geomean (over 8 of its 12 rows before \code{b720aeb} and 10 of 12 after, so
 two reported geomeans are comparable only at equal coverage\ldots). \ldots\ do not quote one
 session's figure as a property of the block. What holds in every session is per region, at the large
 binding: \code{qkv} at \code{D=1024} and \code{attn} at \code{D=1024} are both reproducibly
@@ -1626,8 +1626,8 @@ binding split is not: \code{merge} alone swings by about 1.59$\times$ at both bi
 this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble one
 callable from per-group regions and \code{metrics.timing} is keyed by region only, so nothing here is
 comparable to the $\approx$0.24\,ms fused \code{sdpa} figures; and a settled number, because
-\code{split} is a harness fault now fixed but \emph{not yet exercised} --- it still errors in both
-committed sessions --- so a later run times 10 or 12 rows and moves these figures again.
+\code{norm} is \emph{still untimed in every session}, so a later run times 12 rows and moves these
+figures again.
 
 \textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
 re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single

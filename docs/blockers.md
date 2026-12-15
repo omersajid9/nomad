@@ -20,7 +20,7 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B7 | 4 of 6 attention-block regions `S-UNSUPPORTED` | fixing | GRAPH-OPEN | G1 wrongly answers "is there a template"; that is a G3 question. |
 | B8 | The **fused** region is not portable | **partly resolved** | PORTABLE-FUSED | Placement is portable now (1 file changed, 0 PKIR edits, `S-PLACEMENT` gone). It still stops at G1 `S-CAPACITY` on trn2, and that part is **not** a portability leak — see §B8. |
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
-| B10 | The paper has never been typeset | **external, partly worked around** | — | Still true: no LaTeX on this node, and conda's `texlive-core` ships binaries with **no macro tree** and a `fmtutil` that aborts on a missing `mktexlsr.pl`, so it cannot typeset at all. **Do not claim a page count.** But the words→pages factor is now *measured*, not folklore — acmart's CTAN package ships `samples/sigconf.pdf`, a real render of the real class, and `pdftotext` gives **~937 words/page for dense body, 560–805 for float pages, and only ~423 on page 1** because the title block takes a third of it. 5 pp. ≈ **3,100–4,200 words**; we had been assuming ~1,050/page, optimistic by 12–27%. See §B10. |
+| B10 | The paper has never been typeset | **RESOLVED 2026-12-15** | `report/build_pdf.sh` | `tectonic` 0.17.0 (conda-forge) renders it: **22 pages, body ends p9 → body is 8.08 pp against a 5-page target**, 0 undefined refs, 0 unresolved cites. Tectonic fetches its own package bundle, so it supplied both missing halves — engine *and* `acmart.cls` — where every earlier route supplied one. **Page counts may now be claimed; measure with the script, do not model from words/page.** PDF-extracted word counts undercount ~16% (lost spaces in justified text). See §B10. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
 | B13 | A PKIR document is pinned to one shape binding | **partly resolved** | CUDA-BLOCK / BINDING-SELECT | `kernel_doc_for_binding` now emits one document per binding — all six block regions × both `block_v0` bindings pass G0–G3 and compile, against four binding-2 refusals before. Plan-level selection of them is BINDING-SELECT's. What is left for v0.4 is the expressiveness that would make one document do (first instance: portability-contract §10.6) — see §B13. |
 
@@ -289,18 +289,40 @@ Three properties worth keeping when this is wired into plan selection:
 What remains a v0.4 item is only the expressiveness: the IR still cannot say "divide by the axis I
 just reduced", so this takes N documents where one would do.
 
-## B10 — the page count is still unmeasured, but the conversion factor is not
+## B10 — RESOLVED 2026-12-15. The paper renders; the page count is measured.
 
-Two separate things, and only one of them is blocked.
+**`tectonic` 0.17.0 from conda-forge typesets `report/main.tex`.** `report/build_pdf.sh` builds it
+and measures it. The first render: **22 pages, body ends on page 9, 0 undefined refs, 0 unresolved
+citations**, `acmart[sigconf,nonacm,10pt]` as declared. So the body is **8.08 pages against a 5-page
+target** — a fact, where for most of the project there was only an inference.
 
-**Still blocked: we cannot typeset `report/main.tex` here.** There is no `pdflatex`, `xelatex`,
-`lualatex`, `tectonic`, `latexmk` or `kpsewhich` on this node, and `acmart.cls` is not in the repo.
-Conda's `texlive-core` looks like a fix and is not: it installs the binaries but **no macro tree**
-(`kpsewhich latex.ltx` finds nothing, no `.fmt` files exist), and its `fmtutil`/`mktexfmt` abort
-immediately because the package omits `mktexlsr.pl`. Shimming that only moves the failure to a
-missing `TeXLive::TLUtils`. Running the official `install-tl` was blocked by the sandbox, correctly —
-it runs a downloaded installer. **So no page count in this repo is measured, and none may be
-claimed.** The remaining routes are a host-admin install here or a build on the GPU box.
+**Why the workarounds below all failed and this did not.** Every earlier attempt treated the problem
+as *install a TeX distribution*. Two things were missing — an engine with a macro tree, and
+`acmart.cls` — and each route solved at most one. `texlive-core` gave binaries with no macro tree;
+`install-tl` would have given both but is a downloaded installer and the sandbox refused it,
+correctly. Tectonic is a single binary that **fetches its own package bundle on demand**, so the
+class arrives with the engine and neither half is a separate problem. The lesson is not about LaTeX:
+**two blockers that are always reported together can hide that one tool closes both, and a fix
+abandoned for the harder half is abandoned for the easier half too.**
+
+Install (idempotent; `tmp/` is gitignored, so a fresh clone re-runs this):
+
+```text
+conda create -y -p tmp/tectonic -c conda-forge tectonic
+bash report/build_pdf.sh
+```
+
+Cost of the measurement: 234 MB of toolchain, 34 MB of font/package cache, ~40 s per warm render.
+**Measure, do not model.** A words-per-page figure is a model of the renderer and we now have the
+renderer; the figures below stop being true the moment a float reflows. Cut until `BODY_PAGES`
+reads 5.
+
+**One caveat survives.** `pypdf`'s text extraction loses inter-word spaces in justified acmart text
+(251 glued tokens across 22 pages, e.g. `coulddecidethequestionare...`), so every per-page **word**
+count it prints **undercounts by about 16%** — calibrated against known source counts. Page
+boundaries are exact; word counts from the PDF are ratios at best and never a budget.
+
+### Superseded: the pre-render inference (kept because its arithmetic was checked and was close)
 
 **Not blocked: how many words fit on an acmart page.** acmart's CTAN distribution ships
 `samples/sigconf.pdf`, a real render of the real class at letter size, and `pdftotext` is available:
