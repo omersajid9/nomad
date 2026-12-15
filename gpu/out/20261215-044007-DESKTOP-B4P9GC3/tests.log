@@ -1,0 +1,109 @@
+# 2026-12-15T04:40:10-06:00
+# cmd: run_py -m pytest tests -m not nki -q
+
+........................................................................ [ 15%]
+.....................sF..............................................FF. [ 31%]
+........................................................................ [ 46%]
+.................................
+1x64x512x8           floor 0.00074  atol 0.02000  margin 0.016
+2x77x256x4           floor 0.00074  atol 0.02000  margin 0.016
+2x128x256x4          floor 0.00069  atol 0.02000  margin 0.016
+1x1024x512x8         floor 0.00057  atol 0.02000  margin 0.010
+....s.................................. [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+..............................                                           [100%]
+=================================== FAILURES ===================================
+__________ test_a_post_g2_lowering_failure_is_charged_to_the_harness ___________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-11/test_a_post_g2_lowering_failur0')
+
+    def test_a_post_g2_lowering_failure_is_charged_to_the_harness(tmp_path) -> None:
+        """Agent-contract §6: a G3 failure after G1 and G2 passed is a lowering bug, so exit 2.
+    
+        The agent cannot act on it and must not be told it was its mistake -- `transpose_b: false` is a
+        region G1 and G2 both admit and the sm86 template does not cover.
+        """
+        run = fused_run(tmp_path)
+        kernel = run / "kernels" / "norm_qkv.pkir.yaml"
+        doc = yaml.safe_load(kernel.read_text())
+        doc["body"][6]["for"]["body"][7]["matmul"]["transpose_b"] = False
+        kernel.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    
+>       assert run_check(run, upto="G2")[0] == 0
+E       assert 1 == 0
+
+tests/unit/test_fused_difftest.py:478: AssertionError
+______________ test_attention_block_unfused_reaches_the_lowering _______________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-11/test_attention_block_unfused_r0')
+
+    def test_attention_block_unfused_reaches_the_lowering(tmp_path):
+        """G3 is where "no template for this region" is answered, and what is left of that answer.
+    
+        Five of the block's six unfused regions lower as scaffolded: the two linear ones, `attn`
+        (`lowering/cuda/sdpa.py`), and `split`/`merge` (`lowering/cuda/split_merge.py`). The sixth,
+        `norm`, is refused -- and not for want of a template. `lowering/cuda/rmsnorm.py` covers it; the
+        *scaffold* is deliberately incomplete, because PKIR v0.2 cannot name a tensor extent as an
+        `elementwise` operand and this graph states the normalized axis as the parameter `D`. So the
+        refusal is located at the divisor and names its own repair, which
+        `test_the_block_lowers_once_the_normalized_axis_is_pinned` then applies.
+    
+        Nothing here runs a kernel: this host has no GPU, and `nomad check --upto G4` on a region that
+        does lower returns `D-UNAVAILABLE`.
+        """
+    
+        run = block_run(tmp_path)
+        code, report = run_check(run, upto="G3")
+>       assert code == 2, report.summary()  # §6: a G3 refusal after G1+G2 passed is charged to us
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: rejected at verify
+E         1 diagnostic(s)
+E           V-EQUIV kernels/norm.pkir.yaml:216 h[0, 0] at shape B = 8, D = 64, H = 8, S = 8 is not what its rmsnorm reference computes: the argument of rsqrt differs: the region's exceeds the reference's by 63/64*x[0,0]*x[0,0] + 63/64*x[0,1]*x[0,1] + 63/64*x[0,2]*x[0,2] + 63/64*x[0,3]*x[0,3] + 63/64*x[0,4]*x[0,4] + 63/64*x... (64 terms)
+E       assert 1 == 2
+
+tests/unit/test_harness_workspace.py:242: AssertionError
+___________ test_the_block_lowers_once_the_normalized_axis_is_pinned ___________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-11/test_the_block_lowers_once_the0')
+
+    def test_the_block_lowers_once_the_normalized_axis_is_pinned(tmp_path):
+        """The whole block at G3, after the one edit its own G3 diagnostic asks for.
+    
+        The scaffold leaves the RMSNorm mean divisor at a placeholder and the normalized axis unpinned,
+        because `block_v0` binds `D` to **two** different values (1024 and 256), so no literal is right
+        for the task -- see `harness/templates.py`. Declaring the pin and dividing by it is one edit to
+        one document, and it is the agent's to make. With it, every region of the attention block
+        lowers and emits CUDA: the proposal's full-block lowering, which is what G4/G5 need to exist at
+        all.
+        """
+    
+        run = block_run(tmp_path)
+        doc = load_yaml(run / "kernels" / "norm.pkir.yaml")
+        doc["assume"] = ["D == 1024", *doc["assume"]]
+        doc["body"][2]["elementwise"]["operand"] = 1024.0
+        dump_yaml(run / "kernels" / "norm.pkir.yaml", doc)
+    
+        code, report = run_check(run, upto="G3")
+        assert code == 0, report.summary()
+        assert report.verdict == "admitted" and report.gate == "lower"
+        # `*.ptx.cu` is the device-only half `nvcc -ptx` is handed, not a region's artifact.
+        emitted = sorted(
+            path.name for path in (run / "lowered").glob("*.cu") if not path.name.endswith(".ptx.cu")
+        )
+        assert emitted == ["attn.cu", "merge.cu", "norm.cu", "out.cu", "qkv.cu", "split.cu"]
+        # G4 is the next question and this host cannot answer it: no CUDA runtime, so no kernel ran.
+        code, report = run_check(run, upto="G4")
+>       assert [d.code for d in report.bounded()] == ["D-UNAVAILABLE"]
+E       AssertionError: assert ['D-CRASH', '...H', 'D-CRASH'] == ['D-UNAVAILABLE']
+E         
+E         At index 0 diff: 'D-CRASH' != 'D-UNAVAILABLE'
+E         Left contains 4 more items, first extra item: 'D-MISMATCH'
+E         Use -v to get more diff
+
+tests/unit/test_harness_workspace.py:280: AssertionError
+=========================== short test summary info ============================
+FAILED tests/unit/test_fused_difftest.py::test_a_post_g2_lowering_failure_is_charged_to_the_harness
+FAILED tests/unit/test_harness_workspace.py::test_attention_block_unfused_reaches_the_lowering
+FAILED tests/unit/test_harness_workspace.py::test_the_block_lowers_once_the_normalized_axis_is_pinned
+3 failed, 457 passed, 2 skipped, 70 deselected in 60.99s (0:01:00)
