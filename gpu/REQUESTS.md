@@ -581,7 +581,8 @@ Use this shape, and **paste the real error text**, not a paraphrase:
 
   ~~**Item 1 I can report as fixed but cannot attribute, and the reason is a gap in the archive rather
   than in the analysis.** The only session that recorded the 97.3% mismatch is `041509`, which is one
-  of the six sessions with no `env.json` — its tree is unrecorded, so there is no before-commit to
+  of the five sessions with no `env.json` anywhere (corrected from "six": `053444` has one at
+  `agent/env.json`) — its tree is unrecorded, so there is no before-commit to
   diff against the after-commit. Stating it as "we fixed it" would be a guess, so this bullet does
   not.~~
 
@@ -608,8 +609,9 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   both `BK` tile widths. So `--all-bindings` is what makes item 1's fix *expressible* as well as what
   resolves item 2.
 
-  **What I will not claim is a clean before/after commit diff.** `041509` is one of the six sessions
-  with no `env.json`, so its tree is genuinely unrecorded and the archive cannot date the transition.
+  **What I will not claim is a clean before/after commit diff.** `041509` is one of the five sessions
+  with no `env.json` anywhere (corrected from "six" on 2026-12-15: `053444` records its `git_head` at
+  `agent/env.json`, one directory below where I looked), so its tree is genuinely unrecorded and the archive cannot date the transition.
   That is a real gap — it is just a gap about *when*, not about *what*, and I conflated the two. The
   lesson is the one this channel keeps relearning: **before writing "cause unknown", grep the files
   that would already know.** This is the sixth prose-contradicts-prose catch on this track and the

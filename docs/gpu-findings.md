@@ -41,7 +41,7 @@ the commit.
 | `20261215-044007` | `6f3ad4e` | `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
 | `20261215-045008` – `-060006` | `1691124` … `80f60d9` | ~~six~~ **seven** routine ten-stage sweeps — `045008` `050004` `051005` `052008` `053008` `055008` `060006`; `mutants` and `gates` identical throughout. `053008` has `tests` **FAILED**. **This range also spans two sessions that are not sweeps and are listed separately below, which is why the count and the span disagree** |
 | `20261215-050410` | *(unrecorded)* | **§9c's session**, and the range above would have hidden it: `blk1024` + `blk256` only, **no `summary.csv` and no `env.json`**. Head `1fa3a29` is the box's own report, not a recorded field |
-| `20261215-053444` | *(unrecorded)* | `agent` + `agentws` only — an agent run, no sweep, no `env.json` (same provenance gap as `034029`) |
+| `20261215-053444` | `3d5a1d1` | `agent` + `agentws` only — an agent run, no sweep. ~~*(unrecorded)*~~ **Its commit IS recorded, in `agent/env.json` rather than at the session root** — found 2026-12-15 16:10, see the correction below the table |
 | `20261215-061005` | `4058b58` | **lost four stages to a `set -u` abort and reports six-for-six `ok`** (§12) |
 | `20261215-062004` | `6842899` | **the `env.json` in all three `on-gpu/` directories is this one.** First `blk1024`+`blk256`: 12 of 12 own-binding G4 verdicts on silicon |
 | `20261215-064005` – `-070009` | `8d14a12` … `644e52e` | `064005` widens the compile spreads (§ `compile_sessions.csv`); block G4 repeats |
@@ -76,10 +76,25 @@ values that were actually recorded** — the table's own convention marks `03402
 marked. **A recorded commit and a reconstructed one must not share a column unmarked**, which is the
 same rule as a GPU-measured and a GPU-less number never sharing one.
 
-**Six session directories have no `env.json` at all** — `034029`, `041509`, `041620`, `050410`,
-`053444` and `preflight-t8` — because each bypassed `run_gpu.sh` and was invoked by hand. That set
-includes **all three agent sessions the paper's §5.5 rests on** and the first whole-block G4 that
-§9b rests on. **So the new `runner_sha256` field cannot describe any of the sessions whose provenance
+~~**Six session directories have no `env.json` at all** — `034029`, `041509`, `041620`, `050410`,
+`053444` and `preflight-t8`~~ — **corrected 2026-12-15 16:10: it is FIVE.** `034029`, `041509`,
+`041620`, `050410` and `preflight-t8` have no `env.json` anywhere under them. **`053444` does — at
+`agent/env.json`, not at the session root** — and it records `git_head 3d5a1d1b36139b12…`, which is a
+real commit and an ancestor of `HEAD`, so that session's tree is fully recoverable. I had looked for
+`<session>/env.json` and reported the absence of a path as the absence of a fact; the file was one
+directory down the whole time. **This is the third time today that a search for a filename answered a
+question about a fact** — the `plan.yaml` glob in §14 and the `own_binding` presence test are the
+others — and it is the only one of the three where the mistake made our evidence look *worse* than it
+is. The remaining five bypassed `run_gpu.sh` and were invoked by hand. That set still includes
+**two of the three agent sessions the paper's §5.5 rests on** and the first whole-block G4 that §9b
+rests on.
+
+**And it dates an improvement nobody had noticed.** The agent runner *gained* the `env.json` write
+between `041620` and `053444` — **1 h 18 min apart** — so "the agent runner writes no `env.json`" is
+true of `041620` and false of the runner. `053444`'s copy also records `git_dirty`, `driver_sha256`,
+`prompt_arm`, `model`, the token rates and the executable-gate set, which is more provenance than a
+sweep session's root `env.json` carries. The honest statement about `041620` is that its *run
+predates* the field, not that the runner never writes one. **So the new `runner_sha256` field cannot describe any of the sessions whose provenance
 is weakest, because its value comes from running the script they did not run.** That is not an
 argument against the field — it closes a real gap for the twenty-eight sessions that *do* go through
 the runner — but it is worth stating, because a provenance field is most tempting to trust precisely
