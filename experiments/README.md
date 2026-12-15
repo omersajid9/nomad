@@ -886,11 +886,16 @@ earlier session, D=1024 reads 1.0057 · 0.8682 · 0.9751 · **1.0319** — `0750
 1.7427 and the 1.4014/2.1672 per-binding figures are over five regions and **are not comparable to
 the four-region numbers above them**. Any comparison across the fix must fix the region set first.
 
-**What did not change is the part that matters.** `qkv` at D=1024 came back **0.8436**, inside the
-0.8432–0.8465 band across now four independent sessions, and `out` at D=1024 came back 1.0631,
-inside 1.0484–1.0652. The two stable numbers stayed stable through a harness change that moved
-everything else. `attn` at D=1024 widened to 0.5574–0.8012 — a **1.44× spread** — which strengthens
-the ruling that its magnitude is not quotable while its sign is.
+**What did not change is the part that matters, and it is a stronger kind of evidence than the
+repeats.** `qkv` at D=1024 came back **0.8436**, inside the 0.8432–0.8465 band, and `out` came back
+**1.0631**, inside 1.0484–1.0652 — **through a harness change that moved everything else in the
+table.** The distinction is worth stating in full, because it governs how much any "it reproduced"
+sentence in this file is worth: *an invariant that survives a perturbation is evidence about the
+quantity; one that survives repetition is mostly evidence about the pipeline.* Four identical runs
+of an unchanged pipeline mainly establish that the pipeline is deterministic. One run in which the
+measurement apparatus changed underneath, and two numbers held anyway, says something about the
+numbers. `attn` at D=1024 widened to 0.5574–0.8012, a **1.44× spread**, which strengthens rather
+than weakens the ruling that its sign is quotable and its magnitude is not.
 
 **Every geomean in this table remains an upper bound on what a complete one would say**, now for the
 `norm` rows only.

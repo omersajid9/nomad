@@ -204,10 +204,23 @@ discovery — and we would rather be contradicted than agree with ourselves.** W
 instead the GPU test is the skip, say so loudly — it would mean the fused region has one device
 verification from an old commit and none since, and a claim in the paper would have to come out.
 
-**Please also paste the one-line `-v` outcome for
-`tests/unit/test_lowering_sdpa.py`'s gpu-marked test** while you are there (`python -m pytest
-tests/unit/test_lowering_sdpa.py -m "not nki" -v`). It is the only other `@pytest.mark.gpu` test in
-the suite, and the same reasoning should apply to it.
+**While you are there, one command that covers the whole GPU arm at once:**
+
+```sh
+python -m pytest tests -m gpu -v
+```
+
+**There are 22 gpu-marked tests, not two.** An earlier draft of this section said two, from counting
+`@pytest.mark.gpu` decorator lines with grep — but `tests/gpu/test_lowered_qkv.py`,
+`tests/gpu/test_qkv_tile.py` and `tests/gpu/test_pipeline_gpu.py` apply the marker **module-wide**
+via `pytestmark`, which grep sees once per file and a reader then miscounts as one test. Verified
+here by collection rather than by grep: `22/653 tests collected (631 deselected)`. The error did not
+change what we are asking you for, but it would have been quoted as a fact, so it is corrected in
+place rather than overwritten.
+
+So the `-v` list for `-m gpu` is the more useful artifact than any single file's: it names all 22 and
+their outcomes, and **it is the direct evidence that the GPU arm is actually exercising the device
+every session** rather than quietly deselecting itself.
 
 ## T5 — The whole-block NOMAD latency column
 

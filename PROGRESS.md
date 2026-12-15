@@ -108,8 +108,26 @@ out     1.0640/1.0652/1.0484  1.8135/1.9268/1.8041        no               YES
 compute-heavy ones. The launch-overhead contrast is real, measured, and narrower than I claimed.
 
 **The tightest figure in the whole project is negative and it reproduces: `qkv` at `D=1024` is
-0.8465 / 0.8432 / 0.8451 across three independent sessions — a 0.4% spread.** `attn` at `D=1024` is
-below 1.0 in every session. These are what the paper should lead with, not the aggregate.
+0.8465 / 0.8432 / 0.8451 / 0.8436 across four independent sessions — a 0.4% spread.** `attn` at
+`D=1024` is below 1.0 in every session. These are what the paper should lead with, not the aggregate.
+
+**And the fourth session is the one that makes it evidence rather than repetition.** `075008` carries
+the `split` fix, which moved almost everything in the table — and `qkv` still came back 0.8436,
+inside its existing band, with `out` at 1.0631 inside 1.0484–1.0652. **An invariant that survives a
+perturbation of the harness is evidence; one that survives repetition of an unchanged pipeline is
+mostly evidence about the pipeline.** `attn`, by contrast, widened to 0.5574–0.8012 — a 1.44x spread
+— so **its sign is quotable and its magnitude is not.**
+
+**A fifth caution, and it was a near-miss in the direction that flatters us.** With `split` timed, it
+came back at 4.7668 and 4.4667 — the two fastest rows in the table — and the reported geomean jumped
+to 1.7427. That is **not** a speedup worth quoting: `split`'s baseline is `eager_layout`, a
+reshape/permute/contiguous chain that **pays the same global round trip**, so the ratio compares our
+copy kernel against torch's copy kernel, not fused against unfused. GPU-LIAISON had written the
+`speedup_is_vs` column precisely to prevent this, then predicted the opposite sign, and caught and
+named the error themselves. **The headline jump is also mostly a denominator effect** — `075008`
+reports over 10 rows and the earlier sessions over 8, which is not a comparison. All per-binding
+geomeans are now published over the **fixed four-region set**, where `075008` is unremarkable:
+D=1024 reads 1.0057 · 0.8682 · 0.9751 · 1.0319.
 
 **And the geomean is not stable across sessions: 1.2746 (`072005`) → 1.1742 (`073006`)**, same
 hardware, same 8 rows, 8% apart. At `D=1024` specifically it went **1.0057 → 0.8682** — so "at
@@ -186,8 +204,26 @@ gate are closed and reproduced on silicon**. One thing stands between us and sub
      at `tile.k = 64` and is *refused* at 32 — at binding 1, `tile.n` happens to equal `tile.k / 2`.
      The semantically correct expression is `[tile.m/2, tile.k/2]`, identical in value at 64. A
      constant that is right for the wrong reason survives exactly until the second binding.
-3. **The paper is 17,003 words against a ~3,650-word 5-page budget, and it is now the ONLY blocking
-   item.** Every other row on this page is measured. The gap is **~79%**, which is past what prose
+3. **The paper is the ONLY blocking item. Body 12,946 against a 3,750-word budget; appendix 5,755
+   and free.** The per-section allocation is decided and sent to the writing track:
+
+   ```text
+   abstract/title 250 · Intro 350 · Separation 400 · Gate stack 450 · Impl 150
+   Methodology 250 · E2 350 · E3 200 · E1 450 · E4 250 · Limitations 300
+   Related 150 · Conclusion 200        = 3,750 body
+   ```
+
+   **E1 is now the fattest section at 3,269 words — bigger than E4 ever was**, because the G5 result
+   landed and was written in at full length. E4's body share is already down to 636, so yesterday's
+   plan would now cut the wrong section. Four rules: nothing measured is deleted, it **moves** to the
+   appendix; the body states each experiment's result, its n and its sharpest number while the
+   appendix carries the derivation; tables do not count against narration, so push facts into rows;
+   a limitation is never cut, only moved. The two quiet overruns nobody had looked at are
+   **methodology (883) and the gate stack (1,071)** — 1,250 words of pure exposition carrying no
+   measured result, the cheapest material in the paper to move.
+
+   *(Superseded: this item previously read "17,003 words against ~3,650". Both numbers moved — the
+   body/appendix split landed and the budget was recomputed per section.)* Every other row on this page is measured. The gap is **~79%**, which is past what prose
    compression can reach — at this density, cutting further starts deleting the located diagnostics
    and reason strings that *are* the evidence. §5 is ~63% of the body and E4 alone is 3,490 words
    (22.8%), more than Introduction + Separation + Gate stack + Implementation + Related work +

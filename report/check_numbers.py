@@ -230,7 +230,8 @@ _BLOCK_REASON_BODY = (
     "(--all-bindings, a document per region per binding): that workspace IS admitted at G5 "
     "with measured cuda-event timing. THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE "
     "SPEEDUP DOES NOT -- every blkall session is admitted at gate timing with 0 diagnostics, "
-    "and every one reports a different geomean (always over 8 of its 12 rows: norm has no "
+    "and every one reports a different geomean (over 8 of its 12 rows before c657920 and 10 "
+    "of 12 after, so two reported geomeans are comparable only at equal coverage: norm had no "
     "torch baseline, split raised TypeError in the timing path, fixed at c657920). "
     "Per-session geomeans and the per-region spread are in "
     "experiments/latency/on-gpu/block_g5.csv; do not quote one session's figure as a property "
@@ -1314,11 +1315,21 @@ def _block_g5() -> dict[str, object]:
     def geomean(values: list[float]) -> float:
         return math.exp(sum(math.log(v) for v in values) / len(values))
 
+    # Per-binding geomeans are taken over the regions timed in EVERY session, never over whatever
+    # each session happened to time. The coverage genuinely changes -- `split` was untimeable until
+    # a harness fix, `norm` still has no baseline -- so a per-session geomean over "the rows that
+    # worked" compares different region sets and is not a series. Computing it that way made one
+    # session read 1.74 against 1.17--1.29 and invited exactly the movement claim the paper forbids;
+    # held to the common four it reads 1.0319 against 0.8682--1.0057, i.e. unremarkable.
+    common = set.intersection(
+        *({r["region"] for r in group if r["speedup"]} for group in sessions.values())
+    )
     per_session: dict[str, dict[str, object]] = {}
     for name, group in sessions.items():
         counted = [r for r in group if r["contributes_to_geomean"] == "yes"]
-        d1024 = [float(r["speedup"]) for r in counted if r["binding"] == "D=1024"]
-        d256 = [float(r["speedup"]) for r in counted if r["binding"] == "D=256"]
+        fixed = [r for r in group if r["region"] in common and r["speedup"]]
+        d1024 = [float(r["speedup"]) for r in fixed if r["binding"] == "D=1024"]
+        d256 = [float(r["speedup"]) for r in fixed if r["binding"] == "D=256"]
         per_session[name] = {
             "rows": len(group),
             "counted": len(counted),
@@ -1351,11 +1362,11 @@ def _block_g5() -> dict[str, object]:
         "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
         "attn at D=1024 below 1.0 in EVERY session": max(attn_large) < 1.0,
         "qkv below 1.0 in EVERY session": max(qkv_large) < 1.0,
+        "regions timed in EVERY session": sorted(common),
         "D=256 wins in every session": all(s["d256"] > 1.0 for s in per_session.values()),
-        "D=1024 geomean straddles 1.0 -- it does NOT reproduce": (
-            min(s["d1024"] for s in per_session.values())
-            < 1.0
-            < max(s["d1024"] for s in per_session.values())
+        "D=1024 over the FIXED set spans 0.87--1.03, straddling 1.0": (
+            round(min(s["d1024"] for s in per_session.values()), 2) == 0.87
+            and round(max(s["d1024"] for s in per_session.values()), 2) == 1.03
         ),
     }
 
@@ -2284,8 +2295,9 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "qkv at D=1024 within 0.8432--0.8465": True,
             "attn at D=1024 below 1.0 in EVERY session": True,
             "qkv below 1.0 in EVERY session": True,
+            "regions timed in EVERY session": ["attn", "merge", "out", "qkv"],
             "D=256 wins in every session": True,
-            "D=1024 geomean straddles 1.0 -- it does NOT reproduce": True,
+            "D=1024 over the FIXED set spans 0.87--1.03, straddling 1.0": True,
         },
         "Sec.5.4",
     ),

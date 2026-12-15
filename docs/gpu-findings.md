@@ -1203,19 +1203,22 @@ Lower bounds on the spread, stated as four sessions (`split` has one, and says s
 support:
 
 - **At D=1024 both compute-heavy regions are below 1.0 in every session, but only one is quotable
-  as a number.** `qkv` is 0.8432–0.8465, agreeing to **0.4% across three independent sessions** —
-  the tightest figure in the table, and a negative one. `attn` is 0.5574–0.6454, a **1.16x spread**:
+  as a number.** `qkv` is 0.8432–0.8465, agreeing to **0.4% across four independent sessions** —
+  the tightest figure in the table, and a negative one. `attn` is 0.5574–0.8012, a **1.44x spread**:
   its sign reproduces, its magnitude does not. Quote `attn` for direction only. (REPORT drew this
   line before I did and dropped `attn` from their "stable enough to lean on" list while keeping its
   sign; my own bullet had lumped the two together, which flatters `attn`.)
 - **`out` is just above parity and reproducible**: 1.0484–1.0652, a 1.02x spread.
-- **`merge` is the volatile region** (1.58–1.59× at both bindings, same direction, always >1.0) and
-  is the largest single contributor to the difference between the two session geomeans.
-- **At D=256 every timed region is faster in every session**, 1.03–1.93. Nothing there is close.
+- **`merge` is the volatile region among the four** (1.58–1.68× at both bindings, same direction,
+  always >1.0).
+- **At D=256 every timed region is faster in every session** — 1.03 at worst, 4.47 at best.
+- **`split` is the fastest region in the table and has exactly one measurement**: 4.7668 and 4.4667,
+  first timed in `075008`. One session is not a range and the table says so.
 
 So the defensible summary is not the geomean: **at the binding the block's shape table is written
-over, two of four timed regions are reproducibly slower than eager, one is at parity, and the
-aggregate straddles 1.0.**
+over, two of the five timed regions are reproducibly slower than eager (`qkv`, `attn`), `out` is
+just above parity, `merge` is faster but volatile, `split` is much faster on one measurement, and
+the aggregate over the regions common to every session straddles 1.0.**
 
 ### The caveat that does not change, and the prediction that half-survived
 
@@ -1238,6 +1241,32 @@ reproducibly below 1.0. It still cannot be scored as stated, because it predicte
 quantity that this run does not measure. Both halves of that are corrections to what I wrote an hour
 earlier, and both are recorded rather than dropped: the first because I called a prediction wrong on
 one session, the second because the same single session is what made me call it wrong.
+
+### A grep that counts decorators is not a count of tests
+
+Asked whether the fused region is device-*verified* or only device-*reachable*, this track traced
+the skip inventory and got the right answer: `tests/unit/test_fused_difftest.py:460` is the file's
+only `pytest.skip` and it fires **because** CUDA is available (it asserts the no-GPU path), the
+suite's other skip is `tests/unit/test_pipeline.py:53` with the same condition, and the box reports
+`576 passed, 2 skipped, 0 failed` every session. Both skips are therefore accounted for, neither is
+the gpu-marked fused test, and `run_gpu.sh:190` selects it with `-m "not nki"`. **So the fused
+`norm_qkv` region is numerically verified on silicon in every sweep, not once in December** — which
+is the precondition E4's null needs: the agent declines a move *known to work on the device*.
+
+**But a supporting detail in that argument was wrong, and it was the most quotable part.** I wrote
+that the suite contains "exactly two `@pytest.mark.gpu` tests". It contains **22**, across five
+files. Three of them — `tests/gpu/test_lowered_qkv.py`, `tests/gpu/test_qkv_tile.py`,
+`tests/gpu/test_pipeline_gpu.py` — apply the marker **module-wide** with `pytestmark`, which `grep
+"pytest.mark.gpu"` reports once per file and which a reader then counts as one test. I was counting
+decorator *lines*. The honest check is collection, not search: `pytest tests -m gpu --collect-only
+-q` returns `22/653 tests collected (631 deselected)`.
+
+The conclusion did not depend on the count — it rests on the skip inventory, which was right — but
+the count would have been quoted as a fact, and **the next person checking it with the same grep
+would have reproduced the error rather than caught it.** That is the property that makes a wrong
+method worse than a wrong number. Found by the coordinator, who re-derived the whole argument from
+source rather than taking mine; two derivations from the same artifact are one check, not two, which
+is why T11 asks the box for the `-v` list anyway.
 
 ### Two harness bugs this exposed, both routed, neither ours to patch
 
@@ -1290,10 +1319,17 @@ distinction is literally the `speedup_is_vs` column I had written into this same
 and I conflated them in a prediction while the warning against doing so sat in the artifact.
 
 Two consequences worth keeping. First, the 1.7427 is **mostly a denominator effect**: over the same
-four regions as every earlier session, `075008`'s D=1024 geomean is 1.0319 — unremarkable. Second,
-and more usefully, **the two stable numbers survived a harness change that moved everything else**:
-`qkv` at D=1024 came back 0.8436 (inside 0.8432–0.8465, four sessions) and `out` at D=1024 came back
-1.0631 (inside 1.0484–1.0652). `attn` widened to a 1.44x spread, which confirms rather than
-undermines the ruling that its sign is quotable and its magnitude is not. A reader who sees it rise after the fixes has learned something; a reader
+four regions as every earlier session, `075008`'s D=1024 geomean is 1.0319 — unremarkable.
+
+Second, and this is the better result: **the two stable numbers survived a harness change that moved
+everything else.** `qkv` at D=1024 came back 0.8436 (inside 0.8432–0.8465) and `out` came back 1.0631
+(inside 1.0484–1.0652), through a fix that re-plumbed how every kernel in the table is invoked.
+**An invariant that survives a perturbation is evidence about the quantity; one that survives
+repetition is mostly evidence about the pipeline** — four identical runs of an unchanged pipeline
+establish mainly that the pipeline is deterministic, which §9b already told us. This is the first
+reproducibility claim on this track that is not of that weaker kind, and it is worth more than the
+three sessions that preceded it. (Framing due to the coordinator, who put it better than I had.)
+`attn` widened to a 1.44x spread, confirming rather than undermining the ruling that its sign is
+quotable and its magnitude is not. A reader who sees it rise after the fixes has learned something; a reader
 who sees it fall has learned that the two dropped rows were carrying the number, which is the more
 likely outcome and the reason the caveat is attached to the figure rather than kept in a footnote.

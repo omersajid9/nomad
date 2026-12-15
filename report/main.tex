@@ -760,7 +760,8 @@ block's \emph{measured} G4 and G5: ``\ldots\ \emph{RESOLVED} in run 20261215-072
 (\code{-{}-all-bindings}, a document per region per binding): that workspace \emph{IS} admitted at G5
 with measured cuda-event timing. \emph{THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP
 DOES NOT} --- every \code{blkall} session is admitted at gate timing with 0 diagnostics, and every
-one reports a different geomean (always over 8 of its 12 rows\ldots). \ldots\ do not quote one
+one reports a different geomean (over 8 of its 12 rows before \code{c657920} and 10 of 12 after, so
+two reported geomeans are comparable only at equal coverage\ldots). \ldots\ do not quote one
 session's figure as a property of the block. What holds in every session is per region, at the large
 binding: \code{qkv} at \code{D=1024} and \code{attn} at \code{D=1024} are both reproducibly
 \emph{SLOWER} than eager. This column is \emph{STILL unavailable}, for a new reason: those are
@@ -1028,7 +1029,16 @@ three refuted pre-registrations are in Appendix~\ref{sec:e4detail}.
 space is empty on this task. Re-run on \code{attention\_block}, whose six ops do give it something to
 decide, all \textbf{12} runs died \code{agent-error}, 10 of them on their first model call.
 \textbf{E4 is not decided} on either task, and we dress neither the $p = 1.000$ nor the 0-of-12 as a
-finding.
+finding. \textbf{The obvious objection --- that the output budget was simply too small --- is a
+measured non-fix.} Re-running at \code{max\_tokens} \textbf{65{,}536}, double the matrix setting,
+still wrote no \code{plan.yaml} in either seed: both ended at max-steps, \code{plan.yaml} stayed
+byte-identical to the pristine start, one seed reproduced the 32{,}768 outcome exactly for
+$2.2\times$ the tokens and the other ended \emph{worse} than its own start state. The failures did
+not disappear, they moved up to the new ceiling --- \textbf{five calls} across the two runs returned
+\code{completion == reasoning == 65{,}536} with zero content. So the durable statement is not that
+the budget is slightly too small but that \emph{a reasoning-only response consumes whatever ceiling
+it is given}; $n = 2$, and the remaining untested lever is a reasoning-effort control rather than a
+larger budget.
 
 \textbf{The one clean effect is the device:} \code{sm86} admits 24/27 against \code{trn2}'s 17/29,
 $p = \mathbf{0.015}$, and the mechanism is steps --- a longer loop is more chances to emit the reply

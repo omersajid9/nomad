@@ -54,7 +54,8 @@ ran a few hundred words low; the figures below supersede them.
 | — | body 12,594 | **E4 moved to the appendix in full**; body/appendix now counted separately |
 | — | body 13,138 | the block's first G5 (admitted, timed on device) written into §5.4 and §6 |
 | — | body 13,160 | G5 figures converted to cross-session ranges; Tab.5 caption re-quoted |
-| working tree | **body 11,789** | **§6 Limitations moved to the appendix**, every caveat still named in the body |
+| — | body 11,789 | **§6 Limitations moved to the appendix**, every caveat still named in the body |
+| working tree | **body 11,904** | G5 aggregate re-derived over a *fixed* region set after `split` landed |
 
 ### Limitations moved, not cut — and the distinction is the point
 
