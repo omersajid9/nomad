@@ -195,8 +195,14 @@ def test_attention_block_unfused_is_admitted_at_g1(tmp_path):
     only a linear region. `rmsnorm` and `layout` became expressible with contract §9's
     reduce/broadcast/elementwise/layout and `sdpa` with §10's carry/rescale/mask, so refusing them
     here would now be G1 answering a question it does not own: whether a *backend* has a template
-    is G3's, and `test_attention_block_unfused_reaches_the_lowering` pins that it is still asked
-    there.
+    is G3's, and `test_the_block_lowers_once_the_normalized_axis_is_pinned` (this file, below) pins
+    that it is answered there. The scaffold itself no longer reaches G3 at all -- `V-EQUIV` stops it
+    at G2 over the RMSNorm mean divisor -- so what G1 must not do is pre-judge a question a later
+    gate owns, whichever gate that turns out to be.
+
+    This docstring was stale twice: it named a test deleted when the pin was rewritten, and it said
+    the question is "still asked" at G3 when a stronger G2 now stops the scaffold before it gets
+    there. Both drifted the same way -- the code was updated and the prose explaining it was not.
     """
 
     run = block_run(tmp_path)

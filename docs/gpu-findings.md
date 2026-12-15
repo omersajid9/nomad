@@ -1036,6 +1036,20 @@ direction. What a run shows is bounded by what it ran.
 
 ## 9c. The block G4 run, repeated with the references in place: 5 of 6 at D=1024
 
+> **Superseded as a current result, kept as a record — read this first if you arrived at the
+> heading.** The block now passes **12 of 12** at `atol = rtol = 2e-2` unchanged, in four consecutive
+> sessions (`072005`, `073006`, `074007`, `075008`), each `verdict: admitted`, `gate: timing`, 0
+> mismatched anywhere, with an identical `max_abs_err` per shape in all four. Both failures below are
+> fixed and both by one change: the emitted `attn` document now declares its score scale
+> (`op: scale, operand: 0.125` at `head_dim == 64`, `0.1767766952966369` at 32 — exactly
+> `1/sqrt(head_dim)`), which `lowering/cuda/sdpa.py:55` states is a *document* fact rather than a
+> template default, and `--all-bindings` is what lets one workspace carry both values. A missing
+> `1/sqrt(head_dim)` on every score is what 97.3% of elements wrong at worst `|err|` 4.048 looks
+> like; the mask was never the problem, which this section was already right to suspect. The
+> `head_dim == 32` crash is gone for the same structural reason — per-binding documents, per-binding
+> artifacts. **Everything below is accurate about the run it names and is not accurate about the
+> block today.**
+
 Session `20261215-050410-DESKTOP-B4P9GC3` at head `1fa3a29`, two workspaces (`blk1024`, `blk256`),
 reported by the box in commit `313b5e8`. I re-read both `diagnostics/latest.json` rather than trust
 the commit message; **their summary is exactly right.** The oracle records

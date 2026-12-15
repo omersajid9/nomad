@@ -699,12 +699,44 @@ default stage list and no block ran, because there was no block stage to request
 stages cost 173 s and 149 s.** The result that blocked the project for a day is five minutes of GPU
 time once it is reachable at all; every other hour went on the mechanism, not the measurement.
 
-What the committed copy says, at each region's own binding — **8 pass, 1 mismatch, 3 refused**:
+~~What the committed copy says, at each region's own binding — **8 pass, 1 mismatch, 3 refused**:~~
+
+**What the committed copy said when this paragraph was written, from session `050410`. It does not
+say this any more — the current tally is below the table.** The run is kept because the paragraphs
+after it are about a bug in how this very table was built, and that story needs its data.
 
 | binding | pass | not pass |
 |---|---|---|
 | D=1024 (`B2 S77 H16`) | `norm`, `split`, `merge`, `qkv`, `out` | **`attn` mismatch**, 153,435/157,696, max err 4.048 |
 | D=256 (`B1 S8 H8`) | `norm`, `out`, `qkv` | `attn`, `split`, `merge` **refused** on `head_dim == 32` |
+
+**Current, read from `on-gpu/block_g4.csv` on 2026-12-15 at 15:45: 168 rows over five sessions,
+`pass` 128 / `refused` 40 / `mismatch` **0**, and of the 108 own-binding verdicts, 108 pass.** Not one
+mismatch survives anywhere in the table. Per session the own-binding count is 12 for a `per-binding`
+workspace (`blk1024` + `blk256`) and 24 where an `all-bindings` workspace (`blkall`) is also present:
+
+| session | workspace kinds | own-binding verdicts | outcome |
+|---|---|---|---|
+| `062004` | `per-binding` | 12 | 12 pass |
+| `072005` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `073006` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `074007` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `075008` | `per-binding`, `all-bindings` | 24 | 24 pass |
+
+The `attn` mismatch went because the emitted document now declares its score scale
+(`op: scale, operand: 0.125` at `head_dim == 64`, `0.1767766952966369` at 32 — both exactly
+`1/sqrt(head_dim)`); `lowering/cuda/sdpa.py:55` is explicit that this scale is a **document** fact and
+not a template default, and a missing `1/sqrt(head_dim)` on every score is what 97.3% wrong at worst
+`|err|` 4.048 looks like. The `head_dim == 32` refusals went because `--all-bindings` gives each
+binding its own document and its own lowered artifact — which is also the only way one workspace can
+carry both scale operands. The 40 `refused` rows that remain are the *other* binding's shapes being
+correctly declined by a document that does not claim them, which is the gate working.
+
+**The reason this correction exists is worth more than the correction.** The stale sentence was
+present tense — "what the committed copy *says*" — attached to a number from one dated run, in a file
+whose own curation rules say generated tables get refreshed and archived records do not. It read as
+true for as long as the two happened to agree, and nothing in the repo would have flagged the day
+they stopped. A dated clause ("as of session X") would have aged visibly instead of silently.
 
 `oracle_execution = device` and `oracle_simulated = False` on every row, so these are real device
 measurements rather than simulator output, and `start = unfused` confirms the plan is the unfused one

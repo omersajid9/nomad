@@ -560,6 +560,60 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   2. `attn` crashes at `D = 256` on `head_dim == 32` — `sdpa.py:1082` binds the tile width `BK` to
      `head_dim` at lowering time, so one artifact serves one `head_dim` while `block_v0` needs 64 and
      32. The `TORCH_CHECK` is correct; the missing parameterisation is ours.
+- **status (supersedes both of the above, 2026-12-15 15:40, GPU-liaison): RESOLVED — both remaining
+  `attn` failures are gone, and the whole block now passes G4 12/12 at both bindings in four
+  consecutive sessions.** Read from `blkall/diagnostics/latest.json` → `metrics.difftest` in
+  `072005`, `073006`, `074007` and `075008`; each is `verdict: admitted`, `gate: timing`, **12 rows,
+  12 `ok`, 0 errors, 0 mismatched in total**, with an identical `max_abs_err` per shape in all four:
+
+  | was (run `041509`) | now (×4 sessions) |
+  |---|---|
+  | `D-MISMATCH attn 2x16x77x64x2x2`: 153,435 of 157,696 differ, worst \|err\| 4.048 | `ok`, **0 of 157,696**, `max_abs_err` **0.00048828125** |
+  | `D-CRASH attn 1x8x8x32x1x1`: `lowered for head_dim == 64, got 32` | `ok`, 0 of 2,048, `max_abs_err` **0.0009765625** |
+  | `D-CRASH merge/norm/split layout`: `no group reference` | all `ok`, `max_abs_err` 0.0 / 0.00390625 / 0.0 |
+
+  **Item 2 was resolved by the harness design rather than by a kernel change, and the entry predicted
+  the mechanism exactly.** "One artifact serves one `head_dim`" is right; `--all-bindings` gives every
+  region **its own document per binding** — the rows name them, `kernels/attn_d1024.pkir.yaml` and
+  `kernels/attn_d256.pkir.yaml` — so the `BK`-bound-at-lowering-time constraint is satisfied by having
+  two artifacts instead of one parameterised artifact. The missing parameterisation is still missing;
+  it is simply no longer on the path to a whole-block G4.
+
+  ~~**Item 1 I can report as fixed but cannot attribute, and the reason is a gap in the archive rather
+  than in the analysis.** The only session that recorded the 97.3% mismatch is `041509`, which is one
+  of the six sessions with no `env.json` — its tree is unrecorded, so there is no before-commit to
+  diff against the after-commit. Stating it as "we fixed it" would be a guess, so this bullet does
+  not.~~
+
+  **Struck ten minutes after writing it: item 1 *is* attributable, and the attribution was already in
+  `gpu/TASKS.md` when I claimed it was unrecoverable.** `TASKS.md` says "the score-scale fix did it",
+  and the artifact proves the mechanism outright — the emitted `attn` documents now carry a score
+  scale that they did not before:
+
+  ```yaml
+  - elementwise: {role: vec, src: Sc, dst: Sc, op: scale, operand: 0.125}   # attn_d1024, 1/sqrt(64)
+  - elementwise: {role: vec, src: Sc, dst: Sc, op: scale, operand: 0.1767766952966369}  # attn_d256, 1/sqrt(32)
+  ```
+
+  `src/nomad/lowering/cuda/sdpa.py:55` states the rule this realises: **the attention scale is a
+  document fact, not a template default.** `GROUP_REFERENCES[("sdpa",)]` scales the scores by
+  `1/sqrt(head_dim)` before the softmax, the normative examples score `Q·Kᵀ` unscaled, and the gap
+  between those two is exactly a missing `1/sqrt(head_dim)` on every score — which is what 97.3% of
+  elements wrong at worst `|err|` 4.048 looks like, with a mask that was never the problem. The entry
+  above was right to rule out the padded-key defect; it just did not have the next step.
+
+  **And the two items turn out to share one root cause, which is a better story than two.** The scale
+  operand is *itself* binding-dependent — 0.125 at `head_dim == 64`, 0.1767766952966369 at 32, both
+  exactly `1/sqrt(head_dim)`. A single document cannot carry both values any more than it can carry
+  both `BK` tile widths. So `--all-bindings` is what makes item 1's fix *expressible* as well as what
+  resolves item 2.
+
+  **What I will not claim is a clean before/after commit diff.** `041509` is one of the six sessions
+  with no `env.json`, so its tree is genuinely unrecorded and the archive cannot date the transition.
+  That is a real gap — it is just a gap about *when*, not about *what*, and I conflated the two. The
+  lesson is the one this channel keeps relearning: **before writing "cause unknown", grep the files
+  that would already know.** This is the sixth prose-contradicts-prose catch on this track and the
+  first where both halves were written by me in the same hour.
 
 **GPU confirmation, 2026-12-15 (run `20261215-041509`, head `dc333fa`):** ran the T5 pin recipe on
 hardware. All six regions lower; G4 rejects with exactly the three `D-CRASH` predicted above, plus two
