@@ -36,7 +36,7 @@ the commit.
 | `20261215-040353` | `e636438` | **four stages only** (`env gates latency baselines`) — a `--only` run, not a sweep; do not read a missing stage here as a failure |
 | `20261215-041005` | `fd97407` | ten stages, `tests` **FAILED** — one of the eight `tests` failures in §7 |
 | `20261215-041509` | *(unrecorded — see below)* | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
-| `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, takes the T8 split to **p = 0.0079**. Source for `latency/on-gpu/agent_g5.csv` |
+| `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, 5/6 vs 0/6 → **p = 0.0152** two-tailed (~~`p = 0.0079`~~ — that is the 5/5-vs-0/5 figure *after excluding the two runs that produced no document*, stated correctly further down this file and wrongly compressed into this cell). Source for `latency/on-gpu/agent_g5.csv`, and **the one curated session with no `env.json`** |
 | `20261215-043008` | `22b226d` ~~`6fc8f0f`~~ | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1**. **The one row in this table whose commit was wrong** — `6fc8f0f` is the box's *push*, `22b226d` is the tree that ran, and `6fc8f0f`'s parent is `22b226d`. See the note below the table |
 | `20261215-044007` | `6f3ad4e` | `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
 | `20261215-045008` – `-060006` | `1691124` … `80f60d9` | ~~six~~ **seven** routine ten-stage sweeps — `045008` `050004` `051005` `052008` `053008` `055008` `060006`; `mutants` and `gates` identical throughout. `053008` has `tests` **FAILED**. **This range also spans two sessions that are not sweeps and are listed separately below, which is why the count and the span disagree** |
@@ -1913,3 +1913,35 @@ printed it, in a section whose entire subject is reasoning from the wrong instru
 hand-tallies. That keeps this track's record exactly where it has been all day — **every correction
 so far has been to a number I counted, and none to a number I read out of an artifact** — and it is
 the reason the tables in this file carry their own denominators as rows rather than as prose.
+
+## 14. A paper claim that is in the UNCHECKABLE table has a committed-artifact version, and it is stronger
+
+§5.5 asserts *"not one of the 96 runs wrote `plan.yaml`"*, and `report/check_numbers.py` correctly
+files that under UNCHECKABLE: it is derived from the run trees under `results/`, which `.gitignore`
+excludes. But the three agent sessions the box pushed are committed evidence, and they answer a
+neighbouring version of the same question outright.
+
+**Nineteen real agent runs — `034029` 6, `041620` 12, `053444` 1 — and across them every single
+`plan.yaml` is byte-identical.** All 100 of them, including the `_baseline` and `_start` scaffolds,
+hash to `sha256 5931d300…`. So the file existing is not evidence against the claim: `nomad init`
+writes it, and the agent never touched it. **`graph.yaml` is the same story and nobody had asked** —
+all 100 hash to `1bb429c2…`. In nineteen runs the agent modified **neither** graph-level document.
+
+Three things follow, in increasing order of usefulness.
+
+1. **The check is the right shape.** "Did the agent write `plan.yaml`" cannot be answered by
+   `find -name plan.yaml` — there are 129 of them under `gpu/out`, and 29 are in `blk*` workspaces
+   the *harness* created. It is answered by hashing them against the scaffold. A presence test here
+   would have returned the opposite of the truth, which is the `own_binding` trap from
+   `experiments/README.md` in a new costume: **a file's existence and a file's authorship are
+   different questions, and the glob answers only the first.**
+2. **It does not verify the 96.** These are the T8/T9/T10 `qkv_proj` graph-mode runs, not the
+   ablation matrix. The honest statement is that the claim is *corroborated on every agent run this
+   track can see* and remains unpinnable for the 96 until the runner emits the tally into a curated
+   CSV — which is the same remedy `check_numbers.py` already proposes for the buffer-tier tally.
+3. **It makes the paper's structural-null argument stronger than the paper states it.** §5.5's point
+   is that graph mode's extra action space is empty on `qkv_proj` because the graph has one op. The
+   evidence quoted for that is the `plan.yaml` count. The artifact says the agent left the *entire*
+   graph-level surface untouched — both documents, 19 for 19 — which is the difference between "it
+   declined the one extra action" and "it never engaged the extra layer at all". If §5.5 has room for
+   four words, `graph.yaml` belongs beside `plan.yaml`.
