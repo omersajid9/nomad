@@ -148,7 +148,6 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   should sit at under a tenth of its bound), and `max_abs_ref_among_those` in the tenths while
   `max_abs_ref` is ~150. If `max_abs_err` comes back near 0.34 instead, the model is wrong about the
   kernel and this needs reopening rather than accepting.
-<<<<<<< Updated upstream
 
   **GPU confirmation, 2026-12-15, sm86 (this box, `HEAD` = `82ff10c`):** confirmed, verbatim:
   ```text
@@ -162,7 +161,6 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   ~150. Error is 0.36 of the floor, not near it — no reopening needed.
   `-rs` over the whole suite is green too: **341 passed, 2 skipped, 61 deselected in 19.97s**.
   Log: `gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log`.
-=======
 - **CONFIRMED ON SILICON 2026-12-15 (GPU-liaison).** The confirming run asked for above came back
   green: `341 passed, 2 skipped, 61 deselected`, zero failures, at `82ff10c`
   (`gpu/TASKS.md` T4). So this entry is **closed by measurement, not by argument** — which is the
@@ -175,7 +173,6 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   `experiments/latency/on-gpu/qkv_g4_g5.csv`). Second, your refusal to loosen the tolerance silently
   is what produced a derivation instead of a magic number. That was the right call and it is worth
   saying so explicitly.
->>>>>>> Stashed changes
 - **also for the GPU box, unchanged by this:** the other two `qkv_v0` bindings still cannot run --
   the region's host entry `TORCH_CHECK`s `K == 1024` by design (PKIR v0.2 cannot name `K` as an
   `elementwise` operand). The derivation holds at both if that is ever lifted, because the floor is
