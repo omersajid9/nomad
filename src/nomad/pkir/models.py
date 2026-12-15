@@ -36,6 +36,15 @@ TRANSCENDENTAL_ELEMENTWISE_OPS: frozenset[str] = frozenset({"exp", "rsqrt"})
 #: PKIR reduction/broadcast axis -> the ``capabilities.reduce.scopes`` entry it needs.
 REDUCE_AXIS_SCOPE: dict[str, str] = {"row": "tile_row", "col": "tile_col"}
 
+#: ``row``/``col`` as the destination axis they index (``rescale``, contract §10.2).
+AXIS_INDEX: dict[str, int] = {"row": 0, "col": 1}
+
+#: Step body fields naming a buffer the step writes; ``matmul.acc`` is read *and* written (§10.1).
+WRITE_FIELDS: tuple[str, ...] = ("dst", "acc")
+
+#: Step body fields naming a buffer the step reads.
+READ_FIELDS: tuple[str, ...] = ("src", "a", "b", "acc", "operand", "factor")
+
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -132,6 +141,16 @@ class Buffer(_Model):
     dtype: Literal["f16", "f32"]
     stages: int | None = Field(default=None, gt=0)
     stride: list[Expr] | None = None
+    #: Loop-carried running state: the value survives every trip of the loop that writes it (§10.1).
+    carry: bool = False
+
+    @model_validator(mode="after")
+    def _carry_is_not_staged(self) -> Buffer:
+        """``stages`` rotates a slot array per trip; ``carry`` keeps one value across trips."""
+
+        if self.carry and self.stages is not None:
+            raise ValueError("a carried buffer holds one running value and cannot declare 'stages'")
+        return self
 
 
 class FillBody(_Model):
@@ -237,6 +256,32 @@ class LayoutBody(_Model):
         return self
 
 
+class RescaleBody(_Model):
+    """Scale carried state by a per-row (or per-column) vector, in place (contract §10.2)."""
+
+    role: str
+    dst: str
+    factor: str | float
+    axis: Literal["row", "col"]
+    op: Literal["mul", "div"] = "mul"
+    wait: list[str] | None = None
+    signal: list[str] | None = None
+
+
+class MaskBody(_Model):
+    """A tile masked by an affine predicate over bound tile-local indices (contract §10.3)."""
+
+    role: str
+    #: Absent means in place: the predicate selects between ``dst``'s own value and ``value``.
+    src: str | None = None
+    dst: str
+    index: list[str] = Field(min_length=1)
+    where: str
+    value: float
+    wait: list[str] | None = None
+    signal: list[str] | None = None
+
+
 class FillStep(_Model):
     fill: FillBody
 
@@ -265,6 +310,14 @@ class LayoutStep(_Model):
     layout: LayoutBody
 
 
+class RescaleStep(_Model):
+    rescale: RescaleBody
+
+
+class MaskStep(_Model):
+    mask: MaskBody
+
+
 class ForBody(_Model):
     var: str
     trips: str
@@ -284,6 +337,8 @@ Step = (
     | BroadcastStep
     | ElementwiseStep
     | LayoutStep
+    | RescaleStep
+    | MaskStep
 )
 
 ForBody.model_rebuild()
@@ -330,6 +385,8 @@ _STEP_CLASSES = {
     "BroadcastStep": "broadcast",
     "ElementwiseStep": "elementwise",
     "LayoutStep": "layout",
+    "RescaleStep": "rescale",
+    "MaskStep": "mask",
 }
 
 #: YAML key -> body attribute, so callers can dispatch over a step without ``hasattr`` chains.
@@ -342,6 +399,8 @@ STEP_KINDS: dict[str, str] = {
     "broadcast": "broadcast",
     "elementwise": "elementwise",
     "layout": "layout",
+    "rescale": "rescale",
+    "mask": "mask",
 }
 
 

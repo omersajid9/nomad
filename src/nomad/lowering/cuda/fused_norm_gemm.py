@@ -52,6 +52,7 @@ from nomad.lowering.cuda.tiled_gemm import (
     SM86,
     CudaTarget,
     LoweredKernel,
+    SmemDecl,
     _expect,
     _flat,
     _load,
@@ -59,6 +60,8 @@ from nomad.lowering.cuda.tiled_gemm import (
     _slots,
     _step,
     _worker_unit,
+    smem_block,
+    smem_setup,
 )
 
 #: JSON Pointer prefixes of the two loop bodies, for located diagnostics.
@@ -104,11 +107,28 @@ class FusedNormGemmRegion:
         return self.warps[0] * self.warps[1] * SM86.threads_per_warp
 
     @property
-    def shared_bytes(self) -> int:
-        """Static shared memory: both staged tiles, the operand tile, the gain and row vectors."""
+    def smem_parts(self) -> tuple[int, ...]:
+        """Shared bytes per buffer, in declaration order (docs/pkir-spec.md §6's footprint)."""
         bm, bn, bk = self.tile
-        staged = 2 * self.stages * (bm * self.ldx + bn * self.ldb)
-        return staged + 2 * bm * self.lda + 2 * bk + 8 * bm + 4 * bm * self.ldc
+        return (
+            2 * self.stages * bm * self.ldx,  # Xs: the staged activation tile
+            2 * bm * self.lda,  # As: the normalized operand tile
+            2 * self.stages * bn * self.ldb,  # Bs: the staged weight tile
+            2 * bk,  # Gs: the gain slice
+            4 * bm,  # sq: the row sum of squares
+            4 * bm,  # inv: the row scale
+            4 * bm * self.ldc,  # Cs: the epilogue tile
+        )
+
+    @property
+    def shared_bytes(self) -> int:
+        """Shared memory: both staged tiles, the operand tile, the gain and the row vectors."""
+        return sum(self.smem_parts)
+
+    @property
+    def shared_bytes_aligned(self) -> int:
+        """`shared_bytes` with each buffer's base rounded up to 16 B, which is what a launch asks."""
+        return sum(-(-part // 16) * 16 for part in self.smem_parts)
 
     @property
     def mean_cpp(self) -> str:
@@ -423,9 +443,10 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> FusedNormGemmRegion:
         "L-RESOURCE",
     )
     _expect(
-        region.shared_bytes <= target.static_shared_bytes,
+        region.shared_bytes_aligned <= target.max_shared_bytes,
         "/buffers",
-        f"{region.shared_bytes} B of shared memory exceeds {target.static_shared_bytes} B",
+        f"{region.shared_bytes} B of shared memory exceeds the {target.max_shared_bytes} B "
+        "per-block ceiling (memory_tiers.shared.max_per_block_bytes)",
         "L-RESOURCE",
     )
     return region
@@ -484,7 +505,21 @@ def emit(r: FusedNormGemmRegion, target: CudaTarget = SM86) -> str:
     checks = "".join(
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
+    dynamic = r.shared_bytes_aligned > target.static_shared_bytes
+    decls: list[SmemDecl] = [
+        ("half", "Xs", "[STAGES][BM][LDX]", r.smem_parts[0], 128),
+        ("half", "As", "[BM][LDA]", r.smem_parts[1], 128),
+        ("half", "Bs", "[STAGES][BN][LDB]", r.smem_parts[2], 128),
+        ("half", "Gs", "[BK]", r.smem_parts[3], 16),
+        ("float", "sq", "[BM]", r.smem_parts[4], 16),
+        ("float", "inv", "[BM]", r.smem_parts[5], 16),
+        ("float", "Cs", "[BM][LDC]", r.smem_parts[6], 128),
+    ]
+    setup, smem_arg = smem_setup("norm_gemm_kernel", r.shared_bytes_aligned, dynamic)
     return _CU.substitute(
+        smem=smem_block(decls, dynamic),
+        smem_setup=setup,
+        smem_arg=smem_arg,
         kernel=r.kernel,
         target=target.name,
         bm=r.tile[0],
@@ -611,13 +646,7 @@ __device__ __forceinline__ void load_w(half* Bs_st, const half* __restrict__ W, 
 __global__ void __launch_bounds__(THREADS)
 norm_gemm_kernel(const half* __restrict__ X, const half* __restrict__ G,
                  const half* __restrict__ W, half* __restrict__ y, int M, int N, int K) {
-  __shared__ __align__(128) half Xs[STAGES][BM][LDX];
-  __shared__ __align__(128) half As[BM][LDA];
-  __shared__ __align__(128) half Bs[STAGES][BN][LDB];
-  __shared__ __align__(16) half Gs[BK];
-  __shared__ float sq[BM];   // row sum of squares, fp32
-  __shared__ float inv[BM];  // rsqrt(mean + eps), fp32
-  __shared__ __align__(128) float Cs[BM][LDC];
+$smem
 
   const int tid = threadIdx.x;
   const int warp = tid / $warp_size;
@@ -750,8 +779,8 @@ $assume_checks  TORCH_CHECK(M <= INT_MAX && N <= INT_MAX && K <= INT_MAX, "sizes
               "x and w must be 16-byte aligned");
   auto y = torch::empty({M, N}, x.options());
   if (M == 0 || N == 0) return y;
-  const dim3 grid(static_cast<unsigned>($grid_n), static_cast<unsigned>($grid_m));
-  norm_gemm_kernel<<<grid, THREADS, 0, at::cuda::getCurrentCUDAStream()>>>(
+$smem_setup  const dim3 grid(static_cast<unsigned>($grid_n), static_cast<unsigned>($grid_m));
+  norm_gemm_kernel<<<grid, THREADS, $smem_arg, at::cuda::getCurrentCUDAStream()>>>(
       reinterpret_cast<const half*>(x.data_ptr<at::Half>()),
       reinterpret_cast<const half*>(g.data_ptr<at::Half>()),
       reinterpret_cast<const half*>(w.data_ptr<at::Half>()),

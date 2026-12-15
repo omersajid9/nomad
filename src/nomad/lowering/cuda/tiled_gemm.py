@@ -373,8 +373,8 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> GemmRegion:
     _expect(
         region.shared_bytes_aligned <= target.max_shared_bytes,
         "/buffers",
-        f"{region.shared_bytes} B of shared memory exceeds "
-        f"memory_tiers.shared.max_per_block_bytes {target.max_shared_bytes} B",
+        f"{region.shared_bytes} B of shared memory exceeds the {target.max_shared_bytes} B "
+        "per-block ceiling (memory_tiers.shared.max_per_block_bytes)",
         "L-RESOURCE",
     )
     return region
@@ -539,10 +539,25 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         full = (
             f"cp_async_wait<STAGES - 1>();  // this thread's K-tile kt copies landed...\n    {full}"
         )
-    store = "y[static_cast<size_t>(m0 + r) * N + n0 + c] = __float2half(Cs[r][c]);"
+    value = "Fs[warp][idx / MMA_N][idx % MMA_N]" if r.merged_epilogue else "Cs[r][c]"
+    store = f"y[static_cast<size_t>(m0 + r) * N + n0 + c] = __float2half({value});"
+    if r.mask:
+        store = f"if (m0 + r < M && n0 + c < N) {store}"
     checks = "".join(
         f'  TORCH_CHECK({cpp}, "assume violated: {text}");\n' for cpp, text in r.assume
     )
+    epilogue: SmemDecl = (
+        ("float", "Fs", "[WARPS_M * WARPS_N][MMA_M][LDC]", r.epilogue_bytes, 16)
+        if r.merged_epilogue
+        else ("float", "Cs", "[BM][LDC]", r.epilogue_bytes, 128)
+    )
+    dynamic = r.shared_bytes_aligned > target.static_shared_bytes
+    decls: list[SmemDecl] = [
+        ("half", "As", "[STAGES][BM][LDA]", r.smem_parts[0], 128),
+        ("half", "Bs", "[STAGES][BN][LDB]", r.smem_parts[1], 128),
+        epilogue,
+    ]
+    setup, smem_arg = smem_setup("gemm_kernel", r.shared_bytes_aligned, dynamic)
     return _CU.substitute(
         kernel=r.kernel,
         target=target.name,
@@ -569,10 +584,10 @@ def emit(r: GemmRegion, target: CudaTarget = SM86) -> str:
         free_wait="__syncthreads();  // operand `free`: the next prefetch may overwrite stage s"
         if r.free_edge
         else "// the operand copies declare no `free` wait: none emitted",
-        out_wait="__syncthreads();  // epilogue `full`: every warp's fragments are in Cs"
-        if r.out_edge
-        else "// the store declares no `full` wait: none emitted",
-        store=f"if (m0 + r < M && n0 + c < N) {store}" if r.mask else store,
+        smem=smem_block(decls, dynamic),
+        epilogue=_epilogue(r, target, store),
+        smem_setup=setup,
+        smem_arg=smem_arg,
         assume_checks=checks,
         grid_m=r.grid[0],
         grid_n=r.grid[1],
@@ -641,9 +656,7 @@ __device__ __forceinline__ void load_stage(half* As_st, half* Bs_st, const half*
 __global__ void __launch_bounds__(THREADS)
 gemm_kernel(const half* __restrict__ X, const half* __restrict__ W, half* __restrict__ y,
             int M, int N, int K) {
-  __shared__ __align__(128) half As[STAGES][BM][LDA];
-  __shared__ __align__(128) half Bs[STAGES][BN][LDB];
-  __shared__ __align__(128) float Cs[BM][LDC];
+$smem
 
   const int tid = threadIdx.x;
   const int warp = tid / $warp_size;
@@ -693,17 +706,7 @@ gemm_kernel(const half* __restrict__ X, const half* __restrict__ W, half* __rest
     $free_wait
   }
 
-#pragma unroll
-  for (int i = 0; i < FM; ++i)
-#pragma unroll
-    for (int j = 0; j < FN; ++j)
-      wmma::store_matrix_sync(&Cs[warp_m * WM + i * MMA_M][warp_n * WN + j * MMA_N], acc[i][j],
-                              LDC, wmma::mem_row_major);
-  $out_wait
-  for (int idx = tid; idx < BM * BN; idx += THREADS) {
-    const int r = idx / BN, c = idx % BN;
-    $store
-  }
+$epilogue
 }
 
 }  // namespace
@@ -722,8 +725,8 @@ $assume_checks  TORCH_CHECK(M <= INT_MAX && N <= INT_MAX && K <= INT_MAX, "sizes
               "x and w must be 16-byte aligned");
   auto y = torch::empty({M, N}, x.options());
   if (M == 0 || N == 0) return y;
-  const dim3 grid(static_cast<unsigned>($grid_n), static_cast<unsigned>($grid_m));
-  gemm_kernel<<<grid, THREADS, 0, at::cuda::getCurrentCUDAStream()>>>(
+$smem_setup  const dim3 grid(static_cast<unsigned>($grid_n), static_cast<unsigned>($grid_m));
+  gemm_kernel<<<grid, THREADS, $smem_arg, at::cuda::getCurrentCUDAStream()>>>(
       reinterpret_cast<const half*>(x.data_ptr<at::Half>()),
       reinterpret_cast<const half*>(w.data_ptr<at::Half>()),
       reinterpret_cast<half*>(y.data_ptr<at::Half>()), static_cast<int>(M), static_cast<int>(N),

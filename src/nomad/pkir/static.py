@@ -10,6 +10,8 @@ rather than run against a guessed CUDA default (``docs/portability-contract.md``
 
 from __future__ import annotations
 
+import ast
+from dataclasses import dataclass
 from math import prod
 from typing import Any
 
@@ -18,17 +20,22 @@ from nomad.diagnostics import Diagnostic
 from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import group_inputs, group_outputs
-from nomad.pkir.expr import ExprError, names, parse_slice, try_eval
+from nomad.pkir.expr import ExprError, names, parse_expr, parse_slice, try_eval
 from nomad.pkir.models import (
+    AXIS_INDEX,
     DEFAULT_PLACEMENT_KEY,
+    READ_FIELDS,
     REDUCE_AXIS_SCOPE,
+    STEP_KINDS,
     TRANSCENDENTAL_ELEMENTWISE_OPS,
+    WRITE_FIELDS,
     Buffer,
     CopyBody,
     ForBody,
     PkirDoc,
     Placement,
     Step,
+    step_kind,
 )
 from nomad.yaml_lines import LineMap, loc_line, loc_pointer
 
@@ -100,15 +107,43 @@ class _Check:
         return candidates[0]
 
 
-def _iter_steps(body: list[Step], path: tuple[Any, ...], loop_vars: set[str]):
+@dataclass(frozen=True)
+class _Loop:
+    """An enclosing ``for``: its variable, and the path of the loop step itself."""
+
+    var: str
+    path: tuple[Any, ...]
+
+
+def _iter_steps(body: list[Step], path: tuple[Any, ...], loops: tuple[_Loop, ...] = ()):
+    """Walk steps in document order, carrying the loops that enclose each one."""
+
     for index, step in enumerate(body):
         here = path + (index,)
-        yield step, here, loop_vars
+        yield step, here, loops
         if hasattr(step, "for_"):
             for_body: ForBody = step.for_
             yield from _iter_steps(
-                for_body.body, here + ("for", "body"), loop_vars | {for_body.var}
+                for_body.body, here + ("for", "body"), loops + (_Loop(for_body.var, here),)
             )
+
+
+def _buffer_name(ref: Any) -> str | None:
+    """The buffer or tensor a step field names, with any slice stripped off."""
+
+    if not isinstance(ref, str):
+        return None  # a float operand/factor names nothing
+    return ref.strip().split("[", 1)[0].strip() or None
+
+
+def _before(path: tuple[Any, ...], other: tuple[Any, ...]) -> bool:
+    """True when ``path`` precedes ``other`` in document order, at their first divergence."""
+
+    for left, right in zip(path, other):
+        if left == right:
+            continue
+        return isinstance(left, int) and isinstance(right, int) and left < right
+    return False  # one is a prefix of the other: an enclosing step, not an earlier one
 
 
 def _buffer_bytes(buffer: Buffer, tile: dict[str, int]) -> int | None:
@@ -268,9 +303,7 @@ def _unit_divides_shape(unit: list[int], shape: list[int]) -> bool:
 def _check_worker_tile(chk: _Check, placement: Placement, base: tuple[Any, ...]) -> None:
     tile_key = chk.spelled(base, "worker_tile", "warp_tile")
     if placement.worker_tile is None:
-        if any(
-            hasattr(step, "matmul") for step, _, _ in _iter_steps(chk.doc.body, ("body",), set())
-        ):
+        if any(hasattr(step, "matmul") for step, _, _ in _iter_steps(chk.doc.body, ("body",))):
             chk.add(
                 "S-PLACEMENT",
                 f"{tile_key} is required for a region containing a matmul step",
@@ -704,8 +737,8 @@ def _check_layout(chk: _Check, lay: Any, path: tuple[Any, ...]) -> None:
 def _check_steps(chk: _Check) -> None:
     doc = chk.doc
     base = chk.params | {"tile.m", "tile.n", "tile.k", "bm", "bn"}
-    for step, path, loop_vars in _iter_steps(doc.body, ("body",), set()):
-        allowed = base | loop_vars
+    for step, path, loops in _iter_steps(doc.body, ("body",)):
+        allowed = base | {loop.var for loop in loops}
         if hasattr(step, "fill"):
             fill = step.fill
             _check_role(chk, fill.role, path + ("fill", "role"))
