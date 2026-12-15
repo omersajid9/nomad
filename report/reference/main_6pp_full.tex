@@ -1,0 +1,2331 @@
+% NOMAD final report -- ASPLOS-style, acmart sigconf, 5 pages.
+%
+% BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
+%
+% EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
+% report/check_numbers.py re-derives every CSV-derived figure below (130 of them) and fails on
+% drift; the 20 that come from running a tool, or from raw runner output that .gitignore excludes,
+% are in that script's UNCHECKABLE table with the command that reproduces each.
+% docs/results-tables.md is the longer-form ledger.
+% A cell that could not be measured says `unavailable` and carries the artifact's own
+% reason string. Do not replace one with an interpolation.
+%
+% TWO HOSTS. A = this project's trn2.48xlarge (Trainium live, no NVIDIA GPU); B = the sm86 GPU
+% box. Their E2 tables DISAGREE and that disagreement is a result (Sec.5.2): on a host that cannot
+% run G4 the gates look like a 5-mutant advantage, and on silicon they are a 3-mutant one.
+% Never merge the two tables, and never quote 12-vs-7 as a gate-stack result.
+%
+% THE 5/6-vs-0/6 AGENT RESULT (Tab.6b) IS n = 12 AND p = 0.015. It clears 0.05 and it is still the
+% number most likely to be over-read. Every sentence that states it also states its n, on purpose.
+% Do not pool its runs with the 96-run matrix (max_steps and target_gate differ), do not pool it
+% with session 034029 (that session's 6 runs ARE seeds 1-3 of this one), and do not say the agent
+% "iterated on" or "repaired" a mismatch: per shape binding it repaired 0 of the 7 it was shown,
+% and 8 of 10 trajectories ended worse. The p is significant; the MECHANISM is confounded with how
+% much the model reasons (7,729 vs 15,499 reasoning tokens per call) -- see Sec.5.5.
+
+\documentclass[sigconf,nonacm,10pt]{acmart}
+
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{balance}
+
+\settopmatter{printacmref=false}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+
+% `\code` has to offer break points or it ships text past the column edge. A `\texttt` token is
+% unhyphenatable, so an identifier wider than the ~240pt column is set anyway and runs into the
+% gutter -- which is how `test\_attention\_block\_unfused\_reports\_capability\_gap` and the long
+% `experiments/...` paths produced 176pt overfull boxes. Breaks are allowed AFTER an underscore,
+% a slash, a dot and a hyphen, and carry NO hyphen character: a hyphen inserted into an identifier
+% is a different identifier, which is why `[htt]{hyphenat}` is the wrong tool here. The `\slash`,
+% `\dt` and `\hy` helpers exist because `/`, `.` and `-` are already tokenized at the call site, so
+% they cannot be made active retroactively -- `\_` can be redefined because it is a control
+% sequence. `\hyphenchar\font=-1` stops TeX adding a hyphen at any break it finds on its own.
+\newcommand{\codebrk}{\penalty100\hskip0pt\relax}
+% `\texttt`, not a bare `\ttfamily` group: `\code` is used inside math mode (`$1/\sqrt{\code{...}}$`)
+% and `\ttfamily` is invalid there, whereas `\texttt` switches to text and works in both.
+% `\char95`, not `` \char`\_ ``: the backtick form takes the code of the control sequence `\_`, which
+% this line has just redefined, so it re-enters itself and blows the input stack at the first
+% `\code{...}` holding an underscore. 95 is the underscore's ASCII code.
+\newcommand{\code}[1]{\texttt{\small\hyphenchar\font=-1\relax
+  \def\_{\char95\relax\codebrk}#1}}
+% BOTH halves are needed, and this was established by removing each and re-rendering rather than by
+% argument. `\code`'s break points alone: 256 overfull hboxes, 114 of them >=10pt, worst 141pt.
+% Those break points PLUS this slack: 4 boxes, 1 distinct >=10pt at 14.6pt. That last residual is
+% now GONE -- the render is at 0 overfull hboxes at every severity. It was not fixed here: the two
+% survivors were a too-wide `tabular` (Table~\ref{tab:agent}, fixed with \footnotesize) and one
+% unbreakable `gpu/out/...` path, split into per-segment \code{} groups with \allowbreak between
+% them at its only use site. So the numbers below are still the right setting for this macro; they
+% simply are no longer the binding constraint. An earlier comment here
+% claimed the slack earned nothing -- that was wrong, and it was wrong because both knobs were
+% changed in the same render, so the surviving 800/1.5em was still carrying the result that got
+% attributed to the break points. Underfull hboxes are the price: 80 without, 206 with. Settled at
+% 800/1.5em rather than 1500/3em because the two give the SAME overfull count (4) and 1500/3em
+% costs 236 underfull instead of 206. Change either number only with a render to hand.
+\tolerance=800
+\emergencystretch=1.5em
+\newcommand{\unavail}{\textsf{\footnotesize unavailable}}
+\newcommand{\estd}{\textsf{\footnotesize estimated}}
+
+\begin{document}
+
+\title{NOMAD: A Device-Agnostic, Verifier-in-the-Loop\\Agentic Kernel Compiler}
+
+\author{Hemank Kohli}
+\affiliation{%
+  \institution{University of Illinois Urbana--Champaign}
+  \country{USA}}
+\email{hkohli2@illinois.edu}
+
+\author{Omer Sajid}
+\affiliation{%
+  \institution{University of Illinois Urbana--Champaign}
+  \country{USA}}
+\email{mosajid2@illinois.edu}
+
+\begin{abstract}
+Agentic kernel generation is advancing quickly, but three gaps persist: the agents are
+single-vendor, act at kernel rather than graph granularity, and admit kernels by sampled numerical
+tests rather than by checks that can be argued about. NOMAD attacks all three with one structural
+move: an agent's \emph{decisions} --- fusion boundaries, memory tiers, staging, synchronization
+edges, layouts --- are device-independent, and only their \emph{realization} is device-specific. The
+decisions live in a Portable Kernel IR (PKIR), the device facts in a declarative DeviceSpec, and an
+ordered gate stack G0--G5 decides admission, with diagnostics phrased only in PKIR names and
+DeviceSpec keys.
+
+One byte-identical PKIR document is admitted on NVIDIA \code{sm86} (CUDA and PTX, executed, G5) and
+on AWS Trainium2 (NKI, a compiled NEFF, executed on an attached NeuronCore, G5), with \textbf{one
+file changed and zero PKIR edits}. On \code{sm86} silicon a 13-mutant injected-bug study finds the
+full stack catches \textbf{13 of 13} and admits 0 where a tests-only configuration catches 10 and
+\textbf{admits 3} --- an advantage of 3 mutants, not the 5 a GPU-less host reports. Over 96 agent
+runs an off-the-shelf coding agent authored a PKIR region admitted through G3 in 64, and
+\textbf{45\% of the documents a tests-only loop admitted at G3 are rejected at G1} by the full
+stack. Counting diagnostics rather than outcomes, \textbf{a numeric mismatch corrects the agent 17
+times where G4 can run in the loop and 0 times where it cannot}; in those twelve runs the full stack
+produced correct kernels in \textbf{5 of 6} against 0 of 6 ($p = 0.015$) and the agent repaired
+\emph{none} of the seven mismatches shown it.
+
+The negatives are stated as such: the kernel-versus-graph ablation is a \textbf{null result} on both
+tasks we could run it on; the only defensible speedup is $1.108\times$ at one shape, the median of 36
+draws, with parity at another; one agent-authored kernel clears G4 at every binding and is
+1.6$\times$ \emph{slower} than eager; the attention block is admitted at G5 and timed on silicon, yet
+two of its timed regions are reproducibly slower than eager and there is no whole-block time at all;
+the symbolic equivalence checker decides one shape rather than all; and Compute Sanitizer is
+\unavail{} on the GPU host for a measured reason.
+\end{abstract}
+
+\keywords{kernel compilers, agentic code generation, verification, portability, accelerators}
+
+\maketitle
+
+\section{Introduction}
+
+A coding agent asked to write a fused attention kernel makes two very different kinds of decision. It
+decides \emph{what the kernel does} --- which operators fuse, what is staged on chip, how many
+pipeline stages, which edges order staging against math --- and \emph{how a particular device
+realizes that}: whether a copy is a \code{cp.async} or a DMA descriptor, whether accumulation lands
+in a register file or a PSUM bank, whether a synchronization edge becomes \code{\_\_syncthreads()} or
+a semaphore.
+
+Current agentic kernel systems conflate the two, and three gaps follow.
+\textbf{(1) Single-vendor.} CAKE~\cite{cake} is NVIDIA-only, TritorX~\cite{tritorx} targets one ASIC,
+the Trainium NKI agent~\cite{nki-agent} needs a Neuron device in the loop; none retargets from a
+declarative hardware description.
+\textbf{(2) Kernel-level, not graph-level.} Fusion~\cite{dnnfusion} and rewrite
+synthesis~\cite{taso} are where end-to-end performance lives, yet sit outside agent action spaces
+scoped to one kernel body.
+\textbf{(3) Correctness is empirical.} Kernels are admitted by \code{np.allclose} or OpInfo sweeps,
+audits find many test-passing kernels broken~\cite{kernelbench-verified}, and the checkers that could
+decide the question are offline and NVIDIA-specific~\cite{gpuverify,proofwright,ptx-lean}.
+
+NOMAD's structural claim is that the first kind of decision is portable and the second is not, so
+they belong in different files. PKIR records the decisions, a DeviceSpec YAML the device facts,
+template lowerings own the realization, and an ordered gate stack decides admission. We contribute a
+\textbf{DeviceSpec/PKIR separation} strong enough to be falsifiable --- role-tagged memory tiers,
+worker-generic placement with a reserved \code{default} key, every CUDA-shaped constant optional ---
+under which one byte-identical document is admitted on both (\S\ref{sec:portability}); an
+\textbf{ordered gate stack} G0--G5 with 27 located diagnostic codes whose central rule is that a gate
+which cannot execute returns \code{D-UNAVAILABLE} rather than a pass (\S\ref{sec:gates}); a
+\textbf{13-mutant study} on both hosts measuring which gate rejects each mutant first under the full
+stack versus tests-only, in which \emph{the two hosts disagree and the disagreement is the result}
+(\S\ref{sec:gatestudy}); and an \textbf{honesty discipline for missing device constants}, with the
+one place we violate it (\S\ref{sec:limits}).
+
+\paragraph{What this paper does not claim.} Exactly one measured speedup --- $1.108\times$ at one
+shape on one GPU, quoted to three digits with its draw count because at two it sits on a rounding
+boundary the next sweep will flip --- with parity at a second and launch overhead at a third, rather
+than a geomean over the three. No kernel-versus-graph result, no Trainium speedup, no sound
+equivalence checker. Where we do claim the gate set changes what an agent loop produces on hardware,
+the claim rests on twelve runs whose mechanism is confounded with the model's own token budget. Each
+negative is localized to a table row carrying the artifact's own reason string.
+
+\section{The separation}
+\label{sec:separation}
+
+\textbf{PKIR is a YAML program over tiles, not threads}, carrying explicit \code{wait}/\code{signal}
+slot edges, \code{pad}/\code{mask} predicates and \code{assume} preconditions, with three things
+deliberately absent: no thread indices, no device instructions (hardware enters only as
+\emph{capability-gated} ops whose semantics are contracts), and \textbf{no escape hatch to raw
+source} --- the agent cannot write CUDA or NKI, which is what keeps a single verifier object in play
+for both backends. A DeviceSpec names tiers, copy-engine properties, capabilities and cost constants;
+making one writable for Trainium required removing CUDA from the \emph{type} of the schema, not
+merely from its values. Tiers are role-tagged (\code{global}, \code{scratch}, \code{accumulator},
+\code{register}) and \code{placement} takes a reserved \code{default} key --- a document using only
+\code{default} retargets with \textbf{zero PKIR edits}, the quantity \S\ref{sec:portability} reports.
+Appendix~\ref{sec:sepfull} gives both in full, with the grammar.
+
+\paragraph{The rule for absent constants.}
+\label{sec:honesty}
+When a device omits a field some check needs: \emph{skip the check and record it as skipped; never
+substitute a default; never report a number derived from a guess.} A silently-defaulted constant is
+indistinguishable, in the final table, from a measured one --- the failure mode this project exists
+to criticize. \code{trn2.yaml} follows the rule to the point of discomfort: \code{cost.peak\_flops}
+is declared \emph{empty}, because no tool under \code{/opt/aws/neuron} states a clock frequency for
+the part, so every Trainium roofline comes out \code{null}; three unsourceable constants are marked
+\code{UNVERIFIED} in the file itself. \S\ref{sec:limits} reports the one place we break it.
+
+\section{The ordered gate stack}
+\label{sec:gates}
+
+\textbf{The admission path fails closed by construction}, which matters because every consumer here
+decides what happened by reading \code{verdict} out of \code{diagnostics/latest.json}. For G0--G4 a
+report cannot claim an admission it did not decide, and the reason is structural rather than
+disciplined: \code{\_admit} \textbf{takes no diagnostics parameter at all} while \code{\_reject}
+requires one positionally, so the bad report is not declined but \emph{inexpressible}; G4
+additionally rejects a non-decision with \code{D-UNAVAILABLE}, distinct from \code{D-MISMATCH} so
+that \emph{unknown} cannot read as \emph{wrong}. \textbf{G5 is the exception}: for non-CUDA backends
+the timing gate admits having timed nothing, labelled \code{measured: false} /
+\code{source: cost-model}. Appendix~\ref{sec:gatesfull} gives both, with the committed artifact that
+exhibits the exception.
+
+Admission is a sequence, not a predicate. Each gate asks one question, and a failure stops the stack
+and returns a diagnostic carrying a code, a file, a line, a JSON Pointer into the YAML, a group, and a
+message bounded to 300 characters. Reports are capped at five diagnostics; raw compiler output goes
+to the log, never to the agent. Table~\ref{tab:gates} gives the stack and what each host can run,
+beside the obligations it summarizes in Appendix~\ref{sec:gatesfull}. Three of those bear on how the
+results below should be read. \textbf{G2 is sound in reporting and bounded in completeness}: every
+report is backed by a concrete trip, so it never flags a clean region, but \code{V-OOB} instantiates
+at most 32 shape witnesses over parametric extents, and \code{nomad explain V-OOB} says so itself ---
+``\emph{an absent diagnostic is not a proof of safety}''. \code{V-EQUIV}, the symbolic equivalence
+core the proposal promised, \textbf{is implemented}, decides equality in exact rational arithmetic
+with no tolerance, and declares three incompletenesses rather than discovering them: one shape,
+\code{dtype} and rounding as the identity, and a product term with more than one opaque
+factor --- a transcendental, a reciprocal by a non-constant or a \code{max} --- \textbf{skipped,
+never reported}.
+\textbf{G4's $\mathrm{atol}$ is derived per
+shape binding} from the case's own operands for the fused pattern, because a constant cannot bound a
+fused region --- and it was derived rather than fitted: the kernel that failed the old constant sits
+at \textbf{0.36 of the new bound}, where a tolerance chosen to go green would sit just above 1.0
+(\S\ref{sec:tolerance}). \textbf{G5 times and never rejects}, so \emph{admitted is not a
+claim that a kernel is fast} --- \S\ref{sec:agent} measures an agent-authored kernel that clears G4
+at every binding and is 1.6$\times$ slower than eager.
+
+\section{Implementation}
+
+NOMAD is over 18{,}000 lines of Python under \code{src/nomad} --- a bound rather than a digit,
+because the backends are still growing. \textbf{The agent's entire interface is nine \code{nomad}
+subcommands; it may edit only \code{plan.yaml} and \code{kernels/*.pkir.yaml}}, and the harness hashes
+\code{task.yaml}, \code{graph.yaml}, \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run
+if one changed. At \code{ba77b36} the CPU suite is \textbf{562 passed, 92 deselected} and the Neuron
+suite \textbf{66 passed, 4 skipped} --- the four being on-device tests that skip \emph{in the NKI
+environment}, which has no \code{nrtpy}; \S\ref{sec:portability}'s device results come from a
+separate environment that has it. \textbf{Nothing was
+weakened to pass and nothing is marked \code{xfail}}; one assertion was \emph{inverted} when PKIR
+gained the constructs that made its premise false, and Appendix~\ref{sec:implfull} says which and
+why, because an inverted assertion is not a new test.
+
+\section{Evaluation}
+
+\subsection{Methodology, and the two hosts}
+
+Every table comes from a scripted, non-interactive runner under \code{experiments/}, and four rules
+hold throughout, stated in full in Appendix~\ref{sec:methodfull}: \textbf{(i)} a gate that cannot run
+on a host is a \emph{row} carrying the harness's own reason string, never a gap, and an
+\code{undecided} is never folded into a \code{caught}; \textbf{(ii)} \code{expected\_first\_gate} is
+fixed before the study runs and never edited to match the outcome; \textbf{(iii)} gate order comes
+from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
+table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
+\code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
+--- \textbf{168 figures, all matching} --- with a further 19 listed in its \code{UNCHECKABLE} table.
+Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
+because it is a claim \emph{about} the checker.
+
+\textbf{Host A}, a \code{trn2.48xlarge} with 16 Neuron devices, has \textbf{no NVIDIA GPU}:
+\code{nvcc} exists, so G3 emits CUDA and PTX, but an \code{sm86} kernel reaches G4 and stops at
+\code{D-UNAVAILABLE}. Trainium itself is fully live here, on silicon. \textbf{Host B} is an RTX 3070
+(8.6, 46 SMs) under WSL2, with \emph{at least} 32 sessions curated into \code{experiments/*/on-gpu/}.
+\textbf{453 of the 559} curated rows name their \code{session} (5 of the 13 files carry the column),
+and \textbf{29 of the 30} sessions record a \code{git\_head}; the exception is \code{041620}, whose
+run predates the agent runner recording one --- the next agent session, \code{053444}, writes an
+\code{env.json} carrying \code{git\_head}, \code{git\_dirty}, \code{prompt\_arm} and \code{model}, so
+the gap is this one run's and not the runner's. \code{041620} is the session behind this paper's
+sharpest agent result, so we name the gap rather than the guarantee. Compute Sanitizer is the one arm neither host
+can run
+(Table~\ref{tab:gates}). Appendix~\ref{sec:methodfull} gives both hosts in full and
+\S\ref{sec:tolerance}'s tolerance derivation.
+
+\subsection{E2: gates versus tests}
+\label{sec:gatestudy}
+
+Thirteen mutants, each a single defect injected by JSON Pointer into a workspace first confirmed
+\emph{admitted}, re-checked in a fresh process. \code{full} runs G0--G5; \code{tests-only} runs G0,
+G3, G4, G5 --- what a KernelBench-style loop sees. An \code{m00} control passes through unmutated,
+without which a \code{D-UNAVAILABLE} row would be unreadable. Run once per host.
+
+\paragraph{The gap is narrower than we used to report it, and we report the narrower number.} On a
+host that cannot run G4 the full stack catches 12 of 13 and a tests-only loop catches 7, five mutants
+apart. \textbf{That 12-vs-7 was never a claim about the gate stack; it was a claim about a host that
+cannot run G4}: on \code{sm86} silicon \code{m05}, \code{m11} and \code{m13} are all caught by
+difftest alone. The honest pair is \textbf{13-vs-10}, an advantage of \textbf{3} mutants, not 5.
+
+\textbf{The count reproduces; the attribution under it does not.} \emph{Every} committed
+\code{full}-arm sweep on \code{sm86} since session \code{030008} reports \textbf{13 of 13 caught, 0
+undecided} --- a quantifier rather than a tally, because the sweep runs on a timer. The three before
+it report 12 for a reason that is not a detection result: \code{m09} came back \code{harness\_error}.
+Yet one migration inside the reproducing run is datable: at \code{043008} \code{m11} moved from G4
+\code{D-MISMATCH} on three shapes to G2 \code{V-EQUIV}, in the one sweep where the equivalence
+checker landed --- this paper's thesis happening to one of our own mutants, a defect that
+\emph{required} a device difftest becoming one refused by reading the document. A headline that holds
+still is not evidence that the per-gate account beneath it does, and ours did not.
+
+\textbf{What replaces it is a different kind of claim.} The three rows that do not resolve in
+tests-only's favour resolve against it entirely: \code{m04}, \code{m06} and \code{m12} reach G5 and
+\emph{exit~0}. A GPU-less table could only call them undecided; the GPU calls them admitted.
+\textbf{No mutant was admitted under the full stack on either host}, the property the runner exits
+non-zero on. Appendix~\ref{sec:e2detail} carries the per-mutant account, where four rows do work the
+summary cannot: \code{m12}, an \emph{illegal global read} a tests-only loop ran, timed and admitted at
+G5; \code{m06}, a dropped store-wait no difftest can catch at any tolerance, because a race is only
+wrong when it loses; \code{m04}, invisible to execution on \emph{any} host and now proven so by
+execution; and \code{m13}, whose G4 catch depends on which shapes the task binds. It also records the
+four rows that migrated to earlier gates as the stack tightened --- none predicted --- and the two
+manifest predictions we left unedited.
+
+\subsection{E3: portability}
+\label{sec:portability}
+
+
+The headline is the last row of Table~\ref{tab:e3}, which sits with the E3 rows it summarizes in
+Appendix~\ref{sec:e3detail}: a region authored portably --- \code{placement}
+under the reserved \code{default} key, buffer tiers named by role --- retargets
+\code{sm86}$\rightarrow$\code{trn2} for \textbf{one file changed (\code{devicespec.yaml}) and zero
+PKIR edits}. We verified this independently of the runner: the same file, md5
+\code{654d986c\ldots}, is admitted on \code{sm86}, emitting \code{qkv\_proj.cu} and
+\code{qkv\_proj.ptx} (\code{.target sm\_86}, \code{nvcc 13.2.86}) and executing through \textbf{G5}
+on Host B, and through \textbf{G5} on \code{trn2} on Host A, emitting \code{qkv\_proj.py} and a
+\code{neuronx-cc}-compiled \code{qkv\_proj.neff}.
+
+One join needs stating, because without it E3 stops at G3 while \S\ref{sec:gatestudy} and
+\S\ref{sec:e1} execute something that might not be the same program. \emph{The portable document and
+the device-keyed scaffold lower to byte-identical CUDA on \code{sm86}}: rewriting \code{tier:
+shared}$\rightarrow$\code{scratch}, \code{tier: register}$\rightarrow$\code{accumulator} and
+\code{placement.sm86}$\rightarrow$\code{placement.default} changes five lines of PKIR and \textbf{zero
+bytes} of the emitted \code{qkv\_proj.cu} (both 6{,}893\,B, \code{sha256 7e58cd27f888da60\ldots},
+checked by generating both and hashing). So the kernel the GPU box ran at G4 and G5 is, byte for
+byte, the kernel the portable document produces.
+
+The rows above the headline are a finding rather than noise: \emph{the scaffold our own harness emits
+is not portable}, and G1 says why in its own numbers --- a matmul accumulator in \code{tier: register}
+against \code{trn2}'s 256\,B per engine sequencer where it needs 16{,}384\,B (\code{S-CAPACITY}), and
+a \code{placement} keyed by \code{sm86} (\code{S-PLACEMENT}): the capability gate working rather than
+an abstraction leaking.
+
+\textbf{Trainium is now measured on silicon, both halves.} G4 on \code{trn2} executes the compiled
+NEFF on an attached NeuronCore and reports \textbf{0 mismatched at all three shape bindings}; G5
+times it at \textbf{9.0936 / 73.2606 / 0.0243\,ms}. \textbf{The \code{speedup} column stays
+\code{null}} --- there is no device-side eager baseline to divide by, and a CPU eager number is not a
+Trainium number, so we publish the measurement without a ratio. The kernel is a
+$64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
+Appendix~\ref{sec:e3detail} has the five reproduced diagnostics and both measurements in full.
+
+\subsection{E1: block latency and the cost model}
+\label{sec:e1}
+
+
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items and is reproduced whole in
+Appendix~\ref{sec:e1detail}, with the tolerance floor, the analytic estimates, the dated history of
+the fused difftest and the \code{torch.compile} baselines. On Host A all 31 rows are \unavail{} for
+the host's reason; on Host B the 24 baseline rows are measured and the NOMAD column is empty on both.
+Over the six block shapes of \code{on-gpu/baselines.csv}, SDPA is \textbf{1.74$\times$} eager and
+\code{torch.compile} \textbf{1.80$\times$} by geomean of the per-shape medians; the E1 table's own
+rows give 1.70 and 1.74, so the source travels with the number.
+
+\textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
+\emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
+oracle and cuda-event timing, in \emph{all four} sessions that have run that stage
+(\code{072005}--\code{075008}; it did not exist earlier and failed at \code{071008}). A
+\emph{per-binding} workspace is still \code{rejected} at G4 with \code{timing: null}, because
+admission is quantified over bindings and such a document answers for one. Of its 12 rows, \textbf{6
+pass at their own binding, 4 refuse the other by name, and 2 pass at the other binding as well} ---
+\code{out} and \code{qkv} bake nothing in, so they are binding-agnostic, the separation thesis
+showing up inside a rejection. None is wrong.
+
+\textbf{We quote no block-wide speedup, and the reason is coverage rather than volatility alone.} The
+aggregate's coverage \emph{changes between sessions}, on a trajectory
+\textbf{8, 8, 8, 10, 12, 12, 12} --- 8 rows in the first three, 10 in \code{075008} after a
+timing-harness fix, and \textbf{all 12 from \code{133005} onwards}, the first session to carry commit
+\code{786f8e3}, which gave \code{norm} a baseline. So two geomeans are comparable only at equal
+coverage. \textbf{For four sessions \code{norm} was timed at both bindings and contributed to none of
+them}, having no \code{torch} reference to divide by --- a region with a time but no baseline is
+excluded from a \emph{ratio} rather than unmeasured. That is now fixed in the tree and has held for
+the four sessions since: \code{norm} is compared 8 of 16 rows, \code{split} 10 of 16. Held to the four regions compared in every session, the
+\code{D=1024} geomean spans \textbf{0.87--1.03}.
+
+\textbf{What reproduces is one per-region negative --- its sign, not its magnitude.} Across all
+eight block sessions \code{qkv} at \code{D=1024} stays below 1.0, spanning \textbf{0.8132--0.8542},
+and \code{attn} stays below 1.0 at that binding in all eight.
+\textbf{At the
+production binding two of the timed regions are reproducibly slower than eager, and they are the two
+compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there wins, in every
+session in which it is compared} --- and that now includes \code{norm}, at 2.457$\times$ in the
+one session that could compare it: the cost model's
+launch-overhead prediction measured rather than argued. \code{qkv} and \code{out} held their bands
+\emph{through} the harness change that moved everything else --- a stronger form of reproducibility
+than four agreeing runs of an unchanged pipeline.
+
+\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.108$\times$}, the median of
+\textbf{36 draws from 32 sessions at 32 commits} at $1000\times1000\times3000$, observed range
+1.096--1.127. The quantifier is the result and the band is secondary: \emph{every} draw, from every
+session, is above 1.09. Three digits rather than two, because the median crossed the 1.10/1.11
+boundary when the sweep grew from 11 draws to 32, and a figure that flips on rounding is not one to
+lead with --- though the third digit is now also the digit that moves, having gone 1.109 to 1.108 on
+a single arriving session, so read 1.10$\times$ and the quantifier rather than the third place. At
+$128\times1024\times3072$ the kernel is at \emph{parity}, and the 0.942--4.324$\times$ at
+$1\times64\times64$ measures launch overhead and nothing else. The regions are timed; the \emph{block} is not. There
+is still no \textbf{end-to-end} whole-block time anywhere, because the runner cannot assemble one
+callable from per-group lowered regions.
+
+\subsection{E4: ablation, and the agent}
+\label{sec:agent}
+
+
+Across \textbf{96 runs}, 184 API calls and 3{,}088{,}445 tokens, the agent authored a PKIR document
+admitted through G3 in \textbf{64} (Table~\ref{tab:agentcontrasts}; Appendix~\ref{sec:e4detail} in
+full).
+
+\textbf{The ablation itself is a null, and structurally so.} \code{mode: graph} admits 18/24 against
+\code{mode: kernel}'s 23/32, Fisher $p = \mathbf{1.000}$ --- but \emph{not one of the 96 runs wrote
+\code{plan.yaml}}: \code{qkv\_proj}'s graph has one op, so graph mode's extra
+action space is empty here, and the agent declined the one extra action it was given.
+\textbf{We previously paired that zero with \code{graph.yaml}, and we withdraw the pairing: it was
+true by construction, not by measurement.} The agent's write allowlist is exactly
+\code{plan.yaml} and \code{kernels/*.pkir.yaml}; a \code{graph.yaml} block aborts the run with
+\code{AgentError} rather than being recorded, so no number of runs could have produced a
+\code{graph.yaml} write and its zero says nothing about restraint. Only \code{plan.yaml}'s zero is
+evidence, because only that action was reachable --- which is the weaker claim and the one we can
+support. Deciding E4 needs a multi-op task. On
+\code{attention\_block}, whose six ops do give it something to decide and whose
+\code{norm}+\code{qkv} fusion is reachable \emph{by execution} rather than by assumption
+(\S\ref{sec:e1detail}), all \textbf{12} first-generation runs died
+\code{agent-error}, 10 on their first model call; a 6-run re-run from a pinned start state, retry
+policy enabled, put three runs through all 8 steps with 8 real submissions, both \code{full}-gate
+ones reaching G2, and still wrote \code{plan.yaml} \textbf{0 of 6} times. \textbf{E4 is not decided}
+on either task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: at six
+runs the 95\% upper bound on a zero rate is roughly one in two. Nor is the output budget the
+explanation --- at \code{max\_tokens} 65{,}536 neither of the \textbf{two} seeds tried wrote it
+either (Appendix~\ref{sec:e4detail}).
+
+\textbf{The one clean effect is the device:} \code{sm86} admits 24/27 against \code{trn2}'s 17/29,
+$p = \mathbf{0.015}$, the mechanism being steps --- a longer loop is more chances to emit the reply
+that ends a run. \textbf{The one clean failure class is the prompt:} stating the affine-slice quoting
+rule eliminated that parse-error class outright (6/22 $\rightarrow$ 0/26, $p = 0.006$) while
+\emph{admission did not move} (12/22 $\rightarrow$ 17/26, $p = 0.557$), because reasoning-only aborts
+rose from 4 to 9. Not one of the 32 failures rejects a proposed schedule: the bottleneck is getting
+any well-formed output out of the model at all. \textbf{The published result on the same intervention
+agrees with ours on \emph{mechanism} and diverges on \emph{effect}, and the difference is which
+failure class dominates.} JAXBench injects curated target documentation and lifts Pallas per-sample
+correctness from 5.8\% to 37.3\%, attributing it to sharply reduced API misuse, which their failure
+analysis reports as \emph{dominating} their context-free failures (\textbf{99.7\%} best-of-$N$,
+\textbf{93.8\%} iterative)~\cite{jaxbench}. Ours removed the analogous class outright and moved admission not at all,
+because on our task that class was not the binding constraint: the residue is reasoning-only aborts,
+not malformed syntax. \emph{Documentation fixes what it can see.} Their own figures make the point
+for us --- API misuse persists at \textbf{59.8\%} of samples even \emph{with} context --- which is
+\S\ref{sec:separation}'s argument for putting device knowledge in the DeviceSpec, where a gate
+\emph{enforces} it, rather than in the prompt, where it can only be read.
+
+\textbf{Re-gating the agent's own output reproduces experiment 2 without a GPU.} Of the \textbf{33}
+documents a \code{tests-only} loop admitted at G3, \textbf{15 (45\%) are rejected by the full static
+stack at G1} --- malformed slot names, a 16\,KB register footprint against a 256\,B tier, a
+copy-granule violation --- so a difftest-only loop would have admitted documents the static gates
+refuse, on the agent's own output rather than an injected mutant.
+
+\textbf{And where a difftest could run inside the loop it corrected the agent 17 times; where it
+could not, 0 times} (Table~\ref{tab:agent}). With the full stack the agent produced numerically
+correct kernels on hardware in \textbf{5 of 6} runs against \textbf{0 of 6} under a tests-only loop
+($p = 0.015$, $n = 12$) --- but the loop shown those mismatches repaired \textbf{0 of 7}, and 8 of
+its 10 real-binding trajectories ended worse than they began. That is an argument for gates that
+reject \emph{before} execution, not for what execution feedback supplies.
+
+\section{Limitations}
+\label{sec:limits}
+
+Every limitation is named here and discussed in full in Appendix~\ref{sec:limitsfull}.
+
+\textbf{We broke our own rule once, and have since fixed it.} \S\ref{sec:honesty} requires
+\code{occupancy\_hint: null} when a device declares none of the terms occupancy needs; \code{nomad
+cost} on a \code{trn2} workspace reported \textbf{774}, a footprint ratio dressed as a residency. It
+reports \code{null} now, pinned by assertion. The field has \emph{no consumer} --- it never reached
+the rollup --- so no timing figure here was ever affected, which makes our own earlier instruction to
+discount every \code{trn2} cost-model figure wider than the defect deserved.
+
+\textbf{Scope.} The fused block does not exist end to end: as scaffolded it is still rejected at
+\textbf{G2} by \code{V-EQUIV} and emits no code; at \code{D=1024} two timed regions are reproducibly
+slower than eager; the timed aggregate's coverage \emph{changes between sessions}
+(8, 8, 8, 10, 12), reaching all 12 rows only in the fifth, which is the first to carry the commit
+giving \code{norm} a baseline; and there is no
+\emph{whole-block} time at all. Multi-region buffer sharing was deferred by design and the graph
+adapter recognizes two structures, not arbitrary models. Read neither ``the block lowers'' as ``the
+block works'' nor ``admitted at G5'' as ``faster''.
+
+\textbf{Soundness}~\cite{gimlet-formal-verification}. \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing} --- one
+shape, no \code{dtype} or rounding, a silent skip of any product term with two or more uninterpreted
+transcendental factors; \code{V-OOB} is a 32-witness bug finder for tensor indexing;
+\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility; the derived G4 floor
+stops seeing three precision defects. A counterexample from our own \code{examples/sdpa.pkir.yaml}
+--- \textbf{202 of 616} valid-row elements outside tolerance --- is seen by \emph{no} static gate.
+\textbf{The block's one arithmetic defect was found by hardware rather than by any gate we built}:
+\textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured. That defect has since
+been repaired --- \code{attn} is now \code{ok} at 0 of 157{,}696 in all four sessions --- but which
+layer caught it is the durable part. Compute Sanitizer has not been run.
+
+\textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} E4's two
+arms are the same experiment twice; its one clean contrast, the device, is not what it was designed
+to find; the \code{tests-only} confound is not separable at any sample we can afford; the retry
+policy has run on 6 runs of one task (22 retries, every one \code{empty-content}). Of the 13
+registered mutant predictions the GPU-less \code{full} arm matched \textbf{10} --- \code{m12} and
+\code{m13} caught \emph{earlier} than registered, \code{m11} undecidable where predicted --- and on
+\code{sm86} silicon the same arm matched \textbf{9}, \code{m09} joining the others at G2. One
+prediction was outright wrong and in the gate stack's disfavour: under \code{tests-only} on silicon
+\code{m12} was \emph{admitted}, so predicting a G4 catch for it was false.
+
+\section{Related work}
+
+\paragraph{Agentic kernel generation.} KernelBench~\cite{kernelbench} established
+compile/correct/fast as separate criteria and KernelBench-Verified~\cite{kernelbench-verified} then
+showed how many admitted kernels are broken --- the observation this gate stack responds to.
+CAKE~\cite{cake} co-designs a typed schedule IR with the agent loop and feeds verification back as
+localized diagnostics, the posture PKIR adopts; it is NVIDIA-only. TritorX~\cite{tritorx} and the
+Trainium NKI agent~\cite{nki-agent} show the non-NVIDIA case, each bound to its own target. Systems
+spanning several backends~\cite{multikernelbench,kernelevolve,contour} parameterize the \emph{agent}
+over targets; NOMAD parameterizes the \emph{IR and the checks} over a declarative device description.
+Hardware-feedback loops~\cite{cudaforge,ucutlass} and data-flow invariants~\cite{ave} improve an
+agent's signal without making admission device-independent.
+
+\paragraph{Tiled IRs and kernel verification.} Triton~\cite{triton}, TileLang~\cite{tilelang},
+TensorIR~\cite{tensorir} and TIRx~\cite{tirx} all argue the tile is the right level for an automated
+producer. PKIR is deliberately weaker as a language and stronger as an \emph{object of verification}:
+explicit slot edges, affine slices with declared \code{pad}/\code{mask} predicates, and a closed
+capability vocabulary, so the questions G1 and G2 ask can be put to the document and a device
+description alone. GPUVerify~\cite{gpuverify}, ProofWright~\cite{proofwright} and PTX-in-Lean~\cite{ptx-lean} push
+toward formal CUDA guarantees, but all operate on the vendor artifact, after the portable decisions
+have been compiled away. NOMAD checks earlier and in portable terms, which buys backend independence,
+costs expressive power, and --- as \S\ref{sec:limits} records --- does not yet buy soundness for all
+shapes.
+
+\paragraph{The case against having an IR at all.} The sharpest objection to this paper is not another
+system but a position: that once a model can emit the vendor artifact directly, the intermediate
+layer is scaffolding to be retired~\cite{hazy-retire-the-abstractions}. We take it seriously because
+it states its own precondition --- a layer may be retired once there is \emph{an oracle that outlives
+it} --- and that precondition is this paper's thesis in the opposition's words.
+\S\ref{sec:sepfull} answers it with our own measurement rather than by assertion.
+
+\section{Conclusion}
+
+Separating device-independent decisions from device-specific realization is enough to make one
+agent-facing document admissible, and executable, on two unrelated accelerators; enough that a
+tests-only loop \emph{admits} three defects the full stack rejects; and enough that a small
+off-the-shelf model, given an empty skeleton and nothing but located diagnostics, authored 64
+admissible regions in 96 attempts. The durable finding needs no significance test: \textbf{a numeric
+mismatch corrects the loop 17 times where G4 can run inside it and 0 times where it cannot}, and
+execution feedback arriving late is no substitute for a diagnostic arriving early.
+
+The matching negative is equally the result, and three parts of it correct figures this project
+itself used to quote: the advantage is 3 mutants not 5, the ablation is a null, and the shape where
+we once reported $0.966\times$ is at parity. A project arguing that empirical admission is too weak
+must be the last to paper over the gaps in its own table.
+
+\begin{acks}
+AI-assisted coding was used throughout; interpretation of all results is ours.
+\end{acks}
+
+\balance
+
+% `\clearpage`, not just `\appendix`: without it the first appendix float floats to the TOP of the
+% page the body tail is still finishing, so an appendix table physically occupies body page area and
+% the body needs more of that page, not less. Observed directly -- `tab:e2summary` sat above the
+% Conclusion's last paragraph. It also makes BODY_PAGES exact: the body then owns whole pages only.
+\clearpage
+
+\appendix
+
+\section{Supporting detail: the row-level tables, and every section in full}
+\label{sec:appendix}
+
+The two tables below are the row-level evidence behind \S\ref{sec:gatestudy} and \S\ref{sec:agent},
+and the subsections after them carry each body section's derivation in full: the gate stack
+(\S\ref{sec:gatesfull}), the methodology and both hosts (\S\ref{sec:methodfull}), E1
+(\S\ref{sec:e1detail}), E2 (\S\ref{sec:e2detail}), E3 (\S\ref{sec:e3detail}), E4
+(\S\ref{sec:e4detail}) and the limitations (\S\ref{sec:limitsfull}). Nothing here was moved out of
+the body for being weak --- it was moved for being derivation, and \textbf{no measured result and no
+limitation was cut to shorten the body}. The body states each experiment's result, its $n$ and its
+sharpest number; everything behind those statements is here.
+
+\begin{table}[t]
+\caption{E2 outcomes, \textbf{by host}. \code{undecided} means a gate could not execute on that
+host (\code{D-UNAVAILABLE}); it is never folded into \code{caught}. The two hosts disagree, and
+\textbf{the row that matters is the last one}: with G4 and G5 live, a tests-only loop does not leave
+three mutants undecided, it \emph{admits} them. Sources:
+\code{experiments/bug\_injection/summary.csv} (A) and \code{.../on-gpu/summary.csv} (B).}
+\label{tab:e2summary}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{caught} & & \\
+\cmidrule(lr){3-5}
+Host & Gates & str.\ (6) & sem.\ (7) & all (13) & undec. & adm. \\
+\midrule
+A \code{trn2} & \code{full}       & 6 & 6 & 12 (92.3\%) & 1 & 0 \\
+A \code{trn2} & \code{tests-only} & 5 & 2 & 7 (53.8\%)  & 6 & 0 \\
+\addlinespace
+B \code{sm86} & \code{full}       & 6 & 7 & \textbf{13 (100\%)} & 0 & \textbf{0} \\
+B \code{sm86} & \code{tests-only} & 5 & 5 & 10 (76.9\%) & 0 & \textbf{3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\caption{E2 per-mutant first rejecting gate, \code{full} versus \code{tests-only}, on both hosts.
+``\code{G5} admitted'' means the mutant passed every gate a tests-only loop runs \emph{and
+executed}: it is a false admission, not an undecided row. \emph{Artifact vs control} hashes the
+generated backend source against the unmutated control's: \code{identical} means no execution-based
+gate can distinguish the mutant \emph{on any host}; \code{absent} means no artifact was produced
+because the mutant was rejected before G3. Sources:
+\code{experiments/bug\_injection/\{gate\_delta,mutants\}.csv} and the \code{on-gpu/} pair.}
+\label{tab:e2delta}
+% 7 columns of long diagnostic codes ran 168pt past the full text width. scriptsize plus a
+% 3pt column gap fits it without \resizebox, which would scale the type to an arbitrary size.
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+% Still 73pt over the full text width at scriptsize, so scale to fit. \resizebox keeps every
+% cell verbatim; shortening the diagnostic codes to fit would make the table disagree with
+% the harness output it reports.
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+ & & & \multicolumn{2}{c}{\code{tests-only}} & & \\
+\cmidrule(lr){4-5}
+Mutant & Class & \code{full} & A \code{trn2} (no GPU) & B \code{sm86} & Delta on B & Artifact vs control \\
+\midrule
+\code{m01-unknown-key}       & structural & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & G0 \code{P-UNKNOWN-KEY} & same & \code{absent} \\
+\code{m02-acc-dtype-f16}     & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m03-capacity-overflow} & structural & G1 \code{S-CAPACITY}    & G3 \code{L-RESOURCE}    & G3 \code{L-RESOURCE}    & gates catch it earlier & \code{absent} \\
+\code{m04-plan-pattern}      & structural & G1 \code{S-PATTERN}     & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \textbf{\code{identical}} \\
+\code{m05-dropped-barrier}   & semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & gates catch it earlier & \code{differs} \\
+\code{m06-missing-store-wait}& semantic   & G2 \code{V-RACE}        & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m07-stages-mismatch}   & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m08-bad-stride}        & structural & G1 \code{S-CAPABILITY}  & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m09-no-transpose}      & semantic   & \textbf{G2} \code{V-EQUIV}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & \textbf{gates catch it earlier} & \code{absent} \\
+\code{m10-oob-tile}          & semantic   & G1 \code{S-SLICE}       & G3 \code{L-TEMPLATE}    & G3 \code{L-TEMPLATE}    & gates catch it earlier & \code{absent} \\
+\code{m11-skipped-k-tile}    & semantic   & \textbf{G2} \code{V-EQUIV} (A: \code{D-UNAVAILABLE}) & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$3 & \textbf{gates catch it earlier} & \code{differs} \\
+\code{m12-missing-pad}       & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & \textbf{G5 admitted}    & \textbf{caught only with gates} & \code{differs} \\
+\code{m13-missing-mask}      & semantic   & G2 \code{V-OOB}         & G4 \code{D-UNAVAILABLE} & G4 \code{D-MISMATCH}$\times$1 \emph{(1 of 3 bindings)} & gates catch it earlier & \code{differs} \\
+\bottomrule
+\end{tabular}}%
+\end{table*}
+
+\begin{table}[t]
+\caption{The 12 runs with a \emph{real} G4 in the loop, \code{sm86}, 6 seeds per arm: the only runs
+in this paper in which a difftest against real hardware ever ran \emph{inside} the loop. Not pooled
+with the 96-run matrix (Table~\ref{tab:agentcontrasts}): \code{max\_steps} and \code{target\_gate}
+differ.}
+\label{tab:agent}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+\code{gates} & adm. & deepest & G4 on hardware \\
+\midrule
+\code{full}       & \textbf{5/6} & G4, then G5 & 0 mismatched, 15 of 15 cases \\
+\code{tests-only} & \textbf{0/6} & G3          & \code{D-MISMATCH}, 5 of 5 documents \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize Fisher two-tailed $p = \mathbf{0.015}$. One run per arm wrote \emph{no document at
+all}, and the \code{tests-only} one is not a treatment outcome at all: its HTTP body was not JSON
+(\code{Expecting value: line 5 column 1}) and it records \textbf{zero} API calls, so the model never
+produced anything to judge --- its \code{L-UNSUPPORTED} is the untouched \code{scratch} scaffold
+being probed, not output. Excluding both: 5/5 versus 0/5, $p = \mathbf{0.008}$. We lead with the
+inclusive figure. Both arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps}
+6, identical \code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the
+gate set. Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and
+\emph{contains} the earlier 6-run session (seeds 1--3 reused, not re-run).}
+\end{table}
+
+\begin{table}[t]
+\caption{The agent matrix: \textbf{96 runs} = 4 cells (\code{mode}$\times$\code{gates}) $\times$
+\{\code{scratch}, \code{unfused}\} $\times$ \{\code{sm86}, \code{trn2}\} $\times$ 3 repeats, model
+\code{deepseek/deepseek-v4.1-flash-1214}, target gate G3, \code{max\_steps} 8, \code{max\_tokens}
+32{,}768. Nothing is dropped: every run reached the agent and every gate ladder completed
+(\code{ladder\_status: ok}, 96/96). The four contrasts are counted as documents admitted at G3, with
+a two-tailed Fisher exact test, over the 56 runs of prompt arm v2 so that one prompt version is held
+fixed. Source: \code{experiments/ablation/ablation.csv}.}
+\label{tab:agentcontrasts}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
+\midrule
+\code{mode}   & \code{graph} 18/24 (75\%)   & \code{kernel} 23/32 (72\%)     & 1.000 \\
+\code{gates}  & \code{full} 19/24 (79\%)    & \code{tests-only} 22/32 (69\%) & 0.544 \\
+\code{device} & \code{sm86} \textbf{24/27 (89\%)} & \code{trn2} \textbf{17/29 (59\%)} & \textbf{0.015} \\
+\code{start}  & \code{scratch} 17/26 (65\%) & \code{unfused} 24/30 (80\%)    & 0.243 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{E3 in full}
+\label{sec:e3detail}
+
+\begin{table}[t]
+\caption{E3 retarget ladder, \code{sm86}$\rightarrow$\code{trn2}. Files changed and PKIR edits are
+\emph{counted} by hashing \code{plan.yaml}, \code{kernels/*.pkir.yaml} and \code{devicespec.yaml}
+before and after, never asserted. Source:
+\code{results/portability/retarget\_summary.csv} (run 2026-12-15T07:55Z).}
+\label{tab:e3}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lp{1.4cm}rrp{2.5cm}@{}}
+\toprule
+Arm & Phase & files & PKIR & Deepest admitted \\
+\midrule
+\code{as-scaffolded} & devicespec only & 1 & 0 & G0 (G1: \code{S-CAPACITY}, \code{S-CAPABILITY}$\times$3, \code{S-PLACEMENT}) \\
+\code{as-scaffolded} & $+$ placement rekey & 2 & 1 & G0 (G1: \code{S-CAPACITY}, \code{S-CAPABILITY}$\times$4) \\
+\code{as-scaffolded} & $+$ tier roles & 2 & 1 & G3 \\
+\addlinespace
+\code{default-placement} & devicespec only & 1 & 0 & G0 (G1: \code{S-CAPACITY} $+$ 4) \\
+\code{default-placement} & $+$ tier roles & 2 & 1 & G3 \\
+\addlinespace
+\textbf{\code{portable}} & \textbf{devicespec only} & \textbf{1} & \textbf{0} & \textbf{G3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The non-portable scaffold\'s diagnostics as our own harness reproduces them, and the Trainium
+correctness and timing measurements behind \S\ref{sec:portability}.
+
+The rows above it are the honest part, and they are a finding rather than noise. \emph{The
+scaffold our own harness emits is not portable}, for two reasons the gates name precisely. It puts
+the matmul accumulator in \code{tier: register}; \code{trn2}'s register file is 256\,B of 32-bit
+scalars per engine sequencer, against the 16{,}384\,B the accumulator needs, so G1 rejects with
+\code{S-CAPACITY} quoting both numbers. And it keys \code{placement} by \code{sm86}, so G1 rejects
+with \code{S-PLACEMENT} naming the target and listing the keys present. Re-running the legacy
+document against \code{trn2} ourselves reproduces exactly the five diagnostics the report cap
+allows:
+
+% scriptsize, not \small: these lines are the harness's own output and re-wrapping them
+% would edit a quotation the text calls verbatim. At \small they ran 56pt past the column.
+{\scriptsize
+\begin{verbatim}
+S-CAPACITY    /buffers      register footprint 16384 B exceeds
+              memory_tiers.register.capacity_bytes 256 B
+S-CAPABILITY  /buffers/A/tier  'shared' is not a memory_tiers
+              name or role on device 'trn2'; memory_tiers offers
+              hbm (global), sbuf (scratch), psum (accumulator),
+              register (register)
+S-CAPABILITY  /buffers/B/tier  ...
+S-CAPABILITY  /buffers/C/tier  ...
+S-PLACEMENT   /placement    placement has no entry for the target
+              device 'trn2' and no 'default' entry; found ['sm86']
+\end{verbatim}}
+
+\noindent That is the capability gate working, not an abstraction leak: every message names a
+DeviceSpec key and a PKIR pointer, and none names a vendor instruction. The ladder's real content
+is therefore \emph{``one file, zero PKIR edits, provided the region was authored portably in the
+first place''} --- and the cost of not having been is two files and one PKIR edit, paid once.
+
+\paragraph{Trainium correctness is measured on silicon.} G4 on \code{trn2} executes the compiled
+NEFF on an attached NeuronCore, and the oracle block says so:
+\code{\{runner: nrtpy on an attached NeuronCore, execution: device, simulated: false\}}. Over three
+shapes it reports \code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (\textbf{0 of
+393{,}216} elements mismatched), $0.0625$ at the ragged $1000\times1000\times3000$ (0 of
+3{,}000{,}000), and $2.44\times10^{-4}$ at $1\times64\times64$ (0 of 64). ($0.0625$ is one f16 ULP
+at the output magnitude; the closeness rule is relative, which is why zero elements are mismatched.)
+The CPU oracle has not been retired --- it is the only oracle on a machine with no devices, and the
+mutation study depends on it --- and the two are deliberately distinguishable: the same kernel
+returns $\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ on the device and exactly $0.0$ under
+\code{nki.simulate}, because the simulator is bit-exact where the device's transcendental unit
+approximates. Source: \code{experiments/trn2\_device/\{g4\_difftest.csv, gates.json,
+environment.json\}}.
+
+\paragraph{Trainium timing is measured, and its speedup column is still \code{null}.} G5 on
+\code{trn2} now reports \code{timing\_source: \{estimated: false, measured: true, source:
+nrtpy-device-benchmark\}}: 9.0936\,ms at $128\times1024\times3072$, 73.2606\,ms at
+$1000\times1000\times3000$ and 0.0243\,ms at $1\times64\times64$, each the mean of 20 iterations
+after 5 warmups, with run-to-run standard deviations of 0.0012, 0.0035 and 0.00037\,ms.
+\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap --- but the reason we
+gave for it was wrong, and we replace it here. We previously wrote that there was no device-side
+baseline because \code{torch-neuronx} \emph{is not installed}. It is installed now, torch runs on
+the NeuronCore, and we have measured both of its arms; that clause was a fact about our environment
+which we had promoted into a property of the platform. What survives is the second reason, which
+was never about availability: the two numbers are not measured the same way. \code{kernel\_ms}
+comes from \code{nrtpy}, which times the NEFF \emph{on the device} and therefore excludes host
+dispatch, while any torch number we can take is host wall-clock around a synchronized call and
+therefore includes it. A ratio between them would credit us with exactly the overhead we dropped
+from our own side and left in theirs, so no ratio is written into \code{g5\_timing.csv} and the
+baseline lives in its own file. The first shape achieves 88.56\,GFLOP/s.
+The toolchain ships its own peak for the part
+(\code{nki/compiler/ncc\_driver.py:700--705}: $128\times128\times2\times2.4\times10^{9}$ =
+78.64\,TFLOP/s, in \code{nki~0.8.0} --- the \code{nki} wheel, not \code{neuronx-cc}, which an
+earlier draft credited), which is a vendor-shipped figure from a version-pinned artifact rather
+than published documentation, and we record it with that provenance. Two qualifications travel with
+it and we state both, because every utilization figure in this section divides by it: its own
+comment reads \emph{``Peak BF16 ops/sec \textbf{per NeuronCore}''}, so (i) it is a \textbf{bf16}
+rate quoted against our \textbf{f16} measurements, and (ii) it is \textbf{per core}, so a
+measurement taken on two cores must be divided by $2\times$ this. \textbf{We do not quote the ratio as a result.} The lowered \code{trn2} kernel is a
+staged $64\times64\times32$ tiled GEMM written to be \emph{checkable}, not tuned for the PE array;
+a utilization headline would undersell the portability claim and oversell the kernel as an attempt
+at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately empty, so the
+cost model still produces no roofline at all.
+
+\paragraph{Against torch on the same silicon, our Trainium kernel loses by two orders of magnitude.}
+Now that torch runs here we can say what that sentence above costs us, and we would rather state it
+than leave \code{speedup: null} to be read as modesty. Timing \code{x @ w.t()} in f16 --- the same
+arithmetic the PKIR declares --- on the native \code{neuron} device, 20 iterations after 5 warmups,
+synchronizing every iteration:
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+binding $M\times K\times N$ & \textsc{nomad} & eager & \code{compile} & eager\,/ \\
+ & device, ms & host, ms & host, ms & \code{compile} \\
+\midrule
+$128\times1024\times3072$ & 9.0936 & 0.1313 & 0.1604 & 0.819 \\
+$1000\times1000\times3000$ & 73.2606 & 0.1827 & 0.2084 & 0.877 \\
+$1\times64\times64$ & 0.0243 & 0.1110 & 0.1443 & 0.769 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent On the two real GEMMs torch eager is \textbf{69$\times$} and \textbf{401$\times$} faster
+than our kernel. \textbf{There are two measurement asymmetries here, they point in opposite
+directions, and an earlier draft of this paragraph claimed there was only one.} We set that right
+because the one-sided version was both wrong and unnecessary:
+
+\begin{itemize}
+  \item \emph{Core count, which inflates our reported ratio.} This host runs
+  \code{logical-neuroncore-config: 2}, so torch's \code{neuron:0} is two physical NeuronCores, while
+  our kernel is pinned to \textbf{one} --- not by preference but by the toolchain:
+  \code{neuronx-cc} targets LNC\,1 and a runtime defaulting to 2 cannot load the NEFF it emits
+  (\code{experiments/trn2\_device/env.sh}). Re-measuring eager at \code{NEURON\_LOGICAL\_NC\_CONFIG=1}
+  gives 0.1330 and 0.2025\,ms, so the matched-hardware ratios are \textbf{68$\times$} and
+  \textbf{362$\times$}. Only the large shape moves, which is itself the signature of the small one
+  being dispatch-bound.
+  \item \emph{Timing convention, which deflates it, and by more.} \code{kernel\_ms} comes from
+  \code{nrtpy} timing the NEFF \emph{on the device}; the torch figures are host wall-clock and carry
+  a fixed dispatch cost of roughly half of each number at these sizes. Matching this too moves the
+  ratios the other way, past the as-published figures.
+\end{itemize}
+
+\noindent So the as-published 69$\times$/401$\times$ is \emph{conservative}, but not for the reason
+we first gave. What we are entitled to say is the conclusion, not a one-sided bias argument:
+at $1000\times1000\times3000$ eager reaches 32.85\,TFLOP/s, which is \textbf{20.9\% of the
+157.28\,TFLOP/s actually present on two cores} --- the 78.64\,TFLOP/s constant is \emph{per}
+NeuronCore, and dividing a two-core measurement by a one-core peak is the arithmetic error that
+produced the 41.8\% we previously printed. Against that, our kernel's 88.56\,GFLOP/s is 0.113\% of
+its one available core. Torch is doing real arithmetic at a fifth of the hardware's rated rate; we
+are three orders of magnitude below ours. The one binding where we appear to win,
+$1\times64\times64$ at 4.56$\times$, is where the convention asymmetry dominates outright: at
+0.08\,GFLOP/s nothing there is arithmetic, and \textbf{we do not claim it}.
+
+This is the number that the ``checkable, not tuned'' sentence was always promising, and we think
+stating it is worth more than withholding it. NOMAD's claim on \code{trn2} is that a device-agnostic
+IR lowered, verified, difftested and \emph{ran} on real Trainium silicon through the same gate stack
+as CUDA --- not that it produced a competitive GEMM. A reader who wants the performance story should
+read the 69$\times$ and 401$\times$ as the size of the gap that tuning would have to close, and \S\ref{sec:limits}
+for why closing it is out of scope here.
+
+\code{torch.compile} is slower than eager at every binding here too --- by 1.22$\times$,
+1.14$\times$ and 1.30$\times$ --- and \textbf{we withdraw the cross-vendor reading we first gave
+it}. An earlier draft called this ``two unrelated backends, two vendors, two compilers, same
+sign'', which the measurement does not support: separating fixed host cost from marginal device
+cost over a sweep of back-to-back matmuls puts eager at 0.0805\,ms and \code{compile} at
+0.0796\,ms of \emph{device} time, identical to within 1\% and if anything favouring
+\code{compile}. The entire gap is about 0.033\,ms of \code{dynamo} dispatch on the \emph{host}. So
+on \code{trn2} this is a statement about Python overhead on single ops with nothing to fuse, not
+about generated code, and it is not evidence of the same phenomenon as the 1.6--1.9$\times$ on
+\code{sm86} in \S\ref{sec:e1detail} --- where the figure is a CUDA-event measurement of the kernels
+themselves. Two true observations that share a sign are not thereby one result, and the temptation
+to merge them is exactly the kind of claim this paper's checking apparatus exists to catch.
+
+Source: \code{experiments/trn2\_device/torch\_baseline.csv} and its
+\code{\_provenance.json},
+measured with \code{torch~2.13.0+cpu} and \code{torch-neuronx~2.13.3.0.1907} against host driver
+2.32.6.0. \code{docs/trainium-torch-baseline.md} records why that build and not a newer one: the
+version in the vendor's own tested lock needs a runtime library this host does not have, and the
+other public build needs a newer \code{glibc} than this host has, so the pairing is a property of
+the machine rather than a free choice.
+
+\paragraph{Most of that gap was the schedule, not the lowering: the inherited \code{sm86} tile costs
+46$\times$ on Trainium.} The region ships with \code{tile: \{m: 64, n: 64, k: 32\}}, and
+\code{examples/qkv\_proj\_trn2.pkir.yaml} states in its own header that those three integers were
+``inherited unchanged from the \code{sm86} document so the two are the same region, not two
+regions''. We had asserted that without ever measuring what the inherited schedule costs. We
+measured it: the same PKIR document, three integers changed, each arm taken to G5 through the same
+gate stack on silicon.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{$128\times1024\times3072$} & \multicolumn{2}{c}{$1000\times1000\times3000$} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+tile $m,n,k$ & trips & ms & trips & ms & \textmu s/trip \\
+\midrule
+64,\,64,\,32    &  3072 &  8.1963 & 24064 & 66.7960 & 2.67--2.78 \\
+128,\,128,\,32  &   768 &  2.0675 &  6144 & 17.8848 & 2.69--2.91 \\
+128,\,128,\,128 &   192 &  0.5289 &  1536 &  4.5076 & 2.76--2.94 \\
+128,\,512,\,128 &    48 &  0.1777 &   384 &  1.6970 & 3.70--4.42 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent \textbf{The cost is the inner-loop trip count, and nothing else.} With
+$\text{trips} = \lceil M/m\rceil\lceil N/n\rceil\lceil K/k\rceil$, the cost \emph{per trip} is
+constant to within 10\% --- \textbf{2.668--2.935\,\textmu s} --- across the six arms with
+$n\le512$, which span a \textbf{125$\times$} range in trip count and a 16$\times$ range in
+arithmetic per trip. A fixed per-trip cost with the arithmetic invisible underneath it is the
+signature of a kernel bound by \emph{instruction count}, not by FLOPs or bandwidth: at the shipped
+tile the kernel moves 25.17\,MB in 9.09\,ms, which is 2.77\,GB/s against this part's
+716\,GB/s. The per-trip figure rises only at $n=512$, and that is the result rather than an
+exception --- it is the first schedule under which a trip contains enough work to outweigh its own
+fixed cost. \textbf{Taking the tile to the hardware maximum is 46.1$\times$ and 39.4$\times$},
+leaving us 1.35$\times$ off torch eager at the first binding.
+
+\textbf{G4 is identical at every tile}: \code{mismatched: 0} in all twelve arms and exactly one
+\code{max\_abs\_err} per binding (0.0625 and $2.44\times10^{-4}$), unchanged by the schedule. That is
+the fact which makes this a statement about PKIR rather than about GEMM tuning. If accuracy moved
+with the tile, the tile would be part of what the region \emph{means} and the region/schedule split
+would be in question; it does not, so the schedule is a free parameter that the device gets to
+choose. \textbf{The \code{sm86} tile is legal, correct, and 46$\times$ slow here} --- which is the
+sharpest evidence in this paper for the separation \code{pkir-spec}~§1 already asserts, and it
+arrived as a refutation of our own header sentence rather than as a confirmation of our thesis.
+\emph{The portable artifact is the region; the schedule has to be re-chosen per device.}
+
+Two honesty notes. We do \textbf{not} retire \code{g5\_timing.csv}: it records the region as
+shipped, and deleting the slow measurement would delete the finding, so \S\ref{sec:limits} keeps the
+9.0936\,ms figure as the number our pipeline actually produced. And the tile does not close the
+second binding --- 1.6970\,ms is still 9.3$\times$ off torch, because the operand is re-read
+$\lceil M/128\rceil$ times and $m$ cannot exceed 128 (the stationary-operand limit), so
+\emph{no} tile value removes it. That residue needs a different loop nest, not a different document,
+and we did not attempt it.
+
+
+\subsection{Methodology in full}
+\label{sec:methodfull}
+
+The four reporting rules in full, the two hosts, how the checker treats sessions not yet curated into
+\code{experiments/}, and the derivation of the G4 tolerance.
+
+\paragraph{The four rules, stated.} \textbf{(i)} A gate that cannot run on a host is a \emph{row},
+not a gap: it carries \code{status=unavailable} or \code{undecided} and the harness's own reason
+string, and an \code{undecided} is never folded into a \code{caught}. \textbf{(ii)} Predictions and
+observations are different columns --- \code{expected\_first\_gate} is fixed before the study runs
+and never edited to match the outcome, so a mutant \emph{not} caught where we said it would be is a
+recorded finding. \textbf{(iii)} Gate order comes from \code{nomad.harness.check.GATES}, never from a
+runner, so no runner can reorder the stack to its own advantage. \textbf{(iv)} A GPU-less table and a
+GPU table for the same experiment are never merged; for E2 their \emph{disagreement} is the result.
+Beyond these, \code{report/check\_numbers.py} re-derives every CSV-backed figure in the paper and
+exits non-zero on drift, with the numbers it cannot re-derive listed in its \code{UNCHECKABLE} table
+beside the command that reproduces each.
+
+Two GPU sessions that the paper cites are not yet curated
+into \code{experiments/}; for those the script reads the committed session directory by its pinned
+session id --- including each run's raw \code{log.jsonl}, because for the agent session the summary
+table and the log disagree about what the loop saw and only the log answers the question the section
+asks. It also compares the curated \code{experiments/} copy
+against the raw \code{results/} copy and reports any divergence rather than preferring whichever
+agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy.
+
+\paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
+GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,
+so an \code{sm86} kernel reaches G4 and stops at \code{D-UNAVAILABLE}. Trainium itself is now fully
+live here. \code{nki.runtime}'s ``\emph{only shipped for amd64 Linux}'' \code{ImportError} was
+misleading --- the host met every condition it names --- and collapsed three separate gaps into one
+message: \code{nrtpy} was not a declared dependency of \code{nki}, \code{libnrt.so.1} was not on the
+loader path, and the system \code{libnrt~2.34.10} was too old for \code{neuronx-cc~2.29}'s NEFF
+feature bit~31, which fails only at \code{nrt\_load}. That last one passes every \emph{static}
+availability probe, which is why \code{lowering/nki/runtime.py} gates on a \code{selfcheck()} that
+compiles and runs a tiny kernel instead ($\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ against
+exactly $0.0$ for the same kernel under \code{nki.simulate}, so the two oracles stay
+distinguishable).
+
+\paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
+\code{torch 2.15.0+cu132}, under WSL2. The runner records
+\code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
+\code{sm86.yaml} describes --- and \emph{at least} 32 sessions are curated into
+\code{experiments/*/on-gpu/}. We state that as a floor rather
+than a tally because the
+sweep is still running: the count was 7 when this section was first written, and every figure here
+that depends on it carries its own $n$. G0--G3 are host-independent, so a disagreement between an
+\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one.
+\textbf{That provenance is carried by two differently named columns, and they corroborate each
+other:} \code{commit} in \code{qkv\_g4\_g5.csv} covers 32 sessions and \code{git\_head} in
+\code{compile\_sessions.csv} covers 28, and on the \textbf{28 sessions both describe they agree
+exactly --- 0 disagreements}, which is what makes the union a cross-check rather than a larger
+tally. Together they place \textbf{29 of the 30} sessions at \textbf{29 distinct commits}, one
+apiece; \code{041620} is the one session neither covers, as above. The three \code{on-gpu/}
+directories do each hold an \code{env.json} with a \code{git\_head}, but it is one value, identical
+in all three, and it is the \emph{curation} commit rather than any measuring session's --- so it
+dates the snapshot, not the runs, and is not the source of the per-session figure.
+Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
+
+\paragraph{The G4 tolerance is derived, not chosen.}
+\label{sec:tolerance}
+The fused RMSNorm$\rightarrow$QKV region failed its own G4 on first contact with silicon: 3
+elements of 393{,}216, $\mathrm{max\_abs\_err} = 0.125$. The question ``is the kernel wrong or is
+the test wrong?'' was settled by derivation rather than by trying constants. A tensor-core
+realization must round the normalized activation into an f16 MMA operand, costing an absolute
+error proportional to the \emph{operands} --- which therefore survives undiminished when the dot
+product cancels, exactly where $\mathrm{rtol}\,|\mathrm{ref}|$ contributes nothing. The floor is
+$(u_{16} + \gamma_K(u_{32}))\max_{ij}\sum_k |h_{ik}||w_{jk}|$, one extra fp32 GEMM of the operand
+magnitudes, and it is \emph{per shape binding} and operand-dependent, not a constant. At
+$128\times1024\times3072$ the GPU measured \textbf{0.34662}, and the kernel's own
+$\mathrm{max\_abs\_err}$ of 0.125 is \textbf{0.36 of that bound} --- so the bound was not fitted to
+the failure, which a constant chosen to go green would have sat just above.
+The three elements that missed the old $2\times10^{-2}$ sit at $|\mathrm{ref}| \le 0.282$ against
+$\mathrm{rms}\,|\mathrm{ref}| = 31.3$ and $\max|\mathrm{ref}| = 154.875$: cancelled dot products.
+The plain \code{single} linear pattern takes no floor --- its operands arrive from memory already
+in f16, so it has no such term --- and its G4 rows are byte-identical before and after the change.
+Source: \code{docs/tolerances.md};
+\code{gpu/out/20261215-031522-*/fused-difftest-evidence.log}.
+
+
+\subsection{Implementation in full}
+\label{sec:implfull}
+
+Component sizes, the test-suite deltas, and the one inverted assertion.
+
+NOMAD is over 18{,}000 lines of Python under \code{src/nomad} (by \code{wc -l}; the backends are
+still growing by the day, so we give a bound rather than a digit that is stale by the time it is
+read). In descending size: the template lowerings (CUDA and NKI together, the largest component by
+some way), the harness (workspace, gates, lowering dispatch, templates, CLI), the G2 verifier, the
+PKIR models with the expression and slice parsers and the static checker, and then the graph
+adapter, cost model, difftest harness, agent driver, DeviceSpec loader and fp32 reference.
+The agent's entire interface
+is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
+\code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
+\code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
+
+At \code{ba77b36} the CPU suite is \textbf{562 passed, 92 deselected} and the Neuron suite is
+\textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
+environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
+\S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
+reason is the same discipline we apply to gates. Relative to the midterm commit \code{e8d9b5c},
+which recorded 73 passing tests, \textbf{21 new test files land 9{,}805 inserted lines} against 13
+deleted, and four pre-existing files were extended. \textbf{No check was removed to make a failing
+test pass}, and nothing is marked \code{xfail} --- there is no \code{xfail} anywhere in
+\code{tests/}. Every one of the 13 deleted lines is a \emph{replaced expectation}, and we itemize
+them rather than assert it: five are the inverted assertion below, four more invert the same
+block-admission fact in \code{test\_agent\_loop.py}, and the remaining four update values that
+genuinely changed --- the default model id and the rewrite-sequence count. \textbf{Two} assertions
+were therefore \emph{inverted}, not one, and we flag them rather than count them as additions:
+\code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
+non-linear regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being
+true when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs. It is now
+\code{test\_attention\_block\_unfused\_is\_admitted\_at\_g1}, which pins the opposite with zero
+diagnostics, \emph{plus} a second test that pins ``no backend template covers this region'' as a G3
+question --- so the check moved gates rather than disappearing.
+
+
+\subsection{The separation in full}
+\label{sec:sepfull}
+
+PKIR\'s step set and DeviceSpec\'s three schema changes, in full.
+
+\paragraph{Answering the case for retiring the layer.} The position is that an intermediate
+representation is an \emph{offloader} --- it exists to do work the producer could not --- and that
+once the producer can emit the vendor artifact directly, the layer should go; what licenses retiring
+it is ``an oracle that outlives it'', and where nobody knows what the oracle is, the scaffolding
+stays~\cite{hazy-retire-the-abstractions}. We accept that framing entirely, and claim PKIR sits at
+the floor it describes: \emph{purely the contract rather than an offloader}. Two of our own results
+are the argument. First, \textbf{the oracle does not outlive the layer here} ---
+\S\ref{sec:gatestudy}'s \code{m12} is invisible to every execution-based gate on both hosts and is
+caught only by a static check reading the document, and \code{m13} is caught at one of three bound
+shapes, so ``run it and compare'' is not an oracle that survives being asked a new question. Second,
+and more directly, \textbf{what the layer buys is that a rejection can say \emph{where}}:
+\S\ref{sec:agent}'s \code{L-TEMPLATE} names \code{/body/1/for/body/2/matmul/a}, a node in the
+document, while the hardware's \code{D-MISMATCH} --- the diagnostic you get when the artifact is all
+there is --- names \code{/body}, the whole body, with an index into the output tensor, in all
+\textbf{23} archived instances. A layer is what gives a counterexample an address. We would also
+note the asymmetry the position itself predicts: ``ten teams generating bespoke megakernels have ten
+disjoint sets of problems, and they don't stratify'' --- which is the same observation as
+\S\ref{sec:portability}'s, that one DeviceSpec change retargets the region and the alternative is a
+fork.
+
+\subsection{PKIR: tile-level dataflow}
+
+PKIR is a YAML program over tiles, not threads. A document declares \code{tensors} (symbolic
+shapes over \code{params}), one \code{tile}, a \code{grid} of affine block extents, \code{roles}
+(\code{move}, \code{matrix}, \code{vector}), \code{buffers} (a memory tier, a shape in tile terms,
+a dtype, an optional \code{stages} count making it a slot array, an optional padded
+\code{stride}), a \code{placement}, and a \code{body} of steps. Steps are \code{fill},
+\code{for}, \code{copy}, \code{matmul}, and --- added in v0.2 to reach RMSNorm and softmax ---
+\code{reduce}, \code{broadcast}, \code{elementwise}, and \code{layout}. Every step carries
+explicit \code{wait}/\code{signal} slot edges; a \code{copy} carries \code{pad: zero} and
+\code{mask: true} predicates; \code{assume} states caller preconditions.
+
+Three things are deliberately absent. There are no thread indices: the lowering maps workers and
+lanes. There are no device instructions: hardware enters only as \emph{capability-gated} ops whose
+semantics are contracts (\code{elementwise op: exp} requires
+\code{capabilities.transcendental.ops} to contain \code{exp}, and the realization must stay inside
+the declared \code{max\_rel\_error}). And there is no escape hatch to raw source: the agent cannot
+write CUDA or NKI, which is what keeps a single verifier object in play for both backends.
+
+\subsection{DeviceSpec: facts, not defaults}
+
+A DeviceSpec names memory tiers, copy-engine properties, synchronization primitives, capability
+blocks, and cost constants. Making one writable for Trainium required removing CUDA from the
+\emph{type} of the schema, not merely from its values. Trainium has no warps, no threads, and no
+tier named \code{shared}; against the original schema a valid \code{trn2.yaml} could not be
+written at all, so the portability claim was false at the type level. Three changes fix it:
+
+\textbf{Role-tagged tiers.} Each tier may carry \code{role:} (or \code{roles:}) from the closed
+set \code{global}, \code{scratch}, \code{accumulator}, \code{register}. On \code{sm86} one
+physical tier serves two roles (\code{register} is also the matmul \code{accumulator}); on
+\code{trn2} they are four distinct tiers (\code{hbm}, \code{sbuf}, \code{psum},
+\code{register}). A buffer may name a tier by \emph{role}, and resolution tries the physical name
+first, so legacy documents keep working unmodified.
+
+\textbf{Worker-generic placement, with a \code{default} key.} \code{workers} and
+\code{worker\_tile.unit} replace \code{warps} and \code{warp\_tile.mma}, which survive as
+readable aliases. \code{placement} is keyed by device name; the reserved key \code{default}
+resolves for any target. A document that uses only \code{default} retargets with zero PKIR edits
+--- which is exactly the quantity \S\ref{sec:portability} reports.
+
+\textbf{Every CUDA-shaped constant optional.} \code{threads\_per\_warp},
+\code{warps\_per\_sm\_max}, \code{tensor\_core\_mma}, \code{barrier\_scope}, \code{async\_wait} and
+the rest become optional, with portable names (\code{worker\_lanes},
+\code{workers\_per\_unit\_max}, \code{matmul}, \ldots) as the canonical accessors.
+
+\paragraph{The rule for absent constants, in full.}
+\label{sec:honestyfull}
+
+When a device omits a field some check needs, the rule is: \emph{skip the check and record it as
+skipped; never substitute a default to keep the check alive; never report a number derived from a
+guess.} An occupancy hint must be the minimum over only the terms the device actually declares,
+and \code{null} when it declares none.
+
+This is not fastidiousness. A silently-defaulted device constant is indistinguishable, in the
+final table, from a measured one --- which is the failure mode this project exists to criticize.
+Our \code{trn2.yaml} follows it to the point of discomfort: \code{cost.peak\_flops} is declared
+\emph{empty} because no clock frequency for the part is stated by \code{neuronx-cc~2.29},
+\code{nki~0.8.0}, or any tool under \code{/opt/aws/neuron}, so any Trainium roofline comes out
+\code{null}; and three constants that could not be sourced
+(\code{transcendental.max\_rel\_error}, \code{convert.rounding}, and the hardware half of the
+\code{convert} pair list) are marked \code{UNVERIFIED} in the file itself. \S\ref{sec:limits}
+reports the one place our implementation currently breaks the rule.
+
+
+\subsection{The gate stack in full}
+\label{sec:gatesfull}
+
+\paragraph{Why a report cannot claim an admission it did not decide, and the one place it can.}
+Six probe-and-read loops across \code{experiments/} and \code{gpu/} decide what happened by reading
+\code{verdict} out of \code{diagnostics/latest.json} and nothing else, so this file is the premise
+the rest of the evaluation rests on. Auditing those six loops found \textbf{eight} places where the
+absence of evidence was scored as a decided outcome --- a probe that died read from a predecessor's
+report, an empty diagnostic list printed as ``every region passed'' --- which makes the obvious
+question whether the file they trust has the same defect. It does not, for G0--G4, and not because
+we were careful. There are exactly two report producers, and their \emph{signatures} do the work:
+\code{\_reject} takes its diagnostic list as a required positional argument, and \code{\_admit}
+takes no diagnostics parameter at all. An admission carrying diagnostics, or a rejection without
+them, is not a report the code declines to write; it is one it cannot express. At G0--G3 each of the
+four admissions is the else-branch of ``this gate produced diagnostics''. G4 fails closed in
+\emph{both} directions: a host that cannot run the oracle at all is rejected \emph{before} any
+comparison, and a comparison that produced nothing is rejected \emph{after} it with
+\code{D-UNAVAILABLE} --- a non-decision encoded as a rejection whose code says it was not decided,
+and a different code from \code{D-MISMATCH} so that a consumer reading only \code{codes} cannot
+confuse \emph{wrong} with \emph{unknown}.
+
+\textbf{G5 is the exception, and we count it rather than excuse it.} For any non-CUDA backend the
+timing gate admits having timed nothing, and a cost model that \emph{raises} still admits --- the
+estimate is feedback and never a gate. It is labelled three ways in the report (\code{estimated},
+\code{measured: false}, \code{source: cost-model}) beside a verbatim reason, and
+\code{experiments/trn2\_device/fallback/} is a committed artifact that exhibits precisely this:
+\code{admitted} at \code{timing}, \code{measured: false}. \emph{An admission that measured nothing
+is the shape this paper criticizes in other people's work}, so those labels are load-bearing rather
+than decorative --- and the checker pins them \textbf{as sets}, not by ignoring them, which is what
+makes the guard real: copying this fallback over the on-silicon artifact flips \code{execution} to
+\code{cpu-simulator} and \code{measured} to \code{false} and fails two checks.
+
+\begin{table}[t]
+\caption{The gate stack, its codes, and which of the two hosts can execute each gate.
+\textbf{A} is this project's own node, a \code{trn2.48xlarge}: 16 Neuron devices, \code{nvcc
+13.2.86} present, \emph{no NVIDIA driver}. \textbf{B} is the GPU box: an RTX 3070
+(\code{sm\_86}, 46 SMs), \code{torch 2.15.0+cu132}, WSL2. Source:
+\code{experiments/bug\_injection/\{host.json, on-gpu/\{host,env\}.json\}}.}
+\label{tab:gates}
+\small
+\begin{tabular}{@{}llp{1.05cm}p{1.05cm}@{}}
+\toprule
+Gate & Codes & A (trn2) & B (sm86) \\
+\midrule
+G0 parse    & \code{P-*}  (2) & yes & yes \\
+G1 static   & \code{S-*} (10) & yes & yes \\
+G2 verify   & \code{V-*}  (4) & yes & yes \\
+G3 lower    & \code{L-*}  (7) & yes (NKI $+$ NEFF) & yes (CUDA $+$ PTX) \\
+G4 difftest & \code{D-*}  (4) & yes, on an attached NeuronCore & yes, on the device \\
+G5 timing   & ---             & yes, \code{nrtpy} & yes, CUDA events \\
+\addlinespace
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize Neither host can run the other's backend: A reports
+\code{D-UNAVAILABLE} for an \code{sm86} kernel and B has no Neuron device. Compute Sanitizer is
+\unavail{} on B --- ``\emph{Device not supported}'', because WSL2 presents the GPU through WDDM and
+only \code{/dev/dxg} exists --- which is a host limit, not a permission
+(\code{gpu/out/20261215-031003-*/sanitizer-t1.log}).} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Each gate\'s obligations in full, in PKIR names. \S\ref{sec:gates} states only the three bounds
+that bear on reading the results.
+
+\paragraph{G1 static.} Plan legality (the groups must be an ordered partition of the graph's ops;
+a group's ops must match its catalog pattern), then per-region structure: tensor and slice
+well-formedness, placement against the device's declared worker limits, worker-tile divisibility
+against \code{capabilities.matmul.shapes}, footprint against the \emph{resolved physical} tier's
+\code{max\_per\_block\_bytes}, and accumulator role against
+\code{capabilities.matmul.accumulate\_in}. Capacity overflow is a G1 rejection, not a cost-model
+observation, because it is a static fact.
+
+\paragraph{G2 verify.} Three properties, phrased in PKIR names only.
+\emph{Slot discipline} (\code{V-RACE}): a staged operand copy must wait \code{free} and publish
+\code{full}; the matmul must consume \code{full} and release \code{free}; the epilogue store must
+wait \code{C.full}. The lowering emits a barrier exactly where a step declares the wait, so a
+deleted \code{wait} is a deleted barrier.
+\emph{Memory safety} (\code{V-OOB}): whether a declared slice can leave its buffer or tensor
+extent \emph{for some trip} of the enclosing loops. G1 already rejects a structurally unbounded
+slice; what a structural check cannot see is loop-dependent indexing where every bound is well
+formed but the affine expression walks off the extent at a particular trip. An overrun is excused
+exactly where the IR excuses it (\code{pad: zero} on a source, \code{mask: true} on a
+destination).
+\emph{Deadlock freedom} (\code{V-DEADLOCK}): a \code{wait} no step can satisfy, either because no
+step signals the slot or because every signal of it follows the wait in program order.
+
+\paragraph{What G2 is not.} It is \textbf{sound in reporting, bounded in completeness}. For
+buffer indexing, whose extents are literal in tile terms, \code{V-OOB} decides exactly. For
+tensor indexing, whose extents are symbolic in \code{params}, it instantiates shape witnesses
+that satisfy the region's \code{assume} predicates --- three divisibility cases per parameter
+(tile-aligned, element-aligned but tile-ragged, fully ragged), capped at 32 witnesses --- and
+every report is backed by a concrete trip, so it never flags a clean region. But over parametric
+shapes it is a bug finder at those witnesses, not a proof for all shapes. The tool says so itself:
+\code{nomad explain V-OOB} ends ``\emph{tensor indexing is checked against a bounded set of shape
+witnesses, so an absent diagnostic is not a proof of safety}''. The symbolic equivalence core the
+proposal promised (\code{V-EQUIV}) \textbf{is now implemented}, and its bound is on the \emph{shape}
+rather than on the arithmetic: it instantiates the region at one small admissible shape, interprets
+the body with every buffer element holding a symbolic expression over symbolic inputs --- never a
+float, \code{Fraction} coefficients, sums canonicalized as multisets of products --- and compares
+canonical forms against the group's reference. No tolerance enters the decision, which is what keeps
+it from being a difftest moved earlier, and the canonical form is invariant under exactly the
+reassociations \S\ref{sec:honesty}'s contract permits, which is what keeps it from rejecting correct
+kernels. Three incompletenesses are declared rather than discovered: it decides \emph{one} shape, so
+agreement is not a proof for every shape; \code{dtype} and all rounding are the identity, because
+rounding is G4's to judge; and \code{exp}, \code{rsqrt} and a reciprocal by a non-constant are
+uninterpreted but injective, so one such factor is still decided while a product term carrying more
+than one --- counting a non-injective \code{max} --- is \textbf{skipped, never reported}. Reports are sound
+in every case, and where both sides are opaque-free --- every \code{linear} region --- a difference
+is exact polynomial disequality over the rationals. Numeric equivalence under rounding remains G4's,
+so the proposal's stated fallback, static plus differential, is still what the stack relies on.
+
+\paragraph{G3--G5.} G3 matches the region against a template and emits backend source: CUDA C++
+plus PTX for \code{sm86}, NKI Python plus a compiled NEFF for \code{trn2}. G4 executes the lowered
+kernel against an fp32 PyTorch reference over a shape table, counting an element mismatched when
+$|y-\mathrm{ref}| > \mathrm{atol} + \mathrm{rtol}\,|\mathrm{ref}|$. $\mathrm{rtol}$ is the spec's
+$2\!\times\!10^{-2}$ everywhere. $\mathrm{atol}$ is $2\!\times\!10^{-2}$ for the plain
+\code{single} linear pattern and, for the fused \code{norm\_gemm} pattern, is
+\emph{derived per shape binding} from the case's own operands --- see
+\S\ref{sec:tolerance}; a constant cannot do that job, because a fused realization must round the
+normalized activation into the MMA operand and the resulting error is proportional to the operands,
+not to the result. G5 times, and never rejects --- so \textbf{admitted is not a claim that a kernel
+is fast}, only that it is expressible, realizable and numerically right, and \S\ref{sec:agent}
+measures one agent-authored kernel that clears G4 at every binding and is 1.6$\times$ slower than
+eager. Every lowered artifact carries a \code{provenance}
+block recording \code{backend}, \code{toolchain} and \code{execution} (\code{device} vs
+\code{cpu-simulator}), so a reader of the artifact tree can tell a simulated verdict from a measured
+one without trusting prose.
+
+
+\subsection{E2 in full}
+\label{sec:e2detail}
+
+The per-mutant account behind \S\ref{sec:gatestudy} and Table~\ref{tab:e2delta}. Nothing here
+is cut from the body for being weak; it is cut for being derivation.
+
+\paragraph{How each mutant is injected.} Each of the thirteen is a single defect written into an
+already-\code{admitted} workspace by JSON Pointer, so the mutation is addressed rather than
+hand-edited, and the workspace is then re-checked in a fresh process. \code{full} runs G0--G5;
+\code{tests-only} runs G0, G3, G4, G5 --- what a KernelBench-style loop sees. An \code{m00} control
+passes through unmutated, without which a \code{D-UNAVAILABLE} row would be unreadable, since a gate
+that cannot execute and a gate that executes and finds nothing look the same in a summary column.
+
+\paragraph{\code{m12}: an out-of-bounds read that ran, was timed, and looked exactly like the
+original.} If one row carries this paper's argument it is this one, because the defect is an
+\emph{illegal global read} --- the category a reader is most likely to assume any toolchain catches.
+Under the full stack it is caught at G2, before anything is generated, and the diagnostic names the
+witness rather than a symptom: ``\code{axis 0 upper bound bm*tile.m + tile.m reaches 192 against
+extent 136 at bm = 2}''. Under tests-only on the same silicon it is \textbf{admitted at G5 with
+\code{exit~0}}, and its record is \emph{indistinguishable from the unmutated control's} --- same
+deepest gate, same empty code list, same exit code. Difftest ran against real hardware on that path
+and passed it: an out-of-bounds load is not obliged to produce a wrong number, and this one did not.
+So the row is not ``execution is weaker than static analysis in general''; it is that \emph{for the
+defect class execution is supposed to be best at, the artifact a reader would trust most was the one
+that said nothing}. The generated code does differ from the control here
+(\code{visible\_to\_execution: yes}): the guarded read \code{const bool ok = m0 + r < M \&\& k0 +
+col < K;~~// pad: zero} becomes an unguarded \code{cp\_async\_16(\ldots, true)}, 156 lines to 178.
+So the emitted kernel performs a real out-of-extent global read, and the gate built to catch wrong
+results reported nothing.
+
+\textbf{The same mutant across devices separates the verifier from the code generator.} On
+\code{trn2} the full stack rejects it at \textbf{G2 \code{V-OOB}, exit 1}, with a witness
+\emph{byte-identical} to \code{sm86}'s --- same file, same line 93, same ``\code{reaches 192 against
+extent 136 at bm = 2}''. G2 reasons over declared extents and does not consult the device at all.
+With G2 switched off the two backends diverge completely: \code{sm86} emits the unguarded load above,
+while \code{trn2} emits 72 lines in \emph{both} arms with \textbf{one} differing line, and that line
+is inside the module docstring --- strip the docstring node and the bodies are identical at 1{,}347
+characters each, because NKI realizes \code{pad: zero} through slice clipping the language performs
+whether or not the document declares it. The deletion is still \emph{visible}
+(\code{lowered\_vs\_control: differs}), but every difference is prose or metadata: the docstring
+line, the module name that digests it, and \code{pad\_zero} flipping in the sidecar JSON. One
+document, one static diagnostic, and two code generators of which only one would have miscompiled
+it. \emph{Provenance, because it changes what the rows mean:} the \code{trn2} rows come from
+E3's \code{portable} arm, not from \code{nomad init --device trn2}, which both arms fail at G1
+(\code{S-CAPACITY}, 16{,}384\,B of register footprint against a 256\,B tier) and which therefore
+says nothing about this mutant. These five rows reach G3 only; no \code{trn2} row here has ever
+reached G4 or G5. Source: \code{experiments/bug\_injection/m12\_cross\_device.csv}.
+
+\paragraph{\code{m06}: a race differential testing cannot see at any tolerance.} This is the single
+best argument for G2 \code{V-RACE} in the project, and it needs stating precisely, because the
+obvious stronger version of it is false. The mutation drops the epilogue store's \code{wait} on
+\code{C.full}; G2 rejects it with ``\emph{store from `C' must wait for `C.full'}''. Under
+\code{tests-only}, G2 is disabled, the mutant lowers to source that \emph{differs} from the control
+(so this is not \code{m04}'s situation), compiles, runs, and is admitted at G5. The reason this is
+not a tolerance problem is that \textbf{a race is not an error term.} Loosening or tightening
+$\mathrm{atol}$/$\mathrm{rtol}$ cannot help: on this hardware, on these inputs, the racing store
+happened to land in an order that produced numerically correct output. A differential test samples
+one interleaving per execution and reports what that interleaving computed; there is no threshold at
+which ``the answer was right this time'' becomes ``the synchronization is wrong''.
+And the companion observation keeps the claim honest: \textbf{\code{m05} is also a race, and
+difftest does catch it} --- \code{worst |err|} taking four values across the sweep (143.5, 146.2,
+149, \code{inf}), and \textbf{375{,}767 to 385{,}767} of 393{,}216 elements differing, a different
+count in every one of the \textbf{26} sessions that measured it. So ``difftest cannot see races'' is
+false as a blanket statement. The defensible claim is narrower and stronger: \emph{some} races are
+execution-visible and some are not, a difftest cannot tell you which kind you have, and the only
+thing that decides \code{m06} is a static concurrency argument. One of two races slipping through is
+a 50\% miss rate on the defect class this project cares most about.
+
+\paragraph{\code{m04}: invisible to execution on any host, now proven by executing it.}
+\code{m04-plan-pattern} mislabels a group's fusion pattern (\emph{``group `qkv\_proj' has ops
+['linear'] but pattern `norm\_gemm' expects rmsnorm $\rightarrow$ linear''}). Its generated CUDA is
+byte-identical to the control's --- the two share one \code{lowered\_sha256}, on both hosts and in
+every sweep we have run, though the digest itself tracks the emitter and so is not a constant --- so a difftest,
+a timing loop and Compute Sanitizer must all admit it even with a working GPU. The GPU-less table
+argued that from a hash; the GPU proved it by admitting the kernel. It is a plan-level defect and
+only a plan-level gate can see it.
+
+\paragraph{Whether a difftest count reproduces is itself a classifier, and it is an argument for
+the static gates.} Across every committed session, \code{m11} --- which omits a k-tile, a
+deterministic wrong answer --- reports the \emph{identical} figure every time: 363{,}626 of
+393{,}216, worst $|err|$ 30.25, in all 34 rows --- 34 rows across \textbf{26} sessions, the row count
+exceeding the session count because the pre-\code{043008} sessions carry both arms. \code{m05} and
+\code{m13} never repeat: \textbf{26} distinct reason strings in 26 sessions each. The split is exact and it tracks the defect's \emph{kind}. A dropped
+barrier is a race and a dropped mask is a read of memory the program never defined; both are
+undefined behaviour, and the observable extent of undefined behaviour is not a function of the
+program, so there is no count to reproduce. A count that repeats indicates a deterministic
+miscomputation; a count that does not indicates UB. We report this because it cuts against the
+evidence we are ourselves relying on: \textbf{for two of these three defects the static gate names
+the fault identically in all 34 rows, while the execution-based evidence for the same fault is
+a different number every time it is asked}. We therefore quote ranges rather than counts for
+\code{m05} and \code{m13}, and our own checker asserts only that the count is a strict subset of
+the elements --- an earlier draft pinned specific counts for both and was falsified by the next
+sweep, twice.
+
+\paragraph{\code{m13}: an argument about shape witnesses, not about
+tolerances~\cite{agentkernelarena}.} \code{m13} drops
+the output mask and \emph{is} caught at G4 under tests-only --- but at only \textbf{one of the
+three} bound shapes: one \code{D-MISMATCH} against three bindings, naming
+$1000\times1000\times3000$ (\textbf{4{,}925 to 7{,}037} of 3{,}000{,}000 elements across 18
+sessions, worst $|err|$ among 118.6, 123.5 and 135.2), while
+$128\times1024\times3072$ passes. The mask only matters where the tile does not divide the extent,
+so a shape set that happens to tile evenly is blind to it. \textbf{A tests-only loop carrying a
+single shape admits \code{m13}} --- and a single shape is what a KernelBench-style loop typically
+carries. That is a claim about the adequacy of the witness set, and the gate stack sidesteps it:
+G2 rejects \code{m13} with \code{V-OOB} by reasoning about the extents symbolically, at every shape,
+without needing a witness that exposes it.
+
+\paragraph{Two predictions, both left unedited, one of them wrong.} The manifest predicted
+\code{m12-missing-pad} and \code{m13-missing-mask} at G4 \code{D-MISMATCH}. Under the full stack
+both are caught \emph{earlier}, at G2 \code{V-OOB}, because the loop-dependent memory-safety check
+instantiates a ragged witness ($M=136$, $bm=2$) at which the unpadded slice provably leaves the
+tensor extent. But under tests-only on silicon \textbf{\code{m12} was admitted}, so the prediction
+that G4 would catch it was simply wrong --- wrong in the gate stack's favour. The manifest still
+reads \code{expected\_first\_gate: G4} and \code{agreement: MISS: admitted}; we do not edit a
+prediction to match an outcome, in either direction.
+
+\textbf{No mutant was admitted under the full stack on either host}, which is the property the
+runner exits non-zero on. \code{m02}, \code{m03} and \code{m10} are caught earlier rather than only
+with gates; \code{m10} is the clearest, and we re-ran it on its own to confirm: a copy reading
+$2\times$\code{tile.k} columns into a \code{tile.k}-wide stage is rejected at G1 \code{S-SLICE} with
+``\emph{copy moves a [64, 64] rectangle from \code{x[\ldots kt*tile.k : kt*tile.k + 2*tile.k]} into
+\code{A[kt]}, whose extents are [64, 32]; they disagree on axis 1}'' --- a diagnostic naming the
+field and the disagreeing axis, rather than a template string-match at G3.
+
+\code{m07} and \code{m08} are structural facts --- two staged buffers feeding one matmul must agree
+on \code{stages}; a stride must respect the device's copy granule --- and the static gate now
+catches both at G1 \code{S-CAPABILITY}, naming the conflict (\emph{``declare 2 and 3 stages''}) and
+the granule (\emph{``36 elements = 72\,B, not a multiple of 16\,B''}). An earlier draft of this
+paper reported them at G3 \code{L-TEMPLATE}, i.e.\ later than the manifest predicted. That was a
+stale artifact, not a finding: the \code{experiments/} copy predated the landed check. We note it
+because the manifest's \emph{prediction} of G1 was recorded before the check existed and is now
+met, so these two rows moved from ``caught later than predicted'' to \code{match} --- which is the
+direction a pre-registered prediction is supposed to be allowed to move, and the reason we keep the
+predictions unedited.
+
+\code{m11} and \code{m09} have now done the same thing, further down the stack, and the pattern is
+not a coincidence. A skipped K-tile and a missing transpose both make the region compute a different
+\emph{function} from its reference, which is exactly what the newly landed \code{V-EQUIV}
+(\S\ref{sec:gates}) decides. Both now reject at \textbf{G2} --- \code{m11} down from G4 and
+\code{m09} from G3 --- so the delta tally over the thirteen mutants moves to \textbf{9 ``gates catch
+it earlier'', 3 ``caught only with gates'' and 1 ``same''}. The diagnostics are the gate-versus-test
+distinction made concrete, because each names the \emph{repair}: \code{m11} reports ``\emph{the
+region accumulates 32 of the reference's 64 products and omits 32: a trip or a tile of the contracted
+axis is never accumulated}'', and \code{m09} ``\emph{declare \code{transpose\_b: true} here, or stage
+\code{B[kt]} in [n, k] order}''. \code{m11} is the one worth dwelling on: it previously needed
+\emph{three executed shape bindings on a GPU} and is now decided in 0.03\,s on a host with no GPU at
+all.
+
+\textbf{What this does and does not change must be said precisely, because it cuts against something
+we wrote.} The 13-vs-10 pair is \emph{unchanged}: both arms still catch \code{m11}, and the headline
+E2 result stands exactly as reported. What changed is \emph{why} the two arms agree on it --- from
+``both catch it, one of them by running it'' to ``the static stack catches it first and cheaper'' ---
+so any earlier framing of ours that cited \code{m11} as evidence that \emph{difftest catches what the
+static stack misses} is now wrong about \code{m11}, and we say so rather than quietly dropping the
+example. Three mutants still make that case and \code{m11} is no longer one of them. Counting the
+migrations, four separate rows have moved earlier as the stack tightened --- \code{m07} and
+\code{m08} G3 $\rightarrow$ G1, \code{m09} G3 $\rightarrow$ G2, \code{m11} G4 $\rightarrow$ G2 ---
+and \S\ref{sec:e1}'s scaffolded block moved with them, G3 $\rightarrow$ G2. Not one of those was
+predicted by us. Each is a gate taking back a question it had been letting a later one answer, which
+is the ordering argument of this paper happening to us rather than being asserted by us.
+
+
+\subsection{E4 in full}
+\label{sec:e4detail}
+
+The configuration half of the kernel-versus-graph ablation is measured rather than asserted: a
+no-model runner pass \emph{reads back} each cell's editable set from the workspace's own read-only
+hash set (\code{experiments/ablation/ablation\_config.csv}).
+\code{graph} cells list \code{plan.yaml} and \code{kernels/qkv\_proj.pkir.yaml} as editable;
+\code{kernel} cells list only \code{kernels/qkv\_proj.pkir.yaml}, with \code{plan.yaml}
+hash-pinned --- so a \code{kernel}-mode agent provably cannot introduce an \code{m04}-class plan
+defect, and equally cannot choose a fusion, which is where the graph-level win would come from.
+Under \code{gates: tests-only}, G1 and G2 report \code{not-applicable} with the reason naming the
+enabled set, which is different from a gate passing.
+
+\paragraph{The agent, measured.} 96 runs, 184 API calls, 3{,}088{,}445 tokens
+(577{,}665 prompt $+$ 2{,}510{,}780 completion, of which \textbf{2{,}406{,}141 --- 95.8\% of all
+completion tokens --- are reasoning tokens}). Cost is reported twice because the two figures
+disagree and neither is the other's correction: \textbf{\$0.512554} computed from the two list rates
+that every row carries, and \textbf{\$0.651149} summed from the provider's own per-call
+\code{usage.cost}, a factor of 1.27, because the provider routes one model id to several upstream
+providers at different unit prices. A third figure exists and we deliberately do not treat it as a
+third measurement: 48 of the runs bracketed themselves with the provider's account endpoint, and the
+account-wide \code{total\_usage} moved by \$0.402595 while those runs' own per-call charges summed
+to \$0.337437. The account is not exclusively ours, so that delta is an \emph{upper bound} on what
+this matrix spent, not an attribution of it --- which is the only thing it can honestly be called.
+
+\textbf{The agent authored a PKIR document admitted through G3 in 64 of 96 runs}, and
+\textbf{29 of those started from an empty skeleton} (\code{tensors: \{\}}, \code{buffers: \{\}},
+\code{body: []}). It chose tile sizes, staged buffers, tier roles, slot edges and
+affine slices, and the gates accepted all of it --- so the IR is authorable by a small model, which
+is the premise the whole design rests on. One schema fix since the earlier matrix is worth a
+sentence, because the earlier draft of this section had to confess to its absence: a run whose gate
+ladder could not be probed used to record \code{deepest\_gate\_admitted: none} beside
+\code{admitted: true}, which is self-contradictory. The table now carries
+\code{ladder\_status}/\code{ladder\_error}, so ``the gate ladder could not run'' is a statable
+outcome distinct from ``no gate admitted it''. Across all 96 rows there are now
+\textbf{0 inconsistencies} of that kind, and 0 rows with an incomplete ladder.
+
+\paragraph{Experiment 4 is a null result, and the reason is structural, not statistical.}
+\code{mode: graph} admits 18/24 and \code{mode: kernel} 23/32; Fisher two-tailed
+$\mathbf{p = 1.000}$. The mechanism, not the $p$-value, is what makes the null uninformative:
+\textbf{not one of the 96 runs ever wrote \code{plan.yaml}} --- \code{files\_written} is
+\code{kernels/qkv\_proj.pkir.yaml} in all 64 runs that wrote anything, and \code{plan.yaml} in 0, in
+either mode. \code{qkv\_proj}'s graph contains \textbf{exactly one op}, so the only legal plan is one
+\code{single} group and no rewrite in catalog v0 applies to it. Graph mode's extra action space ---
+regrouping, fusing, re-planning --- is \emph{empty on this task}. The two arms are not two
+experiments but the same experiment run twice, and \code{start\_sha256} confirms byte-identical
+starting documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode
+run tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
+\textbf{E4 is not decided by this data.} Deciding it needs a task whose plan has real fusion
+choices, and \code{attention\_block} with its six ops is that task --- so the matrix was re-run on
+it, and \textbf{it is not decided there either}: all \textbf{12} runs end \code{agent-error},
+\textbf{10 of the 12} spent exactly one step, dying on their first model call, at a mean of 1.83
+steps, so there is no variance to compare and \code{plan.yaml} again went unwritten.
+(\code{files\_written} is empty in all 12, but the exception path clears that column, so the step
+count is the evidence.) Both failures are real and different in kind --- graph mode has nothing to
+decide on one task, the model cannot get started on the other --- and neither is evidence about
+fusion granularity. E4 is open; we dress neither the $p = 1.000$ nor the 0-of-12 as a finding.
+
+\paragraph{The abort rate is a measurement, and two retries do not close it.} The driver re-calls on
+a reply yielding no usable update --- empty content, a non-JSON body, unparseable YAML. Per model
+call that rate is \textbf{26 of 184} on \code{qkv\_proj} ($p = 0.14$) and \textbf{12 of 22} on
+\code{attention\_block} ($p = 0.55$), so with two retries a step is still lost with probability
+$p^3$: \textbf{0.28\%} on \code{qkv\_proj}, which closes the seam, and \textbf{16.2\%} on the block,
+which does not --- a \textbf{65\%} chance of losing one over six steps, with 5\% needing four
+retries. \textbf{And none of it has run}: every row in both committed matrices carries the pre-retry
+\code{driver\_sha256} \code{a913070cbb60e2fa} with all four retry columns empty, so these are
+projections from a measured rate, not outcomes, and retried runs cannot be pooled with them.
+
+\paragraph{The one clean effect is the device, and the one clean failure class is the prompt.}
+\code{sm86} admits 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the
+matrix that would survive a multiplicity correction, and the one we did not design the experiment to
+find. Its mechanism is \emph{steps}: from the empty skeleton \code{trn2} admits 9 of 24 against
+\code{sm86}'s 20 of 24 ($p = 0.003$) and every one of the 9 took at least four steps against
+\code{sm86}'s mean of 2.40, while from the \code{unfused} scaffold the devices are indistinguishable
+($p = 0.517$). Since every extra step is another chance to emit the response that ends a run, a
+longer loop converts directly into a lower admission rate. Read with \S\ref{sec:portability}, the
+separation works and is not free: \emph{the IR is harder to author for an unlike device}, and the
+cost surfaces in the agent's success rate rather than in the gate stack's diagnostics. Separately,
+the driver's cheat-sheet showed affine slices unquoted until mid-matrix --- a slice contains
+``\code{: }'', so an unquoted one is a parse error \emph{before any gate runs} --- and stating the
+rule eliminated that class outright, \textbf{6/22 $\rightarrow$ 0/26} on \code{scratch}
+($p = 0.006$). \textbf{Admission did not move} (12/22 $\rightarrow$ 17/26, $p = 0.557$), because
+reasoning-only aborts rose from 4 to 9 and are now 26 of the 32 failures over the whole matrix; they
+are not fixable by raising \code{max\_tokens}, and that is measured rather than argued. At
+\code{max\_tokens} \textbf{65{,}536}, double the 32{,}768 the \code{attention\_block} re-runs used,
+neither seed wrote \code{plan.yaml}: both ended at max-steps with \code{plan.yaml} byte-identical to
+the pristine start, one reproducing the 32{,}768 outcome for $2.2\times$ the tokens and the other
+ending \emph{worse} than its own start. The failures simply moved up to the new ceiling ---
+\textbf{five calls} returned \code{completion == reasoning == 65{,}536} with zero content --- so the
+durable statement is that \emph{a reasoning-only response consumes whatever ceiling it is given}.
+With $n = 2$ that bounds little by itself; what it does establish is that the untested lever is a
+reasoning-effort control, not a larger budget. An earlier draft of this
+paper concluded that ``the bottleneck is output formatting, not kernel reasoning''. That survives
+sharpened, and the sharpening matters: \textbf{the bottleneck is getting any well-formed output out
+of the model at all} --- not one of the 32 failures is a rejection of a proposed schedule.
+
+\paragraph{The gates cross-check: experiment 2 with an agent actually in the loop.} Admission
+\emph{rate} barely moves between \code{gates: full} and \code{gates: tests-only}
+(Table~\ref{tab:agentcontrasts}, $p = 0.544$), which alone would read as ``the gates cost nothing and
+buy nothing''. Re-gating says otherwise. \code{crosscheck.py} copies each \code{tests-only} run's
+final document, flips the cell to \code{gates: full} with the hash set re-pinned through the
+harness's own library call, and probes G0--G2 --- which needs no GPU, and so is decidable on a
+GPU-less host. Of the \textbf{33} documents a \code{tests-only} loop admitted at G3 --- lowered to
+CUDA or NKI source and ready for a difftest loop --- \textbf{15 (45\%) are rejected by the full
+static stack at G1}; the other 18 pass G0--G2 as well. It holds in both prompt arms (6/10 v1, 9/23
+v2) and on both devices (9/21 \code{sm86}, 6/12 \code{trn2}). The catches are real defects, not
+style: \textbf{12} are
+malformed slot names (\code{wait: [free]} or \code{[A\_free]} where the contract is
+\code{<buffer>.<full|free>}), \textbf{2} are a 16\,KB register footprint against \code{trn2}'s
+256\,B register tier, and \textbf{1} is a copy-granule violation on a buffer stride, reported
+alongside an \code{S-PLACEMENT}. Two of the 15 we separate out: there the agent produced no document,
+so what the full stack rejected is the \code{unfused} scaffold itself --- already E3's finding ---
+leaving \textbf{13 of the 31 agent-authored documents} rejected. Either way, a difftest-only loop
+would have accepted a document the static gates reject, on the agent's own output rather than on a
+hand-injected mutant.
+
+\paragraph{Twelve runs with a real difftest in the loop, and the sample size stays in the sentence.}
+The cross-check above is static re-gating; it says what the gates \emph{would} have caught, not what
+a loop does when hardware tells it the numbers are wrong. A later session on the GPU box is the first
+time anything in this project told an agent that (Table~\ref{tab:agent}).
+\textbf{With the full gate stack the agent produced numerically correct kernels on real hardware in 5
+of 6 runs; under a tests-only loop, 0 of 6 --- and every tests-only document that existed reached
+execution and was numerically wrong.} The arms are comparable by construction and we check it rather
+than assert it: identical model, prompt arm, \code{max\_steps}, \code{max\_tokens},
+\code{target\_gate} and \code{driver\_sha256}, and byte-identical start documents
+(\code{start\_sha256 2eed05060129f35e}) across all twelve. What the gate set changes is the very
+first thing the agent is told about those identical bytes: under \code{full} the skeleton is rejected
+at G1 with 2$\times$\code{S-CAPABILITY}, under \code{tests-only} at G3 with \code{L-TEMPLATE}. The
+\code{full} arm's five documents pass G4 with \code{mismatched: 0} in \textbf{all 15} shape cases
+(393{,}216 / 3{,}000{,}000 / 64 elements, \code{max\_abs\_err} 0.0625 / 0.0625 / 0.0, matching every
+other session's \code{qkv\_proj} G4 numbers) and then reach G5. The \code{tests-only} arm's five
+documents are rejected at G4 with 300{,}936--311{,}791 of 393{,}216 elements wrong.
+\textbf{Fisher two-tailed $p = 0.015$, at $n = 12$} --- the direction the thesis predicts, and now
+below $0.05$; an earlier draft of this section reported the same contrast at $p = 0.100$ on the first
+six runs and said it was not significant, which it was not.
+
+Two honesty notes belong in the same breath as that $p$. First, \textbf{one run per arm wrote no
+document at all}: a \code{full} run whose model returned nothing on its only step, and a
+\code{tests-only} run whose model response failed to parse. Both are counted as failures above, which
+is the conservative direction for the \code{full} arm and the generous one for \code{tests-only};
+excluding both gives 5/5 versus 0/5 at $p = 0.008$. What the ladder reports for those two is a
+property of the \emph{untouched skeleton} --- \code{S-CAPABILITY}$\times$2 and an
+\code{L-UNSUPPORTED} naming a body that declares no steps --- not of anything the agent produced, so
+counting the latter as a difftest result would have inflated our own case. Second, the sample stops
+at six seeds per arm because the budget did, not because the curve flattened: cumulative spend across
+both sessions is \$0.2318 against a \$0.25 ceiling.
+
+\paragraph{The loop received the feedback and did not act on it. This is the part that is new, and
+it does not need statistics.} The runner tallies what each loop was actually told, so this result
+needs no sample size, seed count or cost bracket. Of the 536 \code{nomad check} calls over the 96
+runs, \textbf{152} happened \emph{inside} a
+loop --- the other 384 are the post-run probe sweep --- and those 152 returned
+\code{S-CAPABILITY}$\times$74, \code{L-TEMPLATE}$\times$65, \code{V-RACE}$\times$28,
+\code{P-UNKNOWN-KEY}$\times$2, and \textbf{\code{D-MISMATCH}$\times$0}. On the GPU box the same tally
+returns \textbf{17}. \textbf{A numeric mismatch corrects the loop 17 times where G4 can run inside
+it and 0 times where it cannot, while the static codes do their work on both.} The zero is \emph{not}
+an agent ignoring mismatches it was shown: at \code{-{}-target-gate G3} that loop never reaches G4,
+which is why \code{D-UNAVAILABLE} is 0 in-loop too and all 71 come from the probe sweep. Of this
+session's 12 \code{D-MISMATCH} checks, \textbf{5 are the harness's own post-run ladder probe} and
+\textbf{7 were visible to the agent} --- those 7 occasions carrying the 17 per-binding codes above,
+the same fact in two units. It repaired \textbf{0 of 7}. Per binding, \textbf{8 of the 10}
+real-binding trajectories end worse than they began; the best of the other two improves from
+326{,}104 to 302{,}506 of 393{,}216, still 77\% of elements wrong. One run degraded across three
+consecutive observations, 305{,}838 to 391{,}625 to \textbf{393{,}017 of 393{,}216}, before returning
+to roughly its opening state. Every seed added held the negative: mismatches went 5 to 7, repairs
+stayed 0. \code{max\_abs\_err} is \code{inf} or exactly \code{FLT\_MAX} throughout, so these are
+kernels emitting overflow garbage rather than near-misses being refined, and the only binding ever
+brought to \code{ok} is the 64-element toy this paper already declines to quote. The claim is
+therefore not that the agent needed more steps, and certainly not that it iterated toward
+correctness: \textbf{a hardware difftest rejection reached an agent loop for the first time in this
+project, and the loop's response was to get worse.} That argues for gates that reject \emph{before}
+execution --- this paper's claim --- but it is an argument about what execution feedback fails to
+supply.
+
+\paragraph{What it fails to supply is a \emph{location}, and that is our defect rather than the
+model's.} T10 (Table~\ref{tab:agent}) lets us say why the repair count is zero, and the answer
+narrows the previous paragraph rather than supporting it. \textbf{The two rejection classes the loop
+alternates between differ in exactly one respect: one names a node in the document and the other
+does not.} All \textbf{23} archived \code{D-MISMATCH} diagnostics in that session carry
+\code{pointer: /body} --- the whole body, every time --- and a \code{where} field naming an index in
+the \emph{output tensor}, never a node in the document; the message is quantitatively rich and
+causally silent (``325{,}372 of 393{,}216 elements differ; worst $|$err$|$ 194 at (34, 2830)'').
+\code{L-TEMPLATE} is the inverse: six words, but located at
+\code{/body/1/for/body/2/matmul/a}, naming the required form in the prompt's own vocabulary.
+\textbf{The agent acts on the located one.} Eleven of the twelve final documents are in the staged
+form \code{L-TEMPLATE} asks for ---
+\code{a: A[kt]} with \code{stages: 2} --- which is a two-line edit at one pointer, and the twelfth
+reached that form twice and then left it. Meanwhile \textbf{7 of the 12 runs contain a
+\code{D-MISMATCH}$\rightarrow$\code{L-TEMPLATE} regression, and 6 of the 6 runs that survived to a
+fourth in-loop check regressed}; the five that did not are short runs that died early on the
+reasoning-only abort. \textbf{Every run given enough steps to oscillate, oscillated.}
+
+\textbf{Two properties of our own driver make that alternation the expected behaviour rather than a
+surprise.} First, \emph{the loop is memoryless}: each step sends exactly two messages, a fixed system
+line and one rendered prompt, and the only diagnostic in it is \code{diagnostics/latest.json}, which
+every check overwrites. Nothing in the loop can tell the agent it has already tried the other
+spelling, so a fixer handed one located rejection and one unlocated one has no state with which to
+avoid a cycle. Second, \emph{we wrote per-code repair guidance and never showed it to the model}:
+\code{nomad explain} carries a repair for each semantic code --- \code{V-EQUIV} gets roughly twenty
+lines naming the edit that closes the residual, \code{V-RACE}, \code{V-DEADLOCK} and
+\code{L-RESOURCE} each name theirs --- against one sentence for \code{D-MISMATCH}, and
+\code{src/nomad/agent/driver.py} never imports \code{explain} at all. \textbf{The prompt contains the
+cheatsheet, the read-only files, the kernels and the raw diagnostics JSON, and none of the repair
+text.}
+
+\textbf{The control, and the confound in it.} In session \code{041620}, the \code{full} arm ---
+where \code{S-CAPABILITY} and \code{V-RACE} are both located --- shows \textbf{0 gate regressions in
+6 runs}, and the \code{tests-only} arm with those gates disabled terminates at \code{D-MISMATCH} in
+\textbf{5 of 6}. That is consistent with the mechanism, but it is \emph{not} a clean test of
+locatedness and we will not present it as one: five of the six \code{full} runs \textbf{admit}, so
+no oscillation could have arisen in them whatever their diagnostics said. The arm differs in
+success, not only in pointer quality, and only the within-\code{tests-only} comparison above
+isolates the alternation. Two further limits. We retained \textbf{1 of the 24} \code{L-TEMPLATE}
+messages --- \code{snapshots/} captures only post-run probe submissions and
+\code{diagnostics/latest.json} is a single rolling file --- so ``the same template failure each
+time'' is the strong hypothesis given that the terminal forms differ only at that one pointer, and
+\code{tiled\_gemm.py} has 37 distinct \code{\_expect} sites that could have produced different ones.
+And this is an explanation \emph{consistent with} 0 of 12, not a demonstration that a located
+\code{D-MISMATCH} would be repaired; that arm has not been run. \textbf{It does, however, make the
+claim falsifiable and cheap to falsify}: give \code{D-MISMATCH} a pointer into the document and the
+prediction is that the repair rate moves off zero. It also gives the gate contrast a mechanism
+rather than only a $p$-value --- and the mechanism is not that the verifier catches more, but that
+\emph{the verifier says where}.
+
+\paragraph{What the loop was oscillating \emph{over}: a defect the static stack names in five
+diagnostics.} Re-gating T10's twelve final documents through G0--G2 --- the same token-free
+procedure as the 33-document cross-check above, on a disjoint population --- returns a unanimous
+verdict. \textbf{All 12 are admitted at G0 and rejected at G1, with exactly five
+\code{S-CAPABILITY} diagnostics each, 60 in total, and no other code.} Every one is the malformed
+slot name of the cross-check paragraph: the agent writes a flat identifier where the contract is
+\code{<buffer>.<full|free>}, in four spellings across the twelve runs (\code{A\_free} in 8,
+\code{free\_a} in 2, \code{A} in 1, \code{free} in 1), and the message names the offending slot and
+the required form. \textbf{So the defect class is not new --- it is the one the cross-check already
+reported at 15 of 33 --- but its rate here is 12 of 12, it is the \emph{same} defect in every run
+and seed of both arms, and this is the population where a real difftest was in the loop.} The
+contrast is therefore on one set of documents rather than across two experiments: \textbf{59 in-loop
+\code{D-MISMATCH} rejections over twelve runs repaired it zero times, and G1 names it in five
+diagnostics per document.} (That 59 is the in-loop multiplicity, counted from the step ledger; the
+\textbf{23} above is the number of \code{D-MISMATCH} records still \emph{archived} in
+\code{diagnostics/} at the end of the session, every one of them at \code{/body}. Two different
+quantities, and they are not interchangeable --- the rolling report file keeps one per check.)
+
+That sharpens the previous paragraph and also narrows it. The alternation we documented is real,
+but it is an alternation over a \emph{symptom}: a malformed slot is not checked under
+\code{tests-only}, so it reaches the hardware as a race, and a race presents as
+\code{worst $|$err$|$ inf} with most elements differing --- which is the payload the loop then
+reasons about. The located diagnostic for the \emph{cause} existed in the system all along, with
+its repair text written (\code{V-RACE}'s \code{explain} reads ``a declared copy/matmul/store edge is
+missing, or a slot is malformed''), and the arm was configured not to emit it. \textbf{We therefore
+do not claim that a pointer on \code{D-MISMATCH} is what this population needed}; the honest reading
+is that difftest feedback was asked to do a static checker's job, and the measurement of how badly
+it does that job is this paper's point rather than a defect in it. The pointer prediction stands as
+stated --- unrun, falsifiable, and now visibly \emph{not} the cheapest available repair for this
+defect class.
+
+\paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
+runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a
+mismatch they gave up on, and \emph{the abort is not independent of the arm}: reasoning tokens per
+API call are \textbf{7{,}729} under \code{full} and \textbf{15{,}499} under \code{tests-only}
+\emph{in this session}, a factor of two against the same 32{,}768 cap, and the same direction holds
+over the whole committed matrix --- \textbf{11{,}691} against \textbf{17{,}074} per call over 206
+calls, $\mathbf{1.46\times}$. These are two populations, not one figure, and we do not quote them
+interchangeably. The plausible mechanism is that a difftest rejection payload --- six-figure
+mismatch counts across three bindings, \code{inf} errors --- provokes far more reasoning than a
+static diagnostic does, and the model spends its whole budget there and returns no content. If that
+is right, the 0 of 6 is \emph{jointly} caused by the absent static gates and by a budget death the
+difftest feedback itself provokes, and no sample we can afford separates them: the obvious remedy,
+raising \code{max\_tokens}, moves a knob and so stops new seeds pooling with these. The $p$ is below
+$0.05$; the \emph{mechanism} behind it is not settled, and 5 of 5 reproduces the confound rather
+than testing it.
+
+Three provenance gaps on the hardware attribution, all three reporting gaps rather than measurement
+ones. The three seeds carried forward from the earlier session record \code{atol: null} on every
+\code{ShapeResult} where the three new ones record \code{atol: 0.02}, so the older half's pass is
+corroborated by its error magnitudes being the familiar fp16 ulp rather than by the artifact naming
+its tolerance. A \emph{rejecting} G4 record carries no \code{oracle} block at all, because the
+harness assembled that dict only on the admit path --- so while an admitting record states
+\code{execution: device, simulated: false} outright, the claim that \emph{these}
+\code{D-MISMATCH}es came from device execution rests on the admitting records plus the session's
+host. And the agent runner writes no \code{env.json}, so an agent session's code state is not
+recoverable from its own artifacts, which is why our notes mark both agent sessions' commit as
+unrecorded rather than guessing.
+
+\paragraph{The most useful thing in the session is one nobody asked for: G4 admits a kernel G5 shows
+is slow.} The \code{full} arm reached G5 and was timed on hardware, and its five admitted kernels
+are not alike. This is now a committed table of its own
+(\code{experiments/latency/on-gpu/agent\_g5.csv}, 15 rows with an explicit \code{author} column):
+every row is \code{g4\_ok} with \code{mismatched: 0} and \code{oracle\_execution: device}, so the
+spread below is a spread among kernels that all passed correctness on hardware. At $1000\times1000\times3000$ their speedups span \textbf{0.591} to 1.088 (0.591,
+0.958, 1.009, 1.010, 1.088); at $128\times1024\times3072$, \textbf{0.612} to 1.057. \textbf{One
+agent-authored kernel passed G4 with 0 mismatched at all three bindings and is
+1.6--1.7$\times$ \emph{slower} than eager}, and two more land below parity. G4 said correct; only G5
+said slow. That is this paper's \emph{admitted $\neq$ good} caveat
+(\S\ref{sec:gates}) stated with a measurement instead of an argument, and it is the clearest reason
+in the project for G5 being a gate rather than a formality. It also puts \S\ref{sec:e1}'s one
+speedup in context: our hand-written \code{qkv\_proj} holds a median \textbf{1.108} at that binding
+across 36 draws, range 1.096--1.127, while the five agent-authored kernels that clear G4 span
+\textbf{0.591--1.088} --- two slower than eager (0.591, 0.958), two within 1.1\% of it (1.009,
+1.010), one at 1.088. The agent clears correctness and lands anywhere on performance. We name the
+five landing spots rather than counting how many are ``at parity'' because that phrase has no
+agreed boundary: an earlier draft of this sentence said \emph{three of the five}, which is the count
+at the \emph{other} binding, and took its span from this one. Both halves were true, which is why it
+read correctly for as long as it did.
+
+\paragraph{And the bill was 1.6$\times$ the list rate.} These twelve runs cost \$0.086272 at list
+rates, \$0.126954 by the provider's own \code{usage.cost}, and \$0.137735 by the account's
+\code{total\_usage} delta over a bracket containing only them --- so the figure recomputed from token
+counts, which is the one every row carries and the one we quote, understates the real charge by 60\%
+here and 82\% in the earlier session. It is a floor, not an estimate.
+Where a cost appears in this paper we give the list rate because it is the one every row carries and
+the one a reader can recompute; this session is the evidence that it is a floor.
+
+\paragraph{What the agent writes is more portable than our own scaffold, on two axes of three.}
+Across the 29 documents admitted from the empty skeleton, every buffer tier the agent declared is a
+portable \emph{role} (no \code{shared}, no \code{register}) and all 29 use the portable
+\code{worker\_tile} container --- on both axes strictly more portable than the \code{tier: shared}
+and \code{warp\_tile} that \code{nomad scaffold} itself emits. The third axis is the honest one: only
+\textbf{5 of 29} key \code{placement} under the reserved \code{default} key, because the skeleton
+hands the agent a device-keyed \code{placement} and 24 kept it --- exactly the defect
+Table~\ref{tab:e3}'s \code{as-scaffolded} arm charges two files for.
+
+\paragraph{What did not run, and is not interpolated.} G4 and G5 did not execute for any of the
+\textbf{96} runs --- everything above about hardware difftest concerns the separate 6-run session,
+and the two are never pooled. In the matrix, 71 runs reach G4 and stop at \code{D-UNAVAILABLE} with
+the harness's own sentence --- ``G4 needs a
+CUDA runtime'' on \code{sm86}, ``G4 needs the \code{nki} package for the CPU simulator'' on
+\code{trn2}, this being the agent environment rather than the device environment of
+\S\ref{sec:portability} --- and no row interpolates what G4 would have said. \code{loop\_admissions}
+shows 0 runs in which the loop admitted a snapshot and then regressed, so no figure here depends on
+the ``best admitted snapshot, not the last state'' rule. Three seeds per
+(cell, start, device) is enough to see a 6-versus-0 failure class and not enough to resolve the
+0.69-step difference between the modes; we report the former and not the latter.
+
+
+
+\subsection{Limitations in full}
+\label{sec:limitsfull}
+
+
+\paragraph{We broke our own rule once, and here it is.} \S\ref{sec:honesty} requires
+\code{occupancy\_hint: null} when a device declares none of the terms occupancy needs.
+\code{trn2.yaml} deliberately omits \code{workers\_per\_unit\_max}, stating in a comment that the
+cost model must emit \code{null}. It does not: \code{nomad cost} on a \code{trn2} workspace
+reported \code{occupancy\_hint: 774}, which is
+$\lfloor 29{,}360{,}128 / 37{,}888 \rfloor$ --- the SBUF capacity divided by the region's scratch
+footprint. Trainium has no SM-style residency of multiple blocks per core, so the quantity is
+meaningless there. The number was derived, not measured, and it is exactly the kind of
+silently-defaulted constant this paper argues against. A \emph{portable} document is what surfaced
+it, because its \code{tier: scratch} resolves onto SBUF where the legacy \code{tier: shared} does
+not resolve at all --- so the portability the paper argues for is also what exposed the defect.
+
+\textbf{It is fixed, and the fix is the rule rather than a patch.} \code{\_occupancy} returns
+\code{null} the moment \code{workers\_per\_unit\_max} is absent, before any capacity ratio is
+formed, so absence propagates instead of defaulting; two assertions pin \code{null} for both the
+portable and the fused \code{trn2} regions. The footprint it was built from is still reported --
+\code{tier\_bytes} is \code{\{sbuf: 37{,}888, psum: 16{,}384\}} -- because a footprint \emph{is} a
+footprint fact. \textbf{We also overstated the blast radius.} The earlier text told a reader to
+discount every \code{trn2} cost-model figure. \code{occupancy\_hint} has no consumer anywhere in
+\code{src/}: it is not passed to \code{constructs}, which computes the rollup, so no time estimate
+could have carried it. The confession was right and the remedy we prescribed for it was too broad,
+which is its own small lesson about reporting a defect before tracing its reach.
+
+\paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
+halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
+\code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
+\textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
+region$\times$binding rows, 0 mismatched, in all eight sessions that have run that stage
+(\code{072005}--\code{150004}), every one of them since the \code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
+\code{timing: null}, because it carries one document per region while the task declares two bindings,
+so every cross-binding row refuses by name; an \emph{all-bindings} workspace is admitted at G5 and
+its regions are timed on device (\S\ref{sec:e1}). The block's non-admission is therefore no longer
+the limitation; what replaces it sounds weaker and is better supported. \textbf{Two of the timed
+regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} stays
+below 1.0 in all eight sessions that ran the stage but ranges over 0.8132--0.8542, and \code{attn}
+stays below 1.0 in all eight but ranges over 0.5574--0.8012, so for both of them the \emph{sign}
+reproduces and the magnitude does not. The reported aggregate reaches all 12
+region$\times$binding rows in four of eight
+sessions, and its coverage
+changes between sessions (8, 8, 8, 10, 12, 12, 12), with the excluded rows biased in our favour
+\emph{in the first four}, where \code{norm} was timed every time and compared none --- the last
+four compare it, at 0.5029--0.6276$\times$, so that bias argument is now scoped to the sessions it
+describes rather than asserted of the set; and there is still no
+\emph{end-to-end}
+whole-block time at all,
+because the runner cannot assemble one callable from per-group regions. E4's kernel-versus-graph
+question also still has no task to be asked on. Anyone repeating this should not read ``the block
+lowers'' as ``the block works'', nor ``admitted at G5'' as ``faster''. Multi-region buffer sharing was deferred by design. The graph
+adapter recognizes one bias-free linear and the reference block structurally, not arbitrary models.
+
+\paragraph{Soundness.} \code{V-EQUIV} is implemented and its reports are sound, but it is
+\emph{complete for nothing}: it decides a single admissible shape, models no \code{dtype} or
+rounding, and silently skips any product term carrying two or more uninterpreted transcendental
+factors. ``Admitted at G2'' therefore means ``computes the reference at one probed shape, in exact
+rational arithmetic'' --- which is strictly more than the slot-discipline claim an earlier draft of
+this paper could make, and strictly less than equivalence. \code{V-OOB} is exact for buffer indexing
+and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
+three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make.
+\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
+
+\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built.} The
+missing $1/\sqrt{D_h}$ score scale of \S\ref{sec:e1} passed every static gate: a wrong constant
+inside attention is out of reach of equivalence checking at the shape \code{V-EQUIV} decides, and it
+is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It was
+localized only \emph{after} a device difftest said the region was wrong, by a CPU model of the
+document as written that reproduced \textbf{153{,}543} mismatches against the measured
+\textbf{153{,}435} on the same 157{,}696 elements --- 0.07\% apart, which is how we knew it was an
+arithmetic fault and not a layout one, since no layout bug matches a count to four significant
+figures. Unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against 0.096
+scaled), so the kernel returned about one row of $V$ where the oracle averages 77. We state this
+plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
+against the ordering the rest of the paper argues for: the gate stack caught the block's
+\emph{layout} faults statically and cheaply, and needed silicon for its \emph{arithmetic} one.
+
+The derived G4
+floor of \S\ref{sec:tolerance} is sound in the sense that it bounds the realization's own error
+terms, but \S\ref{sec:tolerance}'s own analysis names three precision defects it stops seeing; all
+three happen to be rejected before G4 by G1 or G3, and one --- rounding the normalized activation
+twice instead of once --- is held by nothing but a source-level obligation in the template.
+
+A concrete counterexample sits next to that, from our own reference document rather than an injected
+mutant. \code{examples/sdpa.pkir.yaml} carried a real numerical defect until mid-project: keys past
+the sequence length read as zero under \code{pad: zero} and score exactly $0.0$, so $\exp(0-m)$ lands
+in the softmax denominator of \emph{every} query row, and the store's \code{mask: true} is on the
+query axis and cannot undo contamination arriving along the reduction axis. At $S = 77$ with
+\code{tile.n} 32 that puts \textbf{202 of 616} valid-row elements outside tolerance and inflates row
+0's denominator \textbf{1.23$\times$}. \textbf{No static gate sees it, and not by oversight}: the
+read is in extent, the slot edges are correct, the footprint is legal, so \code{V-OOB}, \code{V-RACE}
+and G1 are each satisfied, and nothing in G0--G2 models what a zero means to a softmax --- including
+the new \code{V-EQUIV}, which skips a term carrying two opaque factors. Only a G4 difftest \emph{at a
+ragged shape} catches it. With \S\ref{sec:e1}'s block G4, which admitted at G3 and then failed on
+hardware, it is the paper's sharpest pair of limits on what static admission guarantees, and the
+same argument for shape witnesses that \code{m13} makes in \S\ref{sec:gatestudy}. The defect was
+ours, it survived every static gate, and it is not the kind of thing those gates can be extended to
+find.
+
+\textbf{And one of the two is our own tool committing the exact failure this paper criticises.}
+\code{fold\_attn\_scale} is a catalog rewrite that \emph{claims a numerical transform and performs
+none}: it sets \code{attn\_scale\_folded} and nothing anywhere reads it. So the three-region
+``efficient'' plan we reported all day as a G3 success was never going to pass G4 either, for exactly
+the root cause that failed \code{attn} in \S\ref{sec:e1} --- a missing score scale --- and no part of
+the toolchain said so. A transform was admitted on the strength of a declaration nobody checked,
+which is the failure class this paper exists to argue against, inside our own action space. The rule
+has been withdrawn from the catalog, and the withdrawal carries a standing condition, because the
+hazard has since \emph{inverted}: the scaffold now applies $1/\sqrt{\code{tile.k}}$ to the scores
+explicitly, so a consumer written to honour the flag would scale \emph{twice}, and re-adding the
+rule means removing the scaffold's step in the same change. A declaration that was inert became a
+latent double-scale the moment the transform it claimed was implemented somewhere else. We record it
+rather than deleting it quietly, because a paper whose thesis is that declarations must be checked
+has no standing to hide an unchecked one of its own.
+
+The same test applied to the retry policy of \S\ref{sec:agent} passes, and the boundary is worth
+stating because it is the same question. The driver retries only a call that produced \emph{zero
+usable updates}, and deliberately not a document that parsed, was applied, and was then rejected by
+a gate --- including a well-formed region with an empty body that G3 refuses. Re-rolling a reply a
+gate has already judged would be the driver overruling a gate, which is this same theatre one layer
+down; a gate rejection is answered the way the loop already answers one, next step with the
+diagnostic in the prompt.
+
+\paragraph{Measurement.} Compute Sanitizer, which the proposal names explicitly, has run on neither
+host, and the GPU host's refusal is a device limit rather than a permission
+(Table~\ref{tab:gates}). \code{m13}'s G4 catch depends on \emph{which} shapes the task binds, so our
+own G4 verdicts are only as good as the three bindings behind them. One speedup at one shape on one
+consumer GPU is not a performance evaluation, and we do not present it as one. Trainium's
+\code{speedup} column is \code{null} for want of a device-side baseline, and
+\code{transcendental.max\_rel\_error} stays \code{UNVERIFIED}: the device's Scalar Engine is
+approximate where \code{nki.simulate} is bit-exact, so the simulator cannot measure it and we have
+not measured it another way.
+
+\paragraph{The agent matrix answers less than its size suggests.} 96 runs, but one model, three
+repeats per (cell, start, device), and one task whose graph has a single op --- which is why
+experiment 4 comes out null for a structural reason rather than a statistical one
+(\S\ref{sec:agent}). The four contrasts in Table~\ref{tab:agentcontrasts} are not independent and we apply
+no multiplicity correction; only the device contrast would survive one. The prompt arms are a
+natural experiment, not a randomized one: v1 and v2 runs are separated by when they were created,
+and 8 of the 56 v2 rows are labelled \code{v2-inferred} from a timestamp rather than observed
+in-process. The one session in which a real difftest ran inside the loop is \textbf{twelve runs} at
+$p = 0.015$, and significance is the weakest thing about it: its two arms differ in a way that also
+changes how much the model reasons, so the gate set and a token-budget death remain confounded at any
+sample we can buy, and all five \code{tests-only} runs that produced a document ended on the abort
+rather than on a mismatch they declined to fix. What it changes is the \emph{kind} of claim
+available, from ``the loop has never seen a mismatch'' to ``the loop has seen seven and repaired
+none''; it does not establish a rate, and we have not treated it as one. One
+provenance caveat on the baseline itself: the ``536 in-loop checks, 0 mismatches'' figure is read
+from the 96 run trees, which \code{.gitignore} excludes, so unlike almost everything else in this
+paper it is not pinned by a committed file --- only the post-run probe view is. We verified it over
+all 96 logs and list the command rather than asking to be believed.
+
+\paragraph{Study size.} Thirteen mutants over one region is small, hand-written, and authored by
+the same people who wrote the gates. The \code{expected\_*} columns are held fixed to limit
+hindsight bias --- which is how we know one of them was wrong (\code{m12}) --- and the
+artifact-identity column converts some rows from ``undecided here'' to ``undecidable anywhere'',
+but neither makes the set representative. The GPU figures are taken on the artifact's word: there
+is no NVIDIA GPU on Host A, so nothing in \code{experiments/*/on-gpu/} can be independently
+re-measured here. What was checked by hand is that the seven sessions curated \emph{at the time of
+that check} are mutually consistent and that each one's \code{env.json} reports a device matching
+\code{sm86.yaml}; the sessions that landed afterwards are covered by \code{check\_numbers.py}'s
+row-by-row re-derivation of the curated CSVs --- every count in each \code{summary.csv} against its
+own \code{mutants.csv} --- and not by that manual pass.
+
+
+
+\subsection{E1 in full}
+\label{sec:e1detail}
+
+\begin{table}[t]
+\caption{E1 block latency, \textbf{by host}. Both copies of the table are kept; neither overwrites
+the other. Reason strings are the artifact's own, verbatim. Sources:
+\code{experiments/latency/block\_latency.csv} (A) and \code{.../on-gpu/\{block\_latency,
+baselines\}.csv} (B).}
+\label{tab:e1}
+\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Host & Rows & \code{ok} & \unavail{} \\
+\midrule
+A \code{trn2} & 31 (6 shapes $\times$ 5 impls, $+$\code{GEOMEAN}) & 0 & 31 \\
+B \code{sm86} & 31 (same) & 24 & 7 \\
+\midrule
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA runtime on this
+host (\code{torch.cuda.is\_available()} is False; this box is a \code{trn2.48xlarge} with no NVIDIA
+driver). G4/G5 and Compute Sanitizer cannot run here.'' Its \code{nomad} rows now also carry the
+block's \emph{measured} G4 and G5: ``\ldots\ \emph{RESOLVED} in run 20261215-072005
+(\code{-{}-all-bindings}, a document per region per binding): that workspace \emph{IS} admitted at G5
+with measured cuda-event timing. \emph{THE ADMISSION REPRODUCES IN EVERY SWEEP SINCE AND THE SPEEDUP
+DOES NOT} --- every \code{blkall} session is admitted at gate timing with 0 diagnostics, and every
+one reports a different geomean (over 8 of its 12 rows before \code{b720aeb} and 10 of 12 after, so
+two reported geomeans are comparable only at equal coverage\ldots). \ldots\ do not quote one
+session's figure as a property of the block. What holds in every session is per region, at the large
+binding: \code{qkv} at \code{D=1024} and \code{attn} at \code{D=1024} are both reproducibly
+\emph{SLOWER} than eager. This column is \emph{STILL unavailable}, for a new reason: those are
+per-region speedups against each region's own \code{torch} equivalent, the report carries no
+whole-block aggregate, and summing regions that were never timed end to end --- with \code{split}
+missing from the sum --- would manufacture the number rather than measure it.'' \emph{Four earlier
+generations of this string --- ``fillable on a GPU host'', ``five of six pass'', ``still rejected at
+G4'', then a two-session tally --- were each superseded within hours, which is why the caption quotes
+it rather than paraphrasing it, and why the current one quantifies instead of counting.}} \\
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B's 7 \code{nomad} and \code{GEOMEAN}
+rows} carry an \emph{older} generation of the same string --- Host B's copy lags Host A's --- while
+its other 24 rows are measured and name the fastest baseline. An earlier generation said the block
+was rejected at G3 and that one edit would make this column fillable; the measurements since
+falsified both halves twice over --- the rejection was at G2, the edit led to a G4 rejection rather
+than a timing, and the G5 that eventually came needed a differently-shaped workspace.} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+Table~\ref{tab:e1} appears above. On Host
+A all 31 rows are \unavail{} for the host's reason. On Host B the 24 baseline rows are measured ---
+over the six block shapes of \code{on-gpu/baselines.csv}, SDPA is \textbf{1.7446$\times$} eager and
+\code{torch.compile} \textbf{1.8000$\times$} by geomean of the per-shape medians, about 3\% apart. We
+quote both rather than one rounded figure because an earlier draft said ``both $\approx$1.8$\times$'',
+which overstates SDPA, and because the E1 table's own 24 rows give a third pair (1.70 and 1.74) over
+a different row set --- so the source has to travel with the number --- and
+\textbf{the NOMAD column of this table is still empty} --- and, after the G5 run described below,
+\emph{for a fourth and different reason}, which the artifact states itself: those are per-region
+speedups against each region's own \code{torch} equivalent, the report carries no whole-block
+aggregate, and summing regions never timed end to end, with \code{split} missing from the sum, would
+manufacture the number rather than measure it. Its emptiness is \emph{not} the GPU-less reason, which
+is why both strings are carried verbatim. Since the GPU session was
+curated, every CUDA template the block needs has landed --- \code{tiled\_gemm},
+\code{fused\_norm\_gemm}, \code{sdpa}, \code{rmsnorm} and \code{layout} --- and with two
+\emph{document} edits \textbf{all six regions emit \code{.cu} and \code{.ptx} on \code{sm86}} and
+\code{nomad check -{}-upto G3} reports \code{admitted at lower}. The two edits are scaffold
+placeholders, not template gaps: \code{norm} needs \code{assume: ["D == 1024"]} and its literal mean
+divisor set to match, because PKIR v0.2 cannot name a tensor extent as an \code{elementwise}
+operand. They are one-line PKIR edits inside the agent's action space, and the scaffold cannot make
+them for the agent because \code{block\_v0} binds \code{D} to both 1024 and 256, so no literal is
+right for the task.
+
+\paragraph{The block is now admitted at G5, and its regions are timed on silicon.} A workspace
+carrying a document per region \emph{per binding} --- which the plan schema always allowed, and
+which is exactly what the G4 rejection above was pointing at --- comes back \code{admitted} at
+\code{timing} on \code{sm86}, with \code{oracle: \{backend: cuda, runner: lowered CUDA extension,
+execution: device, simulated: false\}} and \code{timing\_source: \{measured: true, source:
+cuda-events\}}. This is the project's first block G5, and it closes the gap the rejection named.
+\textbf{We do not quote a block-wide speedup from it, and the reason is not only volatility --- it is
+that the aggregate's \emph{coverage changes between sessions}.} Never do all 12
+region$\times$binding rows carry both a kernel and a baseline time. In the first three sessions only
+\textbf{8} do: two \code{split} rows died with a \code{TypeError} in the timing harness and two
+\code{norm} rows have no PyTorch baseline. A later session fixes \code{split} and counts \textbf{10},
+and its reported geomean rises to \textbf{1.7427} from 1.17--1.29. \emph{That is not a fifth value of
+the same quantity}, and reading it as one would be the claim shape \S\ref{sec:limits} forbids: it is
+a geomean over a \emph{different region set}. Held to the four regions timed in \emph{every} session,
+that run is unremarkable --- \code{D=1024} reads 1.0319 against 0.8682--1.0057 for the others, so the
+honest span is \textbf{0.87--1.03}. \textbf{\code{norm} is now \emph{compared} in half the sessions, and was always \emph{measured} in
+all of them:} it carries a device \code{kernel\_ms} in all 16 of its rows (eight sessions $\times$
+two bindings, \code{timing\_measured: true}) and a \code{torch} reference in 8 of those 16, the ones
+from commit \code{786f8e3} onwards. Before that commit it yielded no ratio and entered no geomean.
+We previously wrote ``never timed'', which understated our own measurement --- the gap was a missing
+\emph{baseline}, not a missing number --- and then wrote ``never compared'', which outlived its own
+artifact by four sessions. \textbf{What the comparison shows is that \code{norm}'s volatility is the
+baseline's, not ours.} At \code{D=1024} our kernel spans 0.139837--0.142920\,ms, a spread of
+\textbf{2.2\%}, while \code{torch\_ms} spans 0.070472--0.089692\,ms, a spread of \textbf{27.3\%} ---
+an order of magnitude more --- so the four speedups (0.5029--0.6276$\times$) disagree with each other
+mostly because the reference moves. At \code{D=256} the kernel spans 0.030586--0.033625\,ms (9.9\%)
+against a baseline spanning 8.3\%. We quote those endpoints as the extent observed at the curation
+cutoff and not as bands: an earlier draft printed \code{D=256} as ``0.030586--0.030618'', a 0.1\%
+spread, which was four sessions of agreement and is now a 9.9\% one. And
+\code{split}, the newly-timed region, is the \emph{fastest} row in the table at $4.77\times$ --- but
+that ratio is a copy against a copy, because its \code{eager\_layout} baseline is itself a
+reshape-permute-contiguous round trip, so it is not evidence of a fusion win.
+
+\textbf{What reproduces is the admission and one per-region negative.} All seven sessions that ran the
+all-bindings stage come back \code{admitted} at \code{timing} with 0 diagnostics and the same device
+oracle. And across all eight, including the four whose coverage differs, \textbf{\code{qkv} at
+\code{D=1024} stays below 1.0} --- as does \code{attn} at \code{D=1024}, every time. For both, the
+\emph{sign} is reproducible and the magnitude is not: \code{attn} ranges over 0.5574--0.8012, a
+$1.44\times$ spread, and \code{qkv} over 0.8132--0.8542. We quote the signs only.
+
+\textbf{We previously quoted \code{qkv}'s magnitude as well, and withdraw it.} Through the first
+five sessions that row held 0.8432--0.8465, and this paper published that 0.4\% spread as ``the
+tightest reproducing \emph{speedup}'' in it. Sessions \code{144009} and \code{145006} then broke the
+band in \emph{opposite} directions within a day --- 0.8542 high, then 0.8132 low --- and the true
+extent over seven sessions is \textbf{0.8132--0.8542}, a 5.0\% spread, twelve times the published
+one. \textbf{The mistake was the original quote, not the new data.} Over those seven sessions
+\code{kernel\_ms} spans 0.05406--0.05767 (6.7\%) and \code{torch\_ms} spans 0.04566--0.04867
+(6.6\%), and the two correlate at $r=0.86$ because host load moves both. That correlation is the
+only reason the ratio is \emph{tighter} than either of its parts --- but a quotient of two
+quantities that each wander by 6.6\% is not a 0.4\% quantity, and five agreeing draws were never
+evidence that it was. The band was a coincidence of sampling that we reported as a property of the
+measurement, and the tell was available before the data arrived: we quoted four significant figures
+off five draws. Accordingly we no longer claim that \code{qkv} and \code{out} ``held their bands
+through the harness change that moved everything else'' --- \code{qkv} did not hold its band;
+\code{out} is unaffected and is treated below. \textbf{One session has arrived since, and it landed
+inside}: \code{150004} moved neither endpoint, which is the first evidence that 0.8132--0.8542 is
+wide enough to be honest rather than merely the next band waiting to break. One confirming draw is
+not much, and we claim no more from it than that.
+
+\textbf{We are not replacing the superlative, because the episode is an argument against the
+category.} The narrowest band in this table is now \code{out} at \code{D=1024} --- 1.0484--1.0652, a
+1.6\% spread over all eight sessions, barely above parity --- but we decline to promote it the way
+\code{qkv} was promoted, and the reason is the one this section just learned. Narrowness is not
+precision when the draw count is small: \code{out}'s 1.6\% rests on \emph{eight} observations, while
+the $1000\times1000\times3000$ band of \S\ref{sec:e1} is \emph{wider} at 2.8\% and far
+better evidenced, resting on 36 draws across 32 sessions. Ranking those two by spread would repeat
+the mistake in a subtler form. The durable version of this result is the \emph{signs}, which have
+not moved in any region at either binding; every magnitude in the table should be read as the
+extent observed so far, not as a property of the kernel.
+
+\textbf{At the production binding, two of the timed regions are reproducibly slower than eager, and
+they are the two compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there
+wins, in every session in which it is timed}: \code{attn} 1.2755--1.8838, \code{merge}
+1.0151--1.8152, \code{out} 1.4387--1.9652 and \code{qkv} 1.5134--2.0401, each eight of eight, with
+\code{norm} compared 8 of 16 rows and \code{split} 10 of 16. That split by binding is the cost model's
+launch-overhead prediction measured rather than argued. We state
+it per \emph{binding} rather than per region because the per-region magnitudes are volatile where the
+binding split is not: \code{merge} alone swings by about 1.59$\times$ at both bindings. Two things
+this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble one
+callable from per-group regions and \code{metrics.timing} is keyed by region only, so nothing here is
+comparable to the $\approx$0.24\,ms fused \code{sdpa} figures; and a settled number --- \textbf{and on that last point this paragraph has already been
+overtaken by its own prediction.} It previously read that \code{norm} was ``still uncompared in
+every session, so a later run that supplies its baseline would compare 12 rows and move these
+figures again''. Commit \code{786f8e3} supplied it and session \code{133005} is that run: 12 of 12
+rows counted, reported geomean \textbf{1.6099}. We record the prediction landing rather than
+quietly restating the new number, and we note what it cost us --- \code{norm} at \code{D=1024} is
+\textbf{0.5029--0.6276$\times$} over the four sessions that now compare it --- at the floor, our
+0.140123\,ms against torch's 0.070472\,ms, i.e.\ \textbf{1.99$\times$ slower} --- the lowest
+per-region figures anywhere in \code{block\_g5.csv}, below \code{attn}'s 0.5574 floor. We first
+recorded this as a single observation of 0.5395$\times$; it has since reproduced four times and
+drifted downward, and the 1.85$\times$ we published is now 1.99$\times$ at the worst draw. The region we could not compare for four sessions turned out to be the one that
+flatters us least.
+
+\textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
+re-ran it: \code{nomad check -{}-upto G3} exits 1 at \code{rejected at verify} with a single
+\code{V-EQUIV} and emits no \code{.cu} at all. The diagnostic is the strongest single output this
+project produces, so we quote it whole: ``\emph{\code{h[0, 0]} at shape \code{B = 8, D = 64, H = 8,
+S = 8} is not what its \code{rmsnorm} reference computes: the argument of \code{rsqrt} differs: the
+region's exceeds the reference's by \code{63/64*x[0,0]*x[0,0]} (64 terms); its argument is
+\code{64x} the reference's: divide the reduced sum by \code{D}, declaring
+\code{assume: ["D == <length>"]}}''. That is exact rational arithmetic naming both the discrepancy
+and the repair, before a byte of code is emitted.
+\textbf{The single most instructive thing in this subsection is which gate reports that divisor,
+because it has moved three times as the stack tightened: G1 \code{S-UNSUPPORTED}, then G3
+\code{L-TEMPLATE}, and now G2 \code{V-EQUIV}} --- the newly implemented symbolic equivalence check
+of \S\ref{sec:gates} catches, in exact rational arithmetic and before any code is emitted, that
+dividing by 1.0 is not dividing by \code{D}. The defect never changed; the earliest gate able to
+name it did, three times, and each move is a gate taking back a question it had been letting a later
+one answer. That is the ordering argument of this paper happening to us rather than being asserted
+by us.
+
+The gate at which that rejection lands is itself a correction we are reporting rather than quietly
+fixing, and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it
+everywhere. Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
+\code{S-UNSUPPORTED}, and so does the sentence the GPU copy still carries. That stopped being true
+when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs: G1 was answering ``does a backend template exist'', which is G3's
+question. \textbf{The stale sentence was written by us, not by the GPU box, and it is wrong} --- but
+it is what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing
+a curated session's reason string, so the Host A copy was corrected in the source and the Host B
+copy keeps what it wrote. The two copies differ \emph{by date, not by host}, and a reader should
+check \code{env.json: git\_head} before reading either as a hardware fact. This is also the fastest-
+moving number in the paper: the count of regions that do not lower went 4, then 3, then 1, then
+\textbf{0} over the course of writing this section, as \code{sdpa.py} and then the split/merge and
+\code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
+G2 in the same window.
+
+\paragraph{Every region of the whole block is numerically correct on silicon, at both declared
+bindings --- and the block is still not admitted.} Two sessions on Host~B
+(\code{gpu/}\allowbreak\code{out/}\allowbreak\code{20261215-062004-}\allowbreak%
+\code{DESKTOP-B4P9GC3/}\allowbreak\code{\{blk1024,blk256\}},
+\code{execution: device}, \code{simulated: false}) took the block to G4 at $D\!=\!1024$ and
+$D\!=\!256$. \textbf{All six
+regions report \code{mismatched: 0} at the binding they were built for: 12 of 12 own-binding
+verdicts, and not one mismatched element in either session}, with \code{split} and \code{merge}
+bit-exact at both. Session \code{064005} reproduces it exactly, including \code{attn}'s residual to
+the last digit, so this is two independent sessions rather than one observation --- which is also
+what the classifier of \S\ref{sec:gatestudy} predicts, these being deterministic computations.
+
+\textbf{Two failures we previously reported are gone, and neither was retired by moving a
+tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong and is now
+\textbf{0}, at \code{max\_abs\_err} 0.000488; at $D\!=\!256$ it crashed on \code{head\_dim == 32}
+and is now 0 of 2{,}048. \textbf{The residual met a threshold registered before the run}:
+\code{gpu/TASKS.md} predicted it would land under a derived floor of \code{sdpa\_atol = 0.000899},
+and that criterion was committed 70 minutes before the results and is an ancestor of them in the
+history. Each binding is served by a document carrying its own score scale ---
+\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both in
+the emitted CUDA. \code{atol} and \code{rtol} are unchanged at $2\!\times\!10^{-2}$ and
+\textbf{no guard was weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied
+rather than relaxed. The diagnosis that produced the repair is in \S\ref{sec:limits}, because what it
+says about the gate stack matters more than the repair does.
+
+\textbf{The \emph{per-binding} workspace is nevertheless \code{rejected} at \code{difftest} with
+\code{timing: null}, and that is the cleanest statement of this paper's thesis we have.} (The
+all-bindings workspace above is admitted; this paragraph is about the per-binding one, and the
+contrast between them is the point.) G4 quantifies over \emph{every}
+declared binding, and a workspace carries one document per region while the task declares two. So in
+each run the four shape-pinned regions refuse the other binding by name --- \code{assume violated: D
+== 1024}, \code{lowered for head\_dim == 64, got 32} --- with \code{numel: 0}, while \code{qkv} and
+\code{out}, which bake in nothing, pass at \emph{both}: eight pass, four refuse, none is wrong. Those
+refusals are the document's own guards firing against a shape it never claimed, and they are still
+enough to reject, \emph{because admission is a claim about every binding and a per-binding document
+answers for one}. Being right everywhere you were asked is not the same as being admitted, and the
+gate is correct to say so. The blocker has moved four times --- missing templates, an unpinned
+divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower and entirely
+ours. \textbf{There are two such gaps, and naming one would understate it}: the plan schema already
+admits per-binding documents (\code{pkir:} takes a list; \code{group\_selection} picks per binding),
+but the runner behind Table~\ref{tab:e1} also declines the job in its own words --- ``\code{cannot yet
+assemble a whole-block callable from per-group lowered regions; time it through \code{nomad check
+-{}-upto G5} instead}''. If a NOMAD row ever appears its provenance will be \code{metrics.timing},
+not this table.
+
+Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
+the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
+and emits CUDA through the fused template, covered by 37 unit tests including a PTX compile for
+\code{sm\_86} that check the numerics the fusion has to get right --- the row sum of squares
+accumulates in fp32, \code{eps} is inside the \code{rsqrt}, and the normalized activation rounds to
+f16 exactly once (static footprint from the project's own cost model against \code{sm86.yaml}:
+43{,}584\,B scratch, 49{,}408\,B register). It has now also been \emph{executed}, and the history
+there is worth stating because it reads like the thing it is not. The fused GPU difftest
+\textbf{failed in four early sweeps} and has passed in every sweep since \code{033005}. \emph{The
+measured error never changed} --- \code{max\_abs\_err} is 0.125 in the failing sessions and 0.125 in
+the passing ones. What changed is the gate: a constant \code{ATOL} was replaced by the derived
+per-pattern floor the fusion provably requires, which for these bindings is $\approx$0.35 --- the
+committed evidence log records \textbf{0.34662} for its own operands --- and 0.125 sits inside it.
+That figure is \emph{not} a constant of $K$, and saying so matters because the mechanism below
+asserts the opposite. Holding $K = 1024$ fixed, scaling the weight operand or the RMSNorm gain by
+$s$ scales the floor by exactly $s$, while scaling the \emph{activation} by $s$ leaves it exactly
+unmoved --- which is the falsifiable arm, since $h = \mathrm{rmsnorm}(x, g)$ normalizes the
+activation's magnitude away and not the gain's. A bound that merely grew with every input could be
+any scaling artifact; one that is exactly invariant in $x$ is tracking the quantity the derivation
+names. A reader who recomputes at $K = 1024$ with their own draw should get a different number, and
+the paper is wrong if they do not.
+So the honest sentence is \emph{the gate was wrong and the kernel was always right}, not that a
+broken kernel was repaired. This has the shape of tolerance-fitting and is not, by a check a sceptic
+can run in thirty seconds: the floor is computed from the operand tensors with no reference to the
+observed error, and its signature --- \code{norm\_gemm\_atol(x, g, w, *, eps)} --- admits no
+candidate output, no reference and no measured error anywhere in its body, so it returns the same
+value whether the kernel produced 0.125 or 3.0. A floor derived before the measurement and one
+chosen after it are different objects, and only the first can be quoted as a gate. The mechanism also
+sharpens E4: a constant tolerance provably \emph{cannot} bound a fused RMSNorm$\rightarrow$GEMM,
+because the error scales with $\sum_k |h_{ik}||w_{jk}|$, a property of the operands, so a dot product
+whose terms cancel carries their full quantization while $|\mathrm{ref}_{ij}|$ goes to zero; the
+unfused GEMM needs no such term because its operands arrive from memory already in f16.
+\textbf{The fusion the agent declines is exactly the one whose correctness a constant tolerance
+cannot judge.} It is still not \emph{timed} against a fused baseline.
+
+\paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
+passes G4 and G5 on both devices. On \code{sm86}, over \textbf{108 measured rows} --- 3 shape
+bindings $\times$ 36 draws across \textbf{32 sessions at 32 different commits} --- G4 reports
+\code{mismatched: 0} at every binding, with \code{max\_abs\_err} 0.0625 / 0.0625 / 0.0. Those are not
+three figures that happen to recur: within each binding \code{max\_abs\_err} takes \emph{exactly one
+distinct value} across all 32 sessions, which is the form the guard pins. G5 times the kernel against
+the group's eager fp16 baseline with the same timer on the same inputs, and the three bindings must
+be read differently:
+
+\begin{itemize}
+\item $1000\times1000\times3000$: median $\mathbf{1.108\times}$ over 36 draws, observed range
+  1.096--1.127. \textbf{Every draw, in every one of the 32 sessions, is above 1.09} --- and that
+  quantifier, not the band, is what we publish. A 2.9\%-wide band inside one cluster of
+  same-afternoon commits is partly evidence about the cluster; an invariant that survives 28
+  different states of the tree is evidence about the quantity. The earlier 11-draw figure was a
+  tighter band (1.101--1.109, a 0.7\% spread) over fewer and more similar commits, and its interval
+  excluded 19 of the 36 draws we now have --- 17 above it and 2 below. The timers span
+  under 3\%, the kernel timer being the looser at 2.9\% against \code{torch\_ms}'s 1.7\%, because at
+  $\approx$0.22\,ms the shape is long enough to swamp the measurement floor.
+  \textbf{This is the one defensible speedup claim in this project.}
+\item $128\times1024\times3072$: \textbf{parity}, and most of the spread is in the baseline rather
+  than in the kernel. 32 of the 36 \code{kernel\_ms} draws sit in a band 2.6\% wide
+  (0.047340--0.048579\,ms), while \code{torch\_ms} is \emph{bimodal} --- 29 draws at
+  $\approx$0.0460 and 7 at $\approx$0.0491, with a 2.645\,$\mu$s gap and nothing inside it, against a
+  next-widest gap of 0.135\,$\mu$s. The
+  separation is \emph{perfect}: the 7 draws above 1.0 are exactly the 7 in the slow \code{torch\_ms}
+  cluster, and all 29 fast-baseline draws are below 1.0. So the \emph{sign} of this comparison is
+  decided by which cluster eager's dispatch lands in and by nothing else. One session,
+  \code{20261215-031522}, settles that it is per-run rather than per-session: five repeats from a
+  single pull of a single commit (\code{82ff10c}) returned 1.0352, 1.0307, 1.0290, 0.9647, 0.9644
+  --- three high and two low \emph{within one session}, which no amount of cross-session data could
+  have shown and which rules out tree state, driver and build together. Two qualifications, because
+  both cut against us. The four \code{kernel\_ms} draws outside that band are exactly the four
+  \emph{lowest} speedups in the whole table (0.8804, 0.9026, 0.9092, 0.9399), so the bottom of the
+  published range is a kernel excursion, not baseline behaviour --- and the lowest of the four
+  belongs to \code{145006}, the same session that holds the kernel maximum at $1\times64\times64$
+  and the \code{qkv} floor in \S\ref{sec:e1detail}. \textbf{The unit of correlated error here is the
+  session, not the draw.} We state this as a rank coincidence rather than as a count above a cutoff
+  because an earlier version of our own check fitted a 0.0500\,ms threshold to the observed gap, and
+  that gap has since narrowed from 2.661 to 1.688\,$\mu$s; the rank form needs no threshold and in
+  fact runs one draw deeper than the fitted one could see. And ``parity'' is right because the gap is small, not because
+  the sign is balanced: the kernel is behind eager in 29 of 36 draws, over a range 0.880--1.037 with
+  median 0.968. An earlier draft of this paper's supporting notes quoted $0.966\times$
+  from one session as if it were a measurement; it is one draw of a two-valued distribution, and
+  another session would have supported ``3.4\% faster'' equally well. We report this shape as
+  parity and quote no ratio for it.
+\item $1\times64\times64$: 64 elements. The median is 1.847$\times$ over 36 draws, but the draws run
+  \textbf{0.942--4.324} --- a $4.6\times$ range --- and \code{kernel\_ms} alone swings 64\% run to
+  run. That is launch and event overhead, not arithmetic. \textbf{Both extremes are single sessions
+  and we say which, because the number and its cause must not be separable}, and they turn out to be
+  mirror images of each other:
+  \begin{itemize}
+  \item \emph{The 4.324 ceiling, session \code{133005}.} Our \code{kernel\_ms} is 0.01046\,ms against
+    a 0.01095\,ms median --- 0.96$\times$, essentially unmoved --- while
+    \code{torch\_ms} is 0.04524\,ms against a 0.02091\,ms median, \textbf{2.16$\times$ slow}. The
+    kernel did not get faster; the baseline got slower.
+  \item \emph{The 0.942 floor, session \code{145006}.} Exactly the reverse: \code{torch\_ms} is
+    0.02095\,ms against a 0.02091\,ms median --- \emph{1.00$\times$}, as close to the centre as the
+    instrument resolves --- while our \code{kernel\_ms} is 0.02223\,ms against a 0.01095\,ms median,
+    \textbf{2.03$\times$ slow}. The baseline did not get faster; the kernel got slower.
+  \end{itemize}
+  \textbf{So this shape now has one host excursion from each side, and its sign no longer reproduces
+  either} --- 35 draws above 1.0 and one below. The 133005 excursion is the same loaded host as the
+  0.5495 ceiling in \S\ref{sec:e1detail}, reached through a different instrument, which is itself the
+  corroboration that it is the host and not either measurement. Session \code{145006} corroborates
+  the mechanism a third way: it holds the maximum \code{kernel\_ms} for \emph{two} of the three
+  shapes (this one at 2.03$\times$ its median and $128\times1024\times3072$ at 1.10$\times$) while the
+  compute-bound $1000\times1000\times3000$ is untouched at 1.01$\times$. \textbf{The excursion is per
+  session rather than per row, and it spares the compute-bound shape} --- which is the clearest
+  argument available that the one row we do quote is the right one to quote. These draws are in the
+  table because they were measured; they are not evidence about the kernel, and we quote neither.
+\end{itemize}
+
+\noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
+real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
+GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
+session that ran this comparison (\emph{at least thirty-two} committed sessions; the sweep is still
+running, so read the quantifier rather than a tally), with a geomean
+in \textbf{0.5017--0.6365$\times$} --- stated inverted as \textbf{1.6--2.0$\times$ slower}, because a
+``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
+\emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
+stays within 0.3156--0.5013, a spread of at most 59\%, with compile \textbf{2.0--3.2$\times$ slower};
+at $1\times64\times64$ it swings across 0.347--0.549, up to \textbf{58\%} across identical runs,
+independently confirming that this binding measures launch overhead rather than arithmetic; and at
+$1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
+than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
+22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
+and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
+had all landed inside}, which is exactly the point at which a reader would be tempted to call it
+settled --- and then from 48\% to \textbf{58\%} when the twenty-fifth landed outside in turn. The
+GEMM's has now gone \textbf{22\% to 59\%} as well, on session \code{154008}, and the cause is once
+more one side of a ratio rather than the quantity itself: that session's \code{compile\_ms} ran
+\textbf{1.54$\times$} its 32-session median (0.167072\,ms, the highest of all 32 and well clear of
+the next at 0.114688) while its \code{eager\_ms} rose only 10\%. \textbf{That is the fourth magnitude
+band in this paper to be widened by an arriving session, after \code{qkv} at \code{D=1024} (0.4\% to
+5.0\%) and \code{norm} at \code{D=256} (0.1\% to 9.9\%), and in every one of the four the
+\emph{quantifier} was untouched.} We take the pattern, not any one of the four, as the finding: on
+this host a ratio's \emph{sign} is reproducible and its \emph{magnitude} is a property of the
+sampling. Every band in this paper should be read as a containment bound that the next session may
+widen, and none of them as a measurement that has settled.
+\textbf{That last widening has a mechanical cause, and we attribute it rather than count it as
+evidence}: in that session eager at this binding ran at 1.98$\times$ its own median across the
+sweep while \code{compile} ran at only 1.40$\times$, so the ratio rose because the \emph{baseline}
+degraded further than the compiled path, not because the compiled path improved. Both GEMM bindings
+in the same session are unremarkable, and $1000\times1000\times3000$ is byte-identical there as
+everywhere. We publish the wider range, because containment is what we test and a measurement we
+took is not one we may discard; but we withdraw the inference for this step. Read the series as
+three widenings plus one loaded host, which is weaker than a trend and is the honest reading. Treat
+the bounds as lower bounds, not as converged --- and note that a ceiling set by host load is an
+argument for exactly the launch-overhead thesis above: the only binding that moved is the one where
+nothing is arithmetic. The identity is the same cuBLAS kernel with the timer
+quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
+exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
+is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
+draft of ours quoted a flat
+0.44$\times$; that is one shape, and averaging it across this binding overstated our own favourable
+comparison.
+
+What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
+For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
+shared, 16{,}384\,B register, occupancy hint 2 blocks/SM. Of the seven rows in the committed
+cost table, four carry \code{status=unsupported} with the reason ``no estimate: PKIR v0.1 cannot
+express this group (\code{S-UNSUPPORTED})'' --- a reason string that has gone stale in the same way
+the E1 one did, since those groups are now expressible and it is the \emph{template} that is
+missing; we quote the artifact rather than silently improving it. The estimate is a formula, not a
+measurement, and it is not calibrated against any measured throughput: now that \code{qkv\_proj} is
+timed on both devices, calibrating it is possible and we have not done it.
+
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}
