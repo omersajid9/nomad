@@ -794,37 +794,45 @@ moving number in the paper: the count of regions that do not lower went 4, then 
 \code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
 G2 in the same window.
 
-\paragraph{The whole block ran G4 on silicon, and five of its six regions are numerically correct.}
-A session on Host~B (\code{gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk1024}, \code{execution:
-device}, \code{simulated: false}, $\mathrm{atol} = \mathrm{rtol} = 2\!\times\!10^{-2}$) took the
-pinned block to G4. At the $D\!=\!1024$ binding \code{norm}, \code{qkv}, \code{split}, \code{merge}
-and \code{out} all report \code{mismatched: 0} --- over 157{,}696 to 473{,}088 elements each --- and
-\textbf{the two layout regions are bit-exact}, \code{max\_abs\_err} exactly 0.0, which is both what
-correct data movement should look like and the measured justification for their carrying no
-tolerance floor: a wrong index does not shrink as a tolerance grows. \textbf{One region fails}:
-\code{attn}, 153{,}435 of 157{,}696 elements, worst $|\mathrm{err}|$ 4.048.
+\paragraph{Every region of the whole block is numerically correct on silicon, at both declared
+bindings --- and the block is still not admitted.} Two sessions on Host~B
+(\code{gpu/out/20261215-062004-DESKTOP-B4P9GC3/\{blk1024,blk256\}}, \code{execution: device},
+\code{simulated: false}, $\mathrm{atol} = \mathrm{rtol} = 2\!\times\!10^{-2}$ in every passing row)
+took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six regions report
+\code{mismatched: 0} at the binding they were built for, in both runs: 12 of 12 own-binding verdicts
+pass and there is not a single mismatched element anywhere in either session.} The two layout
+regions are bit-exact, \code{max\_abs\_err} exactly 0.0, which is both what correct data movement
+should look like and the measured justification for their carrying no tolerance floor: a wrong index
+does not shrink as a tolerance grows.
 
-\textbf{That failure is diagnosed, and the diagnosis is not a layout bug.} The scaffold declared
-\emph{no score scale at all} --- the reference applies $1/\sqrt{D_h}$ before the softmax and the
-region scored $QK^{\top}$ raw. A CPU model of the document as written reproduces
-\textbf{153{,}543} mismatches against the measured 153{,}435 on the same 157{,}696 elements, 0.07\%
-apart; no layout bug matches a count to four significant figures. The mechanism explains the error's
-magnitude: unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against
-0.096 scaled), so the kernel returns approximately one row of $V$ where the oracle averages 77,
-which is an error of order the data rather than of order a rounding. With the scale in place the
-region computes 0 mismatched. \textbf{We report this as pending, not as passing}: the repair is
-verified through G0--G3 and \code{nvcc} and \emph{has not executed}, so the block still has no
-passing G4 and no G5 row, and Table~\ref{tab:e1}'s NOMAD column stays empty. We will not fill a
-measured column from a CPU model.
+\textbf{Two failures we previously reported are gone, and neither was retired by moving a
+tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong; it is now
+\textbf{0 of 157{,}696}, \code{max\_abs\_err} $4.9\!\times\!10^{-4}$. We diagnosed that failure as a
+missing score scale rather than a layout bug --- a CPU model of the document as written reproduced
+153{,}543 mismatches against the measured 153{,}435, 0.07\% apart, and unscaled scores make the
+softmax nearly one-hot (mean maximum row weight 0.788 against 0.096 scaled), so the kernel returned
+about one row of $V$ where the oracle averages 77. Declaring the scale fixed it, which is the
+diagnosis being confirmed by repair rather than by argument. \code{attn} at $D\!=\!256$ previously
+crashed on \code{head\_dim == 32} and is now 0 of 2{,}048. The tolerance is unchanged at
+$2\!\times\!10^{-2}$ throughout; these are repairs, not reclassifications.
 
-At the second binding every region that does not serve it \textbf{refuses by name at the host entry}
-rather than returning a wrong answer: \code{assume violated: D == 1024} for \code{norm},
-``\code{this region declares the head dimension as one unlooped tile}'' for \code{split} and
-\code{merge}, and ``\code{lowered for head\_dim == 64, got 32}'' for \code{attn}. All four trace to
-the one cause of \code{docs/blockers.md} B13 --- a PKIR document is pinned to one shape binding --- so
-each is a per-binding \emph{row} rather than a write-off of the group, and the outcome that would
-have been dangerous, a document silently computing the wrong answer at the second binding, is the one
-that did not happen.
+\textbf{The block is nevertheless \code{rejected} at \code{difftest}, with \code{timing: null}, and
+Table~\ref{tab:e1}'s NOMAD column is still empty --- and the reason is now the cleanest statement of
+this paper's thesis that we have.} G4 quantifies over \emph{every} declared binding, and
+\code{block\_g4.py} writes one document per region while the task declares two bindings. So in each
+run the four regions that bake in a shape refuse the other binding by name --- \code{assume
+violated: D == 1024}, \code{this kernel was lowered for head\_dim == 64, got 32} --- with
+\code{numel: 0}, while \code{qkv} and \code{out}, which bake in nothing, pass at \emph{both}. Eight
+pass, four refuse, none is wrong. Those refusals are the document's own guards firing correctly
+against a shape it never claimed, and they are still enough to reject the workspace, \emph{because
+admission is a claim about every binding and a per-binding document can only answer for one}. A
+reader should take that as the result: being right everywhere you were asked is not the same as being
+admitted, and the gate is correct to say so. The blocker has moved four times --- missing templates,
+an unpinned divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower
+than any of them and entirely ours: one workspace carries one document per region. The plan schema
+already admits the fix (\code{pkir:} accepts a list, and \code{check.py}'s \code{group\_selection}
+picks the covering document per binding), so this is a scaffolding gap, not a language one. We do
+not fill a latency column from a rejected workspace.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1

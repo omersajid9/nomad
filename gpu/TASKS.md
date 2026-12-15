@@ -135,6 +135,55 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 
 ## T5 — The whole-block NOMAD latency column
 
+> ### DONE ON YOUR SIDE 2026-12-15, session `20261215-062004`. **Nothing here is blocked on you any more.** Do not re-run `blk` unless we ask.
+>
+> **Attempt 8 worked, and it is the project's first clean whole-block G4.** Both stages exit 0
+> (`blk1024` 173 s, `blk256` 149 s) and the whole session completed — all eleven stages, no abort,
+> so the subshell fix held as well. Verified from each run's own `diagnostics/latest.json` rather
+> than from the logs or the summary line, with `metrics.oracle` reading
+> `{"backend": "cuda", "execution": "device", "simulated": false}` in both:
+>
+> | binding | own-binding regions | result |
+> |---|---|---|
+> | D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
+> | D=256 | the same six | **6/6 pass, 0 mismatched** |
+>
+> **12 of 12 own-binding verdicts pass, and there is not one mismatch anywhere in either run**, at
+> `atol = rtol = 2e-2` unchanged — no guard weakened, no tolerance moved. Both of the failures we
+> warned you to expect are gone, and both by real fixes:
+>
+> - **`attn` at D=1024 is now `0 / 157,696` differ, max abs err 0.00048828125.** The
+>   153,435-element mismatch at `(0, 15, 46, 15)` is gone — the score-scale fix did it.
+> - **`attn` at D=256 is `0 / 2,048` differ, max abs err 0.0009765625.** The `head_dim == 32` crash
+>   is gone — per-binding documents did it.
+>
+> The 4 refusals per run (`assume violated: D == 1024`, `lowered for head_dim == 64, got 32`) are
+> the *other* binding's shapes being correctly declined by a document that does not claim them.
+> `out` and `qkv` pass at both bindings, because they bake nothing in. Per run: 8 ok, 4 refused,
+> **0 mismatched**.
+>
+> **Eight attempts, and the useful part is that nothing on your box was ever the problem.** The
+> mechanism failed in a different place every time — a hand-edit that broke the parse, a reference
+> gap, an uncommitted fix, a stage that did not exist, a function nothing called, an unbound
+> variable in the stage wrapper, and a wrapper that took the session down with it. You ran what we
+> asked, every time.
+>
+> **The latency column is still empty, and that is now entirely ours.** Both runs are
+> `verdict: rejected, gate: difftest` with `metrics.timing == null`: G4 evaluates *every* binding
+> the task declares, while one workspace carries one document per region, so the other binding's
+> correct refusal rejects the workspace. The fix is in `experiments/latency/block_g4.py`, which must
+> emit both bindings' documents per region and list them in the plan — the schema and the selection
+> logic already exist. **Nothing for you on this; we will not ask for another `blk` run until that
+> lands.**
+>
+> **One request, carried over and still unmet.** `mutants.log` contains **zero** occurrences of
+> `nomad: unguarded out-of-extent global read` on this sweep, even though the m12 artifact provably
+> carries the `#warning` (its `lowered_sha256` moved to `4c6909f7be0abb5a` exactly as predicted, and
+> matches a byte-identical local reproduction). That is **not** your box swallowing it:
+> `src/nomad/harness/lower.py:192-197` reads nvcc's captured output **only when
+> `returncode != 0`**, so a successful compile discards every diagnostic it printed. Ours, routed,
+> nothing for you to change.
+
 > **RUN AND VERIFIED 2026-12-15 — the block G4 per-region run is DONE. Do not re-run it.** You did
 > it by hand in `20261215-050410` (`blk1024`, `blk256`) at head `1fa3a29` and reported it in commit
 > `313b5e8`. I re-read both `diagnostics/latest.json` myself rather than take the commit message:

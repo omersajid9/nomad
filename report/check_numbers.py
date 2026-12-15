@@ -117,10 +117,12 @@ _ON_GPU_FILES = {
 #: seeds 1-3 being the earlier session's runs reused rather than re-spent. The later session
 #: CONTAINS the earlier one, so they must never be pooled.
 _SESSION_G4LOOP = "gpu/out/20261215-041620-DESKTOP-B4P9GC3"
-#: Superseded by 20261215-050410/blk1024, which is the same block with the two pinning edits
-#: and five of six regions numerically correct; the earlier id is kept out of _SESSION_DIRS
-#: so the paper cannot cite the weaker run by accident.
-_SESSION_BLOCK_G4 = "gpu/out/20261215-050410-DESKTOP-B4P9GC3"
+#: Supersedes 20261215-050410 (five of six regions, `attn` wrong at D=1024 and crashing at D=256).
+#: In THIS session both failures are repaired and every region passes its own binding at BOTH
+#: declared bindings. The earlier ids are kept out of _SESSION_DIRS so the paper cannot cite a
+#: weaker run by accident. Sec.5.4 reads blk1024 AND blk256: the whole point of the result is that
+#: it holds at both, so a check reading one of them would not be checking the claim.
+_SESSION_BLOCK_G4 = "gpu/out/20261215-062004-DESKTOP-B4P9GC3"
 _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 
 #: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
@@ -1546,8 +1548,8 @@ def _agent_g5_speedups(shape: str) -> list[float]:
     )
 
 
-def _block_g4() -> dict:
-    return _session_json(_SESSION_BLOCK_G4, "blk1024/diagnostics/latest.json")
+def _block_g4(run: str = "blk1024") -> dict:
+    return _session_json(_SESSION_BLOCK_G4, f"{run}/diagnostics/latest.json")
 
 
 def _block_g4_verdict() -> tuple[str, int, int]:
@@ -1589,11 +1591,56 @@ def _block_g4_refusals() -> dict[str, str]:
     return out
 
 
-def _block_g4_attn_mismatch() -> tuple[int, int, float]:
-    for case in _block_g4()["metrics"]["difftest"]["attn"]:
-        if case["shape"] == "2x16x77x64x2x2":
-            return case["mismatched"], case["numel"], round(case["max_abs_err"], 3)
-    raise KeyError("no attn case at 2x16x77x64x2x2")
+def _block_g4_attn_repaired() -> dict[str, object]:
+    """`attn` at BOTH bindings, after the score-scale and head_dim fixes.
+
+    This replaces a pin on the 153,435-of-157,696 mismatch at D=1024 and the head_dim == 32 crash
+    at D=256. Both are now zero. The pin is kept rather than dropped because "the mismatch is gone"
+    is the claim Sec.5.4 makes, and a check that merely asserted the region passes would not notice
+    a tolerance having been widened to get it there -- so atol and rtol are returned too, and
+    Sec.5.4 states that they are unchanged at 2e-2.
+    """
+    out: dict[str, object] = {}
+    for run, shape in (("blk1024", "2x16x77x64x2x2"), ("blk256", "1x8x8x32x1x1")):
+        for case in _block_g4(run)["metrics"]["difftest"]["attn"]:
+            if case["shape"] == shape:
+                out[run] = (case["mismatched"], case["numel"], case["atol"], case["rtol"])
+                break
+        else:
+            raise KeyError((run, shape))
+    return out
+
+
+def _block_g4_both_bindings() -> dict[str, object]:
+    """The headline: every region passes its OWN binding in both runs, and nothing is mismatched.
+
+    ``own-binding passes`` counts, across both runs, the regions whose own-binding case is ok;
+    ``mismatched anywhere`` is the honest guard -- a refusal arrives as ok: False with numel 0, so
+    counting only failures would conflate the guard firing with a wrong answer. Sec.5.4 claims 12
+    of 12 and zero mismatches, and both halves have to be checked or the paragraph overstates.
+    """
+    own = 0
+    mismatched = 0
+    refused = 0
+    for run in ("blk1024", "blk256"):
+        for cases in _block_g4(run)["metrics"]["difftest"].values():
+            for case in cases:
+                if not case["ok"] and int(case["numel"]) == 0:
+                    refused += 1
+                elif not case["ok"]:
+                    mismatched += 1
+        # the own-binding case is the one the run is named for
+        for cases in _block_g4(run)["metrics"]["difftest"].values():
+            index = 0 if run == "blk1024" else 1
+            if cases[index]["ok"]:
+                own += 1
+    return {
+        "own-binding passes (of 12)": own,
+        "mismatched cases anywhere": mismatched,
+        "refused cases": refused,
+        "verdicts": tuple(_block_g4(r)["verdict"] for r in ("blk1024", "blk256")),
+        "timing": tuple(_block_g4(r)["metrics"].get("timing") for r in ("blk1024", "blk256")),
+    }
 
 
 def _sdpa_ragged_key_mask() -> tuple[bool, bool, bool]:
@@ -2507,23 +2554,34 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.4, Sec.6, abstract",
     ),
     (
-        "block G4 per region and per binding -- five of six pass at D=1024; refusals are not "
-        "mismatches",
+        "block G4 per region/binding at D=1024 -- ALL six pass; refusals are not mismatches",
         _block_g4_by_region,
         {
             "norm": ("pass", "refused"),
             "qkv": ("pass", "pass"),
             "split": ("pass", "refused"),
-            "attn": ("mismatch", "refused"),
+            "attn": ("pass", "refused"),
             "merge": ("pass", "refused"),
             "out": ("pass", "pass"),
         },
         "Sec.5.4, Sec.6",
     ),
     (
-        "block G4 attn mismatch at 2x16x77x64x2x2",
-        _block_g4_attn_mismatch,
-        (153435, 157696, 4.048),
+        "block G4: every region passes its own binding in BOTH runs, nothing mismatched anywhere",
+        _block_g4_both_bindings,
+        {
+            "own-binding passes (of 12)": 12,
+            "mismatched cases anywhere": 0,
+            "refused cases": 8,
+            "verdicts": ("rejected", "rejected"),
+            "timing": (None, None),
+        },
+        "Sec.5.4, Sec.6, abstract",
+    ),
+    (
+        "block G4: attn repaired at both bindings, with the tolerance UNCHANGED at 2e-2",
+        _block_g4_attn_repaired,
+        {"blk1024": (0, 157696, 0.02, 0.02), "blk256": (0, 2048, 0.02, 0.02)},
         "Sec.5.4, Sec.6",
     ),
     (

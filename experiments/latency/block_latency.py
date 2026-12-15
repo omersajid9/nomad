@@ -190,10 +190,45 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        `attn`'s numerics plus `head_dim == 32` support. Pinning the divisor was necessary and is
        done; it was not sufficient, and this file claimed otherwise for three revisions.
 
-    Three corrections to one sentence became four, and the fourth inverts the caution above: the
-    gate kept moving while the defect stood still, until the gate was finally *run*, and then a
-    second, larger defect appeared behind the first. **A blocker you have only ever reasoned about
-    is a hypothesis.** Only G4 could tell us the divisor was the smaller of the two problems.
+    5. **Both defects in correction 4 are fixed, every region now passes on silicon, and the column
+       is still empty.** Run `20261215-062004` on `sm_86`, through the runner's `blk` stage rather
+       than by hand, at both bindings, real device oracle in both
+       (`{"execution": "device", "simulated": false}`). Verified from each run's
+       `diagnostics/latest.json`:
+
+       - D=1024: **6 of 6 regions pass, 0 mismatched.** `attn` is `0 / 157,696` differ, max abs err
+         **0.00048828125** -- the 153,435-element mismatch is gone, closed by the score-scale fix.
+       - D=256: **6 of 6 regions pass, 0 mismatched.** `attn` is `0 / 2,048` differ, max abs err
+         0.0009765625 -- the `head_dim == 32` crashes are gone, closed by per-binding documents
+         (`kernel_doc_for_binding`).
+       - **12 of 12 own-binding verdicts pass and there is not one mismatch in either run**, all at
+         `atol = rtol = 2e-2` unchanged. No guard was weakened and no tolerance was moved.
+
+       And both runs are still `verdict: rejected, gate: difftest`, with `metrics.timing == null`.
+       G4 evaluates **every** binding the task declares, and one workspace carries one document per
+       region, so each run also contains the other binding's shapes, which refuse against the
+       document's own `assume` (`assume violated: D == 1024`) or its head-dim guard. Those refusals
+       are correct behaviour -- they are a document declining a shape it does not claim -- and they
+       are also what rejects the workspace.
+
+       So the blocker has moved a fourth time, and it is now the narrowest it has ever been and
+       entirely ours: **not** a missing template, **not** an unpinned divisor, **not** `attn`
+       numerics, **not** `head_dim == 32`, but that admission is quantified over bindings while a
+       per-binding document answers for one. The mechanism to fix it already exists and is used by
+       `nomad init` (`graph/plan.py` normalizes a list-valued `pkir:` into `pkir` + `variants`;
+       `harness/check.py::group_selection` picks the covering document per binding), and
+       `experiments/latency/block_g4.py` does not use it yet. That is this file's own dependency,
+       not a gap in the compiler.
+
+    Three corrections to one sentence became five, and they did not converge on a smaller claim --
+    each one replaced a blocker with a different, truer blocker. The gate kept moving while the
+    defect stood still, until the gate was finally *run*; then a second, larger defect appeared
+    behind the first; then both were fixed and a third appeared behind *them*, in the harness rather
+    than the kernels. **A blocker you have only ever reasoned about is a hypothesis.** Note what
+    correction 5 costs the project nothing to admit and would have cost it a lot to fudge: every
+    number needed for a latency row now exists and is correct, and the row is still not claimable,
+    because "every region is right at its own binding" is not the same proposition as "the workspace
+    is admitted".
 
     Curated GPU tables from before each correction keep whatever their session wrote
     (`experiments/README.md` §5.1, rule 3), so the copies of this string may differ by wording
@@ -210,11 +245,16 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
             "block is admitted at G3 with all six regions emitting CUDA, and is then REJECTED AT "
             "G4, so there is still no admitted workspace and this column is still empty. Earlier "
             "copies of this string said the column was fillable on a GPU host; G4 has now been "
-            "measured and that was wrong. At D=1024 five of six regions pass and `attn` fails "
-            "(153,435/157,696 elements differ, worst |err| 4.048, atol=rtol=2e-2); at D=256 "
-            "`attn`, `split` and `merge` crash on head_dim == 32. The blocker is no longer the "
-            "divisor -- it is `attn`'s numerics plus head_dim == 32 support. See "
-            "nomad_candidate's docstring, correction 4."
+            "measured and that was wrong. UPDATED after run 20261215-062004 (both bindings, via "
+            "the blk stage, real device oracle): the two defects that rejection exposed are both "
+            "FIXED and every region now passes on silicon -- 12 of 12 own-binding verdicts, 0 "
+            "mismatched, attn 0/157,696 at D=1024 and 0/2,048 at D=256, atol=rtol=2e-2 unchanged. "
+            "The workspace is STILL rejected at G4 and metrics.timing is still null, because G4 "
+            "evaluates every binding the task declares while a workspace carries one document per "
+            "region, so the other binding's shapes refuse against the document's own assume. The "
+            "blocker is no longer the divisor, nor attn's numerics, nor head_dim == 32: it is that "
+            "admission is quantified over bindings and a per-binding document answers for one. See "
+            "nomad_candidate's docstring, corrections 4 and 5."
         )
     root = Path(run_dir)
     result = root / "result.json"

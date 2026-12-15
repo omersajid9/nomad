@@ -188,23 +188,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 12:34:39
+**Last watchdog poll:** 2026-12-15 12:40:34
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5246 |
+| REPORT | 5 | 5312 |
 | AGENT-EVAL | 11 | 2284 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 4915 |
+| GPU-LIAISON | 39 | 4955 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `554 passed, 92 deselected in 184.98s (0:03:04)`
+**CPU suite:** `556 passed, 92 deselected in 168.14s (0:02:48)`
 <!-- AUTO:END -->
 
 ---
@@ -301,7 +301,7 @@ reported.
 checked", never "sound"; and **a wrong *scale* inside attention is out of reach of this and of
 equivalence** — that one needed G4, and must not be read as covered.
 
-### Two near-misses this session, both caught the same way
+### Three near-misses this session, all caught the same way
 
 1. **A curation flattener nearly deleted the project's only block-level defect from its own summary
    table.** Deciding `own_binding` by testing whether the pinned `D` appeared in the shape string
@@ -317,6 +317,18 @@ equivalence** — that one needed G4, and must not be read as covered.
 
 The method was the same in both cases and is worth more than either fix: **someone compared a
 generated summary against raw numbers they had read themselves.**
+
+3. **A third, by the orchestrator, in a test written to pin a fix.** `kernel_doc_for_binding` injected
+   a pin on the *graph*'s axis name into a fused group's document written in the GEMM's namespace —
+   `assume: ['D == 1024']` against `params: ['K','M','N']` — so G1 rejected the whole workspace with
+   `S-CAPABILITY: expression 'D == 1024' uses undeclared name(s) ['D']`. The fix was to drop a pin
+   the document cannot declare (sound, not merely convenient: `K == 1024` already states the same
+   fact in the namespace it *does* declare). The test written to pin that fix asserted the property
+   over the **unfused** plan, where every shipped document already declares every name it pins — so
+   **it passed with the fix removed.** A check reporting success without checking, in the test for a
+   bug about exactly that. Caught by deleting the guard and re-running; it now exercises the fused
+   group first and fails without the guard with the real message. **Rule adopted: a test written to
+   pin a fix must be run once with the fix removed.**
 
 ### An out-of-bounds read that ran, was admitted, and nothing reported — now loud
 
@@ -364,14 +376,35 @@ Two structural findings came out of the port:
   `pad: zero` deleted: `K == 1024` with `tile.k = 32` **proves safe**, `K == 1000` **reports** the
   24-element overrun. A pin introduced for arithmetic soundness turns out to buy decidability for an
   unrelated check.
-- **A compound extent is declined rather than guessed.** The block's `norm` region strides
-  `ceil_div(B * S, tile.m)`; proving whether `B * S` can be a non-multiple of 64 needs the shape
-  bindings, which G2's witness search holds and a template does not. So nothing is reported there
-  even though an overhang is likely. Left declined and made *visible* by
-  `test_a_compound_extent_is_declined_rather_than_guessed`, which asserts both halves on one region:
-  the compound axis says nothing while `assume: ["D == 1024"]` proves the normalized axis safe.
-  Deciding it in the lowering would mean putting shape reasoning there, and **a wrong warning is
-  worse than a missing one.**
+- **A compound extent is declined by the lowering and decided by the gate above it — the layering
+  works.** The block's `norm` region strides `ceil_div(B * S, tile.m)`; proving whether `B * S` can
+  be a non-multiple of 64 needs shape bindings a template does not have, so the G3 warning says
+  nothing. This looked like a coverage gap and is not: `V-OOB` reports **both** copies at G2, with
+  the witness the template could not construct —
+
+  ```text
+  V-OOB /body/1/for/body/0/copy/src
+    axis 0 upper bound 'bm*tile.m + tile.m' reaches 17600 against extent 17544
+    at bm = 274, B = 136, S = 129
+  ```
+
+  `B * S = 17544`, not a multiple of 64. As shipped (padding present) the same region reports
+  nothing, so the check discriminates rather than just firing. **The layer that holds the bindings
+  decides what the layer that does not must decline.** Asserted as both halves of one test, so the
+  division of labour cannot quietly become a hole.
+
+  **So why keep the G3 warning at all?** Because the two layers cover different *gate
+  configurations*, not the same one twice. Under `tests-only` G2 never runs, and the mutated region
+  produces a diagnostic set byte-identical to the control's — no `V-OOB`. The emitted `#warning` and
+  `unguarded_reads` are the **only** thing that arm says about a read leaving the tensor, and they
+  say it without changing its verdict. The weaker configuration is also the one an outside reader is
+  most likely running. That makes the warning's value conditional and specific rather than "defence
+  in depth".
+
+  One honest limit, measured: the **padded** compound case on `norm` reports `pad_neutral=None` —
+  "not checked at this shape", never "sound". It is outside what the G3 warning covers, so it does
+  not bear on the gap question, but "the layering covers it" must not be read more broadly than that.
+  The other five regions do report pad-neutrality.
 
 Reported only where the overhang is **provable**: the covering span must literally be
 `ceil_div(<axis>, tile.<t>)` and the document must not `assume` the axis is a tile multiple —

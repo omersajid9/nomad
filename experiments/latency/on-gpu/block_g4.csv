@@ -1,25 +1,25 @@
 session,workspace,d_pinned,region,shape,own_binding,outcome,mismatched,numel,max_abs_err,worst_index,atol,rtol,error,oracle_execution,oracle_simulated,start,created
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,attn,2x16x77x64x2x2,yes,mismatch,153435,157696,4.04833984375,"[0, 15, 46, 15]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,attn,1x8x8x32x1x1,no,refused,0,0,0.0,,,,"RuntimeError: this kernel was lowered for head_dim == 64, got 32",device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,merge,2x16x77x64,yes,pass,0,157696,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,merge,1x8x8x32,no,refused,0,0,0.0,,,,"RuntimeError: this region declares the head dimension as one unlooped tile of tile.k and steps whole heads by tile.k, so it is only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge",device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,norm,154x1024x1024,yes,pass,0,157696,0.00390625,"[9, 213]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,norm,8x256x256,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 1024,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,out,154x1024x1024,yes,pass,0,157696,0.0625,"[6, 792]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,out,8x256x256,no,pass,0,2048,0.000244140625,"[2, 188]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,qkv,154x1024x3072,yes,pass,0,473088,0.0625,"[2, 2823]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,qkv,8x256x768,no,pass,0,6144,0.0078125,"[5, 276]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,split,154x3072,yes,pass,0,473088,0.0,"[0, 0, 0, 0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk1024,1024,split,8x768,no,refused,0,0,0.0,,,,"RuntimeError: this region declares the head dimension as one unlooped tile of tile.k and steps whole heads by tile.k, so it is only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge",device,False,unfused,2026-12-15T11:04:11.324804+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,attn,2x16x77x64x2x2,no,mismatch,153435,157696,4.04833984375,"[0, 15, 46, 15]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,attn,1x8x8x32x1x1,yes,refused,0,0,0.0,,,,"RuntimeError: this kernel was lowered for head_dim == 64, got 32",device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,merge,2x16x77x64,no,pass,0,157696,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,merge,1x8x8x32,yes,refused,0,0,0.0,,,,"RuntimeError: this region declares the head dimension as one unlooped tile of tile.k and steps whole heads by tile.k, so it is only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge",device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,norm,154x1024x1024,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 256,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,norm,8x256x256,yes,pass,0,2048,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,out,154x1024x1024,no,pass,0,157696,0.0625,"[6, 792]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,out,8x256x256,yes,pass,0,2048,0.000244140625,"[2, 188]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,qkv,154x1024x3072,no,pass,0,473088,0.0625,"[2, 2823]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,qkv,8x256x768,yes,pass,0,6144,0.0078125,"[5, 276]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,split,154x3072,no,pass,0,473088,0.0,"[0, 0, 0, 0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T11:04:28.005207+00:00
-20261215-050410-DESKTOP-B4P9GC3,blk256,256,split,8x768,yes,refused,0,0,0.0,,,,"RuntimeError: this region declares the head dimension as one unlooped tile of tile.k and steps whole heads by tile.k, so it is only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge",device,False,unfused,2026-12-15T11:04:28.005207+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,attn,2x16x77x64x2x2,yes,pass,0,157696,0.00048828125,"[0, 1, 25, 53]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,attn,1x8x8x32x1x1,no,refused,0,0,0.0,,,,"RuntimeError: this kernel was lowered for head_dim == 64, got 32",device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,merge,2x16x77x64,yes,pass,0,157696,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,merge,1x8x8x32,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 1024,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,norm,154x1024x1024,yes,pass,0,157696,0.00390625,"[9, 213]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,norm,8x256x256,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 1024,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,out,154x1024x1024,yes,pass,0,157696,0.0625,"[6, 792]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,out,8x256x256,no,pass,0,2048,0.000244140625,"[2, 188]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,qkv,154x1024x3072,yes,pass,0,473088,0.0625,"[2, 2823]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,qkv,8x256x768,no,pass,0,6144,0.0078125,"[5, 276]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,split,154x3072,yes,pass,0,473088,0.0,"[0, 0, 0, 0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk1024,1024,split,8x768,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 1024,device,False,unfused,2026-12-15T12:23:23.257911+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,attn,2x16x77x64x2x2,no,refused,0,0,0.0,,,,"RuntimeError: this kernel was lowered for head_dim == 32, got 64",device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,attn,1x8x8x32x1x1,yes,pass,0,2048,0.0009765625,"[0, 0, 0, 25]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,merge,2x16x77x64,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 256,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,merge,1x8x8x32,yes,pass,0,2048,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,norm,154x1024x1024,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 256,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,norm,8x256x256,yes,pass,0,2048,0.0,"[0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,out,154x1024x1024,no,pass,0,157696,0.0625,"[6, 792]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,out,8x256x256,yes,pass,0,2048,0.000244140625,"[2, 188]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,qkv,154x1024x3072,no,pass,0,473088,0.0625,"[2, 2823]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,qkv,8x256x768,yes,pass,0,6144,0.0078125,"[5, 276]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,split,154x3072,no,refused,0,0,0.0,,,,RuntimeError: assume violated: D == 256,device,False,unfused,2026-12-15T12:26:16.309022+00:00
+20261215-062004-DESKTOP-B4P9GC3,blk256,256,split,8x768,yes,pass,0,6144,0.0,"[0, 0, 0, 0, 0]",0.02,0.02,,device,False,unfused,2026-12-15T12:26:16.309022+00:00

@@ -367,18 +367,49 @@ def test_a_pin_the_document_cannot_declare_is_dropped_rather_than_emitted() -> N
     """
 
     graph = GraphDoc.model_validate(graph_attention_block())
-    plan = unfused_plan(graph)
-    for binding in TASK_SHAPES["block_v0"]:
-        for group in plan.groups:
-            doc = kernel_doc_for_binding(graph, plan, group, "sm86", binding)
-            declared = {str(name) for name in (doc.get("params") or [])}
-            for pin in doc.get("assume") or []:
-                undeclared = sorted(expr_names(pin) - declared)
-                assert not undeclared, (
-                    f"group {group.id!r} at binding {dict(binding)} assumes {pin!r}, which names "
-                    f"{undeclared} that its own `params` {sorted(declared)} does not declare; "
-                    "G1 would reject this with S-CAPABILITY"
-                )
+
+    # The FUSED group is the case that actually fails -- `norm`+`qkv` as one `norm_gemm` region,
+    # whose document declares the GEMM's ['M', 'N', 'K'] while the graph's axis for it is `D`.
+    # Checked first and on its own, because a property asserted over the *unfused* plan alone is
+    # vacuous: every shipped document there already declares every name it pins, so that version of
+    # this test passed with the guard removed. Verified by removing it.
+    fused = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": graph.graph,
+            "groups": [
+                {
+                    "id": "norm_qkv",
+                    "pattern": "norm_gemm",
+                    "ops": ["norm", "qkv"],
+                    "pkir": "kernels/norm_qkv.pkir.yaml",
+                },
+                *(
+                    {
+                        "id": op.id,
+                        "pattern": "single",
+                        "ops": [op.id],
+                        "pkir": f"kernels/{op.id}.pkir.yaml",
+                    }
+                    for op in graph.ops
+                    if op.id not in ("norm", "qkv")
+                ),
+            ],
+        }
+    )
+
+    for plan in (fused, unfused_plan(graph)):
+        for binding in TASK_SHAPES["block_v0"]:
+            for group in plan.groups:
+                doc = kernel_doc_for_binding(graph, plan, group, "sm86", binding)
+                declared = {str(name) for name in (doc.get("params") or [])}
+                for pin in doc.get("assume") or []:
+                    undeclared = sorted(expr_names(pin) - declared)
+                    assert not undeclared, (
+                        f"group {group.id!r} at binding {dict(binding)} assumes {pin!r}, which "
+                        f"names {undeclared} that its own `params` {sorted(declared)} does not "
+                        "declare; G1 would reject this with S-CAPABILITY"
+                    )
 
 
 def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:
