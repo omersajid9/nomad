@@ -28,23 +28,43 @@ sixteen above, max 1.1268. **That interval is not the range; it is the range of 
 sessions, and the majority of our own evidence sits outside it.** We invite reviewers to regenerate
 the table from the artifact, so this is a correctness defect, not a precision preference.
 
-**The honest version is the stronger one.** Every one of 32 draws, from 28 sessions spanning the
-whole day, is above 1.09 — and above 1.00. A median of **1.109 over 32 draws**
+**The honest version is the stronger one.** Every one of 32 draws, from 28 sessions at 28 different
+commits spanning the whole day, is above 1.09 — and above 1.00. A median of **1.109 over 32 draws**
 beats 1.104 over 11, even at a 2.85% band instead of 0.69%, because **an invariant surviving many
 states of the tree is evidence about the quantity, whereas a tight band inside one cluster of
 week-old commits is partly evidence about the cluster.** G4 gains outright with nothing withdrawn:
 all 96 rows `g4_ok`, `mismatched: 0`, and `max_abs_err` takes **one distinct value per shape across
 all 28 sessions** — determinism goes 7 → 28 at an unchanged number.
 
-**Correction, same day: "28 sessions at 28 different commits" was mine and it was wrong.** Only
-`compile_sessions.csv` carries a per-row `git_head`, and it covers **24** sessions; five of the 29
-curated sessions (`023650`, `024012`, `031522`, `040353`, `041620`) have no commit recorded anywhere
-in `experiments/`. So it is **24 distinct commits over the 24 placeable sessions**, not 28 over 28. I
-asserted a commit per session by assuming the field was there — the standing "a provenance field is
-most tempting to trust where absent" rule, and I am the one who wrote it. The substance survives
-intact (24 distinct tree states is still the point), but the paper said the same thing in a stronger
-form and is now fixed with a guard behind it. **The directory-level `env.json` does not rescue it:
-all three carry one identical `git_head`, and it dates the curation, not any run.**
+**The "28 sessions at 28 different commits" above is CORRECT, and the hour I spent "correcting" it
+to 24 is the most useful mistake of the day.** Asked which sessions record a commit, I searched the
+curated tables' column names for `git`/`head`, found it only in `compile_sessions.csv` (24
+sessions), and concluded five sessions were unplaceable. **The other four record theirs in
+`qkv_g4_g5.csv` under a column called `commit` — which contains neither `git` nor `head`, so my
+instrument could not see it.** I then edited `main.tex` to say "24 of 29", which *contradicted a
+correct sentence nine hundred lines earlier in the same paper* (§5.2 already said "28 of the 29 …
+the exception is `041620`"), and pushed it. Reverted in the next commit.
+
+**Three lessons, and the third is the one that nearly cost us.**
+1. **A fact stored under two different names defeats a search keyed to one spelling, and the subset
+   it returns reads exactly like a complete answer.** This is the same failure as grepping for `head`
+   and matching `n_heads` — wrong in both directions at once, from one habit.
+2. **GPU-LIAISON independently "confirmed" my 24 using the same incomplete instrument, and I took
+   two agreeing answers as corroboration.** It used the `commit` column elsewhere in the same report
+   to verify a different claim, so the evidence against its own verdict was inside its own report.
+   *Restatements of one method are a tally, not corroboration* — we had that rule; I applied it to
+   sources and not to instruments.
+3. **The paper disagreeing with me was the loudest signal available and I overrode it.** When an
+   edit makes one part of a document contradict another, the burden is on the edit. I had already
+   read the correct sentence — it was in the grep output I used to find the passage.
+
+The real finding survives and is now in the paper, stronger than either version: **two independently
+curated tables record provenance under different names and agree on all 24 sessions they share — 0
+disagreements** — which makes the 28 a cross-check rather than a larger tally. The directory-level
+`env.json` still does not contribute: all three carry one identical `git_head` and it dates the
+curation, not any run. Guarded by `_on_gpu_provenance_coverage`, which now reports **which tables
+carry provenance under which exact column name**, so a third spelling shows up as a changed list
+rather than as silence.
 
 **The headline moves upward, and "unchanged at 1.10×" was wrong.** Median 1.1035 → 1.1090 crosses
 the two-decimal boundary: 1.1090 is **1.11**, so `1.10×` understated our own result at the precision
@@ -566,6 +586,27 @@ steps the same number. Nothing pinned that. Regenerate it with retries on and th
 the no-retry condition next to the count it licenses. **Standing rule: a column whose meaning depends
 on a row's status is not one column, and the condition that collapses the two readings belongs in the
 guard, not in the reader's head.**
+
+### ✅ Trainium is verified on real silicon — 65 passed, and the "22 failures" were a wrong interpreter
+
+`pytest tests/nki` under `.conda/nomad` gives **22 failed**; under `.conda/nomad-nki` it gives
+**65 passed, 4 skipped** in 24 s, on this node's 16 Neuron devices. Every one of the 22 is the same
+`ModuleNotFoundError: No module named 'nki'`. CI deselects them with `-m "not nki"`, so the gate
+never sees either number. **The backend is fine; the default env simply has no Neuron toolchain.**
+
+**But a missing optional dependency must SKIP, not FAIL.** I spent several minutes believing the
+Trainium backend was broken, which is the exact wrong conclusion, and anyone running the suite in the
+default env reaches it too. `tests/nki/test_nki_device.py` already does this correctly — its 4 skips
+carry a diagnostic naming `nrtpy` and `libnrt.so.1` — while `test_nki_lowering.py` and
+`test_nki_norm.py` import `nki` bare inside the test body. **Standing rule: a test that fails on an
+absent optional dependency is indistinguishable from a test that fails on a broken feature, and the
+cheap fix is a skip whose message names the interpreter that would work.**
+
+The 4 remaining skips are the on-device *execution* tests: `nki.runtime` needs the `nrtpy` wheel,
+which `.conda/nomad-nki` does not have (`/opt/aws/neuron/lib/libnrt.so.1` IS present, and
+`miniconda3/envs/mini_verl_test` has a working `nki.runtime`, so it is a wheel gap, not a hardware
+one). **This does not block any claim:** §5.3's NEFF-on-NeuronCore result is already measured and
+committed (`experiments/trn2_device/g5_timing.csv`, `timer: nrtpy-device-benchmark`).
 
 ### ~~FROZEN: do not change what `nomad init attention_block` emits~~ — **LIFTED 2026-12-15**
 

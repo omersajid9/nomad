@@ -775,15 +775,16 @@ than a tally because the
 sweep is still running: the count was 7 when this section was first written, and every figure here
 that depends on it carries its own $n$. G0--G3 are host-independent, so a disagreement between an
 \code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one.
-\textbf{Per-session provenance is partial, and we would rather say so than imply a tally we do not
-have:} \textbf{24 of the 29} record their commit, one row each, in
-\code{compile\_sessions.csv}, and those 24 are \textbf{24 distinct commits}; the remaining five
-(\code{023650}, \code{024012}, \code{031522}, \code{040353}, \code{041620}) carry no
-\code{git\_head} anywhere in the curated tree. The three \code{on-gpu/} directories do each hold an
-\code{env.json} with a \code{git\_head}, but it is one value, identical in all three, and it is the
-\emph{curation} commit rather than any measuring session's --- so it dates the snapshot, not the
-runs. A reader can therefore place 24 of these sessions in the tree's history and not the other
-five. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
+\textbf{That provenance is carried by two differently named columns, and they corroborate each
+other:} \code{commit} in \code{qkv\_g4\_g5.csv} covers 28 sessions and \code{git\_head} in
+\code{compile\_sessions.csv} covers 24, and on the \textbf{24 sessions both describe they agree
+exactly --- 0 disagreements}, which is what makes the union a cross-check rather than a larger
+tally. Together they place \textbf{28 of the 29} sessions at \textbf{28 distinct commits}, one
+apiece; \code{041620} is the one session neither covers, as above. The three \code{on-gpu/}
+directories do each hold an \code{env.json} with a \code{git\_head}, but it is one value, identical
+in all three, and it is the \emph{curation} commit rather than any measuring session's --- so it
+dates the snapshot, not the runs, and is not the source of the per-session figure.
+Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
 
 \paragraph{The G4 tolerance is derived, not chosen.}
 \label{sec:tolerance}

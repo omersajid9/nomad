@@ -824,54 +824,84 @@ def _ablation_block_steps() -> dict[str, object]:
 
 
 def _on_gpu_provenance_coverage() -> dict[str, object]:
-    """Sec.5.2 Host B: how many curated sessions can actually be placed in the tree's history.
+    """Sec.5.2 Host B: which curated sessions can be placed in the tree's history, and from where.
 
-    The body said "at least 29 sessions, EACH recording its own ``git_head``" and that "every
-    ``on-gpu/`` directory carries its session's ``git_head``". The session floor is exact -- the
-    union over every curated table that has a ``session`` column is 29 -- but both universals were
-    false, in the direction that flatters us, and in a way no existing check could see because
-    nothing here counted the provenance column.
+    **This check exists because its first version was WRONG, and the way it was wrong is the thing
+    worth pinning.** Asked which sessions record a commit, I searched the curated tables' column
+    names for ``git``/``head``, found the column in ``compile_sessions.csv`` alone, and concluded 24
+    of 29 with five sessions unplaceable. The real answer is 28 of 29. The provenance for the other
+    four lives in ``qkv_g4_g5.csv`` under a column named ``commit`` -- which contains neither
+    ``git`` nor ``head``, so the instrument could not see it. The body had it right (``28 of the
+    29``, exception ``041620``) and the "fix" contradicted it.
 
-    Two separate overstatements, which is why this returns both numbers:
+    So the shape to defend against is a fact stored under two different names: a search keyed to one
+    spelling returns a subset and reads exactly like a complete answer. Both carriers are therefore
+    enumerated by exact name here, and the function returns WHICH tables carry provenance rather
+    than only a count, so adding a third spelling shows up as a changed list instead of silence.
 
-    1. ``git_head`` appears as a per-row column in exactly ONE curated table,
-       ``compile_sessions.csv``, covering 24 sessions. Five of the 29 have no commit recorded
-       anywhere in ``experiments/`` -- so "each recording its own" overstates by five.
-    2. The three ``on-gpu/`` directories do each hold an ``env.json`` with a ``git_head``, so the
-       directory-level claim reads as true, but it is ONE value, byte-identical in all three, and
-       it is the commit the snapshot was CURATED at. It dates the curation, not any measuring
-       session. Three directories aggregating 29 sessions cannot carry 29 commits, and a
-       per-directory field is the wrong shape for a per-session claim: the check pins the
-       identical-across-three fact precisely so it is never re-read as per-session provenance.
+    The agreement key is the point of the union. Two tables describing the same 24 sessions is only
+    a cross-check if they concur; if they diverged, the union would be a pile of claims rather than
+    corroboration, and the paper's "28 distinct commits" would be unsafe. They concur exactly.
 
-    There is also a trap in the obvious instrument, and it cost a wrong answer once: grepping the
-    column names for ``head`` matches ``n_heads`` in ``baselines.csv`` and ``block_latency.csv``,
-    so a name search reports provenance in tables that have none. Match ``git_head`` exactly.
+    One genuine finding from the first pass survives: the three ``on-gpu/env.json`` files each carry
+    a ``git_head``, so a directory-level claim reads as true, but it is ONE byte-identical value and
+    it is the commit the snapshot was CURATED at. It dates the curation, not any run, and is not
+    where the per-session figure comes from. Pinned so it is never re-read as per-session
+    provenance.
+
+    (The narrower trap is also real and also cost a wrong answer: grepping column names for ``head``
+    matches ``n_heads`` in ``baselines.csv`` and ``block_latency.csv``. Match full names, not
+    substrings, in both directions.)
     """
     sessions: set[str] = set()
     for name in _ON_GPU_FILES:
         rows = _read(ROOT / "experiments" / name)
         if rows and "session" in rows[0]:
             sessions |= {r["session"] for r in rows}
-    compile_rows = _on_gpu("latency/on-gpu/compile_sessions.csv")
-    with_head = {r["session"] for r in compile_rows if r.get("git_head", "").strip()}
-    # Exact column name, never a substring: `n_heads` contains "head".
-    carriers = sorted(
-        name
-        for name in _ON_GPU_FILES
-        if (rows := _read(ROOT / "experiments" / name)) and "git_head" in rows[0]
+    # Exact column names, never substrings, and EVERY known spelling of the same fact.
+    _SPELLINGS = ("commit", "git_head")
+    carriers: dict[str, str] = {}
+    covered: dict[str, dict[str, str]] = {}
+    for name in _ON_GPU_FILES:
+        rows = _read(ROOT / "experiments" / name)
+        if not rows or "session" not in rows[0]:
+            continue
+        for col in _SPELLINGS:
+            if col in rows[0]:
+                carriers[name] = col
+                for r in rows:
+                    if r[col].strip():
+                        covered.setdefault(name, {})[r["session"]] = r[col].strip()
+    per_table = {n: set(v) & sessions for n, v in covered.items()}
+    union = set().union(*per_table.values()) if per_table else set()
+    # Do the two tables agree where they overlap? A union of disagreeing sources is not evidence.
+    names = sorted(covered)
+    overlap = set(covered[names[0]]) & set(covered[names[1]]) & sessions
+    agree = all(
+        covered[names[0]][s].startswith(covered[names[1]][s])
+        or covered[names[1]][s].startswith(covered[names[0]][s])
+        for s in overlap
     )
+    # One canonical commit per session, then compare at a common length. The two carriers record
+    # the SAME commit at DIFFERENT SHA lengths, so a naive set over both tables counts each
+    # overlapping session twice and returns 52 for 28 sessions -- a "distinct commits" figure
+    # larger than the session count, which is the tell that two spellings are being double-counted.
+    canonical = {s: min((t[s] for t in covered.values() if s in t), key=len) for s in union}
+    width = min(len(v) for v in canonical.values())
+    commits = {v[:width] for v in canonical.values()}
     env_heads = {
         json.loads((ROOT / "experiments" / d / "on-gpu/env.json").read_text())["git_head"]
         for d in ("bug_injection", "latency", "portability")
     }
     return {
         "curated sessions": len(sessions),
-        "of those, with a recorded commit": len(sessions & with_head),
-        "with none anywhere": sorted(s.split("-")[1] for s in sessions - with_head),
-        "and those commits are all distinct": len({r["git_head"] for r in compile_rows})
-        == len(with_head),
-        "only one curated table carries the column": carriers,
+        "placeable in the tree's history": len(union),
+        "with no commit under any spelling": sorted(s.split("-")[1] for s in sessions - union),
+        "carriers, by exact column name": dict(sorted(carriers.items())),
+        "coverage per carrier": {n: len(v) for n, v in sorted(per_table.items())},
+        "the two carriers overlap on this many sessions": len(overlap),
+        "...and agree on every one of them": agree,
+        "distinct commits over the placeable sessions": len(commits),
         "the three env.json git_heads are ONE shared curation commit": len(env_heads) == 1,
     }
 
@@ -3220,14 +3250,23 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.5",
     ),
     (
-        "Host B provenance: 29 curated sessions, only 24 placeable in the tree's history",
+        "Host B provenance: 28 of 29 sessions placeable, from two columns that agree",
         _on_gpu_provenance_coverage,
         {
             "curated sessions": 29,
-            "of those, with a recorded commit": 24,
-            "with none anywhere": ["023650", "024012", "031522", "040353", "041620"],
-            "and those commits are all distinct": True,
-            "only one curated table carries the column": ["latency/on-gpu/compile_sessions.csv"],
+            "placeable in the tree's history": 28,
+            "with no commit under any spelling": ["041620"],
+            "carriers, by exact column name": {
+                "latency/on-gpu/compile_sessions.csv": "git_head",
+                "latency/on-gpu/qkv_g4_g5.csv": "commit",
+            },
+            "coverage per carrier": {
+                "latency/on-gpu/compile_sessions.csv": 24,
+                "latency/on-gpu/qkv_g4_g5.csv": 28,
+            },
+            "the two carriers overlap on this many sessions": 24,
+            "...and agree on every one of them": True,
+            "distinct commits over the placeable sessions": 28,
             "the three env.json git_heads are ONE shared curation commit": True,
         },
         "Sec.5.2",
