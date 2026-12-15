@@ -2033,12 +2033,15 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "log.jsonl') for l in open(p) if 'check' in json.loads(l).get('cmd','')))\"",
     ),
     (
-        "Sec.5.5's T8 is n = 6 and an expansion is in flight (filed as T9 on the GPU box). For "
-        "whoever updates it: at 5 seeds per arm a 5/5-vs-0/5 split gives Fisher p = 0.0079 and at "
-        "8 it gives 0.000155, so the expanded sample can settle this -- and if it does, Sec.5.5's "
-        "'not significant at 0.05' sentence and Table 6c BOTH change, together with the abstract. "
-        "Do not pool the new seeds with these six if max_tokens was raised: that is a changed knob",
-        'python3 -c "from report.check_numbers import _fisher; print(_fisher(5,0,0,5))"',
+        "Sec.5.5's G4-in-the-loop contrast stops at 6 seeds per arm because the BUDGET stopped "
+        "it, not because the curve flattened. The two sessions' own account deltas sum to "
+        "$0.231805 of a $0.25 ceiling ($0.094070 + $0.137735); the account total moved "
+        "$0.295023 over the whole span, but that includes other sessions and is NOT this "
+        "experiment's bill. A further arm was cancelled for funding. At 8 seeds per arm the "
+        "same split would give Fisher p = 0.000155; we do not have those runs and quote that "
+        "only as a power note",
+        "cat gpu/out/20261215-034029-DESKTOP-B4P9GC3/agentws/credits.json "
+        "gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/credits.json",
     ),
 ]
 

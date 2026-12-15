@@ -15,12 +15,13 @@
 % run G4 the gates look like a 5-mutant advantage, and on silicon they are a 3-mutant one.
 % Never merge the two tables, and never quote 12-vs-7 as a gate-stack result.
 %
-% THE 3/3-vs-0/3 AGENT RESULT (Tab.6c) IS n = 6 AND p = 0.100. It is the strongest-looking number
-% in the paper and it is not significant. Every sentence that states it also states its n, on
-% purpose. Do not promote it to the abstract's first claim, do not pool its runs with the 96-run
-% matrix (max_steps and target_gate differ), and do not say the agent "iterated on" or "repaired"
-% a mismatch: per shape binding it repaired 0 of the 5 it was shown, and 5 of 6 trajectories
-% ended worse. Its two arms are also confounded with how much the model reasons -- see Sec.5.5.
+% THE 5/6-vs-0/6 AGENT RESULT (Tab.6c) IS n = 12 AND p = 0.015. It clears 0.05 and it is still the
+% number most likely to be over-read. Every sentence that states it also states its n, on purpose.
+% Do not pool its runs with the 96-run matrix (max_steps and target_gate differ), do not pool it
+% with session 034029 (that session's 6 runs ARE seeds 1-3 of this one), and do not say the agent
+% "iterated on" or "repaired" a mismatch: per shape binding it repaired 0 of the 7 it was shown,
+% and 8 of 10 trajectories ended worse. The p is significant; the MECHANISM is confounded with how
+% much the model reasons (7,729 vs 15,499 reasoning tokens per call) -- see Sec.5.5.
 
 \documentclass[sigconf,nonacm,10pt]{acmart}
 
@@ -74,10 +75,11 @@ fusion plan whose generated CUDA is byte-identical to a correct kernel's, a drop
 that executes, differs from the control, and passes both G4 and G5, and a missing zero-pad we had
 \emph{predicted} G4 would catch. Over 96 agent runs, an off-the-shelf coding agent authored a PKIR
 region admitted through G3 in 64; 45\% of the documents a tests-only loop admitted at G3 are
-rejected at G1 by the full stack. In a further six runs --- the only ones in which a hardware
+rejected at G1 by the full stack. In a further twelve runs --- the only ones in which a hardware
 difftest ever ran \emph{inside} the loop --- the full stack yielded kernels that executed correctly
-in 3 of 3 and a tests-only loop in 0 of 3, with the sample size stated because $p = 0.100$ at
-$n = 6$ is not significance. The negatives are stated as such: the kernel-versus-graph
+on an RTX 3070 in 5 of 6, against 0 of 6 for a tests-only loop whose every document reached
+execution and computed the wrong numbers ($p = 0.015$). The loop was shown seven hardware
+mismatches over those runs and repaired none of them. The negatives are stated as such: the kernel-versus-graph
 ablation is a \textbf{null result} for a structural reason we name, the only defensible speedup is
 $1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
 binding and is 1.6$\times$ \emph{slower} than eager, the whole attention block now lowers but
@@ -139,8 +141,9 @@ facts; template lowerings own the realization; and an ordered gate stack decides
 at one shape on one GPU --- and reports parity at a second shape and launch overhead at a third,
 rather than a geomean over the three. It does not claim an end-to-end fused attention block --- all
 six regions lower and G4 then rejects the block --- nor a kernel-versus-graph result, a Trainium
-speedup, a sound equivalence checker, or that gates measurably improve an agent loop's hit rate:
-the one experiment that could test the last of those is six runs at $p = 0.100$. Each negative is
+speedup, or a sound equivalence checker. Where it does claim that the gate set changes what an
+agent loop produces on hardware, the claim rests on twelve runs whose mechanism is confounded with
+the model's own token budget, and the section says so. Each negative is
 localized to a table row with the artifact's own reason string, because a project whose
 contribution is \emph{sound admission} cannot afford a number it cannot defend.
 
@@ -878,8 +881,9 @@ v2                   & \code{unfused} & 30 & 24 (80\%) & 0 & 6 \\
 
 \smallskip
 {\footnotesize Fisher two-tailed $p = \mathbf{0.015}$. One run per arm wrote \emph{no document at
-all}; excluding both --- the separation \S\ref{sec:portability} already makes for E3's no-document
-runs --- it is 5/5 versus 0/5 and $p = \mathbf{0.008}$. We lead with the inclusive figure. Both
+all}; excluding both --- the same separation the cross-check paragraph makes for its two
+no-document rows --- it is 5/5 versus 0/5 and $p = \mathbf{0.008}$. We lead with the inclusive
+figure. Both
 arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps} 6, identical
 \code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the gate set.
 Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and \emph{contains} the
@@ -1194,12 +1198,13 @@ experiment 4 comes out null for a structural reason rather than a statistical on
 no multiplicity correction; only the device contrast would survive one. The prompt arms are a
 natural experiment, not a randomized one: v1 and v2 runs are separated by when they were created,
 and 8 of the 56 v2 rows are labelled \code{v2-inferred} from a timestamp rather than observed
-in-process. The one session in which a real difftest ran inside the loop is \textbf{six runs}, its
-$p$ is $0.100$, its two arms differ in a way that also changes how much the model reasons --- so the
-gate set and a token-budget death are confounded at that sample size --- and all three
-\code{tests-only} runs ended on the abort rather than on a mismatch they declined to fix. It changes
-the \emph{kind} of claim available, from ``the loop has never seen a mismatch'' to ``the loop has
-seen five and repaired none''; it does not establish a rate, and we have not treated it as one. One
+in-process. The one session in which a real difftest ran inside the loop is \textbf{twelve runs} at
+$p = 0.015$, and significance is the weakest thing about it: its two arms differ in a way that also
+changes how much the model reasons, so the gate set and a token-budget death remain confounded at any
+sample we can buy, and all five \code{tests-only} runs that produced a document ended on the abort
+rather than on a mismatch they declined to fix. What it changes is the \emph{kind} of claim
+available, from ``the loop has never seen a mismatch'' to ``the loop has seen seven and repaired
+none''; it does not establish a rate, and we have not treated it as one. One
 provenance caveat on the baseline itself: the ``536 in-loop checks, 0 mismatches'' figure is read
 from the 96 run trees, which \code{.gitignore} excludes, so unlike almost everything else in this
 paper it is not pinned by a committed file --- only the post-run probe view is. We verified it over
@@ -1262,12 +1267,13 @@ nothing but located diagnostics, authored 64 admissible regions in 96 attempts, 
 tests-only-admitted documents the static gates then reject. That is the result.
 
 One further session is worth isolating, because it is the only one in which a difftest against real
-hardware ran inside the agent loop: with the full stack the agent produced correct kernels in 3 of 3
-runs and under a tests-only loop in 0 of 3, all three of the latter executing and computing the wrong
-numbers. At $n = 6$ that is $p = 0.100$ and we say so in the same breath. The durable finding from it
-needs no test: across the preceding 536 in-loop checks the agent had never once been told its kernel
-ran and was wrong, and when five such rejections finally reached it, it repaired none of them and
-most of its submissions got worse. Execution feedback arriving late is not a substitute for a
+hardware ran inside the agent loop: with the full stack the agent produced correct kernels in 5 of 6
+runs and under a tests-only loop in 0 of 6, every tests-only document that existed executing and
+computing the wrong numbers. At $n = 12$ that is $p = 0.015$, and we report the $n$ beside it because
+the same contrast read $p = 0.100$ on the first six runs. The durable finding from it needs no test
+at all: across the preceding 536 in-loop checks the agent had never once been told its kernel ran and
+was wrong, and when seven such rejections finally reached it, it repaired none and 8 of its 10 shape
+trajectories got worse. Execution feedback arriving late is not a substitute for a
 diagnostic arriving early, and that is the thing this architecture is for.
 
 The matching negative is equally the result, and three parts of it are corrections to numbers this

@@ -229,9 +229,26 @@ host-independent, so these numbers transfer; they are *this* host's, and the box
 | before PKIR v0.2 | rejected at G1, 4x `S-UNSUPPORTED` | — | all 4, and the IR could not express them |
 | v0.2 constructs | **admitted** | exit 2, 4x `L-TEMPLATE` | `attn`, `merge`, `norm`, `split` |
 | `b537da9` (`sdpa.py`) | admitted | exit 2, **3x** `L-TEMPLATE` | `merge`, `norm`, `split` |
+| `9c939c0` (`layout` + `L-UNSUPPORTED` arm), `8e9d683` (`rmsnorm`) | admitted | exit 2, **1x** `L-TEMPLATE` | `norm` only — and not for want of a template |
+| `V-EQUIV` (G2 symbolic equivalence) | **rejected at G2** | — | scaffold's deepest admitted gate is now **G1** |
+| the above **plus the agent's one-document pin** | admitted | **admitted, exit 0** | none — all six regions emit `.cu` |
 
-`b537da9` is the first CUDA template for a non-linear region in this project. The remaining three are
-in flight.
+`b537da9` was the first CUDA template for a non-linear region in this project; `9c939c0` and
+`8e9d683` finished the set at five, with a real `L-UNSUPPORTED` fall-through so the dispatcher stops
+answering for regions it does not cover.
+
+**The last two rows are the interesting ones, and they say opposite-looking things.** The scaffolded
+block went *backwards* (G2 → G1) while the pinned block went *forwards* (G3 admitted, all six
+regions). Both are the same fact: the unpinned RMSNorm divisor is now caught at G2 by symbolic
+equivalence instead of at G3 by a template's body check. Same defect, one gate earlier, with the
+repair named in the message (*"its argument is 64x the reference's: divide the reduced sum by D,
+declaring `assume: ["D == <length>"]`"*). A gate row moving backwards is not always a regression —
+here it is the stack getting stricter, and the pinned document proves the lowering never broke.
+
+**Standing caution, earned three times over.** The gate that reports this one divisor has moved
+`G1 S-UNSUPPORTED` → `G3 L-TEMPLATE` → `G2 V-EQUIV`, and the defect has never moved. This track has
+now had to correct the same sentence in `experiments/latency/block_latency.py` three times. **Cite
+the divisor, not the gate, unless the gate has just been measured.**
 
 **A trap worth recording, because this track fell into it once.** `src/nomad/lowering/cuda/split_merge.py`
 is **committed and exports the same `match` / `lower` pair as the other templates — and changes
@@ -242,6 +259,13 @@ nothing yet**, because `template_for` has no arm that reaches it and `TEMPLATES`
 So **"the module is committed" is not the flip condition; "the dispatcher routes to it" is.** For
 `sdpa.py` the two coincided and this track briefly treated file presence as the signal. It does not
 generalise, and the honest check is the one above: build a workspace and count the groups.
+
+*(Since resolved: `split_merge.py` **is** wired now — `TEMPLATES` lists it as `layout` and
+`template_for` has a positive arm that reaches it, landed at `9c939c0`. The trap above is kept
+because the lesson outlived the instance, and because the same mistake recurred twice more in
+different costumes: see §9b, where a verified G3 admission was treated as a prediction that G4 would
+run, and the gate-vs-divisor caution above. The pattern is always the same — a fact measured at one
+layer, reported as a fact about the next.)*
 
 ## 4. Experiment 3 reproduces across hosts
 

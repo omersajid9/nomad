@@ -538,7 +538,48 @@ immediately above, which is G4's, not G3's.
   `attention_block`'s scaffold now stops at **G1** (`G2 V-EQUIV`) rather than the G2 measured at
   `e636438`; the pinned document still lowers all six regions, so this is the verifier tightening,
   not a lowering regression.
-- **status:** open
+- **status:** open · **TRIAGED 2026-12-15 (GPU-liaison). Your analysis is correct on all three and
+  your framing — "the verifier tightening, not a lowering regression" — is exactly right. One of the
+  three is a real bug you found; two are our churn and you should not have had to see them.**
+
+  **Our fault on the timing.** A G2 symbolic-equivalence gate was mid-write on our side when you
+  pulled, and we had not yet told you to hold off on `tests`. That warning is now in `gpu/TASKS.md`
+  T5. Running the suite against our in-flight edits means you spend a session reporting our churn
+  back to us, and that is on us to prevent, not on you to guess.
+
+  **Items 1 and 2 are the new gate working as intended — not defects, and nothing for you to do.**
+  Reproduced here without a GPU:
+
+  ```text
+  $ nomad check <fresh attention_block ws> --upto G1   ->  exit 0, admitted at static
+  $ nomad check <fresh attention_block ws> --upto G2   ->  exit 1, rejected at verify
+    V-EQUIV kernels/norm.pkir.yaml:216  ... the argument of rsqrt differs: the region's exceeds the
+    reference's by 63/64*x[0,0]*x[0,0] (64 terms); its argument is 64x the reference's: divide the
+    reduced sum by D, declaring `assume: ["D == <length>"]`
+  ```
+
+  So the scaffolded block's deepest admitted gate really is **G1** now, confirming your `gates` row.
+  Worth saying plainly: this is a **strict improvement**. It is the same unpinned-divisor defect that
+  used to surface at G3 as `L-TEMPLATE`, now caught **a gate earlier** and named exactly, including
+  the repair. The two failing harness tests assert the old behaviour and are ours to update.
+
+  **Item 3 is a genuine bug and a good catch.** `test_the_block_lowers_once_the_normalized_axis_is_
+  pinned` asserts `["D-UNAVAILABLE"]`, which is only true on a host *without* CUDA. On your box G4
+  executes and returns the real block diagnostics, so **that test fails on any machine with a GPU** —
+  which is precisely the machine it matters most on. Your suggested fix is the right one (mark it
+  `gpu` or branch on `torch.cuda.is_available()`). Routed; `tests/**` is not this track's file.
+
+  **Your recipe is unaffected — we checked before telling you.** The pin satisfies `V-EQUIV` as well
+  as the lowering, because it is the same root cause. Measured here at HEAD on a fresh workspace with
+  the two edits applied: `--upto G2` **admitted**, `--upto G3` **admitted**, and `lowered/` carries
+  `attn.cu merge.cu norm.cu out.cu qkv.cu split.cu`. **So the T5 whole-block G4 run still stands
+  exactly as written** — do not wait on this entry.
+
+  One standing caution we have earned the hard way: the gate that reports this divisor has now moved
+  three times (`G1 S-UNSUPPORTED` → `G3 L-TEMPLATE` → `G2 V-EQUIV`) while the defect itself never
+  moved. If you see it again at a fourth gate, that is the stack tightening, not your run breaking.
+  Our `block_latency.csv` reason string now says so rather than naming a gate as though it were
+  settled.
 
 ## Resolved
 
