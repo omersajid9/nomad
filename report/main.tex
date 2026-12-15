@@ -319,59 +319,20 @@ overwritten into each other. They answer the same question on different hardware
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
 tables and exits non-zero on drift --- \textbf{146 figures, all matching} at the time of writing,
-including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
-exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
-into \code{experiments/}; for those the script reads the committed session directory by its pinned
-session id --- including each run's raw \code{log.jsonl}, because for the agent session the summary
-table and the log disagree about what the loop saw and only the log answers the question the section
-asks. It also compares the curated \code{experiments/} copy
-against the raw \code{results/} copy and reports any divergence rather than preferring whichever
-agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
-further 20 figures come from running a tool, or from raw runner output
-that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
-the command that reproduces each, and are a review step rather than an automated one.
+including the Fisher exact tests of \S\ref{sec:agent}, recomputed by exact enumeration rather than
+restated. A further 20 come from running a tool or from runner output \code{.gitignore} excludes;
+those are listed in the script's \code{UNCHECKABLE} table beside the command that reproduces each,
+and are a review step rather than an automated one.
 
-\paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
-GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,
-so an \code{sm86} kernel reaches G4 and stops at \code{D-UNAVAILABLE}. Trainium itself is now fully
-live here. \code{nki.runtime}'s ``\emph{only shipped for amd64 Linux}'' \code{ImportError} was
-misleading --- the host met every condition it names --- and collapsed three separate gaps into one
-message: \code{nrtpy} was not a declared dependency of \code{nki}, \code{libnrt.so.1} was not on the
-loader path, and the system \code{libnrt~2.34.10} was too old for \code{neuronx-cc~2.29}'s NEFF
-feature bit~31, which fails only at \code{nrt\_load}. That last one passes every \emph{static}
-availability probe, which is why \code{lowering/nki/runtime.py} gates on a \code{selfcheck()} that
-compiles and runs a tiny kernel instead ($\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ against
-exactly $0.0$ for the same kernel under \code{nki.simulate}, so the two oracles stay
-distinguishable).
-
-\paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
-\code{torch 2.15.0+cu132}, under WSL2. The runner records
-\code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
-\code{sm86.yaml} describes --- and seven sessions at seven different commits are curated into
-\code{experiments/*/on-gpu/}. G0--G3 are host-independent, so a disagreement between an
-\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one,
-and every \code{on-gpu/} directory carries its session's \code{git\_head} so a reader can tell
-which. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
-
-\paragraph{The G4 tolerance is derived, not chosen.}
-\label{sec:tolerance}
-The fused RMSNorm$\rightarrow$QKV region failed its own G4 on first contact with silicon: 3
-elements of 393{,}216, $\mathrm{max\_abs\_err} = 0.125$. The question ``is the kernel wrong or is
-the test wrong?'' was settled by derivation rather than by trying constants. A tensor-core
-realization must round the normalized activation into an f16 MMA operand, costing an absolute
-error proportional to the \emph{operands} --- which therefore survives undiminished when the dot
-product cancels, exactly where $\mathrm{rtol}\,|\mathrm{ref}|$ contributes nothing. The floor is
-$(u_{16} + \gamma_K(u_{32}))\max_{ij}\sum_k |h_{ik}||w_{jk}|$, one extra fp32 GEMM of the operand
-magnitudes, and it is \emph{per shape binding} and operand-dependent, not a constant. At
-$128\times1024\times3072$ the GPU measured \textbf{0.34662}, and the kernel's own
-$\mathrm{max\_abs\_err}$ of 0.125 is \textbf{0.36 of that bound} --- so the bound was not fitted to
-the failure, which a constant chosen to go green would have sat just above.
-The three elements that missed the old $2\times10^{-2}$ sit at $|\mathrm{ref}| \le 0.282$ against
-$\mathrm{rms}\,|\mathrm{ref}| = 31.3$ and $\max|\mathrm{ref}| = 154.875$: cancelled dot products.
-The plain \code{single} linear pattern takes no floor --- its operands arrive from memory already
-in f16, so it has no such term --- and its G4 rows are byte-identical before and after the change.
-Source: \code{docs/tolerances.md};
-\code{gpu/out/20261215-031522-*/fused-difftest-evidence.log}.
+\textbf{Host A} is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}:
+\code{nvcc} exists, so G3 emits CUDA and PTX, but an \code{sm86} kernel reaches G4 and stops at
+\code{D-UNAVAILABLE}. Trainium itself is now fully live here, on silicon. \textbf{Host B} is an RTX
+3070, compute capability 8.6, 46 SMs, under WSL2, with seven sessions at seven different commits
+curated into \code{experiments/*/on-gpu/}; each carries its session's \code{git\_head}, so a
+disagreement at the host-independent gates G0--G3 is a code difference rather than a hardware one.
+Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}). Appendix
+\ref{sec:methodfull} gives both hosts in full, the checker's treatment of uncurated sessions, and
+\S\ref{sec:tolerance}'s derivation of the G4 tolerance.
 
 \subsection{E2: gates versus tests}
 \label{sec:gatestudy}
@@ -491,65 +452,21 @@ both and hashing). So the kernel the GPU box ran at G4 and G5 is, byte for byte,
 portable document produces, and the portability claim reaches execution rather than stopping at the
 lowering.
 
-The rows above it are the honest part, and they are a finding rather than noise. \emph{The
-scaffold our own harness emits is not portable}, for two reasons the gates name precisely. It puts
-the matmul accumulator in \code{tier: register}; \code{trn2}'s register file is 256\,B of 32-bit
-scalars per engine sequencer, against the 16{,}384\,B the accumulator needs, so G1 rejects with
-\code{S-CAPACITY} quoting both numbers. And it keys \code{placement} by \code{sm86}, so G1 rejects
-with \code{S-PLACEMENT} naming the target and listing the keys present. Re-running the legacy
-document against \code{trn2} ourselves reproduces exactly the five diagnostics the report cap
-allows:
+The rows above the headline are the honest part, and a finding rather than noise: \emph{the scaffold
+our own harness emits is not portable}, and G1 says why in its own numbers --- a matmul accumulator
+in \code{tier: register} against \code{trn2}'s 256\,B per engine sequencer where it needs
+16{,}384\,B (\code{S-CAPACITY}), and a \code{placement} keyed by \code{sm86} (\code{S-PLACEMENT}).
+That is the capability gate working rather than an abstraction leaking.
 
-{\small
-\begin{verbatim}
-S-CAPACITY    /buffers      register footprint 16384 B exceeds
-              memory_tiers.register.capacity_bytes 256 B
-S-CAPABILITY  /buffers/A/tier  'shared' is not a memory_tiers
-              name or role on device 'trn2'; memory_tiers offers
-              hbm (global), sbuf (scratch), psum (accumulator),
-              register (register)
-S-CAPABILITY  /buffers/B/tier  ...
-S-CAPABILITY  /buffers/C/tier  ...
-S-PLACEMENT   /placement    placement has no entry for the target
-              device 'trn2' and no 'default' entry; found ['sm86']
-\end{verbatim}}
-
-\noindent That is the capability gate working, not an abstraction leak: every message names a
-DeviceSpec key and a PKIR pointer, and none names a vendor instruction. The ladder's real content
-is therefore \emph{``one file, zero PKIR edits, provided the region was authored portably in the
-first place''} --- and the cost of not having been is two files and one PKIR edit, paid once.
-
-\paragraph{Trainium correctness is measured on silicon.} G4 on \code{trn2} executes the compiled
-NEFF on an attached NeuronCore, and the oracle block says so:
-\code{\{runner: nrtpy on an attached NeuronCore, execution: device, simulated: false\}}. Over three
-shapes it reports \code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (\textbf{0 of
-393{,}216} elements mismatched), $0.0625$ at the ragged $1000\times1000\times3000$ (0 of
-3{,}000{,}000), and $2.44\times10^{-4}$ at $1\times64\times64$ (0 of 64). ($0.0625$ is one f16 ULP
-at the output magnitude; the closeness rule is relative, which is why zero elements are mismatched.)
-The CPU oracle has not been retired --- it is the only oracle on a machine with no devices, and the
-mutation study depends on it --- and the two are deliberately distinguishable: the same kernel
-returns $\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ on the device and exactly $0.0$ under
-\code{nki.simulate}, because the simulator is bit-exact where the device's transcendental unit
-approximates. Source: \code{experiments/trn2\_device/\{g4\_difftest.csv, gates.json,
-environment.json\}}.
-
-\paragraph{Trainium timing is measured, and its speedup column is still \code{null}.} G5 on
-\code{trn2} now reports \code{timing\_source: \{estimated: false, measured: true, source:
-nrtpy-device-benchmark\}}: 9.0936\,ms at $128\times1024\times3072$, 73.2606\,ms at
-$1000\times1000\times3000$ and 0.0243\,ms at $1\times64\times64$, each the mean of 20 iterations
-after 5 warmups, with run-to-run standard deviations of 0.0012, 0.0035 and 0.00037\,ms.
-\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap: there is no
-device-side baseline to divide by --- \code{torch-neuronx} is not installed --- and a host-side
-eager number measured on the CPU is not a Trainium number. The first shape achieves 88.56\,GFLOP/s.
-The installed compiler ships its own peak for the part
-(\code{nki/compiler/ncc\_driver.py}: $128\times128\times2\times2.4\times10^{9}$ =
-78.64\,TFLOP/s per NeuronCore, with \code{neuronx-cc~2.29.16866.0}), which is a vendor-shipped
-figure from a version-pinned artifact rather than published documentation, and we record it with
-that provenance. \textbf{We do not quote the ratio as a result.} The lowered \code{trn2} kernel is a
-staged $64\times64\times32$ tiled GEMM written to be \emph{checkable}, not tuned for the PE array;
-a utilization headline would undersell the portability claim and oversell the kernel as an attempt
-at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately empty, so the
-cost model still produces no roofline at all.
+\textbf{Trainium is now measured on silicon, both halves.} G4 on \code{trn2} executes the compiled
+NEFF on an attached NeuronCore and reports \textbf{0 mismatched at all three shape bindings}; G5
+times it at \textbf{9.0936 / 73.2606 / 0.0243\,ms}. \textbf{The \code{speedup} column stays
+\code{null}} --- there is no device-side eager baseline to divide by, and a CPU eager number is not
+a Trainium number, so we publish the measurement without a ratio. \code{trn2.yaml}'s
+\code{cost.peak\_flops} is deliberately empty, so the cost model produces no roofline at all, and
+the kernel is a $64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
+Appendix~\ref{sec:e3detail} carries the five reproduced diagnostics and both measurements in
+full.
 
 \subsection{E1: block latency and the cost model}
 \label{sec:e1}
@@ -903,6 +820,136 @@ Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+
+\subsection{E3 in full}
+\label{sec:e3detail}
+
+The non-portable scaffold\'s diagnostics as our own harness reproduces them, and the Trainium
+correctness and timing measurements behind \S\ref{sec:portability}.
+
+The rows above it are the honest part, and they are a finding rather than noise. \emph{The
+scaffold our own harness emits is not portable}, for two reasons the gates name precisely. It puts
+the matmul accumulator in \code{tier: register}; \code{trn2}'s register file is 256\,B of 32-bit
+scalars per engine sequencer, against the 16{,}384\,B the accumulator needs, so G1 rejects with
+\code{S-CAPACITY} quoting both numbers. And it keys \code{placement} by \code{sm86}, so G1 rejects
+with \code{S-PLACEMENT} naming the target and listing the keys present. Re-running the legacy
+document against \code{trn2} ourselves reproduces exactly the five diagnostics the report cap
+allows:
+
+{\small
+\begin{verbatim}
+S-CAPACITY    /buffers      register footprint 16384 B exceeds
+              memory_tiers.register.capacity_bytes 256 B
+S-CAPABILITY  /buffers/A/tier  'shared' is not a memory_tiers
+              name or role on device 'trn2'; memory_tiers offers
+              hbm (global), sbuf (scratch), psum (accumulator),
+              register (register)
+S-CAPABILITY  /buffers/B/tier  ...
+S-CAPABILITY  /buffers/C/tier  ...
+S-PLACEMENT   /placement    placement has no entry for the target
+              device 'trn2' and no 'default' entry; found ['sm86']
+\end{verbatim}}
+
+\noindent That is the capability gate working, not an abstraction leak: every message names a
+DeviceSpec key and a PKIR pointer, and none names a vendor instruction. The ladder's real content
+is therefore \emph{``one file, zero PKIR edits, provided the region was authored portably in the
+first place''} --- and the cost of not having been is two files and one PKIR edit, paid once.
+
+\paragraph{Trainium correctness is measured on silicon.} G4 on \code{trn2} executes the compiled
+NEFF on an attached NeuronCore, and the oracle block says so:
+\code{\{runner: nrtpy on an attached NeuronCore, execution: device, simulated: false\}}. Over three
+shapes it reports \code{max\_abs\_err} $= 0.0625$ at $128\times1024\times3072$ (\textbf{0 of
+393{,}216} elements mismatched), $0.0625$ at the ragged $1000\times1000\times3000$ (0 of
+3{,}000{,}000), and $2.44\times10^{-4}$ at $1\times64\times64$ (0 of 64). ($0.0625$ is one f16 ULP
+at the output magnitude; the closeness rule is relative, which is why zero elements are mismatched.)
+The CPU oracle has not been retired --- it is the only oracle on a machine with no devices, and the
+mutation study depends on it --- and the two are deliberately distinguishable: the same kernel
+returns $\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ on the device and exactly $0.0$ under
+\code{nki.simulate}, because the simulator is bit-exact where the device's transcendental unit
+approximates. Source: \code{experiments/trn2\_device/\{g4\_difftest.csv, gates.json,
+environment.json\}}.
+
+\paragraph{Trainium timing is measured, and its speedup column is still \code{null}.} G5 on
+\code{trn2} now reports \code{timing\_source: \{estimated: false, measured: true, source:
+nrtpy-device-benchmark\}}: 9.0936\,ms at $128\times1024\times3072$, 73.2606\,ms at
+$1000\times1000\times3000$ and 0.0243\,ms at $1\times64\times64$, each the mean of 20 iterations
+after 5 warmups, with run-to-run standard deviations of 0.0012, 0.0035 and 0.00037\,ms.
+\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap: there is no
+device-side baseline to divide by --- \code{torch-neuronx} is not installed --- and a host-side
+eager number measured on the CPU is not a Trainium number. The first shape achieves 88.56\,GFLOP/s.
+The installed compiler ships its own peak for the part
+(\code{nki/compiler/ncc\_driver.py}: $128\times128\times2\times2.4\times10^{9}$ =
+78.64\,TFLOP/s per NeuronCore, with \code{neuronx-cc~2.29.16866.0}), which is a vendor-shipped
+figure from a version-pinned artifact rather than published documentation, and we record it with
+that provenance. \textbf{We do not quote the ratio as a result.} The lowered \code{trn2} kernel is a
+staged $64\times64\times32$ tiled GEMM written to be \emph{checkable}, not tuned for the PE array;
+a utilization headline would undersell the portability claim and oversell the kernel as an attempt
+at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately empty, so the
+cost model still produces no roofline at all.
+
+
+\subsection{Methodology in full}
+\label{sec:methodfull}
+
+The two hosts in full, how the checker treats sessions not yet curated into
+\code{experiments/}, and the derivation of the G4 tolerance.
+
+\code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
+tables and exits non-zero on drift --- \textbf{146 figures, all matching} at the time of writing,
+including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
+exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
+into \code{experiments/}; for those the script reads the committed session directory by its pinned
+session id --- including each run's raw \code{log.jsonl}, because for the agent session the summary
+table and the log disagree about what the loop saw and only the log answers the question the section
+asks. It also compares the curated \code{experiments/} copy
+against the raw \code{results/} copy and reports any divergence rather than preferring whichever
+agrees with the paper; two tables diverge as of this writing and neither is ours to re-copy. A
+further 20 figures come from running a tool, or from raw runner output
+that \code{.gitignore} excludes; those are listed in the script's \code{UNCHECKABLE} table beside
+the command that reproduces each, and are a review step rather than an automated one.
+
+\paragraph{Host A, \code{trn2}.} A \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA
+GPU}: \code{nvcc} exists, so G3 emits CUDA and PTX, but \code{torch.cuda.is\_available()} is false,
+so an \code{sm86} kernel reaches G4 and stops at \code{D-UNAVAILABLE}. Trainium itself is now fully
+live here. \code{nki.runtime}'s ``\emph{only shipped for amd64 Linux}'' \code{ImportError} was
+misleading --- the host met every condition it names --- and collapsed three separate gaps into one
+message: \code{nrtpy} was not a declared dependency of \code{nki}, \code{libnrt.so.1} was not on the
+loader path, and the system \code{libnrt~2.34.10} was too old for \code{neuronx-cc~2.29}'s NEFF
+feature bit~31, which fails only at \code{nrt\_load}. That last one passes every \emph{static}
+availability probe, which is why \code{lowering/nki/runtime.py} gates on a \code{selfcheck()} that
+compiles and runs a tiny kernel instead ($\mathrm{max\_abs\_err} = 2.03\times10^{-6}$ against
+exactly $0.0$ for the same kernel under \code{nki.simulate}, so the two oracles stay
+distinguishable).
+
+\paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
+\code{torch 2.15.0+cu132}, under WSL2. The runner records
+\code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
+\code{sm86.yaml} describes --- and seven sessions at seven different commits are curated into
+\code{experiments/*/on-gpu/}. G0--G3 are host-independent, so a disagreement between an
+\code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one,
+and every \code{on-gpu/} directory carries its session's \code{git\_head} so a reader can tell
+which. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
+
+\paragraph{The G4 tolerance is derived, not chosen.}
+\label{sec:tolerance}
+The fused RMSNorm$\rightarrow$QKV region failed its own G4 on first contact with silicon: 3
+elements of 393{,}216, $\mathrm{max\_abs\_err} = 0.125$. The question ``is the kernel wrong or is
+the test wrong?'' was settled by derivation rather than by trying constants. A tensor-core
+realization must round the normalized activation into an f16 MMA operand, costing an absolute
+error proportional to the \emph{operands} --- which therefore survives undiminished when the dot
+product cancels, exactly where $\mathrm{rtol}\,|\mathrm{ref}|$ contributes nothing. The floor is
+$(u_{16} + \gamma_K(u_{32}))\max_{ij}\sum_k |h_{ik}||w_{jk}|$, one extra fp32 GEMM of the operand
+magnitudes, and it is \emph{per shape binding} and operand-dependent, not a constant. At
+$128\times1024\times3072$ the GPU measured \textbf{0.34662}, and the kernel's own
+$\mathrm{max\_abs\_err}$ of 0.125 is \textbf{0.36 of that bound} --- so the bound was not fitted to
+the failure, which a constant chosen to go green would have sat just above.
+The three elements that missed the old $2\times10^{-2}$ sit at $|\mathrm{ref}| \le 0.282$ against
+$\mathrm{rms}\,|\mathrm{ref}| = 31.3$ and $\max|\mathrm{ref}| = 154.875$: cancelled dot products.
+The plain \code{single} linear pattern takes no floor --- its operands arrive from memory already
+in f16, so it has no such term --- and its G4 rows are byte-identical before and after the change.
+Source: \code{docs/tolerances.md};
+\code{gpu/out/20261215-031522-*/fused-difftest-evidence.log}.
 
 
 \subsection{The gate stack in full}

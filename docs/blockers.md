@@ -20,7 +20,7 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B7 | 4 of 6 attention-block regions `S-UNSUPPORTED` | fixing | GRAPH-OPEN | G1 wrongly answers "is there a template"; that is a G3 question. |
 | B8 | The **fused** region is not portable | **partly resolved** | PORTABLE-FUSED | Placement is portable now (1 file changed, 0 PKIR edits, `S-PLACEMENT` gone). It still stops at G1 `S-CAPACITY` on trn2, and that part is **not** a portability leak — see §B8. |
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
-| B10 | The paper has never been typeset | external | — | No LaTeX toolchain on this node. Do not claim "5 pages" until it builds. |
+| B10 | The paper has never been typeset | **external, partly worked around** | — | Still true: no LaTeX on this node, and conda's `texlive-core` ships binaries with **no macro tree** and a `fmtutil` that aborts on a missing `mktexlsr.pl`, so it cannot typeset at all. **Do not claim a page count.** But the words→pages factor is now *measured*, not folklore — acmart's CTAN package ships `samples/sigconf.pdf`, a real render of the real class, and `pdftotext` gives **~937 words/page for dense body, 560–805 for float pages, and only ~423 on page 1** because the title block takes a third of it. 5 pp. ≈ **3,100–4,200 words**; we had been assuming ~1,050/page, optimistic by 12–27%. See §B10. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
 | B13 | A PKIR document is pinned to one shape binding | **partly resolved** | CUDA-BLOCK / BINDING-SELECT | `kernel_doc_for_binding` now emits one document per binding — all six block regions × both `block_v0` bindings pass G0–G3 and compile, against four binding-2 refusals before. Plan-level selection of them is BINDING-SELECT's. What is left for v0.4 is the expressiveness that would make one document do (first instance: portability-contract §10.6) — see §B13. |
 
@@ -288,3 +288,42 @@ Three properties worth keeping when this is wired into plan selection:
 
 What remains a v0.4 item is only the expressiveness: the IR still cannot say "divide by the axis I
 just reduced", so this takes N documents where one would do.
+
+## B10 — the page count is still unmeasured, but the conversion factor is not
+
+Two separate things, and only one of them is blocked.
+
+**Still blocked: we cannot typeset `report/main.tex` here.** There is no `pdflatex`, `xelatex`,
+`lualatex`, `tectonic`, `latexmk` or `kpsewhich` on this node, and `acmart.cls` is not in the repo.
+Conda's `texlive-core` looks like a fix and is not: it installs the binaries but **no macro tree**
+(`kpsewhich latex.ltx` finds nothing, no `.fmt` files exist), and its `fmtutil`/`mktexfmt` abort
+immediately because the package omits `mktexlsr.pl`. Shimming that only moves the failure to a
+missing `TeXLive::TLUtils`. Running the official `install-tl` was blocked by the sandbox, correctly —
+it runs a downloaded installer. **So no page count in this repo is measured, and none may be
+claimed.** The remaining routes are a host-admin install here or a build on the GPU box.
+
+**Not blocked: how many words fit on an acmart page.** acmart's CTAN distribution ships
+`samples/sigconf.pdf`, a real render of the real class at letter size, and `pdftotext` is available:
+
+```text
+sigconf.pdf  —  6 pages, 612x792 pts, 4,598 words total
+  p1 (title block + abstract + body start)   423
+  p2 (float-heavy)                           805
+  p3 (dense body)                            863
+  p4 (float-heavy)                           560
+  p5 (dense body)                            981
+  p6 (dense body)                            966
+```
+
+**Dense body text runs ~937 words/page; float-bearing pages 560–805; page 1 yields only ~423**
+because the title block takes a third of it. So 5 pp. ≈ `423 + 4 pages at 560–937` ≈ **3,100–4,200
+words**, against the ~1,050/page we had been assuming — **optimistic by 12–27%**.
+
+This is a *calibration*, not a render: one six-page sample with a different float density from ours.
+Quote it as an estimate and say so, every time. It is strictly better than the folklore figure it
+replaces and strictly worse than building the PDF.
+
+**The budget this implies** assumes 5 pages of body with references excluded and appendices
+unlimited, which is what naming ASPLOS imports — `docs/proposal.pdf` says only *"Final report (ASPLOS
+acmart, 5 pp.)"* and does not say what counts. **If that reading is wrong the plan changes**, because
+on the strict reading nothing fits without deleting measured results.
