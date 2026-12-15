@@ -1813,6 +1813,14 @@ def _block_g5() -> dict[str, object]:
         for r in rows
         if r["region"] == "attn" and r["binding"] == "D=1024" and r["speedup"]
     )
+    # norm is keyed on kernel_ms, NOT speedup: it has no torch reference, so filtering it the way
+    # the two above are filtered would yield an empty list and make `min()` raise.
+    norm_large = [
+        float(r["kernel_ms"]) for r in rows if r["region"] == "norm" and r["binding"] == "D=1024"
+    ]
+    norm_small = [
+        float(r["kernel_ms"]) for r in rows if r["region"] == "norm" and r["binding"] == "D=256"
+    ]
     return {
         "every row admitted at timing on device": {
             (r["verdict"], r["gate"], r["oracle_execution"], r["timing_measured"]) for r in rows
@@ -1831,7 +1839,24 @@ def _block_g5() -> dict[str, object]:
         # about.
         "counted rows per session, sorted": sorted(int(s["counted"]) for s in per_session.values()),
         "reasons rows are excluded": sorted(excluded),
-        "norm has never been timed": not any(r["region"] == "norm" and r["speedup"] for r in rows),
+        # This key used to read "norm has never been timed" while testing for the absence of a
+        # SPEEDUP -- the predicate was right and the name asserted something stronger and false.
+        # `norm` IS timed: all 8 rows carry a device `kernel_ms` with `timing_measured: true`.
+        # What it lacks is a `torch` reference, so there is nothing to divide by. The body said
+        # "never timed" in seven places, which understated our own measurement; a missing baseline
+        # is not a missing number. Both halves are returned so the distinction cannot collapse.
+        "norm has never been COMPARED (no speedup)": not any(
+            r["region"] == "norm" and r["speedup"] for r in rows
+        ),
+        "...but norm IS timed, in every one of its rows": all(
+            r["kernel_ms"] and r["timing_measured"] == "True" for r in rows if r["region"] == "norm"
+        ),
+        # Sec.A.1 now quotes norm's device timings, so they are pinned at the precision quoted. Two
+        # decimal widths because the bindings differ by an order of magnitude: rounding D=256 to
+        # four decimals collapses its range to one repeated value, which prints as "0.0306--0.0306"
+        # and reads as a transcription error rather than as a 0.1% spread.
+        "norm kernel_ms at D=1024": (round(min(norm_large), 4), round(max(norm_large), 4)),
+        "norm kernel_ms at D=256": (round(min(norm_small), 6), round(max(norm_small), 6)),
         "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
         "attn at D=1024 below 1.0 in EVERY session": max(attn_large) < 1.0,
         # Equality, not containment, and the reason is a drift this check did not catch: the paper
@@ -2994,7 +3019,10 @@ CHECKS: list[tuple[str, object, object, str]] = [
                 "no torch reference for this region",
                 "timing harness error",
             ],
-            "norm has never been timed": True,
+            "norm has never been COMPARED (no speedup)": True,
+            "...but norm IS timed, in every one of its rows": True,
+            "norm kernel_ms at D=1024": (0.1399, 0.1429),
+            "norm kernel_ms at D=256": (0.030586, 0.030618),
             "qkv at D=1024 within 0.8432--0.8465": True,
             "attn at D=1024 below 1.0 in EVERY session": True,
             "attn at D=1024 spans exactly 0.5574--0.8012": True,

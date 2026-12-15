@@ -2270,3 +2270,125 @@ Analogous to E2 fix (pin control passes under `full` arm at `timing`):
 
 **Status:** Routed to coordinator for guard addition  
 **Compare:** E2 control admission (195d660), baseline geomeans (953cf2b), E1 coverage distribution (953cf2b)
+
+
+---
+
+## §20: Absence over unavailable action (new defect class)
+
+**Found:** 2026-12-15, E4 audit follow-up  
+**Type:** New defect class - absence claim over impossible action  
+**Severity:** High (can read as strong evidence when it's vacuous)  
+**Instance:** graph.yaml writes (withdrawn in 1585ecf)
+
+**The defect class:** An absence ("never X", "0 of N did X", "did not X") may be:
+1. **MEASUREMENT:** X was possible, didn't happen → evidence of behavior  
+2. **TAUTOLOGY:** X was impossible → guaranteed, not evidence
+
+An absence over an impossible action is NO evidence but reads identically to a strong result.
+
+### Confirmed instance: graph.yaml writes
+
+**Original claim (body, line 1217):** "not one of the 96 runs wrote `plan.yaml` or `graph.yaml` ... the agent did not merely decline the one extra action — **it never touched the graph-level surface at all**."
+
+**check_numbers.py docstring:** Called the `graph.yaml` zero **"the stronger one"** (line 657-662).
+
+**Reality:** `driver.py` allowlist is `^(plan\.yaml|kernels/[A-Za-z_][A-Za-z0-9_.-]*\.pkir\.yaml)$`
+
+**Proof by execution** — `parse_updates` given one file block per path (fenced as `text`, not
+`python`: ruff formats Python blocks inside markdown and CI runs it over the whole repo, so an
+aligned-comment block in a ```python fence fails `ruff format --check`; the nested YAML fences in
+those string literals also confuse the markdown parser):
+
+```text
+parse_updates(<a file block for "plan.yaml">)                  -> OK
+parse_updates(<a file block for "graph.yaml">)                 -> AgentError, ENDS THE RUN
+parse_updates(<a file block for "kernels/qkv_proj.pkir.yaml">) -> OK
+```
+
+**No number of runs could ever have produced a `graph.yaml` write.** That zero is guaranteed by construction and says nothing about what the agent chose. The zero that IS evidence is `plan.yaml`'s, because `plan.yaml` is the first alternative in the allowlist — the action was reachable and went unused.
+
+**The half that read as the stronger finding was the vacuous half, and it flattered us.**
+
+**Status:** Withdrawn from paper (1585ecf), check pinned with negative probes (plan.yml, subdir/plan.yaml)
+
+### How it was found
+
+GPU-LIAISON asked the right question for E4's null result: *"What would distinguish 'agent never wrote it' from 'we never looked where it would have written it'?"*
+
+Three proposed explanations for 0 writes:
+1. `files_written` tracking broken for `plan.yaml` (detector failure)
+2. Agent wrote it but harness looked in wrong place (location failure)  
+3. `files_written` only captures kernel files (scope failure)
+
+All three aimed at the DETECTOR. But the detector is sound: `apply_updates` records every accepted path with no filtering, and 64 runs wrote `kernels/qkv_proj.pkir.yaml` (proves tracking works).
+
+**The real defect was one level upstream:** the CAPABILITY was missing. `graph.yaml` not on allowlist → `parse_updates` raises `AgentError` → run ends → `graph.yaml` impossible.
+
+### Method refinement (not correction)
+
+**Previous approach:** "Would we have detected it?" (check the detector)
+
+**Refined approach:** **"Was it possible?"** FIRST, then "would we detect it?"
+
+An absence over an impossible action is no evidence, but reads like strong evidence. The prior question prevents the conflation.
+
+### Signatures to hunt
+
+1. **Explicit absences:** "never", "not one", "0 of N", "did not", "declined", "left untouched"  
+   → For each: identify action, check if CODE permits it (allowlist, schema, gate ordering, enum)
+
+2. **Agent/gate restraint claims:** "Agent did not X" is only evidence if X was available. "Gate G never fired" — was G reachable on that path?
+
+3. **Capability claims as absences:** "no run needed fallback", "no case required repair"
+
+4. **Configuration constraints making actions impossible:**
+   - `tests-only` skips G1 and G2 (reports `not-applicable`) → G1/G2 codes impossible under tests-only
+   - `--target-gate G3` stops before G4 → G4+ codes impossible
+   - Write allowlist excludes paths → those paths impossible
+
+### Method: execute the predicate
+
+**Don't just read the regex — RUN it.** Coordinator executed `parse_updates` to prove `graph.yaml` fails. Reading `_ALLOWED` regex shows it's not there, but executing the check PROVES the behavior.
+
+For allowlists: test against actual values  
+For gate ordering: trace which gates are reachable on each path  
+For schemas: test edge cases that should fail
+
+### Comparison to other defect families
+
+**Single-table reflex family** (§17, column aliasing): looked in one place, missed another  
+**Absence over unavailable action** (§20, this entry): claimed as restraint, was impossible
+
+Both are about COVERAGE:
+- Single-table reflex: incomplete search (missed a column/table)
+- Unavailable action: searching the wrong space (action not in possibility set)
+
+**This one is sharper** because it inverts the claim's direction: single-table reflex understates (missed a source), unavailable action overstates or misdirects (cites impossible as restraint).
+
+### Why it matters
+
+**An absence over an impossible action reads as strong evidence when it's vacuous.**
+
+- "Agent never wrote `graph.yaml`" sounds like restraint  
+- Reality: agent CAN'T write it (not on allowlist)  
+- Claim flatters us: looks like agent showed discipline when really it was blocked
+
+**NULL results are especially vulnerable** because absence is their nature. A positive result has artifacts to check; a null is asserted by absence, and absence is what this project keeps getting wrong.
+
+**Coordinator's guidance:** "A check that something did not happen passes trivially if the instrument looking for it was pointed at the wrong place." Generalized: a claim that something did not happen is vacuous if the action was not possible.
+
+### Related findings
+
+- E2 control admission (§19/195d660): NULL result needs prerequisite (control passes)
+- E4 graph.yaml (this entry/1585ecf): NULL result cited impossible action
+- Both: NULL results need their prerequisites made explicit
+
+### Implementation note
+
+The guard reads allowlist from driver.py SOURCE via `ast`, not by importing. First version imported and failed (check_numbers.py runs where nomad not installed). Plus driver.py loads `.env` at import — a verification script must never import code that reads secrets. A checker that reads secrets to verify a regex has the wrong dependency.
+
+**Found by:** GPU-LIAISON asking "was it possible?" after E4 audit  
+**Fixed in:** 1585ecf (withdrawn from main.tex, check pinned)  
+**Check count:** 155 → 156  
+**Method lesson:** Ask "was it possible?" before "did we detect it?"

@@ -1247,6 +1247,40 @@ record their commit") as EXACT against `compile_sessions.csv`. That sentence no 
 was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
 as a statement about the project it is the very error being corrected. Disregard it.
 
+### ⚠️ "`norm` never timed" was false in seven places — it was timed every time, and we hid it
+
+The absence sweep's one open item, and it turned out to be a real error **against our own evidence**.
+`norm` carries a device `kernel_ms` in **all eight** of its `block_g5.csv` rows (4 sessions × 2
+bindings), `timing_measured: true`, and it reproduces:
+
+```text
+D=1024   0.139930 -- 0.142909 ms   spread 2.130%
+D=256    0.030586 -- 0.030618 ms   spread 0.103%
+```
+
+What `norm` has never had is a **`torch` reference**, so there is nothing to divide by: no speedup,
+no geomean contribution. **A missing baseline is not a missing number.** The paper said "never
+timed", "timed 0 of 4", "still untimed in every session" in seven places, and I repeated it in this
+file and in three briefs.
+
+`check_numbers.py` had the same split: the key read `"norm has never been timed"` while the
+predicate tested for the absence of a *speedup*. **The predicate was right and the name asserted
+something stronger and false** — the third time today a guard's prose and its code disagreed, and the
+prose was always the wrong half. Both facts are now returned side by side so the distinction cannot
+collapse again, and the two timing ranges are pinned at the precision the paper quotes.
+
+**One knock-on, caught before it became a contradiction.** The paper calls `qkv`'s 0.4% band "the
+tightest reproducing figure in this paper". `norm` at `D=256` reproduces to **0.1%** — tighter. The
+claim was about a *speedup* and `norm`'s is a raw timing, so it was never wrong, but publishing
+`norm`'s number would have made it read wrong. Scoped to "the tightest reproducing **speedup**",
+which is what it always meant. **Adding a true number can falsify a neighbouring sentence that was
+also true; the superlative is the thing to re-check whenever new evidence lands.**
+
+**Also fixed: the liaison's §20 broke CI.** A ```python fence with aligned comments fails
+`ruff format --check`, which runs over the whole repo including markdown — the trap `tmp/ci_gate.sh`
+documents at the top. Re-fenced as ```text. The gate caught it before the push, which is what it is
+for.
+
 ### ⚠️⚠️ E4 was citing an IMPOSSIBLE action as agent restraint — withdrawn from the paper
 
 The body said: *"not one of the 96 runs wrote `plan.yaml` or `graph.yaml` … the agent did not merely
