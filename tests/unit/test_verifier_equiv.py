@@ -793,6 +793,40 @@ def test_a_difference_carrying_a_max_is_declined_rather_than_reported() -> None:
     assert "not injective" in result.reason
 
 
+def test_a_difference_carrying_two_opaque_factors_is_declined_rather_than_reported() -> None:
+    """The paper's third declared incompleteness, asserted as a *consequence* and not a degree.
+
+    `test_transcendentals_are_injective_and_opaque` pins `opaque_degree` itself; this pins what the
+    degree is *for*. `rsqrt(acc) * rsqrt(acc)` is a real difference from the linear reference and
+    the check still declines it, because settling it needs `rsqrt(Q)*rsqrt(Q) = 1/Q` -- an identity
+    mixing a transcendental with the polynomial part, which uninterpreted comparison does not know.
+    A skip is never a pass (agent-contract §7), so the difference is not lost, only deferred to G4.
+    """
+
+    def mutate(data: dict) -> None:
+        data["body"].insert(
+            2,
+            {"elementwise": {"role": "mma", "src": "acc", "dst": "acc", "op": "rsqrt"}},
+        )
+        data["body"].insert(
+            3,
+            {
+                "elementwise": {
+                    "role": "mma",
+                    "src": "acc",
+                    "dst": "acc",
+                    "op": "mul",
+                    "operand": "acc",
+                }
+            },
+        )
+
+    result = report("qkv_proj", mutate)
+    assert result.status == "skipped", result.reason
+    assert "opaque" in result.reason, result.reason
+    assert not result.diagnostics, "a skip must not also report the difference it declined to judge"
+
+
 def test_overlapping_in_place_rectangles_are_declined() -> None:
     """A step whose source and destination are shifted views of one buffer has no element order."""
 

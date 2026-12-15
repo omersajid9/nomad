@@ -37,7 +37,10 @@ values* and the real bug class -- `rsqrt(mean + eps)` against `rsqrt(mean) + eps
 rather than guessed. What uninterpreted comparison cannot settle is an identity that mixes a
 transcendental with the polynomial part (`rsqrt(Q)*rsqrt(Q) = 1/Q`, `exp(a)*exp(b) = exp(a+b)`), so
 a product term carrying **more than one** opaque factor is reported as outside the class and
-**skipped**, never reported as a difference. Where both expressions are opaque-free -- every
+**skipped**, never reported as a difference. `Algebra.opaque_degree` counts every non-element
+atom, so a `max` counts here too -- it is declined in its own right above, and this check runs
+first, which is why its message names all three kinds. Where both expressions are opaque-free --
+every
 `linear` region -- a difference is exact polynomial disequality over the rationals and carries no
 caveat at all.
 
@@ -1779,7 +1782,8 @@ def _compare(
                 continue
             if max(alg.opaque_degree(got), alg.opaque_degree(want)) > 1:
                 raise Skip(
-                    f"{name}{list(index)} multiplies two transcendental results in one term, "
+                    f"{name}{list(index)} multiplies two opaque results in one term -- a "
+                    f"transcendental, a reciprocal by a non-constant or a `max` -- "
                     f"which uninterpreted comparison cannot settle"
                 )
             if alg.has_max(got) or alg.has_max(want):

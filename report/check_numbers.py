@@ -1332,6 +1332,70 @@ def _admission_path_is_fail_closed() -> dict[str, object]:
     }
 
 
+def _v_equiv_declared_incompleteness() -> dict[str, object]:
+    """Sec.3 and Appendix: V-EQUIV's three incompletenesses, pinned as a SOURCE fact.
+
+    This was one of the numbers this file declined to verify, and auditing it found the paper
+    describing a NARROWER skip class than the code has. Sec.3 said "more than one opaque
+    *transcendental* factor"; ``Algebra.opaque_degree`` counts every atom whose payload kind is not
+    ``elem``, which is ``exp``, ``rsqrt``, a reciprocal by a non-constant AND a ``max``.
+    Understating
+    your own incompleteness is the failure mode Sec.4 is about, so the paper now names all three
+    kinds and ``equiv.py``'s own Skip message does too -- it had said "two transcendental results",
+    which is wrong for ``recip*recip``.
+
+    What is pinned here is the structure a refactor could silently break; the CONSEQUENCE (a
+    degree-2
+    difference is declined rather than reported) is asserted by
+    ``test_a_difference_carrying_two_opaque_factors_is_declined_rather_than_reported``, which the
+    sibling degree test did not cover -- it pinned the degree and left the use of it to a comment.
+
+    The ordering fact matters and is not cosmetic: the degree gate runs BEFORE ``has_max``, so a
+    term
+    with two ``max`` factors is declined by this branch and reads its message, which is why the
+    message has to name ``max``.
+    """
+    source = (ROOT / "src/nomad/verifier/equiv.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    degree = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "opaque_degree"
+    )
+    gate = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.If) and "opaque_degree" in ast.dump(node.test)
+    )
+    raised = gate.body[0]
+    message = ast.dump(raised)
+    return {
+        "opaque_degree counts every non-element atom, so a max counts too": (
+            '!= "elem"' in ast.get_source_segment(source, degree)
+        ),
+        "the threshold is more than one opaque factor in one product term": (
+            "> 1" in ast.get_source_segment(source, gate.test)
+        ),
+        "a difference above the threshold raises Skip, so it is never reported": (
+            isinstance(raised, ast.Raise)
+            and isinstance(raised.exc, ast.Call)
+            and getattr(raised.exc.func, "id", None) == "Skip"
+        ),
+        "its message names all three opaque kinds": all(
+            kind in message for kind in ("transcendental", "reciprocal", "max")
+        ),
+        "the degree gate runs before the has_max decline": (
+            source.index("opaque_degree(got)") < source.index("has_max(got)")
+        ),
+        "dtype, a declared dtype and the final rounding are all the identity": (
+            "are all treated as the identity" in source
+        ),
+        "agreement is decided for one shape, not proved for every shape": (
+            "not a proof for every shape" in source
+        ),
+    }
+
+
 def _ablation_t10_crosscheck() -> dict[str, object]:
     """Sec.5.5: T10's 12 final documents re-gated through the full static stack, token-free.
 
@@ -4331,6 +4395,20 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.3",
     ),
     (
+        "V-EQUIV declares three incompletenesses, and the opaque set includes max",
+        _v_equiv_declared_incompleteness,
+        {
+            "opaque_degree counts every non-element atom, so a max counts too": True,
+            "the threshold is more than one opaque factor in one product term": True,
+            "a difference above the threshold raises Skip, so it is never reported": True,
+            "its message names all three opaque kinds": True,
+            "the degree gate runs before the has_max decline": True,
+            "dtype, a declared dtype and the final rounding are all the identity": True,
+            "agreement is decided for one shape, not proved for every shape": True,
+        },
+        "Sec.3",
+    ),
+    (
         "T10 re-gated: 12 of 12 rejected at G1, 60 S-CAPABILITY, one defect in four spellings",
         _ablation_t10_crosscheck,
         {
@@ -4873,13 +4951,18 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "cat results/runs/pilot-03/log.jsonl results/runs/pilot-03/diagnostics/latest.json",
     ),
     (
-        "nomad explain V-OOB / V-EQUIV strings quoted in Sec.3",
+        "nomad explain V-OOB / V-EQUIV strings quoted in Sec.3. HAND-VERIFIED 2026-12-15: V-OOB's "
+        "quoted clause matches the live output verbatim. V-EQUIV's three incompletenesses all "
+        "match equiv.py, but Sec.3 had narrowed the third to a 'transcendental' factor when "
+        "opaque_degree counts a reciprocal and a max as well -- paper and Skip message both fixed, "
+        "and the structure is now pinned by the V-EQUIV check above rather than left to a reader",
         "nomad explain V-OOB ; nomad explain V-EQUIV ; nomad explain V-DEADLOCK",
     ),
     (
         "27 diagnostic codes: P-* 2, S-* 10, V-* 4, L-* 7, D-* 4. V-EQUIV is no longer a "
         "reserved code: src/nomad/verifier/equiv.py implements it, check.py wires it into "
-        "G2, and tests/unit/test_verifier_equiv.py is 42 passing tests",
+        "G2, and tests/unit/test_verifier_equiv.py is 53 passing tests (the paper quotes no "
+        "number here; this one is context and was stale at 42)",
         "grep -rhoE '\"[PSVLD]-[A-Z-]+\"' src/nomad --include=*.py | sort -u | wc -l",
     ),
     (

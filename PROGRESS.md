@@ -1,6 +1,33 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 23:59 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-16 00:40 · **Deadline:** 2026-12-18
+
+## Latest: the paper understated one of its own incompletenesses, and it is now pinned
+
+Continuing the audit of the 21 numbers `check_numbers.py` declines to verify — the only place a
+stale figure can hide under a green run. Two items cleared, one of them a real defect.
+
+- **Neuron suite re-measured: 66 passed, 4 skipped — unchanged.** `main.tex:1018` is current. The 4
+  skips are all `tests/nki/test_nki_device.py` wanting a `nki.runtime` binding this env lacks.
+- **`nomad explain V-OOB` matches the paper verbatim.** The quoted clause "an absent diagnostic is
+  not a proof of safety" is the tool's own sentence, word for word.
+- **`V-EQUIV`'s three declared incompletenesses all match `equiv.py` — but §3 described a NARROWER
+  skip class than the code has.** The paper said a product with more than one opaque
+  *transcendental* factor is skipped; `Algebra.opaque_degree` counts every non-element atom, which
+  is `exp`, `rsqrt`, a reciprocal by a non-constant **and** a `max`. Understating your own
+  incompleteness is exactly the failure mode §4 is about, so this was fixed rather than argued.
+- **The tool's own Skip message had the same flaw** — "multiplies two transcendental results", which
+  is wrong for `recip*recip` or `max*max`. It now names all three kinds. Nothing asserted the old
+  string, which is part of why it drifted.
+- **The missing assertion.** `test_transcendentals_are_injective_and_opaque` pinned `opaque_degree`
+  and left the *use* of it to a code comment. New test asserts the consequence: a `rsqrt*rsqrt`
+  difference is **declined, with no diagnostic**, so a skip is never a pass. Suite 561 → **562**.
+- **Converted from UNCHECKABLE to checked: 165 → 166.** New `_v_equiv_declared_incompleteness()`
+  pins the structure a refactor could break silently — the non-element atom count, the `> 1`
+  threshold, that the branch `raise`s `Skip`, that its message names all three kinds, and that the
+  degree gate runs **before** `has_max` (which is why the message has to mention `max` at all).
+- **One stale figure in the aid itself**, same class as the earlier 840-vs-887: it recorded
+  `test_verifier_equiv.py` as "42 passing tests"; it is **53**. The paper quotes no number there.
 
 ## Latest: the tightest number in the paper was a coincidence, and it is withdrawn
 
