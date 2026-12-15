@@ -157,7 +157,8 @@ def test_the_emitted_device_source_compiles_for_sm86(group_id: str, tmp_path: Pa
     lower = lower_rmsnorm if group_id == "norm" else lower_layout
     ptx = compile_ptx(lower(doc, SM86), tmp_path / f"{group_id}.ptx")
     assert ptx.is_file() and ptx.stat().st_size > 0
-    assert ".visible .entry" in ptx.read_text(encoding="utf-8")
+    # the kernel lives in an anonymous namespace, so its PTX entry is local, not `.visible`
+    assert ".entry" in ptx.read_text(encoding="utf-8")
 
 
 @needs_nvcc
@@ -185,7 +186,7 @@ def replay_split(qkv: torch.Tensor, shape: BlockShape, tile_m: int, tile_k: int)
     heads = [
         torch.full((shape.batch, shape.n_heads, shape.seq, tile_k), float("nan")) for _ in range(3)
     ]
-    writes = torch.zeros_like(heads[0], dtype=torch.int32)
+    writes = [torch.zeros_like(heads[0], dtype=torch.int32) for _ in range(3)]
     for bn in range(shape.batch * shape.n_heads):
         b, h = bn // shape.n_heads, bn % shape.n_heads
         for bm in range(-(-shape.seq // tile_m)):
@@ -202,7 +203,7 @@ def replay_split(qkv: torch.Tensor, shape: BlockShape, tile_m: int, tile_k: int)
                 for row in range(tile_m):
                     if s0 + row < shape.seq:  # mask: true
                         heads[part][b, h, s0 + row, :] = staged[row]
-                        writes[b, h, s0 + row, :] += 1
+                        writes[part][b, h, s0 + row, :] += 1
     return (*heads, writes)
 
 
@@ -223,8 +224,9 @@ def test_the_split_index_map_is_the_reference_head_split() -> None:
     q, k, v, writes = replay_split(qkv, SHAPE, tile_m=64, tile_k=SHAPE.head_dim)
     for got, expected, name in zip((q, k, v), want, "qkv", strict=True):
         assert torch.equal(got, expected), name
-    # Every element written exactly once: no gap left at the ragged edge, no element written twice.
-    assert int(writes.min()) == 1 and int(writes.max()) == 1
+    # Every element written exactly once: no gap at the ragged edge, no element written twice.
+    for part, counts in enumerate(writes):
+        assert int(counts.min()) == 1 and int(counts.max()) == 1, part
     assert not torch.isnan(q).any() and not torch.isnan(k).any() and not torch.isnan(v).any()
 
 
@@ -294,7 +296,7 @@ def test_pad_and_mask_guard_the_same_axis_in_both_templates() -> None:
     assert "const bool ok = m0 + r < M && k0 + col < K;  // pad: zero" in norm
     assert "if (m0 + r < M && k0 + c < K) y[" in norm
     # the mean divides by the pinned extent, not by the staged tile width
-    assert "sq[r] / 1024.0f" in norm and "/ BK" not in norm
+    assert "float ms = sq[r] / 1024.0f;" in norm
 
 
 def test_the_rmsnorm_numerics_are_the_reference_obligations() -> None:
@@ -378,9 +380,15 @@ def test_a_layout_tile_k_off_the_copy_chunk_is_refused() -> None:
 
     doc = copy.deepcopy(scaffold("split"))
     doc["tile"]["k"] = 60
+    with pytest.raises(LoweringError) as stride:
+        lower_layout(doc, SM86)
+    assert stride.value.pointer == "/buffers/Ts/stride/0"  # tile.k + 8 is off the chunk too
+
+    doc["buffers"]["Ts"]["stride"] = [64, 1]  # a conforming stride isolates the tile itself
     with pytest.raises(LoweringError) as info:
         lower_layout(doc, SM86)
-    assert info.value.pointer in ("/tile/k", "/buffers/Ts/shape")
+    assert info.value.code == "L-TEMPLATE"
+    assert info.value.pointer == "/tile/k"
 
 
 def test_the_block_inputs_the_templates_will_be_handed_are_the_shapes_they_declare() -> None:

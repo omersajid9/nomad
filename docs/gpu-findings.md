@@ -454,3 +454,95 @@ Verified with `tmp/gpu-liaison/verify_t8.py` (scratch, not committed), which rea
 run, keys the event on a `cmd: check` record whose `codes` contain `D-MISMATCH` and reports the next
 check for the same run, checks spend against both the ceiling and the expected range, and scans every
 artifact for an API-key-shaped string. The key scan over all 96 existing runs is clean.
+
+## 10. T8: the loop finally saw a mismatch. It did not repair one.
+
+Session `20261215-034029-DESKTOP-B4P9GC3` at `e636438`, 6 runs, `qkv_proj` on `sm86`,
+`graph/full` and `graph/tests-only` × 3 seeds. **The baseline in §9 is broken: 8 real `D-MISMATCH`
+events, against 0 in the previous 536 checks.** For the first time the loop was told that its kernel
+compiled, ran, and computed the wrong numbers.
+
+The headline split is real and is the result the project wanted:
+
+| arm | admitted | deepest | G4 |
+|---|---|---|---|
+| `graph/full` | **3 of 3** | G4, then `final_gate=timing` | passed, `mismatched: 0` at all three bindings |
+| `graph/tests-only` | **0 of 3** | G3 | rejected, `D-MISMATCH` in all three runs |
+
+Arm comparability checked and **clean**: all six runs carry `target_gate=G5`,
+`driver_sha256=a913070cbb60e2fa` (the same value this track recorded in the pre-flight),
+`model=deepseek/deepseek-v4.1-flash-1214`, `prompt_arm=v2-measured`, `max_steps=6`,
+`max_tokens=32768`. The arms differ only in the gate set. Spend `cost_usd` 0.051558 /
+`provider_cost_usd` 0.078337 against a $0.25 ceiling, and no API-key-shaped string in any artifact.
+
+### Three corrections to how this result was first read
+
+**1. The agent never repaired a mismatch. Not once.** This is the one that matters, and the summary
+columns cannot show it. Reading `D-MISMATCH` code *counts* across submissions suggests `tests-only`
+s1 went "three failing bindings to two" and therefore fixed one. Per-binding, from `log.jsonl`:
+
+| run | sub | `128x1024x3072` | `1000x1000x3000` | `1x64x64` |
+|---|---|---|---|---|
+| s1 | 2 | 326,104 / 393,216 | 2,467,931 / 3,000,000 | 28 / 64 |
+| s1 | 5 | 302,506 | **2,514,776 (worse)** | **OK** |
+| s2 | 2 | 305,838 | 2,830,852 | OK |
+| s2 | 4 | 391,625 | 2,935,916 | 4 / 64 |
+| s2 | 5 | **393,017 (worst)** | **2,941,103 (worst)** | **64 / 64 (all wrong)** |
+| s2 | 8 | 311,791 | 2,847,277 | OK |
+| s3 | 1 | 300,514 | 2,838,371 | OK |
+| s3 | 4 | **300,936 (worse)** | **2,839,660 (worse)** | OK |
+
+The only binding ever repaired is **`1x64x64`** — the 64-element toy this very document already says
+is "recorded, never quoted". Both *real* bindings ended **worse than they started in all three
+runs**. s2 is the clearest: it degraded for three consecutive submissions, reaching 393,017 of
+393,216 elements wrong, then returned to roughly its opening state. `max_abs_err` is `inf` or
+`3.4028234663852886e+38` (exactly `FLT_MAX`) throughout — these kernels emit overflow garbage, not
+a near-miss being refined. So "the agent iterated on real numeric feedback and corrected it" is not
+supported. What is supported: **the agent received the feedback and failed to act on it usefully.**
+
+A note on method, because this track got it wrong first: my own verifier initially scored 4 of 8
+events as "repaired" because it compared each mismatch to the *next check*, and the next check is
+usually at an earlier gate (`parse`, `lower`) after a resubmission. A clean `parse` says nothing
+about the numbers. Scoring a repair requires following to the next check that actually **reached
+difftest**. Corrected, the count is **0 of 8**.
+
+**2. The `agent-error` is the reasoning-only abort, and it fired in 3 of 3 `tests-only` runs.** Not
+a loop ending on a mismatch it could not repair — all three ended on
+`model returned no content (a reasoning-only response); raise max_tokens or use a content-first
+model`. These are very different claims and the distinction is the difference between "the agent
+tried and failed" and "the loop died".
+
+**3. The G4 pass in the `full` arm is real, but the tolerance is not in the artifact.** The three
+`full` runs genuinely reached and passed difftest with non-null counts — `mismatched: 0` at
+393,216 / 3,000,000 / 64 elements, `max_abs_err` 0.0625 / 0.0625 / 0.0, matching every other session's
+`qkv_proj` G4 numbers exactly. But every `ShapeResult` in this session records **`atol: None,
+rtol: None`**. The pass is corroborated by the error magnitudes being the familiar fp16 ulp, not by
+the artifact stating what it compared at.
+
+### The confound, stated plainly because it weakens the causal claim
+
+The abort is **not independent of the arm**. Reasoning tokens per API call: `full` **6,264**,
+`tests-only` **15,457** — 2.5×, against a 32,768 cap. The plausible mechanism is that the difftest
+rejection payload (300k+ mismatch counts across three bindings, `inf` errors) induces far more
+reasoning than a static diagnostic does, and the model then spends its whole budget reasoning and
+returns no content.
+
+If that is right, the `tests-only` 0 of 3 is **jointly** caused by the absent static gates *and* by
+the loop dying on a budget limit that the difftest feedback itself provokes. At n=3 these cannot be
+separated, and the obvious fix — raising `max_tokens` — changes a knob and so stops the new seeds
+pooling with these. That tension is real and is not resolved here.
+
+### What can honestly be claimed
+
+Defensible: *with the full gate stack the agent produced numerically correct kernels on real
+hardware in 3 of 3 runs; under a tests-only loop, 0 of 3 — all three reached execution and were
+numerically wrong.* Fisher exact two-tailed **p = 0.10 at n = 6**: directionally exactly as the
+thesis predicts, **not significant at 0.05**.
+
+Not defensible without the caveats above: that the agent *corrected* anything on difftest feedback,
+or that the gate set alone explains the split.
+
+The genuinely new fact, and it needs no statistics: **a difftest rejection from real hardware reached
+an agent loop for the first time in this project, and the loop's response to it was to get worse.**
+That is an argument for gates that catch defects *before* execution, which is the proposal's claim —
+but it is an argument about what execution feedback fails to do, not about what it provides.

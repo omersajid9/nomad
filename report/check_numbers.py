@@ -229,9 +229,7 @@ def _fisher(a: int, b: int, c: int, d: int) -> float:
         return math.comb(r1, x) * math.comb(r2, z) / math.comb(n, c1)
 
     observed = point(a)
-    total = sum(
-        p for x in range(min(r1, c1) + 1) if (p := point(x)) <= observed * (1 + 1e-9)
-    )
+    total = sum(p for x in range(min(r1, c1) + 1) if (p := point(x)) <= observed * (1 + 1e-9))
     return min(1.0, total)
 
 
@@ -355,7 +353,10 @@ def _agent_admission_did_not_move() -> tuple[str, str, float]:
     return (
         f"{_admitted(v1)}/{len(v1)}",
         f"{_admitted(v2)}/{len(v2)}",
-        round(_fisher(_admitted(v1), len(v1) - _admitted(v1), _admitted(v2), len(v2) - _admitted(v2)), 3),
+        round(
+            _fisher(_admitted(v1), len(v1) - _admitted(v1), _admitted(v2), len(v2) - _admitted(v2)),
+            3,
+        ),
     )
 
 
@@ -608,9 +609,7 @@ def _gpu_parity_is_bimodal() -> tuple[bool, bool, int]:
     (3) how many of the draws sit in the fast ``torch_ms`` cluster.
     If the gap ever closes, the paper's explanation is wrong and this check fires.
     """
-    rows = [
-        r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "128x1024x3072"
-    ]
+    rows = [r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "128x1024x3072"]
     ratios = [float(r["speedup"]) for r in rows]
     torch_ms = [float(r["torch_ms"]) for r in rows]
     straddles = min(ratios) < 1.0 < max(ratios)
@@ -656,11 +655,7 @@ def _gpu_nomad_column_reason() -> bool:
     by the GPU-less host's reason for the same gap. The two tables are empty in the NOMAD column
     for different reasons and both strings are carried.
     """
-    rows = [
-        r
-        for r in _on_gpu("latency/on-gpu/block_latency.csv")
-        if r["status"] == "unavailable"
-    ]
+    rows = [r for r in _on_gpu("latency/on-gpu/block_latency.csv") if r["status"] == "unavailable"]
     return bool(rows) and all("no admitted attention_block workspace" in r["reason"] for r in rows)
 
 
@@ -1299,7 +1294,12 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "E4's two arms started byte-identically: distinct start docs per (start, device)",
         _agent_start_states_identical,
-        {("scratch", "sm86"): 1, ("scratch", "trn2"): 1, ("unfused", "sm86"): 1, ("unfused", "trn2"): 1},
+        {
+            ("scratch", "sm86"): 1,
+            ("scratch", "trn2"): 1,
+            ("unfused", "sm86"): 1,
+            ("unfused", "trn2"): 1,
+        },
         "Sec.5.5",
     ),
     (

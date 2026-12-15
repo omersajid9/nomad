@@ -58,12 +58,22 @@ Skipped -- and a skip is never a pass (agent-contract §7):
   `exp(s - m)` and `exp(s)` are different expressions, so both a region that subtracts the maximum
   and one that does not would be reported against the other spelling of the reference. Rather than
   pick a spelling and reject the other, attention and softmax regions are declined outright.
-* `layout` of kind `split`/`merge`, a `fill` or `mask` of a non-finite value (`-.inf`), a read of
-  an uninitialized buffer element, a read outside an extent that no `pad: zero` excuses, a store
-  outside an extent that no `mask: true` excuses, two blocks writing one output element
-  differently, a plan that declares a `rewrite` (the host-side transform is not modelled), a region
-  whose boundary tensors are not the group's, and any instance too large for the exact-algebra
-  budget.
+* any output element built from a `max`. `max` is commutative and idempotent, which the canonical
+  form handles, but it is *not* injective: `max(a, a + 1)` and `a + 1` are one function and two
+  expressions, so an inequality carrying one is not yet a difference. `exp` and `rsqrt` are
+  injective and are therefore decided.
+* `layout` of kind `split`/`merge`, a `fill`, `mask` or `rescale` of a non-finite value (`-.inf`),
+  a read of an uninitialized buffer element, a read outside an extent that no `pad: zero` excuses,
+  a store outside an extent that no `mask: true` excuses, a step whose source and destination are
+  *overlapping* rectangles of one buffer (the result depends on the element order), two blocks
+  writing one output element differently, a plan that declares a `rewrite` (the host-side transform
+  is not modelled), a region whose boundary tensors are not the group's, and any instance too large
+  for the exact-algebra budget.
+
+Cost, for a gate that runs per region: the tiled GEMM decides in ~0.04 s and the fused
+RMSNorm -> GEMM (whose `assume` pins `K == 1024`, so 32 trips must actually be interpreted) in
+~1.4 s. An instance the budgets decline costs the budget, which is why `MAX_REFERENCE_TERMS` is
+checked from the declared extents before anything is built.
 """
 
 from __future__ import annotations

@@ -60,8 +60,9 @@ Trainium2 (lowered to NKI, compiled to a NEFF, executed on an attached NeuronCor
 file changed --- the DeviceSpec --- and zero PKIR edits. A 13-mutant injected-bug study, run on
 both hosts, finds that on \code{sm86} silicon the full stack catches \textbf{13 of 13} and admits
 0, while a tests-only configuration catches 10 and \textbf{admits 3}: a 3-mutant advantage, not
-the 5 a GPU-less host reports, because three mutants that read as ``undecided'' without a GPU are
-caught by difftest alone with one. The three it admits are the interesting ones --- a mislabeled
+the 5 a GPU-less host reports, because three mutants that read as ``undecided'' without a GPU turn
+out to be caught by difftest alone once there is one. The three it admits are the ones that
+matter --- a mislabeled
 fusion plan whose generated CUDA is byte-identical to a correct kernel's, a dropped store wait
 that executes, differs from the control, and passes both G4 and G5, and a missing zero-pad we had
 \emph{predicted} G4 would catch. Over 96 agent runs, an off-the-shelf coding agent authored a PKIR
@@ -644,14 +645,16 @@ Host & Rows & \code{ok} & \unavail{} \\
 A \code{trn2} & 31 (6 shapes $\times$ 5 impls, $+$\code{GEOMEAN}) & 0 & 31 \\
 B \code{sm86} & 31 (same) & 24 & 7 \\
 \midrule
-\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, every row:} ``no CUDA
+\multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA
 runtime on this host (\code{torch.cuda.is\_available()} is False; this box is a
-\code{trn2.48xlarge} with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.''} \\
+\code{trn2.48xlarge} with no NVIDIA driver). G4/G5 and Compute Sanitizer cannot run here.'' Its
+\code{GEOMEAN} row carries a \emph{second} reason as well, the one below.} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B, the 7 \code{nomad} and
 \code{GEOMEAN} rows:} ``no \code{-{}-run-dir} given: there is no admitted \code{attention\_block}
-workspace to time. The block passes G0--G2; its \code{norm}/\code{split}/\code{merge} groups are
-rejected at G3 with \code{L-TEMPLATE} (no CUDA template covers them yet), so the NOMAD column has no
-implementation to time.''} \\
+workspace to time. PKIR v0.1 lowers only single linear regions
+(\code{norm}/\code{split}/\code{attn}/\code{merge} are \code{S-UNSUPPORTED}), so the NOMAD column has
+no implementation yet.'' \emph{That sentence is now wrong, it is ours rather than the GPU box's, and
+it is carried verbatim anyway --- see the prose.}} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -666,14 +669,20 @@ through G2 and rejected at G3 with \code{L-TEMPLATE} for \code{norm}, \code{spli
 only \code{attn} and the two linear regions lower. So the one remaining gap in E1 is ours, not the
 hardware's.
 
-That G1-versus-G3 attribution is itself a correction we are reporting rather than quietly fixing.
-Earlier drafts of this paper, and the reason string the GPU session carries, said four of the six
-regions are rejected \emph{at G1} with \code{S-UNSUPPORTED}. That stopped being true when PKIR
-gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the online-softmax
-constructs: G1 was answering ``does a backend template exist'', which is G3's question. It now
-admits all six and G3 refuses the three it cannot cover, located at their own files. The committed
-GPU table keeps the sentence its own session wrote; the two copies of that string therefore
-currently differ \emph{by date, not by host}.
+That G1-versus-G3 attribution is itself a correction we are reporting rather than quietly fixing,
+and the reason string in Table~\ref{tab:e1} is the evidence that we did not fix it everywhere.
+Earlier drafts of this paper said four of the six regions are rejected \emph{at G1} with
+\code{S-UNSUPPORTED}, and so does the sentence the GPU copy still carries. That stopped being true
+when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs: G1 was answering ``does a backend template exist'', which is G3's
+question. It now admits all six, and G3 refuses the ones it cannot cover, located at their own
+files. \textbf{The sentence was written by us, not by the GPU box, and it is wrong} --- but it is
+what that session's runner emitted, and \code{experiments/README.md}\,\S5.1 forbids replacing a
+curated session's reason string, so the Host A copy was corrected in the source and the Host B copy
+keeps what it wrote. The two copies of that string differ \emph{by date, not by host}, and a reader
+should check \code{env.json: git\_head} before reading either as a hardware fact. For the same
+reason both wordings name \emph{four} groups: at the commit each was written \code{attn} did not
+lower either, and a fresh run at the time of writing returns three.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
@@ -682,7 +691,7 @@ and emits CUDA through the fused template, covered by 37 unit tests including a 
 accumulates in fp32, \code{eps} is inside the \code{rsqrt}, and the normalized activation rounds to
 f16 exactly once (static footprint from the project's own cost model against \code{sm86.yaml}:
 43{,}584\,B scratch, 49{,}408\,B register). It has now also been \emph{executed}: it is the region
-whose first G4 run produced the three-element miss that §\ref{sec:tolerance} resolves, and it
+whose first G4 run produced the three-element miss that \S\ref{sec:tolerance} resolves, and it
 passes on silicon at the derived floor. It is still not \emph{timed} against a fused baseline.
 
 \paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
