@@ -1283,15 +1283,34 @@ Algorithms* 2nd ed. Lemma 3.1, applied to an operand rounded once before the dot
 these bindings that is **~0.35** -- the committed evidence log records 0.34662 -- and 0.125 sits
 inside it.
 
-**The floor is data-dependent and must not be quoted as a constant of K.** Recomputing it here over
-five independent operand draws with `K` held at 1024 gives **0.332743, 0.335290, 0.344299, 0.347460,
-0.351928**; the committed 0.34662 is *that run's operands*. The decisive check is scaling: holding
-`K = 1024` and multiplying the weight operand by 4 moves the floor from 0.344299 to **1.377196**,
-exactly 4x. **A figure pinned to K alone quietly contradicts the mechanism it is cited to support** --
-the whole argument is that the bound tracks `sum_k |h_ik| |w_jk|`, a property of the operands. Quoted
-as "0.3466 at K=1024" it invites a reviewer to recompute, get 0.3443, and conclude the number is
-wrong. Quote it as **~0.35 for these bindings**. (Caught by the coordinator; the 4x scaling check is
-the sharper demonstration and is the one to run.)
+**The floor is data-dependent and must not be quoted as a constant of K.** Five independent operand
+draws with `K` held at 1024 give **0.332743, 0.335290, 0.344299, 0.347460, 0.351928**; the committed
+0.34662 is *that run's operands*. Quoted as "0.3466 at K=1024" the figure invites a reviewer to
+recompute, get 0.3443, and conclude the number is wrong. **Quote it as ~0.35 for these bindings.**
+
+**The check that makes this evidence rather than an observation is the scaling test, and it has a
+negative arm.** All at `K = 1024`, seed 0, baseline 0.344299:
+
+```text
+  w x 2   0.688598   ratio 2.0000      <- weight operand: scales exactly
+  w x 4   1.377195   ratio 4.0000
+  w x 8   2.754391   ratio 8.0000
+  g x 2   0.688598   ratio 2.0000      <- RMSNorm gain: scales exactly (survives normalization)
+  g x 4   1.377195   ratio 4.0000
+  x x 2   0.344299   ratio 1.0000      <- activation: EXACTLY INVARIANT
+  x x 4   0.344299   ratio 1.0000
+  x x 8   0.344299   ratio 1.0000
+```
+
+**The invariance under `x` is the falsifiable part and it is what a reviewer should check.** A bound
+that merely grew with every input could be any scaling artifact; one that scales exactly with `w` and
+`g` while being *exactly* unmoved by `x` is tracking the specific quantity the derivation names --
+`sum_k |h_ik| |w_jk|` with `h = rmsnorm(x, g)`, in which the activation's magnitude is normalized away
+and the gain's is not. Almost any wrong formula fails that arm. **Three points make a line and one
+makes a coincidence; a negative arm makes it a prediction.**
+
+(The data-dependence was caught by the coordinator, who also extended the positive arm to x2/x4/x8
+and confirmed exact linearity. The `x`-invariance arm is the addition from this side.)
 
 **So the honest sentence is not "a broken fused kernel was fixed". It is "the gate was wrong and the
 kernel was always right."** A constant `ATOL` provably cannot bound a fused RMSNorm→GEMM: the error

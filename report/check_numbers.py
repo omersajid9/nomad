@@ -88,6 +88,10 @@ _EXPERIMENT_FILES = {
     "ablation/ablation_summary.csv",
     "ablation/ablation_crosscheck.csv",
     "ablation/ablation_block.csv",
+    # The second `attention_block` generation: one pinned start state, retry policy enabled. A THIRD
+    # population again -- it is the clean one, and the only one where the agent had a real chance to
+    # write `plan.yaml`, so Sec.5.5 quotes its 0 of 6 alongside generation 1's 0 of 12.
+    "ablation/ablation_gen2b.csv",
     # The output-budget probe. A SEPARATE POPULATION from ablation.csv: different driver_sha256 and
     # max_tokens 65536 against the matrix's 32768, so its rows are never pooled with the 96.
     "ablation/ablation_mt65536.csv",
@@ -1311,6 +1315,73 @@ def _max_tokens_probe() -> dict[str, object]:
     }
 
 
+def _gen2b() -> dict[str, object]:
+    """Sec.5.5/Sec.6: the CLEAN `attention_block` population, and the retry policy that did run.
+
+    Generation 1 (`ablation_block.csv`) is the 12 runs that died `agent-error`, 10 on their first
+    call. Quoting only that population overstates the failure in OUR OWN FAVOUR for a null: it makes
+    "graph mode never used its action space" look like a property of the agent when it is mostly a
+    property of a crash. This generation is the defensible one -- one pinned start state across all
+    six runs, the retry policy enabled, three runs going the full 8 steps with 8 real submissions,
+    the `full`-gate ones reaching G2 -- and it STILL writes `plan.yaml` zero times. A weaker-looking
+    0 of 6 that the agent actually had a chance to avoid is worth more than a 0 of 12 it never
+    reached.
+
+    The retry tally is here because Sec.6 once called the retry policy "a projection that has not
+    run" while the probe paragraph eighty lines earlier reported results that only exist BECAUSE it
+    ran. A false limitation is worse than a missing one: it reads as candour. Counted over both
+    retry-enabled populations, because the limitation is about the policy and not about one file.
+    """
+    rows = _rows("ablation/ablation_gen2b.csv")
+    probe = _rows("ablation/ablation_mt65536.csv")
+    retried = [r for r in rows + probe if int(r["retries"] or 0)]
+    kinds = {k.split("x")[0] for r in retried for k in [r["retry_kinds"]] if k}
+    full_loop = [r for r in rows if r["steps_used"] == "8" and r["submissions_used"] == "8"]
+    return {
+        "runs": len(rows),
+        "one task only": sorted({r["task"] for r in rows}),
+        "every run from ONE pinned start state": len({r["start_sha256"] for r in rows}) == 1,
+        "none admitted": not any(r["admitted"] == "True" for r in rows),
+        "none wrote plan.yaml": not any("plan.yaml" in r["files_written"] for r in rows),
+        "runs that went 8 steps with 8 submissions": len(full_loop),
+        # Split by gate set, because `tests-only` reports G0 by construction -- its static gates are
+        # disabled, so a deepest-gate figure pooled across arms would read as a failure of the agent
+        # rather than of the arm. Only the `full` arm's depth says anything about what it produced.
+        "the full-gate ones reached G2": {
+            r["deepest_gate_admitted"] for r in full_loop if r["gates"] == "full"
+        }
+        == {"G2"},
+        # Sec.6 states both halves: how many retries, and over how many runs.
+        "retries actually spent": sum(int(r["retries"]) for r in retried),
+        "runs that spent one": len(retried),
+        "every retry is empty-content": sorted(kinds) == ["empty-content"],
+    }
+
+
+def _mutant_prediction_agreement() -> dict[str, object]:
+    """Sec.6: how the 13 registered predictions actually came out, under the `full` arm.
+
+    Sec.6 said "two of our own three pre-registrations were wrong", which is not a slice of
+    anything: there are THIRTEEN registered predictions, and the paper's own Sec.5.2 and appendix
+    both say one was wrong (`m12`). "Caught earlier" and "wrong" are also different outcomes in
+    opposite directions -- the first is the gate stack beating its own registration -- so collapsing
+    them into one count loses the fact that most of the misses went the honest way.
+    """
+    rows = [r for r in _rows("bug_injection/mutants.csv") if r["gates"] == "full"]
+    buckets: dict[str, list[str]] = {}
+    for row in rows:
+        verdict = row["agreement"].split(":")[0].strip()
+        if verdict.startswith("caught EARLIER"):
+            verdict = "caught EARLIER"
+        buckets.setdefault(verdict, []).append(row["mutant_id"].split("-")[0])
+    return {
+        "registered predictions (excluding the control)": len(
+            [r for r in rows if r["agreement"] != "control"]
+        ),
+        **{k: sorted(v) for k, v in sorted(buckets.items())},
+    }
+
+
 def _block_g5() -> dict[str, object]:
     """Sec.5.4: the block's first G5. The ADMISSION reproduces; the SPEEDUP does not.
 
@@ -2327,6 +2398,35 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "a separate driver from the matrix": True,
         },
         "Sec.5.5",
+    ),
+    (
+        "attention_block generation 2b: the clean 0 of 6, and the retry policy DID run -- Sec.5.5",
+        _gen2b,
+        {
+            "runs": 6,
+            "one task only": ["attention_block"],
+            "every run from ONE pinned start state": True,
+            "none admitted": True,
+            "none wrote plan.yaml": True,
+            "runs that went 8 steps with 8 submissions": 3,
+            "the full-gate ones reached G2": True,
+            "retries actually spent": 22,
+            "runs that spent one": 6,
+            "every retry is empty-content": True,
+        },
+        "Sec.5.5, Sec.6",
+    ),
+    (
+        "how the 13 registered mutant predictions came out -- Sec.6",
+        _mutant_prediction_agreement,
+        {
+            "registered predictions (excluding the control)": 13,
+            "control": ["m00"],
+            "match": ["m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10"],
+            "caught EARLIER": ["m12", "m13"],
+            "undecided": ["m11"],
+        },
+        "Sec.6",
     ),
     (
         "block G5: the ADMISSION reproduces, the SPEEDUP does not -- Sec.5.4",

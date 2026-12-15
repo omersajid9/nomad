@@ -427,23 +427,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 14:17:17
+**Last watchdog poll:** 2026-12-15 14:23:08
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 6185 |
+| REPORT | 5 | 6301 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 5972 |
+| GPU-LIAISON | 41 | 5991 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 166.21s (0:02:46)`
+**CPU suite:** `561 passed, 92 deselected in 165.30s (0:02:45)`
 <!-- AUTO:END -->
 
 ---
@@ -782,13 +782,18 @@ Two things this pass turned up that were not on any list:
   noise. **Scaling is the strong one: hold K at 1024 and scale the weight operand.**
 
   ```text
-  baseline  0.344299   ·   w x2  0.688598 (2.0000)   ·   w x4  1.377195 (4.0000)   ·   w x8  2.754391 (8.0000)
+  baseline 0.344299        w x2 0.688598 (2.0000)   g x2 0.688598 (2.0000)   x x2 0.344299 (1.0000)
+                           w x4 1.377195 (4.0000)   g x4 1.377195 (4.0000)   x x4 0.344299 (1.0000)
+                           w x8 2.754391 (8.0000)   g x8 2.754391 (8.0000)   x x8 0.344299 (1.0000)
   ```
 
-  **Exactly linear in operand magnitude.** That shows the bound *tracking*
-  `sum_k |h_ik| |w_jk|` rather than merely failing to be constant — the difference between "the number
-  moves" and "the number moves with the thing the derivation says it moves with." Three points, not
-  one: a single ratio is a coincidence.
+  **Exactly linear in `w` and `g`, and exactly INVARIANT in `x`. The negative arm is the line to put
+  in front of a reviewer, ahead of the linearity.** A bound that merely grew with every input could be
+  any scaling artifact. One that scales exactly with the weight and the RMSNorm gain while being
+  exactly unmoved by the activation is tracking **the specific quantity the derivation names** —
+  `sum_k |h_ik| |w_jk|` with `h = rmsnorm(x, g)`, where the activation's magnitude is normalized away
+  and the gain's is not. Almost any wrong formula fails that arm. **Three points make a line, one
+  makes a coincidence, and a negative arm makes it a prediction.**
 
   (Also corrected: there are **22** gpu-marked tests across five files, not two — three `tests/gpu/*`
   files carry the marker as module-level `pytestmark`, which a grep counts once per file.)

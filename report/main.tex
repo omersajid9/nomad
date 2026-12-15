@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{144 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{146 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -849,17 +849,27 @@ gate set. Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which superse
 \end{table}
 
 Across \textbf{96 runs}, 184 API calls and 3{,}088{,}445 tokens, the agent authored a PKIR document
-admitted through G3 in \textbf{64}. Four results follow; the full tables, the per-contrast detail and
-three refuted pre-registrations are in Appendix~\ref{sec:e4detail}.
+admitted through G3 in \textbf{64}. Four results follow; the full tables and the per-contrast detail
+are in Appendix~\ref{sec:e4detail}.
 
 \textbf{The ablation itself is a null, and structurally so.} \code{mode: graph} admits 18/24 against
 \code{mode: kernel}'s 23/32, Fisher $p = \mathbf{1.000}$ --- but \emph{not one of the 96 runs wrote
 \code{plan.yaml}}, because \code{qkv\_proj}'s graph has exactly one op, so graph mode's extra action
 space is empty on this task. Re-run on \code{attention\_block}, whose six ops do give it something to
-decide, all \textbf{12} runs died \code{agent-error}, 10 of them on their first model call.
-\textbf{E4 is not decided} on either task, and we dress neither the $p = 1.000$ nor the 0-of-12 as a
-finding. \textbf{The obvious objection --- that the output budget was simply too small --- is a
-measured non-fix.} Re-running at \code{max\_tokens} \textbf{65{,}536}, double the matrix setting,
+decide --- and whose \code{norm}+\code{qkv} fusion we know is reachable \textbf{by execution} rather
+than by assumption, because the fused \code{norm\_gemm} region lowers, compiles for \code{sm\_86} and
+passes a device difftest, and the only thing standing between the scaffold and all six regions
+emitting code is two one-line PKIR edits that lie \emph{inside the agent's own action space}
+(\S\ref{sec:e1detail}) --- all \textbf{12} first-generation runs
+died \code{agent-error}, 10 of them on their first model call. A later 6-run re-run from a pinned
+start state, with the retry policy enabled, put three runs through the full 8 steps with 8 real
+submissions --- both \code{full}-gate ones reaching G2 --- and still wrote \code{plan.yaml}
+\textbf{0 of 6} times. \textbf{E4 is not decided} on either
+task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: across all six
+runs the 95\% upper bound on a zero rate is roughly one in two, and at three runs per mode the
+per-mode comparison bounds nothing at all. \textbf{The obvious objection --- that the output budget
+was simply too small --- is a measured non-fix.} Re-running at \code{max\_tokens} \textbf{65{,}536},
+double that setting,
 still wrote no \code{plan.yaml} in either seed: both ended at max-steps, \code{plan.yaml} stayed
 byte-identical to the pristine start, one seed reproduced the 32{,}768 outcome exactly for
 $2.2\times$ the tokens and the other ended \emph{worse} than its own start state. The failures did
@@ -935,8 +945,10 @@ a figure needs it the paper writes \unavail{}.
 \textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} 96 runs,
 but E4's two arms are the same experiment twice, the one clean device contrast is not what the
 experiment was designed to find, the \code{tests-only} confound is not separable at any sample we can
-afford, and the retry policy is a projection that has not run. Thirteen hand-written mutants over one
-region is a small study, and two of our own three pre-registrations were wrong.
+afford, and the retry policy has run on only 6 runs of one task --- 22 retries, every one on
+\code{empty-content}. Thirteen hand-written mutants over one region is a small study: 10 of the 13
+registered predictions matched, \code{m12} and \code{m13} were caught \emph{earlier} than registered,
+\code{m11} was undecidable where it was predicted, and one (\code{m12}) was simply wrong.
 
 \section{Related work}
 
@@ -1623,9 +1635,13 @@ the passing ones. What changed is the gate: a constant \code{ATOL} was replaced 
 per-pattern floor the fusion provably requires, which for these bindings is $\approx$0.35 --- the
 committed evidence log records \textbf{0.34662} for its own operands --- and 0.125 sits inside it.
 That figure is \emph{not} a constant of $K$, and saying so matters because the mechanism below
-asserts the opposite: holding $K = 1024$ and redrawing the operands moves the floor across
-0.32--0.35, and scaling one operand by 4 scales the floor by exactly 4. A reader who recomputes at
-$K = 1024$ with their own draw should get a different number, and the paper is wrong if they do not.
+asserts the opposite. Holding $K = 1024$ fixed, scaling the weight operand or the RMSNorm gain by
+$s$ scales the floor by exactly $s$, while scaling the \emph{activation} by $s$ leaves it exactly
+unmoved --- which is the falsifiable arm, since $h = \mathrm{rmsnorm}(x, g)$ normalizes the
+activation's magnitude away and not the gain's. A bound that merely grew with every input could be
+any scaling artifact; one that is exactly invariant in $x$ is tracking the quantity the derivation
+names. A reader who recomputes at $K = 1024$ with their own draw should get a different number, and
+the paper is wrong if they do not.
 So the honest sentence is \emph{the gate was wrong and the kernel was always right}, not that a
 broken kernel was repaired. This has the shape of tolerance-fitting and is not, by a check a sceptic
 can run in thirty seconds: the floor is computed from the operand tensors with no reference to the
