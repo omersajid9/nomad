@@ -164,12 +164,19 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 17
 #: Because containment and not attainment is what is verified, Sec.5.4 states the spreads as BOUNDS
 #: ("within 11%"), not as attained values ("stable to 11%"). The paper must claim what the check
 #: checks; an attained-spread claim would need the re-derivation this deliberately gives up.
+#: At the artifact's OWN precision (four decimals), not rounded. An earlier version rounded these
+#: to three places and compared them against four-decimal measurements with a 5e-4 epsilon. The
+#: epsilon worked -- 0.4571, 0.4107 and 0.3547 all passed against three-decimal bounds -- but it was
+#: a fudge covering a comparison of unlike things, and a reviewer reading the check could not tell
+#: whether a near-bound session passed because it was inside or because the slack was wide enough.
+#: Exact bounds need no slack. Sec.5.4 quotes these same four-decimal figures so the paper and the
+#: check say the same thing.
 _QKV_PUBLISHED_RANGES = {
-    "M128-K1024-N3072": (0.411, 0.501),
+    "M128-K1024-N3072": (0.4107, 0.5013),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.355, 0.514),
+    "M1-K64-N64": (0.3547, 0.5145),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.54, 0.64)
+_QKV_PUBLISHED_GEOMEAN = (0.543, 0.6365)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -868,14 +875,14 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     assert checked >= 3, f"cross-check matched only {checked} rows; the session key stopped joining"
 
     outside = {
-        shape: sorted(v for v in vals if not (lo - 5e-4 <= v <= hi + 5e-4))
+        shape: sorted(v for v in vals if not (lo <= v <= hi))
         for shape, vals in sorted(ratios.items())
         for lo, hi in [_QKV_PUBLISHED_RANGES[shape]]
     }
     geo_outside = sorted(
-        g
+        round(g, 4)
         for g in geomeans
-        if not (_QKV_PUBLISHED_GEOMEAN[0] - 5e-3 <= g <= _QKV_PUBLISHED_GEOMEAN[1] + 5e-3)
+        if not (_QKV_PUBLISHED_GEOMEAN[0] <= round(g, 4) <= _QKV_PUBLISHED_GEOMEAN[1])
     )
     return {
         "sessions at or above the recorded floor": len(paths) >= _N_QKV_BASELINE_SESSIONS_FLOOR,

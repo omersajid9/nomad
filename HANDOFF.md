@@ -111,11 +111,30 @@ Each of these cost real time or real money to establish. None is obvious from th
 - **The `attn` G4 defect was a missing `1/sqrt(Dh)` score scale**, not layout. Diagnosed by modelling
   the document as written and reproducing **153,543** against the measured **153,435** on 157,696
   elements — 108 apart. A layout bug cannot match a count to four significant figures.
-- **Five of six block regions pass G4 on real silicon** at `D=1024`; the two layout regions are
-  **bit-exact**. Every `D=256` failure is a loud host refusal, not a wrong answer.
-- **`run_gpu.sh` had no invocable block stage** — `ALL_STAGES` never contained one, which is why
-  three sweeps passed without a `blk/` directory. That was our bug, not the box ignoring the task.
-  `experiments/latency/block_g4.py` now exists so the stage body is one line.
+- **RESOLVED: all 12 block region×binding rows pass G4 on real silicon** (`20261215-062004`, oracle
+  `execution: device`, reproduced again in `064005`). `attn` 0 of 157,696 at max **0.000488**,
+  against a pass criterion of `sdpa_atol = 0.000899` **registered before the run**. The four layout
+  rows are **bit-exact**. Every cross-binding row is a loud host refusal by name, and **no guard was
+  weakened** — the `TORCH_CHECK`s are the same checks, satisfied rather than relaxed. Supersedes
+  every "five of six" line anywhere; if you find one, it is stale.
+- **`run_gpu.sh` had no invocable block stage**, which is why six sweeps passed without a `blk*`
+  directory while the one session that produced a block result bypassed the runner by hand. Our bug,
+  not the box ignoring the task. **Four attempts were spent rewriting the task on the theory it was
+  unclear; it was perfectly clear and strictly unrunnable.** When a well-specified task keeps not
+  getting done, check whether the executor can reach it before improving the instructions — the clue
+  was that the only session that worked was the one that bypassed the intended mechanism. The gap sat
+  there because it fell *between* two correctly-drawn ownership boundaries: the box does not edit
+  code, the liaison owns task files but not the runner. **A gap between two clear boundaries is still
+  a gap.**
+- **Stage bodies in `run_gpu.sh` must run in a subshell `( "$@" )`.** A brace group runs in the
+  current shell, so a stage tripping `set -u`/`set -e` kills the whole script before its exit code is
+  read: the stage *vanishes* rather than failing and every later stage is skipped silently. That
+  broke the file's own documented guarantee and cost session `061005` four stages including
+  `mutants`. Also: `local d="$1" ws="$OUT/blk$d"` is a bug — bash expands all of `local`'s arguments
+  before performing any assignment, and `bash -n` cannot catch it.
+- **`blk` must precede `latency` in `ALL_STAGES`.** `block_latency.py --run-dir` needs the admitted
+  workspace `blk` produces; in the old order every NOMAD latency row reported "there is no admitted
+  attention_block workspace" and the next stage in the same session then created one.
 - **Results that read as findings about the agent are findings about our driver.** Two populations,
   not three — an earlier version of this line double-counted. **(a)** 0-of-7 hardware-mismatch
   repairs, from the T8/T9 GPU sessions. **(b)** 12-of-12 aborts on `attention_block`, which is E4's

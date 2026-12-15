@@ -53,6 +53,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -577,17 +578,23 @@ def scaffold_sha256(task: str, start: str, device: str, root: Path) -> str:
     and `nomad.harness`: it moves whenever they move. Generation 2 of experiment 4 learned this the
     expensive way - a `templates.py` repair to the SDPA score scale rewrote `attn.pkir.yaml`
     mid-stage, and the caches below went on serving the tree they had built first.
+
+    The throwaway tree goes in a directory unique to this call, which is not fussiness: every run
+    is a separate process and `--jobs` puts several in flight at once, so a probe path shared by
+    `(task, start, device)` is a race. One process's `rmtree` lands inside another's `init_run` and
+    both fail - measured, 2 of 3 concurrent callers, which is how three cells of this stage came
+    back `runner-error` having spent nothing.
     """
     from nomad.harness.workspace import init_run
 
-    path = root / "_probe" / f"{task}-{start}-{device}"
-    if path.exists():
-        shutil.rmtree(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    init_run(task, path, mode="graph", start=start, device=device)
-    digest = submission_sha256(path)
-    shutil.rmtree(path)
-    return digest
+    probe = root / "_probe"
+    probe.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"{task}-{start}-{device}-", dir=probe))
+    try:
+        init_run(task, scratch / "ws", mode="graph", start=start, device=device)
+        return submission_sha256(scratch / "ws")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def pristine_start(task: str, start: str, device: str, root: Path) -> Path:
@@ -606,31 +613,54 @@ def pristine_start(task: str, start: str, device: str, root: Path) -> Path:
     reports a `start_sha256`, which is the exact failure the column exists to rule out. With the
     digest in the path, a changed scaffold gets its own directory instead of a stale hit.
     """
+    digest = scaffold_sha256(task, start, device, root)
+    return _published(root / "_start" / f"{task}-{start}-{device}-{digest}", task, start, device)
+
+
+def _published(path: Path, task: str, start: str, device: str, gates: str = "") -> Path:
+    """`path`, built once and published atomically, whichever process gets there first.
+
+    `if not path.exists(): init_run(...)` is not safe when `--jobs` has several runs in flight: two
+    processes both see it missing, and the loser either collides or - worse - a third reads the
+    half-written tree as if it were finished. Building into a private directory and `rename`-ing it
+    into place makes publication atomic, so a reader sees the complete tree or nothing at all.
+    """
     from nomad.harness.workspace import init_run
 
-    digest = scaffold_sha256(task, start, device, root)
-    path = root / "_start" / f"{task}-{start}-{device}-{digest}"
-    if not path.exists():
-        init_run(task, path, mode="graph", start=start, device=device)
+    if path.is_dir():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix=f"{path.name}-", dir=path.parent))
+    try:
+        init_run(task, scratch / "ws", mode="graph", start=start, device=device)
+        if gates:
+            set_gates(scratch / "ws", gates)
+        try:
+            (scratch / "ws").rename(path)
+        except OSError:
+            # Another process published first; its tree is as good as ours, so keep theirs.
+            if not path.is_dir():
+                raise
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return path
 
 
 def baseline(task: str, start: str, device: str, gates: str, root: Path) -> dict[str, Any]:
     """Where the start state itself lands, measured in a throwaway workspace (no tokens)."""
-    from nomad.harness.workspace import init_run
-
     # `ladder.json` is keyed on the digest for the same reason the tree above is, and the stakes are
     # a little worse: a stale tree at least announces itself in `start_sha256`, whereas a stale
     # verdict here would have reported `start_first_rejecting_gate` from the previous scaffold
     # while the bytes column correctly reported the new one, with nothing to say they disagreed.
     digest = scaffold_sha256(task, start, device, root)
-    path = root / "_baseline" / f"{task}-{start}-{device}-{gates}-{digest}"
-    if not path.exists():
-        init_run(task, path, mode="graph", start=start, device=device)
-        set_gates(path, gates)
+    name = f"{task}-{start}-{device}-{gates}-{digest}"
+    path = _published(root / "_baseline" / name, task, start, device, gates=gates)
     if not (path / "ladder.json").is_file():
         ladder = gate_ladder(path, gates)
-        (path / "ladder.json").write_text(json.dumps(ladder, indent=2) + "\n", encoding="utf-8")
+        # Written to a private name and renamed, so a concurrent reader never sees a partial file.
+        scratch = path / f".ladder.{os.getpid()}.json"
+        scratch.write_text(json.dumps(ladder, indent=2) + "\n", encoding="utf-8")
+        scratch.replace(path / "ladder.json")
     ladder = json.loads((path / "ladder.json").read_text(encoding="utf-8"))
     summary = ladder_summary(ladder, gates)
     return {

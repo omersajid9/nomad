@@ -45,7 +45,7 @@ ran a few hundred words low; the figures below supersede them.
 | `6fe7142` | 13,597 | block G2 rejection |
 | `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
-| working tree | **15,626** | block G4 passing at both bindings, UB-count classifier, pre-registered criterion, §6 G4 admission |
+| working tree | **15,612** | block G4 passing at both bindings (compressed 806→573w), UB-count classifier, 17-session containment |
 
 The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
 authorised cut so far has been swamped within a day**, which is the number that matters for planning:
@@ -190,7 +190,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **139** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **140** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

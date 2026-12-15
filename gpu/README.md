@@ -146,9 +146,9 @@ round-trip to ask for it costs a whole poll cycle.
 ## Current stage of the project
 
 <!-- GPU:AUTO:BEGIN -->
-**Refreshed:** 2026-12-15 12:52:31 · **commit:** `9df835d`
+**Refreshed:** 2026-12-15 12:58:33 · **commit:** `d7753b9`
 
-**Test suite on the Trainium box** (GPU tests deselected there): `556 passed, 92 deselected in 172.34s (0:02:52)`
+**Test suite on the Trainium box** (GPU tests deselected there): `556 passed, 92 deselected in 164.69s (0:02:44)`
 
 **Where we are:** the gate stack G0-G5 runs end to end. On the Trainium box a check
 reaches G3 and stops at G4 with `D-UNAVAILABLE`, because there is no NVIDIA driver there.

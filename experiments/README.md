@@ -396,35 +396,58 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **14 sessions** on the same host:
+Across **17 sessions** on the same host:
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
-| `M128-K1024-N3072` | 14 | 0.411 – 0.457 | compile is ~2.2–2.4x **slower**; spread 11% |
-| `M1000-K1000-N3000` | 14 | 1.000 – 1.000 | **identical in 14 of 14** — see below |
-| `M1-K64-N64` | 14 | 0.355 – 0.468 | compile is ~2.1–2.8x slower; spread 32%, the widest |
+| `M128-K1024-N3072` | 17 | 0.411 – **0.501** | compile is ~2.0–2.4x **slower**; spread **22%** |
+| `M1000-K1000-N3000` | 17 | 1.000 – 1.000 | **identical in 17 of 17** — see below |
+| `M1-K64-N64` | 17 | 0.355 – **0.514** | compile is ~1.9–2.8x slower; spread **45%**, the widest |
+
+**The spreads doubled at session 17, and an earlier reading of this table is now falsified.** This
+section previously said 11% and 32% across 14 sessions. Session `20261215-064005` measured 0.5013
+and 0.5145 — above both published maxima — taking the GEMM from 11% to **22%** and the small shape
+from 32% to **45%**. One session, not a trend, and `062004` immediately before it was inside the old
+range; but it is a real measurement on the same host and the range has to hold it.
+
+What survives is the *comparison*, not the magnitudes: the small shape is still about twice as
+volatile as the GEMM (45% against 22%, previously 32% against 11%), which is what the
+launch-overhead reading rests on. **Quote the ratio of volatilities, not the absolute spread** — the
+absolute spread has now been revised upward twice and nothing suggests it has stopped.
+`M1000-K1000-N3000` at exactly 1.000 in all 17 is the only figure here that has never moved, and it
+is therefore the one worth pinning.
 
 **Re-run this whenever a session lands.** At twelve sessions the GEMM read 0.430–0.457, a 6% spread,
 which supported a clean contrast against the small shape's 32%. The thirteenth came in at **0.4107**
 and widened it to 11%, so the contrast is a factor of three rather than five — the launch-overhead
 argument survives but the specific multiple did not, and it was corrected downward rather than kept.
 The fourteenth landed inside the existing ranges and moved nothing except the identity count, which
-is the first evidence that these ranges are converging rather than simply growing with n.
+looked like the first evidence that these ranges were converging rather than simply growing with n.
+
+**That convergence reading was wrong, and session 17 is what disproved it.** `064005` came in at
+0.5013 and 0.5145, above both maxima, doubling both spreads at once. So after three sessions inside
+the range I had started treating the range as settled — on three data points, against a quantity
+whose whole history in this file is of being revised. **"It has not moved for three sessions" is not
+evidence that it has stopped moving**, and the contrast is now a factor of two (45% against 22%)
+rather than three or five. The multiple has been revised three times; the direction of the contrast
+has never changed. Quote the direction.
 
 Three things this settles that one session could not:
 
 - **Every ratio is a slowdown.** The column is deliberately not called `speedup`, because "0.45x
   speedup" reads as a win and is not one. `slower_by` states it the other way up.
 - **`M1000-K1000-N3000` is an identity, not a tie.** Both implementations return byte-identical
-  millisecond strings in **all twelve** sessions. Twelve independent runs agreeing to the last digit
+  millisecond strings in **all 17** sessions. Seventeen independent runs agreeing to the last digit
   is not a close contest — it is the same cuBLAS kernel on both paths with the event timer quantizing
   both to one value. It contributes an exact `1.000` and pulls any geomean toward 1 for a reason that
   has nothing to do with `torch.compile`. The `identical` column compares the raw strings rather than
-  parsed floats, because "equal to the last digit" is the actual claim.
+  parsed floats, because "equal to the last digit" is the actual claim. **This is the only figure in
+  the table that has survived every revision**, and the count is given as "all of them" rather than
+  pinned, because the number grows every fifteen minutes.
 - **The small shape is the volatile one, and a single session can flatter it.** The curated
-  `0.453` sits near the *top* of a 0.355–0.468 spread, so quoting it alone makes `torch.compile` look
-  better on that shape than twelve runs support. The large-shape `1.000` and the medium `0.448` are
-  both well inside their ranges.
+  `0.453` sits inside a 0.355–0.514 spread, so quoting it alone makes `torch.compile` look better on
+  that shape than 17 runs support. The large-shape `1.000` is exact; the medium `0.448` now sits
+  mid-range in 0.411–0.501 rather than near the top of a narrow band.
 
 ### `on-gpu/block_g4.csv` — the whole block at G4, on silicon, per region
 

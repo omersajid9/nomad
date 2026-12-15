@@ -80,14 +80,14 @@ hardware difftest ran \emph{inside} the loop --- yields the paper's sharpest com
 needs no statistics: counting the diagnostics each loop was actually handed, \textbf{a numeric
 mismatch corrects the agent 17 times on a host where G4 can run in the loop and 0 times on a host
 where it cannot}, while the static codes do their work on both. In the same session the full stack
-produced kernels that executed correctly in 5 of 6 runs against 0 of 6 for a tests-only loop
-($p = 0.015$), and the agent repaired none of the seven mismatches it was shown. The negatives are stated as such: the kernel-versus-graph
+produced kernels that executed correctly in \textbf{5 of 6 agent runs} against 0 of 6 for a
+tests-only loop ($p = 0.015$), and the agent repaired none of the seven mismatches it was shown. The negatives are stated as such: the kernel-versus-graph
 ablation is a \textbf{null result} on both tasks we could run it on, for two different reasons we name, the only defensible speedup is
 $1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
-binding and is 1.6$\times$ \emph{slower} than eager, the attention block reaches G4 on silicon with
-\textbf{five of six regions numerically correct and the sixth a diagnosed scaffold omission whose
-repair has not yet executed}, the new symbolic equivalence checker decides one shape rather than all
-of them,
+binding and is 1.6$\times$ \emph{slower} than eager, every region of the attention block is
+numerically correct on silicon at both declared bindings and the block is \textbf{still not
+admitted}, because admission is quantified over bindings and a per-binding document answers for one,
+the new symbolic equivalence checker decides one shape rather than all of them,
 and Compute Sanitizer is \unavail{} on the GPU host for a measured reason.
 \end{abstract}
 
@@ -367,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{139 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{140 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -744,14 +744,16 @@ B \code{sm86} & 31 (same) & 24 & 7 \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host A, all 31 rows:} ``no CUDA runtime on this
 host (\code{torch.cuda.is\_available()} is False; this box is a \code{trn2.48xlarge} with no NVIDIA
 driver). G4/G5 and Compute Sanitizer cannot run here.'' Its \code{nomad} rows now also carry the
-block's \emph{measured} G4: ``\ldots\ \emph{That edit has now been made and run on a
-GPU} (\code{assume: ["D == 1024"]} and a matching 1024.0 divisor, \code{sm\_86}, real device oracle):
-the block is admitted at G3 with all six regions emitting CUDA, and is then \emph{REJECTED AT G4}, so
-there is still no admitted workspace and this column is still empty. \emph{Earlier copies of this
-string said the column was fillable on a GPU host; G4 has now been measured and that was wrong.} At
-\code{D=1024} five of six regions pass and \code{attn} fails\ldots; at \code{D=256} \code{attn},
-\code{split} and \code{merge} crash on \code{head\_dim == 32}. The blocker is no longer the
-divisor --- it is \code{attn}'s numerics plus \code{head\_dim == 32} support.''} \\
+block's \emph{measured} G4, now in its third generation: ``\ldots\ the two defects that rejection
+exposed are both \emph{FIXED} and every region now passes on silicon --- 12 of 12 own-binding
+verdicts, 0 mismatched, \code{attn} 0/157{,}696 at \code{D=1024} and 0/2{,}048 at \code{D=256},
+\code{atol=rtol=2e-2} unchanged. The workspace is \emph{STILL rejected} at G4 and
+\code{metrics.timing} is still null, because G4 evaluates every binding the task declares while a
+workspace carries one document per region\ldots\ The blocker is no longer the divisor, nor
+\code{attn}'s numerics, nor \code{head\_dim == 32}: it is that admission is quantified over
+bindings and a per-binding document answers for one.'' \emph{Two earlier generations of this string
+--- ``fillable on a GPU host'', then ``five of six pass'' --- were each falsified by the next
+measurement, which is why the caption quotes it rather than paraphrasing it.}} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B's 7 \code{nomad} and \code{GEOMEAN}
 rows} now carry the \emph{same} corrected string, re-generated after the G4 run; its other 24 rows
 are measured and name the fastest baseline. An earlier generation of it said the block was rejected
@@ -814,56 +816,43 @@ G2 in the same window.
 \paragraph{Every region of the whole block is numerically correct on silicon, at both declared
 bindings --- and the block is still not admitted.} Two sessions on Host~B
 (\code{gpu/out/20261215-062004-DESKTOP-B4P9GC3/\{blk1024,blk256\}}, \code{execution: device},
-\code{simulated: false}, $\mathrm{atol} = \mathrm{rtol} = 2\!\times\!10^{-2}$ in every passing row)
-took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six regions report
-\code{mismatched: 0} at the binding they were built for, in both runs: 12 of 12 own-binding verdicts
-pass and there is not a single mismatched element anywhere in either session.} The two layout
-regions are bit-exact, \code{max\_abs\_err} exactly 0.0, which is both what correct data movement
-should look like and the measured justification for their carrying no tolerance floor: a wrong index
-does not shrink as a tolerance grows.
+\code{simulated: false}) took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six
+regions report \code{mismatched: 0} at the binding they were built for: 12 of 12 own-binding
+verdicts, and not one mismatched element in either session}, with \code{split} and \code{merge}
+bit-exact at both. Session \code{064005} reproduces it exactly, including \code{attn}'s residual to
+the last digit, so this is two independent sessions rather than one observation --- which is also
+what the classifier of \S\ref{sec:gatestudy} predicts, these being deterministic computations.
 
 \textbf{Two failures we previously reported are gone, and neither was retired by moving a
-tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong; it is now
-\textbf{0 of 157{,}696}, \code{max\_abs\_err} $4.9\!\times\!10^{-4}$. We diagnosed that failure as a
-missing score scale rather than a layout bug --- a CPU model of the document as written reproduced
-153{,}543 mismatches against the measured 153{,}435, 0.07\% apart, and unscaled scores make the
-softmax nearly one-hot (mean maximum row weight 0.788 against 0.096 scaled), so the kernel returned
-about one row of $V$ where the oracle averages 77. Declaring the scale fixed it, which is the
-diagnosis being confirmed by repair rather than by argument. \textbf{The residual also met a
-threshold registered before the run}: \code{gpu/TASKS.md} predicted it would land under a derived
-per-pattern floor of \code{sdpa\_atol = 0.000899}, with a CPU model expecting $\approx$0.001, and the
-measurement is \textbf{0.000488}. That criterion was committed 70 minutes before the results and is
-an ancestor of them in the history, so it is a prediction met rather than a figure reported after the
-fact. \code{attn} at $D\!=\!256$ previously crashed on \code{head\_dim == 32} and is now 0 of
-2{,}048, \emph{and each binding is served by a document carrying its own score scale} ---
-\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both
-present in the emitted CUDA --- which is what pinning per binding rather than freezing binding one
-looks like. The tolerance is unchanged at $2\!\times\!10^{-2}$ throughout and \textbf{no guard was
-weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied rather than relaxed.
-These are repairs, not reclassifications.
+tolerance.} \code{attn} at $D\!=\!1024$ was 153{,}435 of 157{,}696 elements wrong and is now
+\textbf{0}, at \code{max\_abs\_err} 0.000488; at $D\!=\!256$ it crashed on \code{head\_dim == 32}
+and is now 0 of 2{,}048. \textbf{The residual met a threshold registered before the run}:
+\code{gpu/TASKS.md} predicted it would land under a derived floor of \code{sdpa\_atol = 0.000899},
+and that criterion was committed 70 minutes before the results and is an ancestor of them in the
+history. Each binding is served by a document carrying its own score scale ---
+\code{SCORE\_SCALE = 0.125f} is $64^{-1/2}$ and \code{0.1767766952966369f} is $32^{-1/2}$, both in
+the emitted CUDA. \code{atol} and \code{rtol} are unchanged at $2\!\times\!10^{-2}$ and
+\textbf{no guard was weakened}: the emitted \code{TORCH\_CHECK}s are the same checks, now satisfied
+rather than relaxed. The diagnosis that produced the repair is in \S\ref{sec:limits}, because what it
+says about the gate stack matters more than the repair does.
 
-\textbf{The block is nevertheless \code{rejected} at \code{difftest}, with \code{timing: null}, and
-Table~\ref{tab:e1}'s NOMAD column is still empty --- and the reason is now the cleanest statement of
-this paper's thesis that we have.} G4 quantifies over \emph{every} declared binding, and
-\code{block\_g4.py} writes one document per region while the task declares two bindings. So in each
-run the four regions that bake in a shape refuse the other binding by name --- \code{assume
-violated: D == 1024}, \code{this kernel was lowered for head\_dim == 64, got 32} --- with
-\code{numel: 0}, while \code{qkv} and \code{out}, which bake in nothing, pass at \emph{both}. Eight
-pass, four refuse, none is wrong. Those refusals are the document's own guards firing correctly
-against a shape it never claimed, and they are still enough to reject the workspace, \emph{because
-admission is a claim about every binding and a per-binding document can only answer for one}. A
-reader should take that as the result: being right everywhere you were asked is not the same as being
-admitted, and the gate is correct to say so. The blocker has moved four times --- missing templates,
-an unpinned divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower
-than any of them and entirely ours: one workspace carries one document per region. The plan schema
-already admits the fix (\code{pkir:} accepts a list, and \code{check.py}'s \code{group\_selection}
-picks the covering document per binding), so this is a scaffolding gap, not a language one.
-\textbf{There are in fact two such gaps, and naming only the first would understate it}: even given
-an admitted workspace, the runner behind Table~\ref{tab:e1} declines the job in its own words ---
-``\code{cannot yet assemble a whole-block callable from per-group lowered regions; time it through
-\code{nomad check -{}-upto G5} instead}''. So the \code{-{}-run-dir} route cannot fill that cell at
-all, and if a NOMAD row ever appears its provenance will be \code{metrics.timing}, not this table. We
-do not fill a latency column from a rejected workspace, and we would not fill it from this one.
+\textbf{The block is nevertheless \code{rejected} at \code{difftest} with \code{timing: null}, and
+that is the cleanest statement of this paper's thesis we have.} G4 quantifies over \emph{every}
+declared binding, and a workspace carries one document per region while the task declares two. So in
+each run the four shape-pinned regions refuse the other binding by name --- \code{assume violated: D
+== 1024}, \code{lowered for head\_dim == 64, got 32} --- with \code{numel: 0}, while \code{qkv} and
+\code{out}, which bake in nothing, pass at \emph{both}: eight pass, four refuse, none is wrong. Those
+refusals are the document's own guards firing against a shape it never claimed, and they are still
+enough to reject, \emph{because admission is a claim about every binding and a per-binding document
+answers for one}. Being right everywhere you were asked is not the same as being admitted, and the
+gate is correct to say so. The blocker has moved four times --- missing templates, an unpinned
+divisor, \code{attn}'s numerics, \code{head\_dim == 32} --- and what remains is narrower and entirely
+ours. \textbf{There are two such gaps, and naming one would understate it}: the plan schema already
+admits per-binding documents (\code{pkir:} takes a list; \code{group\_selection} picks per binding),
+but the runner behind Table~\ref{tab:e1} also declines the job in its own words --- ``\code{cannot yet
+assemble a whole-block callable from per-group lowered regions; time it through \code{nomad check
+-{}-upto G5} instead}''. If a NOMAD row ever appears its provenance will be \code{metrics.timing},
+not this table.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
@@ -904,12 +893,13 @@ be read differently:
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
 GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every} session that ran this comparison
-(fifteen at the time of writing, and the count keeps growing), with a geomean in \textbf{0.54--0.59$\times$} --- that is
-\textbf{1.7--1.8$\times$ slower}, which we state inverted as well because a ``0.59$\times$ speedup''
+(seventeen at the time of writing, and the count keeps growing), with a geomean in
+\textbf{0.54--0.64$\times$} --- that is \textbf{1.6--1.9$\times$ slower}, which we state inverted
+as well because a ``0.59$\times$ speedup''
 reads as a win. We quote ranges because one session's triple cannot say whether it reproduces, and
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM of the three,
-the ratio stays within 0.411--0.457 --- a spread of at most 11\%, with compile
-\textbf{2.2--2.4$\times$ slower}; at
+the ratio stays within 0.411--0.501 --- a spread of at most 22\%, with compile
+\textbf{2.0--2.4$\times$ slower}; at
 $1\times64\times64$ it swings across 0.355--0.514, up to \textbf{45\%} across identical runs, which
 independently confirms this binding measures launch overhead rather than arithmetic; and at
 $1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one of them, bit-identical
@@ -1233,11 +1223,12 @@ now measured on the device rather than produced by that model.
 
 \paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
 halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
-\code{V-EQUIV} and emits no code at all; with the two pinning edits all six regions lower and the
-block reaches G4 on \code{sm86}, where \textbf{five of six regions report 0 mismatched} and
-\code{attn} is wrong in 153{,}435 of 157{,}696 elements because the scaffold declared no score scale.
-That repair is verified through G3 and \code{nvcc} and \emph{has not executed}, so we count the block
-as failing G4 until it is re-measured (\S\ref{sec:e1}). So the
+\code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
+\textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
+region$\times$binding rows, 0 mismatched, reproduced across two independent sessions. The block is
+nevertheless \code{rejected} at G4 with \code{timing: null}, because each workspace carries one
+document per region while the task declares two bindings, so every cross-binding row refuses by name
+(\S\ref{sec:e1}). So the
 NOMAD column of Table~\ref{tab:e1} is empty on both hosts, there is no block G5 row anywhere, and
 E4's kernel-versus-graph question still has no task to be asked on --- but the limit is now a
 measured failure rather than an unrun gate, and anyone repeating this should not read ``the block
@@ -1257,9 +1248,14 @@ three-parameter QKV region; ``sound for all static shapes'' is not a claim we ca
 \textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built.} The
 missing $1/\sqrt{D_h}$ score scale of \S\ref{sec:e1} passed every static gate: a wrong constant
 inside attention is out of reach of equivalence checking at the shape \code{V-EQUIV} decides, and it
-is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It
-was localized by a CPU model only \emph{after} a device difftest said the region was wrong. We state
-this plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
+is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It was
+localized only \emph{after} a device difftest said the region was wrong, by a CPU model of the
+document as written that reproduced \textbf{153{,}543} mismatches against the measured
+\textbf{153{,}435} on the same 157{,}696 elements --- 0.07\% apart, which is how we knew it was an
+arithmetic fault and not a layout one, since no layout bug matches a count to four significant
+figures. Unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against 0.096
+scaled), so the kernel returned about one row of $V$ where the oracle averages 77. We state this
+plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
 against the ordering the rest of the paper argues for: the gate stack caught the block's
 \emph{layout} faults statically and cheaply, and needed silicon for its \emph{arithmetic} one.
 
@@ -1395,7 +1391,8 @@ tests-only-admitted documents the static gates then reject. That is the result.
 
 One further session is worth isolating, because it is the only one in which a difftest against real
 hardware ran inside the agent loop: with the full stack the agent produced correct kernels in 5 of 6
-runs and under a tests-only loop in 0 of 6, every tests-only document that existed executing and
+\emph{runs} --- a different quantity from the block's per-region counts above --- and under a
+tests-only loop in 0 of 6, every tests-only document that existed executing and
 computing the wrong numbers. At $n = 12$ that is $p = 0.015$, and we report the $n$ beside it because
 the same contrast read $p = 0.100$ on the first six runs. The durable finding from it needs no test
 at all: across the preceding 536 in-loop checks the agent had never once been told its kernel ran and
