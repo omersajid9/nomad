@@ -1196,8 +1196,8 @@ difftest on real hardware. Their G5 speedups, across the 5 runs that reached it:
 | `1000x1000x3000` | **0.591** | 1.009 | 1.088 |
 | `1x64x64` | 1.760 | 1.835 | 1.893 |
 
-Read the `1000x1000x3000` row against `qkv_g4_g5.csv`'s **1.101–1.109** for our hand-written kernel
-over ten draws: the agent clears correctness and then lands anywhere from 1.7x slower to roughly our
+Read the `1000x1000x3000` row against `qkv_g4_g5.csv`'s median **1.109** for our hand-written kernel
+over **32 draws** (observed range 1.096–1.127): the agent clears correctness and then lands anywhere from 1.7x slower to roughly our
 own figure. That spread is the argument for G5 being a gate rather than a formality, and it is
 measured rather than asserted.
 
@@ -1250,15 +1250,53 @@ Two honesty notes the file carries rather than hides:
    references, so three of its six regions report `D-CRASH: no group reference` where `050410`
    reports real verdicts — curating it would commit a table whose failures were a reference gap we
    have since closed, and which could be cited by accident as evidence about the kernels. `041620` is
-   a 12-run agent session whose summary CSV and `log.jsonl` disagree, and whose question is answered
-   from the log directly in `docs/gpu-findings.md` §10 rather than from a curated CSV. Neither
-   omission changes any committed number; both are recorded here because an unexplained absence looks
-   the same as an oversight.
+   a 12-run agent session whose summary CSV and `log.jsonl` disagree, and whose §5.5 question is
+   answered from the log directly in `docs/gpu-findings.md` §10 rather than from a curated summary.
+   Neither omission changes any committed number; both are recorded here because an unexplained
+   absence looks the same as an oversight.
+
+   **Correction 2026-12-15: this paragraph said `041620` was answered "rather than from a curated
+   CSV", and sixty lines below it this same file documents `on-gpu/agent_g5.csv` — 15 rows, every one
+   of them from `20261215-041620`.** Both statements are in this README. The sentence was true when
+   written, before `agent_g5.py` existed, and the later addition did not come back to narrow it. The
+   accurate statement is: **`041620` has no `gates.csv`, so it is not curated as a gates-derived
+   table; its agent runs *are* curated, into `agent_g5.csv`, from `log.jsonl`.** The two are
+   different derivations of the same session and only one of them was ever skipped. This is the fifth
+   prose-versus-prose contradiction found in this repository today and the first in this file; the
+   mechanism is identical every time — **a later addition that answers an earlier caveat without
+   editing it**, leaving a reader who works down the page to hit the stale half first.
+
+   **And `agent_g5.csv` is complete, which was worth checking rather than assuming.** `034029` also
+   has three runs that reached G5, and they are deliberately *not* pooled in: its `ablation.csv`
+   shows the same cells, the same model and the same `driver_sha256` (`a913070cbb60e2fa`) as
+   `041620`, with **seeds 1–3 against `041620`'s 1–6**. `041620` is a strict superset, so adding
+   `034029` would re-count seeds 1–3 rather than add evidence. **The identical `driver_sha256` is
+   precisely what makes that supersession legitimate**: with a different digest the two would be
+   different apparatus, pooling would be wrong *and* superseding would need stating. That is the
+   argument for recording a digest per run, arrived at from the other direction. (`041620` reaches G5
+   in 5 of its 6 `full` runs — `s4` does not — which is why the table is 15 rows and the paper says
+   *five* agent-authored kernels.)
 
 4. **Copy; do not recompute.** Only `gpu_gates.py` derives anything, and it derives nothing: it
    flattens two JSON cells out of `gates.csv` and copies the provenance columns from `env.json`
    beside it. Any aggregate (a geomean, a range) goes in prose in `docs/gpu-findings.md`, where it
    can name the sessions it came from.
+
+5. **Match the pin shape to whether the data is still arriving. Quantifier pins make a table safe to
+   *refresh*; extremal pins make it safe to *quote*.** Three tables in this directory now sit at
+   three points on that axis, and knowing which applied has three times decided whether a refresh
+   could be done alone or had to be coordinated:
+
+   | table | data | pin shape | why |
+   |---|---|---|---|
+   | `on-gpu/compile_sessions.csv` | still arriving, grows per session | **quantifier** (`identical in every session`, `all below 1.0`) | a refresh cannot break it, so it can be regenerated unilaterally — which is exactly what happened when it was found five sessions stale |
+   | `on-gpu/qkv_g4_g5.csv` | still arriving | **was extremal, now quantifier** (`every draw above 1.09`, `median 1.109 at n=32`, `one distinct max_abs_err per shape`) | a min–max pin on a growing table is a scheduled stale-figure event; its interval had already come to exclude 18 of 32 draws |
+   | `on-gpu/block_g5.csv`, `attn` at D=1024 | **settled at four observations** | **extremal**, min *and* max by equality | the error being prevented is quoting a proper subset: the paper once gave `0.5574–0.6316`, the two lowest of four, understating the best by 27% in our favour |
+
+   The two shapes are not substitutes and normalising one into the other breaks something either
+   way. An extremal pin on arriving data cries wolf and then gets ignored; a quantifier pin on
+   settled data permits exactly the subset-quoting it was meant to stop. **Ask whether another
+   session can still land in the set, and pin accordingly.**
 
 `docs/gpu-findings.md` is the running log of what the GPU box has established, which of our claims
 it strengthened and which it weakened, and what is queued for it in `gpu/TASKS.md`.

@@ -1652,16 +1652,24 @@ def _gpu_admitted_under_tests_only() -> list[str]:
     )
 
 
-def _gpu_g4_clean() -> tuple[int, set[str], set[str]]:
-    """(measured rows, distinct ``mismatched`` values, distinct ``max_abs_err`` values).
+def _gpu_g4_clean() -> tuple[int, set[str], set[str], int]:
+    """(measured rows, distinct ``mismatched``, distinct ``max_abs_err``, worst per-shape spread).
 
     ``qkv_proj``'s G4 verdict is identical in every session, which is why the paper is willing to
-    state it flatly. Appending another session must not change the second or third element.
+    state it flatly. Appending another session must not change the second or third element. The
+    fourth is the sharper claim and the one that survives accumulation: within any one shape
+    binding, ``max_abs_err`` takes exactly ONE distinct value across every session, so the figure
+    the paper quotes per binding is the only one the artifact has ever produced. The third element
+    pools all three bindings and would stay {0.0625, 0.0} even if a binding started varying.
     """
     rows = _on_gpu("latency/on-gpu/qkv_g4_g5.csv")
     if any(r["g4_ok"] != "True" for r in rows):
         raise AssertionError("a G4 row on sm86 is not ok")
-    return len(rows), {r["mismatched"] for r in rows}, {r["max_abs_err"] for r in rows}
+    worst = max(
+        len({r["max_abs_err"] for r in rows if r["shape"] == shape})
+        for shape in {r["shape"] for r in rows}
+    )
+    return len(rows), {r["mismatched"] for r in rows}, {r["max_abs_err"] for r in rows}, worst
 
 
 def _gpu_speedup(shape: str) -> tuple[int, float, float, float]:
@@ -1684,21 +1692,58 @@ def _gpu_speedup(shape: str) -> tuple[int, float, float, float]:
     )
 
 
-def _gpu_parity_is_bimodal() -> tuple[bool, bool, int]:
-    """The three facts behind calling ``128x1024x3072`` parity rather than ``0.966x``.
+def _gpu_parity_structure() -> tuple[bool, bool, int, bool, int, bool]:
+    """Everything Sec.5.4's parity paragraph asserts about ``128x1024x3072``, in one tuple.
 
     (1) the measured ratio straddles 1.0, so no single draw is quotable;
     (2) ``torch_ms`` is bimodal -- every draw is either below 0.0470 or above 0.0485 ms, with a
-        gap in between -- so the spread is the baseline's, not the kernel's;
-    (3) how many of the draws sit in the fast ``torch_ms`` cluster.
-    If the gap ever closes, the paper's explanation is wrong and this check fires.
+        gap in between -- so most of the spread is the baseline's, not the kernel's;
+    (3) how many draws sit in the fast ``torch_ms`` cluster. This is also, exactly, the number of
+        draws below 1.0;
+    (4) and that coincidence is not one: the separation is PERFECT. Every slow-cluster draw is
+        above 1.0 and every fast-cluster draw below it, which is what licenses attributing the
+        sign of the comparison to eager's dispatch rather than to the kernel;
+    (5) how many ``kernel_ms`` draws sit above 0.0500 ms -- a threshold in the middle of the 2.66 us
+        gap that separates them from the band the other 30 occupy (0.0473--0.0480 ms, 1.3% wide),
+        chosen round rather than fitted to the observed edge;
+    (6) and that those outliers are the lowest speedups in the table -- so the bottom of the range
+        the paper publishes is a kernel excursion, not baseline behaviour.
+
+    Elements (3)-(6) are counted per draw, deliberately. A largest-gap statistic cannot tell (2)
+    from (5): ``torch_ms``'s gap separates 26 draws from 6 and ``kernel_ms``'s separates 30 from 2,
+    and the two gaps are within 1% of each other in width (2.645 vs 2.661 us). Same statistic,
+    opposite structure -- a cluster split in one case and two outliers in the other.
     """
     rows = [r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "128x1024x3072"]
-    ratios = [float(r["speedup"]) for r in rows]
-    torch_ms = [float(r["torch_ms"]) for r in rows]
+    draws = [(float(r["torch_ms"]), float(r["kernel_ms"]), float(r["speedup"])) for r in rows]
+    ratios = [d[2] for d in draws]
     straddles = min(ratios) < 1.0 < max(ratios)
-    gapped = all(t < 0.0470 or t > 0.0485 for t in torch_ms)
-    return straddles, gapped, sum(1 for t in torch_ms if t < 0.0470)
+    gapped = all(d[0] < 0.0470 or d[0] > 0.0485 for d in draws)
+    fast = [d for d in draws if d[0] < 0.0470]
+    separated = all(d[2] < 1.0 for d in fast) and all(d[2] > 1.0 for d in draws if d not in fast)
+    outliers = [d for d in draws if d[1] > 0.0500]
+    by_ratio = sorted(ratios)
+    lowest = all(d[2] in by_ratio[: len(outliers)] for d in outliers)
+    return straddles, gapped, len(fast), separated, len(outliers), lowest
+
+
+def _gpu_headline_invariants() -> tuple[int, int, bool, bool]:
+    """(draws, sessions, every draw above 1.09, every draw above 1.00) at the one quotable shape.
+
+    The extremal pin above catches a changed interval; this one catches a changed CLAIM. The
+    paper's sentence is a quantifier -- every draw from every session is a win -- and a reader
+    updating ``n`` and the median mechanically after a new session would leave that sentence
+    unguarded. Note that both pins fire on exactly the same events, because ``n`` is pinned in
+    both: any new row changes the draw count. So this is coverage added, not firing added.
+    """
+    rows = [r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "1000x1000x3000"]
+    values = [float(r["speedup"]) for r in rows]
+    return (
+        len(values),
+        len({r["session"] for r in rows}),
+        all(v > 1.09 for v in values),
+        all(v > 1.00 for v in values),
+    )
 
 
 def _gpu_baseline_geomeans() -> tuple[int, float, float]:
@@ -2601,27 +2646,34 @@ CHECKS: list[tuple[str, object, object, str]] = [
     ),
     # ---- qkv_proj on sm86 silicon: G4 and the one quotable speedup ---------------------------
     (
-        "qkv G4 on sm86 (rows, mismatched, max_abs_err)",
+        "qkv G4 on sm86 (rows, mismatched, max_abs_err, worst per-shape spread)",
         _gpu_g4_clean,
-        (33, {"0"}, {"0.0625", "0.0"}),
+        (96, {"0"}, {"0.0625", "0.0"}, 1),
         "Sec.5.4",
     ),
     (
         "qkv G5 1000x1000x3000 -- the one defensible speedup (n, median, min, max)",
         lambda: _gpu_speedup("1000x1000x3000"),
-        (11, 1.104, 1.101, 1.109),
+        (32, 1.109, 1.096, 1.127),
         "Sec.5.4, abstract",
     ),
     (
-        "qkv G5 128x1024x3072 is PARITY: ratio straddles 1.0, torch_ms is bimodal",
-        _gpu_parity_is_bimodal,
-        (True, True, 7),
+        "qkv G5 1000x1000x3000 invariants (n, sessions, all above 1.09, all above 1.00)",
+        _gpu_headline_invariants,
+        (32, 28, True, True),
+        "Sec.5.4, abstract",
+    ),
+    (
+        "qkv G5 128x1024x3072 is PARITY: straddle, bimodal baseline, perfect sign separation, "
+        "two kernel outliers at the bottom of the range",
+        _gpu_parity_structure,
+        (True, True, 26, True, 2, True),
         "Sec.5.4, abstract",
     ),
     (
         "qkv G5 1x64x64 is launch overhead, recorded and not quoted (n, median, min, max)",
         lambda: _gpu_speedup("1x64x64"),
-        (11, 1.88, 1.646, 2.05),
+        (32, 1.847, 1.356, 2.077),
         "Sec.5.4",
     ),
     # ---- Trainium on silicon -------------------------------------------------------------------

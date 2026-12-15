@@ -107,7 +107,8 @@ before execution, not for what execution feedback supplies.
 
 The negatives are stated as such. The kernel-versus-graph ablation is a \textbf{null result} on both
 tasks we could run it on, for two different reasons we name; the only defensible speedup is
-$1.10\times$ at one shape, with parity at another; one agent-authored kernel clears G4 at every
+$1.109\times$ at one shape, the median of 32 draws from 28 sessions, with parity at another; one
+agent-authored kernel clears G4 at every
 binding and is 1.6$\times$ \emph{slower} than eager; the attention block is admitted at G5 and timed
 on silicon, but two of its timed regions are reproducibly slower than eager and there is no
 whole-block time at all; the new symbolic equivalence checker decides one shape rather than all of
@@ -153,9 +154,10 @@ the disagreement is the result} --- a GPU-less host overstates the gates' advant
 (\S\ref{sec:gatestudy}); and an \textbf{honesty discipline for missing device constants}, together
 with the one place our own implementation violates it (\S\ref{sec:limits}).
 
-\paragraph{What this paper does not claim.} It claims exactly one measured speedup --- $1.10\times$
-at one shape on one GPU --- with parity at a second and launch overhead at a third, rather than a
-geomean over the three. The fused attention block is \emph{admitted at G5 and timed on silicon}, but
+\paragraph{What this paper does not claim.} It claims exactly one measured speedup --- $1.109\times$
+at one shape on one GPU, and we quote it to three digits with its draw count because at two it sits
+on a rounding boundary that the next sweep will flip --- with parity at a second and launch overhead
+at a third, rather than a geomean over the three. The fused attention block is \emph{admitted at G5 and timed on silicon}, but
 two of its timed regions are reproducibly slower than eager and there is no whole-block time at all,
 so we do not claim an end-to-end result. We claim no kernel-versus-graph result, no Trainium
 speedup, and no sound equivalence checker. Where we do claim the gate set changes what an agent loop
@@ -272,13 +274,13 @@ match the outcome, so a mutant \emph{not} caught where we said it would be is a 
 \textbf{(iii)} Gate order comes from \code{nomad.harness.check.GATES}, never from a runner.
 \textbf{(iv)} A GPU-less table and a GPU table for the same experiment are never merged; for E2
 their \emph{disagreement} is the result. \code{report/check\_numbers.py} re-derives every CSV-backed
-figure here and exits non-zero on drift --- \textbf{146 figures, all matching} --- with a further 20
+figure here and exits non-zero on drift --- \textbf{147 figures, all matching} --- with a further 20
 listed in its \code{UNCHECKABLE} table beside the command that reproduces each.
 
 \textbf{Host A} is a \code{trn2.48xlarge} with 16 Neuron devices and \textbf{no NVIDIA GPU}:
 \code{nvcc} exists, so G3 emits CUDA and PTX, but an \code{sm86} kernel reaches G4 and stops at
 \code{D-UNAVAILABLE}. Trainium itself is fully live here, on silicon. \textbf{Host B} is an RTX 3070,
-compute capability 8.6, 46 SMs, under WSL2, with seven sessions at seven commits curated into
+compute capability 8.6, 46 SMs, under WSL2, with \emph{at least} 29 sessions curated into
 \code{experiments/*/on-gpu/}, each carrying its \code{git\_head}. Compute Sanitizer is the one arm
 neither host can run (Table~\ref{tab:gates}). Appendix~\ref{sec:methodfull} gives both hosts in full
 and \S\ref{sec:tolerance}'s tolerance derivation.
@@ -803,8 +805,11 @@ distinguishable).
 \paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
 \code{torch 2.15.0+cu132}, under WSL2. The runner records
 \code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
-\code{sm86.yaml} describes --- and seven sessions at seven different commits are curated into
-\code{experiments/*/on-gpu/}. G0--G3 are host-independent, so a disagreement between an
+\code{sm86.yaml} describes --- and \emph{at least} 29 sessions, each recording its own
+\code{git\_head}, are curated into \code{experiments/*/on-gpu/}. We state that as a floor rather
+than a tally because the
+sweep is still running: the count was 7 when this section was first written, and every figure here
+that depends on it carries its own $n$. G0--G3 are host-independent, so a disagreement between an
 \code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one,
 and every \code{on-gpu/} directory carries its session's \code{git\_head} so a reader can tell
 which. Compute Sanitizer is the one arm neither host can run (Table~\ref{tab:gates}).
@@ -1539,9 +1544,11 @@ hindsight bias --- which is how we know one of them was wrong (\code{m12}) --- a
 artifact-identity column converts some rows from ``undecided here'' to ``undecidable anywhere'',
 but neither makes the set representative. The GPU figures are taken on the artifact's word: there
 is no NVIDIA GPU on Host A, so nothing in \code{experiments/*/on-gpu/} can be independently
-re-measured here. What was checked is that the seven sessions are mutually consistent, that every
-count in each \code{summary.csv} re-derives from its own \code{mutants.csv} row by row, and that
-each session's \code{env.json} reports a device matching \code{sm86.yaml}.
+re-measured here. What was checked by hand is that the seven sessions curated \emph{at the time of
+that check} are mutually consistent and that each one's \code{env.json} reports a device matching
+\code{sm86.yaml}; the sessions that landed afterwards are covered by \code{check\_numbers.py}'s
+row-by-row re-derivation of the curated CSVs --- every count in each \code{summary.csv} against its
+own \code{mutants.csv} --- and not by that manual pass.
 
 
 

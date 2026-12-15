@@ -168,18 +168,57 @@ arriving.**
 The other two need saying plainly:
 
 - **`128x1024x3072` is at parity, and the spread is in the baseline, not the kernel.** The GPU box
-  worked this out before we did, and it gets cleaner with every draw: `kernel_ms` sits in
-  0.04745 – 0.04777 — a 0.7% band — in **10 of 11** draws (one outlier at 0.05062), while `torch_ms`
-  is **bimodal**: seven draws in 0.04595 – 0.04604 and four in 0.04895 – 0.04935, a 6.4% gap with
-  nothing whatsoever in between. So the speedup lands
-  in two clusters, ~0.965 and ~1.031, and which cluster a session reports is a property of eager's
-  dispatch that run, not of the kernel. Quoting any single session here is quoting a coin flip: the
-  repo previously carried `0.966` from session `20261215-023650`, and `-024012` would have supported
-  "3.4% faster" just as well. This is why `gpu_gates.py` reads every repeat.
-- **`1x64x64` is 64 elements.** The ~1.9x is launch and event overhead, not arithmetic — both timers
-  swing 25–33% run to run. The GPU box's own `qkv_baselines.md` says the same ("for the tiny shape
-  read the ratio, not the absolute value"). It is in the table because it was measured; it is not
-  evidence of a fast kernel.
+  worked this out before we did, and it got cleaner with every draw — **at 32 draws it is the most
+  clearly bimodal distribution in the project.** `torch_ms` splits into **26 draws in
+  0.04590 – 0.04630** (a 0.9% band) and **6 draws in 0.04895 – 0.04935**, separated by a **2.645 µs
+  gap with nothing whatsoever in it** — twenty times the next largest gap in the sorted series
+  (0.158 µs). Which cluster a session reports is a property of eager's dispatch that run, not of the
+  kernel. Quoting any single session here is quoting a coin flip: the repo previously carried `0.966`
+  from session `20261215-023650`, and `-024012` would have supported "3.4% faster" just as well. This
+  is why `gpu_gates.py` reads every repeat.
+
+  **One thing the refresh makes less flattering, stated rather than smoothed.** At 11 draws this read
+  as a symmetric straddle of 1.0 — "two clusters, ~0.965 and ~1.031". At 32 draws it is **26 below 1.0
+  and 6 above**, spanning 0.9026 – 1.0368. So the kernel is behind eager at this shape in **81% of
+  draws**, and "parity" is the right word only because the gap is small, not because the sign is
+  balanced.
+
+  **The sign is decided by the baseline's cluster and by nothing else — at 32 draws that is a
+  demonstrated fact rather than an interpretation.** All **6** draws above 1.0 are exactly the **6**
+  in `torch_ms`'s high cluster. No low-cluster draw is above 1.0 and no high-cluster draw is below
+  it: perfect separation, zero exceptions. **And the split happens inside one session**: `031522`,
+  which repeated the stage 5x on purpose, returned 1.0352 / 1.0307 / 1.0290 / 0.9647 / 0.9644 — three
+  high and two low from a single pull of a single commit. That rules out every between-session
+  explanation (tree state, driver, build) and localises it to per-run dispatch, which no amount of
+  cross-session data could have shown.
+
+  **A correction to the paragraph above, which overshot in our own disfavour.** An earlier version
+  said `kernel_ms` "spans 0.04734 – 0.05098, so the old claim that *all* the variance is in the
+  baseline is too strong — the kernel contributes some". That reads as a distributed widening and is
+  not what the data shows: **30 of 32 draws sit in 0.04734 – 0.04796, a 1.32% band, plus exactly two
+  outliers** (0.05062 at `031003`, 0.05098 at `065008`). The original claim is substantially right
+  and wanted qualifying, not softening — **and the qualification is the specific, checkable part**:
+  those two outliers carry the two lowest speedups in the whole table (0.9092, 0.9026), so the
+  published range's *minimum* is a kernel excursion rather than baseline behaviour.
+
+  **The generalisation, which cost the coordinator a near-miss and me a wrong sentence: a gap is
+  evidence of separation, not of clustering.** `kernel_ms`'s largest gap is 2.661 µs and `torch_ms`'s
+  is 2.645 µs — near-identical, and a first read of that said "the kernel is bimodal too", which
+  would have contradicted the dispatch explanation the paper gives. It is not. Torch's gap separates
+  **26 from 6**; the kernel's separates **30 from 2**. Same gap size, opposite structure. **The
+  cardinality on each side is the claim and it is not in the gap statistic** — printing the draws by
+  session settled in one query what the summary number could not distinguish.
+- **`1x64x64` is 64 elements.** The ~1.85x is launch and event overhead, not arithmetic — at 32 draws
+  `kernel_ms` swings **64.0%** and `torch_ms` **30.4%** run to run (it was 35%/28% at 11 draws, so
+  the kernel side roughly doubled). The GPU box's own `qkv_baselines.md` says the same ("for the tiny
+  shape read the ratio, not the absolute value"). It is in the table because it was measured; it is
+  not evidence of a fast kernel.
+
+  **This row is the one the refresh changed most, and it changed in the direction that matters least**
+  — the median barely moved (1.8795 → 1.8473) while the range went 1.646–2.050 → **1.356–2.077**, a
+  53% spread. A figure already marked "not quotable" getting less quotable costs nothing; the same
+  widening on the headline row would have been a problem. **Which is the argument for marking a row
+  unquotable at the time you measure it rather than when someone tries to quote it.**
 
 Two things about the G5 method, both verified in `src/` (read-only) rather than assumed:
 
@@ -681,7 +720,8 @@ two clearly-drawn ownership boundaries is still a gap.
 
   Also worth noting for the honesty of §1: this changed nothing about `qkv_proj`. The plain `single`
   linear pattern takes no floor, so its G4 rows are byte-identical before and after — `max_abs_err`
-  0.0625 / 0.0625 / 0.0, 0 mismatched, in all 33 measured rows.
+  0.0625 / 0.0625 / 0.0, 0 mismatched, in all **96** measured rows (33 when this was written; the
+  table was refreshed to 28 sessions and the three values did not move, which is the point).
 - **2 tests `skipped` on the GPU box — identified, and benign.** `pytest -q` prints no skip reasons,
   so neither machine knew what they were (T7). With `-rs`:
   `test_fused_difftest.py:429: CUDA is available here, so G4 runs for real` and
@@ -1294,9 +1334,12 @@ G4 said correct; only G5 said slow. That is the `admitted ≠ good` gap stated w
 instead of an argument, and it is the cleanest demonstration in the project of why G5 is a separate
 gate rather than a formality.
 
-It also puts §1's parity claim in context. Our hand-written `qkv_proj` holds 1.101–1.109 at
-`1000x1000x3000` across 10 draws; the *agent-authored* kernels admitted at G4 span **0.591–1.088** at
-the same binding. The agent clears correctness and lands anywhere on performance, which is exactly
+It also puts §1's parity claim in context. Our hand-written `qkv_proj` holds a median of **1.109**
+at `1000x1000x3000` over **32 draws** (observed range 1.096–1.127, every draw above 1.00); the
+*agent-authored* kernels admitted at G4 span **0.591–1.088** at the same binding. (This sentence read
+"1.101–1.109 across 10 draws" until the refresh — and §1 said *11* draws for the same set at the same
+time, because the pooled count from T7 was never updated when a sixth single session landed. Two of
+our own files disagreed by one draw before either was stale.) The agent clears correctness and lands anywhere on performance, which is exactly
 the regime a timing gate exists for.
 
 ### The real bill was 1.82× the list rate

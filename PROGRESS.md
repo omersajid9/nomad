@@ -500,23 +500,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 15:18:13
+**Last watchdog poll:** 2026-12-15 15:24:27
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 6 | 6716 |
+| REPORT | 6 | 6775 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 6444 |
+| GPU-LIAISON | 41 | 6487 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 167.85s (0:02:47)`
+**CPU suite:** `561 passed, 92 deselected in 186.51s (0:03:06)`
 <!-- AUTO:END -->
 
 ---
@@ -617,6 +617,30 @@ Kept here because every one of them cost us a real defect first, and none is che
   A diffstat and a commit timestamp both read git. The separable line was the box's recorded
   `git_head` paired with *observed* `split` behaviour, because the observation does not read the
   repo. Same error as quoting four runs of an unchanged pipeline as four-fold reproducibility.
+- **A gap is evidence of separation, not of clustering.** At the parity shape, `torch_ms`'s largest
+  gap is 2.645 µs and `kernel_ms`'s is 2.661 µs — near-identical, and opposite in meaning. Torch's
+  separates **26 draws from 6**; the kernel's separates **30 from 2**. One is a two-cluster
+  distribution, the other is a tight 1.31% band with two outliers, and **the largest-gap statistic
+  cannot tell them apart.** I read the gaps, concluded the kernel was also bimodal, and was one
+  message from telling REPORT the paper's dispatch explanation was contradicted. It is not — printing
+  the 32 draws by session settled it in one query. **The cardinality on each side is the claim, and
+  it is not in the gap.** Per-draw listing is cheap; summary statistics are blind to structure.
+- **Do not infer a cause for a number that differs from its neighbours — read what the number is.**
+  I told REPORT that six parity-shape draws lacked a `torch_ms`, explaining why one check counted 26
+  where others counted 32. False: all 32 have one, and **the 26 is the count of draws below 1.0**.
+  Twice in one hour on the same table. **An invented explanation is more dangerous than a stale one,
+  because it sounds like it was checked.** Same shape as `_block_g5`'s "for want of an rmsnorm
+  entry": figure right, explanation fabricated.
+- **A recorded value and a reconstructed one must not share a column unmarked.** `041509`'s commit
+  `dc333fa` was inferred from timing and sat beside values actually recorded, in a table that marks
+  `034029` and `041620` as *(unrecorded)* for the identical situation. One table, two treatments of
+  one case. Same rule as a GPU-measured and a GPU-less number never sharing a column.
+- **A provenance field is most tempting to trust precisely where it is absent.** `runner_sha256`
+  cannot describe the six sessions with no `env.json` — which include **all three agent sessions
+  §5.5 rests on** and the first whole-block G4. The absence is informative rather than merely
+  missing: those six bypassed `run_gpu.sh`, which is why curation rule 3's exclusion set and the
+  no-runner-provenance set are **the same set**. The choice not to curate them was already made by
+  how they were run.
 
 What it said while in force: the start tree was six documents, `per_binding` defaulting to `False`,
 and the unedited scaffold rejecting at G2 with `V-EQUIV kernels/norm.pkir.yaml:216` — still true at
