@@ -4,6 +4,27 @@
 **Tests:** 464 passed, 0 failed, 92 deselected. Started at 73; the original 73 still pass unmodified.
 `bash tmp/ci_gate.sh` exits 0 (ruff check + ruff format + pytest, exactly what CI runs).
 
+## The whole block ran G4 on silicon: 5 of 6 regions are numerically correct
+
+Measured, `gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk1024`, head `1fa3a29`, `atol = rtol = 2e-2`.
+This supersedes every earlier "no block kernel has executed" and "the block lowers but is unproven"
+line in this file.
+
+| region | binding 1 (`D=1024, H=16, S=77`) | binding 2 (`D=256, H=8, S=8`) |
+|---|---|---|
+| `norm` | ✅ 0 of 157,696 · max 0.0039 | correct refusal — `assume violated: D == 1024` |
+| `qkv` | ✅ 0 of 473,088 · max 0.0625 | ✅ 0 of 6,144 · max 0.0078 |
+| `split` | ✅ 0 of 473,088 · **max 0.0, exact** | correct refusal — head dim is one unlooped `tile.k` |
+| `attn` | ❌ 153,435 of 157,696 · max 4.048 | correct refusal — lowered for `head_dim == 64`, got 32 |
+| `merge` | ✅ 0 of 157,696 · **max 0.0, exact** | correct refusal — same as `split` |
+| `out` | ✅ 0 of 157,696 · max 0.0625 | ✅ 0 of 2,048 · max 0.000244 |
+
+Two things worth reading carefully. **The two layout regions are bit-exact** (`max_abs_err` 0.0),
+which is what a correct data movement should be and is why they carry no tolerance floor. And every
+binding-2 failure is a **loud host refusal, not a wrong answer** — all four trace to B13, one PKIR
+document being pinned to one shape binding. A crash there is a per-binding row, not a group
+write-off: `_run_case`'s own docstring says "a crash is a result, not an error".
+
 ## Stage: the proposal is BUILT. What is left is making it TRUE at G4 and SHORT enough to submit.
 
 Every mechanism the proposal promised now exists and runs. The remaining work is not construction —
@@ -24,10 +45,15 @@ it is two numeric defects behind the last gate, and a paper that is 2.4x its pag
 
 ### The three things that actually finish this
 
-1. **`attn` is numerically wrong at G4** — 153,435 of 157,696 elements (97.3%), worst |err| 4.048, at
-   `B=2,H=16,S=77,head_dim=64`. G0–G3 all admitted it. The key-edge mask *is* in the emitted source,
-   so this is **not** the padded-key defect we already fixed. 97.3% wrong is gross, not precision.
-   **This is the single highest-value open bug: without it there is no passing block G4 row.**
+1. **`attn` is numerically wrong at G4 — diagnosed, fix verified, awaiting silicon.** 153,435 of
+   157,696 elements (97.3%), worst |err| 4.048. **Cause: the scaffold declared no score scale at
+   all.** `group_sdpa` applies `1/sqrt(Dh)` before the softmax; the region scored `Q·Kᵀ` raw. A CPU
+   model of the document as written reproduces **153,543** against the measured **153,435** on the
+   same 157,696 elements — 108 apart, 0.07%, which no layout bug could match to four significant
+   figures. With the scale: 0 mismatched. Unscaled scores make the softmax nearly one-hot (mean max
+   row weight 0.788 vs 0.096), so the kernel returns roughly one row of V where the oracle averages
+   77 — hence an error of order the data. Fix is three lines in `_sdpa_doc`, verified through
+   G0–G3 + nvcc. **Pass criterion for the re-run: residual under `sdpa_atol = 0.000899`.**
 2. **`head_dim` is pinned to 64 by `tile.k`**, so `block_v0`'s second binding (`D=256, H=8` → head_dim
    32) cannot be served by the same artifact. Needs a `tile.k: 32` document. Correct guard, not a bug.
 3. **The paper is ~11,811 words against a 5-page target.** This is now the dominant *submission* risk
@@ -73,23 +99,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 11:12:36
+**Last watchdog poll:** 2026-12-15 11:20:42
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 10 | 6312 |
+| CUDA-FUSED | 10 | 6358 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 4538 |
-| AGENT-EVAL | 11 | 2087 |
+| REPORT | 5 | 4625 |
+| AGENT-EVAL | 11 | 2181 |
 | FUSED-G4 | 5 | 1750 |
-| GRAPH-OPEN | 3 | 1361 |
+| GRAPH-OPEN | 4 | 1421 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1711 |
-| GPU-LIAISON | 34 | 4199 |
-| CUDA-SDPA | 2 | 2091 |
+| GPU-LIAISON | 34 | 4283 |
+| CUDA-SDPA | 2 | 2117 |
 
-**CPU suite:** `484 passed, 92 deselected in 113.05s (0:01:53)`
+**CPU suite:** `10 failed, 479 passed, 92 deselected in 117.51s (0:01:57)`
 <!-- AUTO:END -->
 
 ---

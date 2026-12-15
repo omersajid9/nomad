@@ -37,7 +37,8 @@ two `Table~\ref{tab:agent}a` references in §5.5.
 | start of this draft | 8,925 |
 | after the day's new results | 12,263 |
 | after the authorised cut | 12,282 |
-| **after the in-loop tally, m09/m11 and B13** | **12,901** |
+| after the in-loop tally, m09/m11 and B13 | 12,901 |
+| **after the block G4 rewrite, `fold_attn_scale` and E4-on-the-block** | **13,083** |
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
 paragraph, the agent-portability paragraph was halved, **Table 6's prompt-arm panel was dropped**,
@@ -80,10 +81,10 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 | no measured speedup anywhere | **1.10× at `1000x1000x3000`**, median of 11 draws | — |
 | Trainium correctness simulated, timing a cost-model estimate | both **measured on an attached NeuronCore** | `docs/blockers.md` B1. `speedup` stays `null`: no device-side baseline. |
 | 24-run agent matrix, 8 runs lost, 2 empty cells | **96 runs, nothing dropped** | — |
-| E4 open | E4 **null, for a structural reason** | 0 of 96 runs wrote `plan.yaml`; `qkv_proj` has one op, so graph mode's extra action space is empty on this task. |
+| E4 open | E4 **null on both tasks, for two different reasons** | On `qkv_proj` (96 runs) graph mode's action space is empty — one op, 0 wrote `plan.yaml`. On `attention_block` (12 runs, `ablation_block.csv`) all 12 end `agent-error` with **nothing written at all**, so there is no variance to compare. Neither is evidence about fusion granularity. |
 | one `deepest_gate_admitted: none` row contradicting its own `admitted` flag | **0 inconsistencies in 96 rows** | `ladder_status`/`ladder_error` make "the ladder could not run" statable. |
 | `attention_block`: 4 regions `S-UNSUPPORTED` at G1 | **as scaffolded, G2 `V-EQUIV`, exit 1, zero regions lowered**; with the two-line pin, G3 admitted and **six** region artifacts (twelve `*.cu` matches — half are the `.ptx.cu` half `nvcc -ptx` is handed), and **G4 then rejects the block** | G1 was answering G3's question; then `sdpa.py`, split/merge and `rmsnorm` landed. The count went 4 → 3 → 1 → **0** *during* this draft. The committed GPU reason string still says the oldest version and the paper quotes it verbatim, flagged. |
-| "no block kernel has executed" | **the block's G4 executed and rejected**: `qkv` and `out` pass, `attn` is wrong in 153,435 of 157,696 elements, 3 regions have no reference | `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/`. The limit is a measured failure, not an unrun gate. §6 said the wrong thing and now says this. |
+| "no block kernel has executed" | **the block's G4 executed; five of six regions report 0 mismatched at D=1024** and `attn` fails on a missing score scale (repair verified through G3, *not yet executed*) | `gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk1024/`. The two layout regions are **bit-exact** (`max_abs_err` 0.0). Every second-binding failure is a **named host refusal**, not a wrong answer — all four trace to B13. |
 | the agent loop had never seen a hardware mismatch (0 in 536 in-loop checks) | **7 agent-visible `D-MISMATCH`, and it repaired 0 of them**; 8 of 10 real-binding trajectories ended worse | `gpu/out/20261215-041620-.../agentws/*/log.jsonl`. 12 mismatch checks, 5 are the post-run probe. Read the logs, not the summary CSV: a per-code reading of the CSV suggests a repair that per-binding never happened. |
 | (new) gates vs tests-only with a real G4 in the loop | **5/6 vs 0/6, Fisher p = 0.015 at n = 12** (5/5 vs 0/5, p = 0.008 excluding the one no-document run per arm) | Session `041620` supersedes and *contains* `034029`. Clears 0.05; the **mechanism** stays confounded with reasoning-token spend (15,499 vs 7,729 per call) at any affordable n. |
 | "0 `D-MISMATCH` in 536 in-loop checks" readable only from gitignored logs | **pinned by committed columns**: `in_loop_checks`, `in_loop_codes`, `log_checks_total` sum to 152 / 536 and reproduce the earlier grep exactly | Retired from `UNCHECKABLE`; it was the highest-value artifact ask and it is done. The number came out identical and was not restated. |
@@ -103,6 +104,13 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
    `source-recheck-*` phases), so here the *curated* copy is the newer one; every E3 figure the
    paper quotes agrees in both. `latency/block_latency.csv` — newly divergent as of this draft.
    Re-copy or re-run; the checker prints the warning either way. Neither is ours to fix.
+   **`latency/block_latency.csv` was re-copied THREE times during one editing session**, each time
+   with a materially different reason string and twice with a different `ok`/`unavailable` split
+   (31/0, then 24/7 with CPU baselines, then 31/0 again). `_latency_reasons()` fired on every one,
+   which is the check working. **Re-stamp Table 5's caption and §5.4 LAST**, and read the current
+   state with
+   `python -c "import csv,collections;r=list(csv.DictReader(open('experiments/latency/block_latency.csv')));print(collections.Counter(x['status'] for x in r))"`
+   before trusting either.
 2. **The test counts and the line count in §4 are a moving target.** Four tracks are landing code;
    `src/nomad` grew 739 lines during one editing session, which is why §4 states a bound rather
    than a digit. Re-run both suites before submission.
@@ -136,7 +144,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **128** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **130** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

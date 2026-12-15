@@ -133,6 +133,9 @@ def test_init_from_attention_export(tmp_path):
 
 
 def test_openrouter_defaults(monkeypatch):
+    # `NOMAD_NO_DOTENV=1` so the suite never loads the real, git-ignored `.env` into the test
+    # process just to assert a URL. The stub key below is what the client is built with either way.
+    monkeypatch.setenv("NOMAD_NO_DOTENV", "1")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     completer = OpenRouterCompleter()
     assert completer.url == "https://openrouter.ai/api/v1/chat/completions"
@@ -334,6 +337,14 @@ def test_a_retry_never_consumes_a_repair_step(tmp_path):
     assert len(calls) == 3  # 1 retried call + 2 steps
     assert result.retries == 1
     assert any(diag["code"] == "P-UNKNOWN-KEY" for diag in result.report["diagnostics"])
+    # Reconstructible per step without the transcript: step 1 took two attempts (one empty, one
+    # usable), step 2 took one. `max_steps=2` bought two documents, which is the whole point.
+    records = attempt_log(run)
+    assert [(record["step"], record["attempt"], record["kind"]) for record in records] == [
+        (1, 1, "empty-content"),
+        (1, 2, ""),
+        (2, 1, ""),
+    ]
 
 
 def test_no_file_block_is_retried_then_keeps_its_own_terminal_status(tmp_path):
@@ -365,7 +376,13 @@ def test_an_unsafe_path_is_never_retried(tmp_path):
         run_agent(run, complete, upto="G1", max_steps=4, max_retries=2)
     assert not isinstance(caught.value, UnusableCompletion)
     assert len(calls) == 1
-    assert attempt_log(run) == []
+    # One call, one ledger record, no retry: the call is still accounted for (it was billed), and
+    # `kind` says the driver classified it as something it will not re-call.
+    records = attempt_log(run)
+    assert [(record["kind"], record["retrying"]) for record in records] == [
+        ("not-retryable", False)
+    ]
+    assert "outside its workspace" in records[0]["reason"]
 
 
 def test_malformed_body_and_missing_choices_are_retryable_and_classified(tmp_path, monkeypatch):

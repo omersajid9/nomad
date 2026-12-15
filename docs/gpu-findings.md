@@ -595,6 +595,90 @@ gate admitting is not the next gate being runnable**. Both times I treated a ver
 layer as a prediction about the next, and both times the prediction was wrong in the optimistic
 direction. What a run shows is bounded by what it ran.
 
+## 9c. The block G4 run, repeated with the references in place: 5 of 6 at D=1024
+
+Session `20261215-050410-DESKTOP-B4P9GC3` at head `1fa3a29`, two workspaces (`blk1024`, `blk256`),
+reported by the box in commit `313b5e8`. I re-read both `diagnostics/latest.json` rather than trust
+the commit message; **their summary is exactly right.** The oracle records
+`{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated": false}`,
+so these are device measurements, not simulator output.
+
+Each workspace pins one `D`, so each region's verdict is only meaningful at its own binding; the
+off-binding `norm` row is `assume violated` **by construction**, not a defect.
+
+| region | D=1024 (B2 S77 H16) | D=256 (B1 S8 H8) |
+|---|---|---|
+| `norm` | ok, 0/157,696, max `\|err\|` 0.0039 | ok, 0/2,048, max `\|err\|` 0.0 |
+| `split` | ok, 0/473,088, max `\|err\|` 0.0 | **crash**, `head_dim == 32` |
+| `merge` | ok, 0/157,696, max `\|err\|` 0.0 | **crash**, `head_dim == 32` |
+| `qkv` | ok, 0/473,088, max `\|err\|` 0.0625 | ok, 0/6,144, max `\|err\|` 0.0078 |
+| `out` | ok, 0/157,696, max `\|err\|` 0.0625 | ok, 0/2,048, max `\|err\|` 0.00024 |
+| `attn` | **FAIL**, 153,435/157,696, max `\|err\|` 4.048 | **crash**, `head_dim == 32` |
+
+**5 of 6 regions pass at D=1024; 3 of 6 at D=256.** All at `atol = rtol = 2e-2`.
+
+Three things this settles, and one it does not:
+
+- **The three reference gaps are closed.** `merge`, `norm` and `split` went from `D-CRASH: no group
+  reference` to clean passes once `GROUP_REFERENCES` gained `("layout",)` and `("rmsnorm",)`. The
+  §9b diagnosis was right and the fix worked.
+- **The `attn` mismatch is reproducible and unchanged.** 153,435/157,696 at worst `|err|` 4.048 at
+  `(0, 15, 46, 15)` — **byte-identical** to the `041509` run at `dc333fa`. Two sessions, two commits,
+  the same numbers. It is a stable defect, not flake, and it is still unexplained.
+- **The `head_dim == 32` gap is wider than one kernel.** `attn`, `split` *and* `merge` all crash on
+  it, with `split`/`merge` reporting that the region "declares the head dimension as one unlooped tile
+  of `tile.k` and steps whole heads by `tile.k`". Those three crash **identically in both
+  workspaces**, which is the useful control: the failure does not depend on which `D` was pinned, so
+  it is a genuine parameterisation gap rather than an artifact of pinning.
+- **It does not fill experiment 1's NOMAD column.** `metrics.timing` is `None` and the gate stops at
+  `difftest` in both runs. No admitted workspace, no G5, no latency row.
+
+### The claim this cost me, stated plainly
+
+`experiments/latency/block_latency.py` had been carrying, for three revisions, the sentence *"so this
+column is fillable on a GPU host today"*, together with a standing caution to **"cite the divisor, not
+the gate"** because the gate kept moving while the defect stood still. The divisor was real and
+pinning it was necessary. But the caution quietly encoded an assumption — that the divisor was the
+*only* thing — and that assumption was never measured, because measuring it required a GPU running G4.
+It has now been measured and it was wrong: behind the divisor sat a numerically broken `attn` and a
+three-region `head_dim` gap, either of which alone keeps the column empty.
+
+Corrected as correction 4 in that docstring and in the reason string every curated CSV carries. The
+pattern is the same one §9b names, one layer further out: **a blocker you have only ever reasoned
+about is a hypothesis.** I had demoted the gate to "not the real issue" and promoted the divisor to
+"the real issue", when the honest position was that only G4 could rank them.
+
+### Why the re-run was not dispatched the moment the fix was diagnosed
+
+The `attn` defect turned out to be a missing score scale: the region scored `Q·Kᵀ` raw where the
+`sdpa` reference applies `1/sqrt(Dh)`. The diagnosis is convincing on its own terms — modelling the
+document as written predicts **153,543** mismatches against the measured **153,435**, 0.07% apart,
+which no addressing bug reproduces to four significant figures.
+
+I was asked to dispatch the re-run with "pull to current HEAD first". I checked the tree before
+writing that instruction, and **HEAD contains zero occurrences of the scale step while our working
+tree contains one.** Had the dispatch gone out as written, the box would have pulled a tree without
+the fix and reproduced the identical mismatch for a third time — the third session spent on this one
+region. Verified in the working tree instead, where the fix is real and complete for the block path:
+
+| layer | check |
+|---|---|
+| document | `op: scale, operand: 0.125` on `Sc` (= `64 ** -0.5`), before the mask and the row max |
+| emitted CUDA | `constexpr float SCORE_SCALE = 0.125f`, applied `s_ = s_ * SCORE_SCALE` in fp32 |
+| G3 | block still **admitted**, all six regions emit |
+
+Two tests fail at the same time, and both are the fix being half-landed rather than wrong:
+`test_the_sdpa_scaffold_is_the_normative_region` compares the scaffold to
+`examples/sdpa.pkir.yaml`, which has not gained the step; and
+`test_the_attention_region_compiles_for_sm86` fails `L-TEMPLATE` because the CUDA matcher allows
+"an optional `elementwise` score scale" up to 21 steps and that fixture's loop body now has **22**.
+So CI is red, which means the fix cannot be pushed as-is, which means the box cannot pull it. That
+is the actual blocker to the re-run, and it is ours.
+
+**This is the same error as §9b and correction 4, caught one step earlier for once.** "The fix has
+landed" is a claim about a tree, and which tree matters: our working tree and the box's `git pull`
+are different trees, and only one of them is what the box runs.
+
 ## 10. T8: the loop finally saw a mismatch. It did not repair one.
 
 Session `20261215-034029-DESKTOP-B4P9GC3` at `e636438`, 6 runs, `qkv_proj` on `sm86`,

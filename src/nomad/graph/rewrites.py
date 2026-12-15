@@ -18,6 +18,20 @@ class Facts:
     norm_to_linear: bool
     norm_has_gain: bool
     weighted_linear_feeds_sdpa: bool
+
+    #: Set by `fold_attn_scale` and **recorded, deliberately not consumed**. Nothing reads this
+    #: field: the rule tracks that the transform is *feasible*, and performs none. That is why an
+    #: SDPA region planned with the rule applied was still scored unscaled, which cost 153,543 of
+    #: 157,696 elements at the block's first G4 -- a rule in the agent's action space that claims a
+    #: numerical transform and performs none is exactly the "admitted but not correct" failure this
+    #: project exists to criticise, so the rule is withdrawn from the catalog rather than left to
+    #: look effective.
+    #:
+    #: **If anything ever starts consuming this, it must simultaneously remove the score-scale step
+    #: from `harness/templates.py::_sdpa_doc`.** That step now applies `1/sqrt(tile.k)` to the
+    #: scores explicitly; a consumer that also folds the scale into the `q` rows of `w_qkv` would
+    #: scale twice, which no gate would catch -- G1/G2/G3 see a well-formed document either way and
+    #: only G4 would fail, with the same signature as the defect this replaced.
     attn_scale_folded: bool = False
 
 

@@ -367,8 +367,34 @@ def test_the_emitted_device_source_compiles_for_sm86(path, masked, target, tmp_p
 
 @needs_nvcc
 def test_the_attention_region_compiles_for_sm86(target, tmp_path):
-    kernel = lower(view(with_scale(attention_doc())), target)
+    """The scaffold now carries its own score scale, so this must *not* add a second one."""
+    doc = attention_doc()
+    body = loop_body(doc)
+    # 1/sqrt(tile.k): the scaffold's own scale, not one this test supplied
+    assert body[step_at(body, "elementwise", op="scale")]["elementwise"]["operand"] == 0.125
+    kernel = lower(view(doc), target)
+    assert "constexpr float SCORE_SCALE = 0.125f" in kernel.source
     assert compile_ptx(kernel, tmp_path / "attention.ptx").exists()
+
+
+def test_a_second_score_scale_is_refused_rather_than_applied_twice(target):
+    """Double-scaling is a G4-only defect in general, but on *this* path G3 catches it.
+
+    `harness/templates.py::_sdpa_doc` emits the scale itself now, so a document that also carries
+    an agent-added one scores `1/tile.k` instead of `1/sqrt(tile.k)` -- a wrong answer that G1 and
+    G2 cannot see, because both documents are well formed. Here the step *sequence* catches it: the
+    template admits at most one optional `elementwise` between the matmul and the fifteen
+    online-softmax steps, so a 22-step loop body is refused, located, at the loop.
+
+    This does not generalize. A consumer of `rewrites.Facts.attn_scale_folded` that scaled the `q`
+    rows of `w_qkv` would double-scale with *no* change to this body, and nothing short of G4 would
+    notice -- which is why that field is documented as recorded-and-not-consumed.
+    """
+    with pytest.raises(LoweringError) as exc:
+        lower(view(with_scale(attention_doc())), target)
+    code, pointer = located(exc)
+    assert (code, pointer) == ("L-TEMPLATE", "/body/4/for/body")
+    assert "22 steps" in exc.value.message
 
 
 # ----------------------------------------------------- realize only what the document declares

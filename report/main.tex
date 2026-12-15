@@ -3,7 +3,7 @@
 % BUILD:  latexmk -pdf main.tex    (needs acmart.cls; see README.md)
 %
 % EVERY NUMBER IN THIS FILE TRACES TO A COMMITTED ARTIFACT OR TO A COMMAND WE RAN.
-% report/check_numbers.py re-derives every CSV-derived figure below (128 of them) and fails on
+% report/check_numbers.py re-derives every CSV-derived figure below (130 of them) and fails on
 % drift; the 20 that come from running a tool, or from raw runner output that .gitignore excludes,
 % are in that script's UNCHECKABLE table with the command that reproduces each.
 % docs/results-tables.md is the longer-form ledger.
@@ -82,11 +82,12 @@ mismatch corrects the agent 17 times on a host where G4 can run in the loop and 
 where it cannot}, while the static codes do their work on both. In the same session the full stack
 produced kernels that executed correctly in 5 of 6 runs against 0 of 6 for a tests-only loop
 ($p = 0.015$), and the agent repaired none of the seven mismatches it was shown. The negatives are stated as such: the kernel-versus-graph
-ablation is a \textbf{null result} for a structural reason we name, the only defensible speedup is
+ablation is a \textbf{null result} on both tasks we could run it on, for two different reasons we name, the only defensible speedup is
 $1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
-binding and is 1.6$\times$ \emph{slower} than eager, the attention block lowers only once two
-placeholders are pinned and \textbf{G4 then rejects it}, the new symbolic equivalence checker decides
-one shape rather than all of them,
+binding and is 1.6$\times$ \emph{slower} than eager, the attention block reaches G4 on silicon with
+\textbf{five of six regions numerically correct and the sixth a diagnosed scaffold omission whose
+repair has not yet executed}, the new symbolic equivalence checker decides one shape rather than all
+of them,
 and Compute Sanitizer is \unavail{} on the GPU host for a measured reason.
 \end{abstract}
 
@@ -366,7 +367,7 @@ overwritten into each other. They answer the same question on different hardware
 \code{experiments/*/on-gpu/}, each beside its own session's \code{env.json}.
 
 \code{report/check\_numbers.py} re-derives every CSV-backed figure in this paper from the committed
-tables and exits non-zero on drift --- \textbf{128 figures, all matching} at the time of writing,
+tables and exits non-zero on drift --- \textbf{130 figures, all matching} at the time of writing,
 including the Fisher exact tests of \S\ref{sec:agent}, which it recomputes from the per-run table by
 exact enumeration rather than restating. Two GPU sessions that the paper cites are not yet curated
 into \code{experiments/}; for those the script reads the committed session directory by its pinned
@@ -792,31 +793,37 @@ moving number in the paper: the count of regions that do not lower went 4, then 
 \code{rmsnorm} templates landed --- and the gate that rejects the scaffolded block moved from G3 to
 G2 in the same window.
 
-\paragraph{The block's first G4 ran on silicon, and it rejected. That --- not the missing
-runtime --- is why the NOMAD column is empty.} A session on Host~B
-(\code{gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/}) took the pinned block to G4 --- the first
-whole-block difftest this project has produced --- and the verdict is \code{rejected at difftest}
-with five diagnostics of three kinds that must not be reported as one number. \textbf{Two regions
-pass:} \code{qkv} (\code{mismatched: 0} of 473{,}088 and of 6{,}144) and \code{out} (0 of 157{,}696
-and of 2{,}048). \textbf{One is numerically wrong:} \code{attn} differs in \textbf{153{,}435 of
-157{,}696} elements at worst $|\mathrm{err}|$ 4.048 --- not a tolerance question, and \emph{not} the
-padded-key defect of \S\ref{sec:limits}, which was fixed in an ancestor of this session's commit. The
-cause is unexplained and we will not guess at it in print. \code{attn} also raises a \code{D-CRASH}
-at the second binding (``\code{lowered for head\_dim == 64, got 32}''), which is the \emph{same}
-limitation as the \code{norm} divisor reached by a second route: \textbf{a PKIR document is pinned to
-one shape binding}, whether by a literal operand or by \code{tile.k}, which \emph{is} the head
-dimension. \code{block\_v0} binds $D/H$ to both 64 and 32, so no single document serves both and four
-of the six region documents are per-binding. Deriving \code{tile.k} is ill-posed rather than
-unimplemented --- the generator already derives it wherever one value exists, and with two bindings
-there is none, so the second surfaces as one failing G4 row per binding carrying
-\code{TORCH\_CHECK(DH == BK, ...)}: a result, not a crash. See \code{docs/blockers.md} B13. \textbf{Three have nothing to compare against:} \code{norm}, \code{split} and \code{merge}
-each \code{D-CRASH} with ``\code{no group reference in nomad.reference.block}'' --- a gap in our own
-oracle, not in the generated code, so G4 covers fewer region kinds than G3's templates do. The block
-therefore has \textbf{no G5 row and no passing G4}; what it does not have is an \emph{unexecuted}
-G4, and a limitations section saying ``no block kernel has executed'' would now be wrong. This session is committed but has not been
-curated into \code{experiments/}; \code{check\_numbers.py} therefore reads it out of the session
-directory by its pinned session id rather than out of a curated table, and we flag that rather than
-promote a session to an experiment ourselves.
+\paragraph{The whole block ran G4 on silicon, and five of its six regions are numerically correct.}
+A session on Host~B (\code{gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk1024}, \code{execution:
+device}, \code{simulated: false}, $\mathrm{atol} = \mathrm{rtol} = 2\!\times\!10^{-2}$) took the
+pinned block to G4. At the $D\!=\!1024$ binding \code{norm}, \code{qkv}, \code{split}, \code{merge}
+and \code{out} all report \code{mismatched: 0} --- over 157{,}696 to 473{,}088 elements each --- and
+\textbf{the two layout regions are bit-exact}, \code{max\_abs\_err} exactly 0.0, which is both what
+correct data movement should look like and the measured justification for their carrying no
+tolerance floor: a wrong index does not shrink as a tolerance grows. \textbf{One region fails}:
+\code{attn}, 153{,}435 of 157{,}696 elements, worst $|\mathrm{err}|$ 4.048.
+
+\textbf{That failure is diagnosed, and the diagnosis is not a layout bug.} The scaffold declared
+\emph{no score scale at all} --- the reference applies $1/\sqrt{D_h}$ before the softmax and the
+region scored $QK^{\top}$ raw. A CPU model of the document as written reproduces
+\textbf{153{,}543} mismatches against the measured 153{,}435 on the same 157{,}696 elements, 0.07\%
+apart; no layout bug matches a count to four significant figures. The mechanism explains the error's
+magnitude: unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against
+0.096 scaled), so the kernel returns approximately one row of $V$ where the oracle averages 77,
+which is an error of order the data rather than of order a rounding. With the scale in place the
+region computes 0 mismatched. \textbf{We report this as pending, not as passing}: the repair is
+verified through G0--G3 and \code{nvcc} and \emph{has not executed}, so the block still has no
+passing G4 and no G5 row, and Table~\ref{tab:e1}'s NOMAD column stays empty. We will not fill a
+measured column from a CPU model.
+
+At the second binding every region that does not serve it \textbf{refuses by name at the host entry}
+rather than returning a wrong answer: \code{assume violated: D == 1024} for \code{norm},
+``\code{this region declares the head dimension as one unlooped tile}'' for \code{split} and
+\code{merge}, and ``\code{lowered for head\_dim == 64, got 32}'' for \code{attn}. All four trace to
+the one cause of \code{docs/blockers.md} B13 --- a PKIR document is pinned to one shape binding --- so
+each is a per-binding \emph{row} rather than a write-off of the group, and the outcome that would
+have been dangerous, a document silently computing the wrong answer at the second binding, is the one
+that did not happen.
 
 Replacing the separate \code{norm} and \code{qkv} groups with one fused \code{norm\_gemm} group is
 the graph-level move the proposal is about, and it does lower: the fused region is accepted at G1
@@ -972,11 +979,15 @@ re-planning --- is \emph{empty on this task}. The two arms are therefore not two
 are the same experiment run twice, and \code{start\_sha256} confirms they began from byte-identical
 documents in all four \code{start}$\times$\code{device} combinations. No \code{kernel}-mode run
 tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
-\textbf{E4 is not decided by this data.} Deciding it requires a task whose plan has real fusion
-choices --- \code{attention\_block}, with six ops --- and as of this writing that task is
-\emph{one PKIR edit} from admitting end to end (\S\ref{sec:e1}), which is near enough that the
-matrix should be re-run on it before anyone cites a kernel-versus-graph result in either direction.
-We state E4 as open rather than dressing a $p = 1.000$ as a finding.
+\textbf{E4 is not decided by this data.} Deciding it needs a task whose plan has real fusion
+choices, and \code{attention\_block} with its six ops is that task --- so the matrix was re-run on
+it, and \textbf{it is not decided there either}. All \textbf{12} runs end \code{agent-error} with
+\code{files\_written} empty: the model produced no document at all for a six-region task, at a mean
+of 1.83 steps, so there is no variance to compare and \code{plan.yaml} again went unwritten. The two
+failures are different in kind and both are real --- on \code{qkv\_proj} graph mode has nothing to
+decide, and on \code{attention\_block} the model cannot get started --- and neither is evidence about
+fusion granularity. We state E4 as open rather than dressing either a $p = 1.000$ or a 0-of-12 as a
+finding.
 
 \paragraph{The one clean effect is the device, and the one clean failure class is the prompt.}
 \code{sm86} admits 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the
@@ -1168,11 +1179,11 @@ now measured on the device rather than produced by that model.
 
 \paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
 halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
-\code{V-EQUIV} and emits no code at all; with the two pinning edits all six regions lower, the block
-reaches G4 on \code{sm86}, and \textbf{G4 rejects it}: two regions pass, one
-(\code{attn}) is wrong in 153{,}435 of 157{,}696 elements for a reason we have not diagnosed, the
-same region crashes at the second binding on a hardcoded \code{head\_dim}, and three regions have no
-reference implementation in our own difftest harness to be compared against (\S\ref{sec:e1}). So the
+\code{V-EQUIV} and emits no code at all; with the two pinning edits all six regions lower and the
+block reaches G4 on \code{sm86}, where \textbf{five of six regions report 0 mismatched} and
+\code{attn} is wrong in 153{,}435 of 157{,}696 elements because the scaffold declared no score scale.
+That repair is verified through G3 and \code{nvcc} and \emph{has not executed}, so we count the block
+as failing G4 until it is re-measured (\S\ref{sec:e1}). So the
 NOMAD column of Table~\ref{tab:e1} is empty on both hosts, there is no block G5 row anywhere, and
 E4's kernel-versus-graph question still has no task to be asked on --- but the limit is now a
 measured failure rather than an unrun gate, and anyone repeating this should not read ``the block
@@ -1208,6 +1219,17 @@ hardware, it is the paper's sharpest pair of limits on what static admission gua
 same argument for shape witnesses that \code{m13} makes in \S\ref{sec:gatestudy}. The defect was
 ours, it survived every static gate, and it is not the kind of thing those gates can be extended to
 find.
+
+\textbf{And one of the two is our own tool committing the exact failure this paper criticises.}
+\code{fold\_attn\_scale} is a catalog rewrite that \emph{claims a numerical transform and performs
+none}: it sets \code{attn\_scale\_folded} and nothing anywhere reads it. So the three-region
+``efficient'' plan we reported all day as a G3 success was never going to pass G4 either, for exactly
+the root cause that failed \code{attn} in \S\ref{sec:e1} --- a missing score scale --- and no part of
+the toolchain said so. A transform was admitted on the strength of a declaration nobody checked,
+which is the failure class this paper exists to argue against, inside our own action space. The rule
+has been withdrawn from the catalog. We record it rather than deleting it quietly, because a paper
+whose thesis is that declarations must be checked has no standing to hide an unchecked one of its
+own.
 
 \paragraph{Measurement.} Compute Sanitizer, which the proposal names explicitly, has run on neither
 host, and the GPU host's refusal is a device limit rather than a permission

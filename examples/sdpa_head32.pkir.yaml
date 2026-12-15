@@ -20,10 +20,14 @@
 # not `tile.k` is a different document, not a different launch. `TASK_SHAPES["block_v0"]` binds two
 # shapes -- `{D: 1024, H: 16}` -> 64 and `{D: 256, H: 8}` -> 32 -- so the task needs both.
 #
-# Exactly TWO lines differ from `sdpa.pkir.yaml`, and the second is the non-obvious one:
+# Exactly THREE lines differ from `sdpa.pkir.yaml`, and the second is the non-obvious one:
 #
 #   1. `tile.k: 64` -> `32`, which is the head dimension itself.
 #   2. `worker_tile.unit: [tile.m / 2, tile.n]` -> `[tile.m / 2, tile.k / 2]`.
+#   3. the attention scale's `operand`: `0.125` -> `0.1767766952966369`, i.e. `1/sqrt(tile.k)`
+#      for the narrower tile. It tracks `tile.k` because `tile.k` IS the head dimension; the
+#      scaffold in `harness/templates.py` derives it as `float(space.tile_k) ** -0.5`, so a
+#      document narrowed there gets the matching constant without anyone restating it.
 #
 # The unit must change because `placement` describes how the workers tile the CARRIED ACCUMULATOR
 # `acc [tile.m, tile.k]`, not the score tile. At `tile.k = 64` the unit `[32, 32]` tiles `[64, 64]`
@@ -52,13 +56,15 @@
 #    4  for kt    one trip per key tile:
 #         0-1     stage this trip's keys and values
 #         2-3     S = Q.K^T into the accumulator tier
-#         4-7     m_new = max(m, rowmax(S)); alpha = exp(m - m_new)
-#         8-10    P = exp(S - m_new)
-#         11      rowsum(P)
-#         12-13   l = l*alpha + rowsum(P)      <- rescale, then accumulate
-#         14      acc = acc*alpha              <- rescale of the carried output
-#         15-17   acc += P.V                   <- accumulate, operands rounded to f16 once
-#         18      m = m_new                    <- the carry of the running max
+#         4       S = S * 1/sqrt(tile.k)       <- the attention scale, before the softmax
+#         5       mask the ragged KEY edge     <- see the step's own comment
+#         6-9     m_new = max(m, rowmax(S)); alpha = exp(m - m_new)
+#         10-12   P = exp(S - m_new)
+#         13      rowsum(P)
+#         14-15   l = l*alpha + rowsum(P)      <- rescale, then accumulate
+#         16      acc = acc*alpha              <- rescale of the carried output
+#         17-19   acc += P.V                   <- accumulate, operands rounded to f16 once
+#         20      m = m_new                    <- the carry of the running max
 #    5  rescale   acc = acc / l   (normalize once, at the end: the online-softmax epilogue)
 #    6  copy      accumulator -> the epilogue tile
 #    7  copy      the masked, rounded f16 store
@@ -164,6 +170,19 @@ body:
             transpose_b: true
             wait: [Qs.full, Ks.full]
             signal: [Qs.free, Ks.free]
+        # The attention scale, BEFORE the row max and the exponential.
+        #
+        # `tile.k` IS the head dimension in this region -- every slice reads `0 : tile.k` and the
+        # body declares no loop over the head axis -- so `1/sqrt(tile.k)` is a document-internal
+        # constant, not a shape binding's. The reference `sdpa` op scales the scores before the
+        # softmax, and omitting this step is not a conservative choice: unscaled scores make the
+        # softmax nearly one-hot, so the region returns about one row of V where the reference
+        # averages all S of them. Measured at B=2 S=77 D=1024 H=16: 153,543 of 157,696 elements
+        # (97.4%) outside tolerance at max|err| 3.45, against 0 of 157,696 with this step.
+        #
+        # It must NOT be folded into the exponent: softmax is invariant under a shared row OFFSET,
+        # which is what the online-softmax rescale below exploits, but not under a row SCALE.
+        - elementwise: {role: vec, src: Sc, dst: Sc, op: scale, operand: 0.1767766952966369}
         # Mask the ragged KEY edge, before the row max and the exponential.
         #
         # `pad: zero` makes a key past `S` read as zeros, so it scores exactly 0.0 -- and

@@ -192,6 +192,25 @@ role whose capacity genuinely differs by 1000×, and a missing NKI fused templat
 Two independent routes to the same limitation. The first is the one that cost an agent repair on
 the attention block; the second is below it.
 
+**What this entry does *not* cover: the attention score scale.** That one looks identical and is
+not, and conflating the two cost the proposal's §3(1) table an empty NOMAD column, so the line is
+worth drawing explicitly. The test is *what pins the value*:
+
+| | pinned by | so a literal is |
+|---|---|---|
+| RMSNorm mean divisor | **nothing in the document** — `norm`'s `tile.k` is 32 while `D` is 1024 or 256 | wrong at one binding, so refusing is correct |
+| head templates' `tile.k` | **nothing in the document** — a symbolic `D / H` with two bindings | no single value exists to write |
+| attention score scale | **`tile.k`**, enforced by the emitted `TORCH_CHECK(HD == BK)` | uniquely determined, so the scaffold can and should write `1/sqrt(tile.k)` |
+
+In the SDPA region the head dimension *is* `tile.k` and the host entry refuses any other value, so
+`1/sqrt(tile.k)` is a document-**internal** constant — as determinate as `tile.k` itself, and owing
+nothing to a shape binding. Omitting it was never a schema limitation; the scaffold's docstring
+justified the omission by calling the head dimension symbolic, which is false here. The cost of
+believing that justification was measured: the unscaled region makes the softmax nearly one-hot
+(mean max row weight 0.788 against 0.096 scaled), so it returns roughly a single row of `V` where
+the oracle averages 77, and **153,543 of 157,696 elements** missed at G4. With the scale, zero.
+A value a document pins itself is not a blocker — it is a bug, and it is fixed by writing it.
+
 ### An `elementwise` operand cannot name a parameter, so a mean divisor is a literal
 
 An `elementwise` step's `operand` must be a number. A normalized axis, however, is often a *symbol*:

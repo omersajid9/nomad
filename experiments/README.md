@@ -518,6 +518,75 @@ difference, and an uncommitted edit under `src/nomad/verifier` moves a verdict w
 `git_head`. `--assemble`'s copy carries an extra `note` saying it describes the tree that
 *assembled* the rows, not the tree each run was measured on.
 
+### The retry policy, and why it stops new runs pooling with T8/T9
+
+`src/nomad/agent/driver.py` now re-calls the model when a reply cannot be turned into an update at
+all. **This changes `driver_sha256`, and that is a reported consequence, not a detail.**
+
+```text
+driver_sha256  a913070cbb60e2fa   every T8/T9 agent run, and every row in the CSVs in this
+                                  directory: the loop with NO retry
+driver_sha256  (anything else)    the loop WITH the retry policy
+```
+
+Those two cannot be pooled. A retried run makes more model calls for the same number of repair
+steps, which moves `api_calls`, every token column and both cost columns, and it removes the
+failure mode that ended 38 of the 44 `agent-error` runs in `ablation.csv` + `ablation_block.csv`.
+Any experiment run with a different digest is a **new** experiment and is reported separately; no
+committed CSV in this directory is re-stamped, re-interpreted or re-run under the new digest.
+`driver_sha256` is in every row and in `env.json` precisely so this check is mechanical.
+
+What the policy does, so a reader need not read the driver:
+
+- A reply with **no usable update** - empty content (the reasoning-only abort), a non-JSON HTTP
+  body, YAML that will not parse, or no `### FILE:` block - costs a **retry**. The *same* prompt is
+  re-sent; no nudge is appended, so the only variable that moved is the retry itself.
+- Retries are capped **per step** at `max_retries`, default **2**, so a step costs at most 3 calls
+  and a run at most `max_steps * (1 + max_retries)`. Retries are counted separately from
+  `max_steps`: a retry never consumes a repair step, and `steps_used` keeps its old meaning for any
+  run that returns (see the gaps below for the one row where it does not). The
+  cap is a knob a result can turn on - at the measured per-call abort rates (26 of 184 `qkv_proj`
+  calls, 12 of 22 `attention_block` calls) two retries take the chance of losing a step from 14.1%
+  to 0.28% on `qkv_proj` but only from 54.5% to 16.2% on `attention_block` - so **report the value
+  used**, and say so if it decided an outcome.
+- **A request failure is not retried**: HTTP 401/402/429, a dead socket, a timeout. Nor is a path
+  outside the workspace, which stays a loud refusal. Nor is a document that parsed, was applied and
+  was then *rejected by a gate* - including a well-formed region with an empty `body`, which G3
+  refuses as `L-UNSUPPORTED`. Re-rolling a reply a gate has judged would be the driver overruling a
+  gate; the loop already answers that correctly by handing the diagnostic back on the next step.
+
+Every model call appends one `agent-attempt` record to the run's `log.jsonl`, kept or discarded:
+
+| field | meaning |
+|---|---|
+| `step` | which repair step the call belongs to, so retries group by step |
+| `attempt` | 1 for the first call of that step, 2 and 3 for its retries |
+| `ok` | whether this call produced a usable update |
+| `kind` | `""` when `ok`; otherwise `empty-content`, `malformed-body`, `malformed-choices`, `invalid-yaml`, `no-updates`, or `not-retryable` for a failure the policy will not re-call |
+| `reason` | the driver's own message, truncated to 300 chars |
+| `retrying` | whether another attempt followed; `false` on the last attempt of a step |
+| `tokens` | this one call's `total_tokens`, discarded attempts included, so cost per *successful* step is computable from the log alone. `null` when no token counter was supplied, and `0` for `malformed-body`, where the provider returned no parseable `usage` - that zero is a missing number, not a free call |
+| `tokens_total` | the completer's running total after the call |
+
+Cost is **not** in the record: the driver does not know the rates, and the two cost columns above
+disagree by design. Multiply `tokens` by the runner's own rates. Existing readers are unaffected -
+`loop_admissions`, `in_loop_summary` and `log_checks_total` all select `cmd == "check"`, and this
+is a new `cmd`.
+
+Three things a run with retries will do to the columns in this table that nothing has yet been
+changed to accommodate. All three are in `agent_ablation.py` and `nomad agent`, not in the driver,
+and are listed here as known gaps rather than silently absorbed:
+
+1. `api_calls` will exceed `steps_used` by the number of retries. For a run that returns, the
+   identity is `api_calls == steps_used + retries`.
+2. `steps_used` is `result.steps` for a run that returns, but **`len(usages)` for a run that ends
+   by exception** (`one_run` has no `result` to read). With retries in play that fallback counts
+   *calls*, not steps, so on an `agent-error` row `steps_used` is an upper bound on the steps and
+   the step count must be read off `log.jsonl`'s distinct `step` values instead.
+3. There is no `retries` column yet, and `--max-retries` is not a CLI flag on `nomad agent`. Until
+   both exist, the retry count for a run is `log.jsonl`'s `agent-attempt` records, and the value of
+   `max_retries` is the driver default pinned by `driver_sha256`.
+
 ### Which file carries which arm
 
 | file | arm | one row is |

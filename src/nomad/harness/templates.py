@@ -18,7 +18,10 @@ A pattern no template covers still gets the schema-valid skeleton.
 **What a scaffold is and is not.** It is a *starting point to edit*: a document that parses, that
 declares the group's boundary, and that G1 and G2 accept, so the first thing the agent sees is the
 region's real structure rather than a schema complaint. It is not a kernel claimed to be correct.
-Three gaps are deliberate and all three are visible in the emitted document:
+Three gaps are visible in the emitted document. Two are deliberate -- the mean divisor and the head
+templates' ``tile.k``, both pinned by nothing the document contains, so declining to guess is the
+honest answer. The third was filed here as deliberate and **was not**; it is kept in place, marked,
+because the justification written here is what let it survive:
 
 * the RMSNorm mean divisor is a literal, which is only sound while ``assume`` pins the normalized
   axis; when the graph states that axis symbolically the scaffold leaves it unpinned and G3 reports
@@ -34,10 +37,21 @@ Three gaps are deliberate and all three are visible in the emitted document:
   filled in, which is the path to take if this ever needs to be right by construction. The real fix
   is a schema one (a parameter-valued ``elementwise`` operand, or a ``mean`` reduce op) and is
   recorded as a v0.4 item, because it widens what every backend matches against;
-* the SDPA region scores ``Q.K^T`` **unscaled**, exactly as ``examples/sdpa.pkir.yaml`` does. The
-  reference ``sdpa`` op scales by ``1/sqrt(D/H)``, which is the catalog's ``fold_attn_scale``
-  rewrite (one weight transform at load) or an ``elementwise`` scale step the agent adds; with a
-  symbolic head dimension the scaffold cannot write the constant and does not invent one;
+* **(not a deliberate gap -- a defect, recorded here because this docstring is what justified it.)**
+  The SDPA region scored ``Q.K^T`` **unscaled**, and the reason given was that a symbolic head
+  dimension left the scaffold unable to write ``1/sqrt(D/H)``. That reasoning is **false**: in this
+  region the head dimension *is* ``tile.k``, and the emitted host entry refuses any other value
+  (``TORCH_CHECK(HD == BK)``), so ``1/sqrt(tile.k)`` is a document-*internal* constant owing nothing
+  to a shape binding. The omission cost 153,543 of 157,696 elements at G4 -- unscaled scores make
+  the softmax nearly one-hot, so the region returns about one row of ``V`` where the reference
+  averages 77. Do not file this with the divisor and ``tile.k`` below: those are pinned by nothing
+  and refusing is correct, this one was pinned by the document itself all along
+  (``docs/blockers.md`` B13 draws the line). **Repaired:** ``_sdpa_doc`` now emits an
+  ``elementwise`` scale of ``1/sqrt(tile.k)`` on the score tile, before the row max, and the same
+  measurement over the same inputs reports 0 of 157,696 outside tolerance. The catalog's
+  ``fold_attn_scale`` is **not** an alternative repair and never was: ``graph/rewrites.py`` sets
+  ``attn_scale_folded`` and nothing reads it, so the rule performs no transform -- and anything that
+  starts consuming it must remove this step, or the scores get scaled twice;
 * the head templates (``attention``, ``split``, ``merge``) are scaffolded **64 wide**, because in
   them ``tile.k`` *is* the head dimension and a symbolic ``D / H`` cannot be resolved without a
   shape binding the scaffold path does not receive. That is right at ``block_v0``'s first binding
@@ -972,6 +986,38 @@ def _sdpa_doc(
             }
         }
     ]
+    # The attention scale, applied to the scores BEFORE the row max and the exponential.
+    #
+    # `tile.k` IS the head dimension in this region -- every slice reads `0 : tile.k`, the body
+    # declares no loop over the head axis, and the emitted host entry `TORCH_CHECK`s `HD == BK` --
+    # so `1/sqrt(tile.k)` is a document-INTERNAL constant, exactly as determinate as `tile.k`
+    # itself. Writing it invents nothing.
+    #
+    # That is the difference from the RMSNorm mean divisor above, which these two cases are easy to
+    # confuse (docs/blockers.md B13 grouped them): that axis is pinned by *no* tile -- the `norm`
+    # region's `tile.k` is 32 while `D` is 1024 or 256 -- so no literal is right at both bindings
+    # and refusing is the honest answer. This axis is pinned by `tile.k`, so exactly one literal is
+    # right and a document narrowed to another head dimension gets the matching constant for free.
+    #
+    # Omitting this step was a real defect, not a conservative choice: the reference `sdpa` op
+    # scales by `1/sqrt(D/H)` before the softmax, so an unscaled region computes an almost one-hot
+    # softmax and returns approximately a single row of `V` where the oracle averages all of them.
+    # Measured at `B=2 S=77 D=1024 H=16`: 153,543 of 157,696 elements (97.4%) outside tolerance at
+    # max|err| 3.45, against 0 of 157,696 once this step is present.
+    #
+    # It must not be folded into the exponent instead: softmax is invariant under a shared row
+    # *offset*, which is what the online-softmax rescale exploits, but not under a row *scale*.
+    score_steps.append(
+        {
+            "elementwise": {
+                "role": "vec",
+                "src": "Sc",
+                "dst": "Sc",
+                "op": "scale",
+                "operand": float(space.tile_k) ** -0.5,
+            }
+        }
+    )
     # Both forms mask the score tile; they differ in the predicate, not in whether one is needed.
     #
     # Causal: the diagonal predicate. It also covers the ragged key edge for free, because a key

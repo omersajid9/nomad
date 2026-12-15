@@ -115,9 +115,12 @@ class UnusableCompletion(AgentError):
     each retry fired:
 
       * ``empty-content``     - `choices[0].message.content` is empty: the reasoning-only abort
-        that ended every T8/T9 agent run (38 of 206 `qkv_proj` calls, 12 of 12 block runs).
-      * ``malformed-body``    - the HTTP body was not JSON at all. This is what T9 `tests-only` s6
-        actually hit (`Expecting value: line 5 column 1`), before any content existed.
+        that ended every T8/T9 run which produced a document at all, and 12 of the 12
+        `attention_block` runs (26 of 184 `qkv_proj` calls, 12 of 22 block calls).
+      * ``malformed-body``    - the HTTP body was not JSON at all. This, not an empty completion,
+        is what T9 `tests-only` s6 hit (`Expecting value: line 5 column 1`), with zero API calls
+        and zero submissions recorded - its `L-UNSUPPORTED` "body declares no steps" is the
+        untouched `start=scratch` scaffold (`body: []`) being probed, not model output.
       * ``malformed-choices`` - JSON, but without the `choices[0].message` the API promises.
       * ``invalid-yaml``      - content present, but a file block YAML cannot parse.
       * ``no-updates``        - content present, but no `### FILE:` block in it.
@@ -345,7 +348,9 @@ def _updates_with_retries(
     **Every** attempt is logged, not only the failed ones, because the question a reader asks of
     this record is "what did a *successful* step cost", and answering it needs the tokens of the
     attempt that worked as well as of the ones thrown away. One `agent-attempt` record per model
-    call, carrying `step`, `attempt`, `ok`, `kind`, `reason`, `retrying`, `tokens`, `tokens_total`.
+    call, with no exceptions - including a call that failed in a way this policy will *not*
+    re-call, which is recorded with `kind: not-retryable` - carrying `step`, `attempt`, `ok`,
+    `kind`, `reason`, `retrying`, `tokens`, `tokens_total`.
 
     `tokens` is that one attempt's own spend, taken as the difference of the completer's running
     total across the call, so a discarded attempt is billed in the artifact exactly like a kept
@@ -361,26 +366,69 @@ def _updates_with_retries(
     therefore reproduces the pre-retry loop call-for-call.
     """
     retries: list[dict[str, object]] = []
-    while True:
-        before = token_counter() if token_counter else None
-        updates, error = _attempt(complete, prompt)
-        after = token_counter() if token_counter else None
+
+    def record_of(
+        attempt: int,
+        *,
+        kind: str,
+        reason: str,
+        retrying: bool,
+        before: int | None,
+        after: int | None,
+    ) -> dict[str, object]:
         spent = (after - before) if isinstance(before, int) and isinstance(after, int) else None
-        exhausted = error is not None and len(retries) >= max_retries
-        record: dict[str, object] = {
+        return {
             "step": step,
-            "attempt": len(retries) + 1,
-            "ok": error is None,
-            "kind": error.kind if error is not None else "",
-            "reason": str(error)[:300] if error is not None else "",
-            "retrying": error is not None and not exhausted,
+            "attempt": attempt,
+            "ok": not kind,
+            "kind": kind,
+            "reason": reason[:300],
+            "retrying": retrying,
             "tokens": spent,
             "tokens_total": after,
         }
+
+    def log(record: dict[str, object]) -> dict[str, object]:
         # Appended before the retry and before any re-raise, so the history is on disk even when
         # the run dies right here - which is how every T8/T9 agent run ended. `cmd` is new, so
         # existing readers (which select `cmd == "check"`) are unaffected by these records.
-        log_event(run_dir, {"cmd": "agent-attempt", "exit": 1 if error else 0, **record})
+        log_event(run_dir, {"cmd": "agent-attempt", "exit": 0 if record["ok"] else 1, **record})
+        return record
+
+    while True:
+        attempt = len(retries) + 1
+        before = token_counter() if token_counter else None
+        try:
+            updates, error = _attempt(complete, prompt)
+        except AgentError as fatal:
+            # A failure this policy will not re-call (a path escape, a rejected key, a dead
+            # socket) still made a call that was billed, so it still gets a ledger record: one
+            # `agent-attempt` per model call, with no exceptions, is what makes the record
+            # reconcilable against the provider's own `api_calls`.
+            after = token_counter() if token_counter else None
+            log(
+                record_of(
+                    attempt,
+                    kind="not-retryable",
+                    reason=str(fatal),
+                    retrying=False,
+                    before=before,
+                    after=after,
+                )
+            )
+            raise
+        after = token_counter() if token_counter else None
+        exhausted = error is not None and len(retries) >= max_retries
+        record = log(
+            record_of(
+                attempt,
+                kind=error.kind if error is not None else "",
+                reason=str(error) if error is not None else "",
+                retrying=error is not None and not exhausted,
+                before=before,
+                after=after,
+            )
+        )
         if error is None:
             return updates, retries
         if exhausted:

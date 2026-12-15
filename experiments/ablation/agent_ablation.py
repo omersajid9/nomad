@@ -64,7 +64,13 @@ from typing import Any
 
 import yaml
 
-from nomad.agent.driver import OPENROUTER_MODEL, AgentError, OpenRouterCompleter, run_agent
+from nomad.agent.driver import (
+    MAX_RETRIES,
+    OPENROUTER_MODEL,
+    AgentError,
+    OpenRouterCompleter,
+    run_agent,
+)
 from nomad.harness.check import GATES, BudgetExhausted, HarnessError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -97,6 +103,7 @@ FIELDS = [
     "target_gate",
     "max_steps",
     "max_tokens",
+    "max_retries",
     "start_sha256",
     "start_first_rejecting_gate",
     "start_codes",
@@ -106,6 +113,10 @@ FIELDS = [
     "submissions_used",
     "loop_admissions",
     "files_written",
+    "attempts",
+    "retries",
+    "retry_kinds",
+    "retry_tokens",
     "in_loop_checks",
     "in_loop_codes",
     "log_checks_total",
@@ -273,6 +284,57 @@ def in_loop_summary(run_dir: Path, submissions: Any) -> dict[str, Any]:
         "in_loop_checks": submissions,
         "in_loop_codes": ";".join(f"{code}x{count}" for code, count in sorted(counts.items())),
         "log_checks_total": len(checks),
+    }
+
+
+def attempt_summary(run_dir: Path) -> dict[str, Any]:
+    """The retry history, from the driver's own `agent-attempt` records in `log.jsonl`.
+
+    `src/nomad/agent/driver.py` writes one record per model call - kept or discarded - carrying
+    `step`, `attempt`, `ok`, `kind`, `reason` and `tokens`, appended *before* each retry and
+    before any re-raise, so the history survives a run that dies on its last attempt. That is the
+    authoritative source, rather than `AgentRun.retries`, because it is also readable for a run
+    that ended in an exception and for a row rebuilt by `--assemble`.
+
+    Why this is a column and not a footnote: a retry costs a call, so the retried arm spends more
+    per run, and if retries fire unevenly across the `mode` or `gates` factor then an arm
+    difference is confounded with how many retries that arm needed. The pre-retry block matrix
+    says they will fire unevenly - **6 of 6 `graph` runs died on a single call at the token cap
+    against 4 of 6 `kernel` runs**, so the graph arm is the one a retry policy rescues - and that
+    asymmetry has to be visible in the table rather than reconstructed later.
+
+    A run measured before the retry policy existed has no such records. Its columns are left
+    **empty, not zero**: zero would assert "no retry fired" where the truth is "retries did not
+    exist", and the blank is also what makes the two driver generations visibly non-poolable.
+    """
+    blank = {"attempts": "", "retries": "", "retry_kinds": "", "retry_tokens": ""}
+    path = run_dir / "log.jsonl"
+    if not path.is_file():
+        return blank
+    records = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("cmd") == "agent-attempt":
+            records.append(event)
+    if not records:
+        return blank
+    discarded = [event for event in records if not event.get("ok")]
+    kinds: dict[str, int] = {}
+    for event in discarded:
+        kind = str(event.get("kind") or "unknown")
+        kinds[kind] = kinds.get(kind, 0) + 1
+    # `tokens` is null when no token_counter was given and 0 for a `malformed-body` attempt, where
+    # the provider returned no usage object at all; sum only the integers, and leave the column
+    # empty rather than report a total that silently treats an absent number as free.
+    spent = [event["tokens"] for event in discarded if isinstance(event.get("tokens"), int)]
+    return {
+        "attempts": len(records),
+        "retries": len(discarded),
+        "retry_kinds": ";".join(f"{kind}x{count}" for kind, count in sorted(kinds.items())),
+        "retry_tokens": sum(spent) if len(spent) == len(discarded) else "",
     }
 
 
@@ -558,6 +620,8 @@ def resume(spec: dict[str, Any], root: Path) -> dict[str, Any] | None:
     # Recomputed, not defaulted: `log.jsonl` is the raw material this run already recorded, so a
     # run measured before these columns existed gets the real tally rather than a blank.
     row.update(in_loop_summary(record_path.parent, row.get("submissions_used")))
+    row.update(attempt_summary(record_path.parent))
+    row.setdefault("max_retries", "")
     row.setdefault(
         "loop_admissions", loop_admissions(record_path.parent, row.get("submissions_used"))
     )
@@ -593,6 +657,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
         "target_gate": spec["target_gate"],
         "max_steps": spec["max_steps"],
         "max_tokens": spec["max_tokens"],
+        "max_retries": spec["max_retries"],
         "jobs": spec.get("jobs", 1),
         "start_sha256": submission_sha256(run_dir),
         "rate_in_usd_per_mtok": RATE_IN_USD_PER_MTOK,
@@ -624,6 +689,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
                 completer,
                 upto=spec["target_gate"],
                 max_steps=spec["max_steps"],
+                max_retries=spec["max_retries"],
                 token_counter=completer.tokens,
             )
             status = result.status
@@ -657,6 +723,7 @@ def one_run(spec: dict[str, Any], root: Path) -> dict[str, Any]:
             "cost_usd": round(_usd(prompt_tokens, completion_tokens), 6),
             "reason": reason,
             **usage,
+            **attempt_summary(run_dir),
             **in_loop_summary(run_dir, state.get("checks_used")),
             **ladder_summary(ladder, spec["gates"]),
         }
@@ -914,6 +981,7 @@ def specs(args: argparse.Namespace) -> list[dict[str, Any]]:
                             "target_gate": args.target_gate,
                             "max_steps": args.max_steps,
                             "max_tokens": args.max_tokens,
+                            "max_retries": args.max_retries,
                             "timeout": args.request_timeout,
                             "jobs": args.jobs,
                             "force": args.force,
@@ -951,6 +1019,15 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=32768,
         help="per-step completion budget; 4096 makes this model return reasoning and no content",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=MAX_RETRIES,
+        help="extra model calls per repair step on an unusable reply (empty content, non-JSON "
+        "body, unparseable YAML, no file block). The driver's default is "
+        f"{MAX_RETRIES}; 0 reproduces the pre-retry loop call-for-call, which is the control for "
+        "whether a result is the retry policy or some other driver change",
     )
     parser.add_argument("--model", default=OPENROUTER_MODEL)
     parser.add_argument("--request-timeout", type=float, default=600.0)

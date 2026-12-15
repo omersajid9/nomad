@@ -146,6 +146,60 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > It pins the divisor mechanically, so nobody has to hand-edit the YAML again — two agents on this
 > project broke the parse doing it by hand.
 
+### Re-run with the `attn` scale fix — **PREPARED, DO NOT RUN UNTIL THE COMMIT BELOW EXISTS**
+
+**The `attn` defect is diagnosed and the fix is written, but as of this writing it is NOT COMMITTED —
+it exists only in our working tree. Do not pull and re-run yet; you would get a tree without it and
+reproduce the identical 153,435-element mismatch for a third time.** I checked rather than assumed:
+`git show HEAD:src/nomad/harness/templates.py` contains **zero** occurrences of the scale step and
+our working tree contains one. **Wait for a note here naming the commit.** I will add it the moment
+the fix is pushed, and I will re-verify from the pushed tree, not from ours.
+
+**What the defect was.** The SDPA scaffold declared **no score scale at all**: the region scored
+`Q·Kᵀ` raw where the `sdpa` reference applies `1/sqrt(Dh)` before the softmax. Unscaled scores make
+the softmax nearly one-hot — mean max row weight **0.788** unscaled against **0.096** scaled — so the
+kernel returns approximately a single row of `V` where the oracle averages 77 of them. With
+`max|V| = 4.230` that bounds the error near `max|V| + |ref|`, which is where the measured 4.048 sits.
+So it was gross **arithmetic**, not gross **addressing** — and the layout/head-indexing hypothesis
+that your artifacts were going to be used to test is withdrawn before it cost you a run.
+
+The diagnosis was confirmed by rebuilding your exact G4 inputs (same `group_case`, same seed, same
+generation order) and modelling the document as written: **153,543 of 157,696 predicted against your
+measured 153,435 — 108 apart, 0.07%.** A layout or head-indexing bug cannot reproduce a count to four
+significant figures. With the scale added the model gives **0 mismatched**.
+
+**The pass criterion, stated numerically, so a nonzero residual reads correctly.** With the scale in
+place the `attn` residual should land under the derived per-pattern floor **`sdpa_atol = 0.000899`**
+for this binding — comfortably inside `ATOL = 2e-2`. The CPU model predicts **~0.001**, including the
+f16 rounding of `P`. **A number near 0.001 is SUCCESS, not "still nonzero".** Anything materially
+above `0.000899` means a second defect sits under the first, and CUDA-SDPA has said they will take
+it — so report the figure either way rather than rounding it to pass/fail.
+
+**Expect, so a rejection does not read as your run failing:**
+
+- Five regions reporting real verdicts at D=1024, with `attn` now expected to **pass**.
+- `attn`, `split` and `merge` still crashing at D=256 on `head_dim == 32`. That is a **correct host
+  refusal**, not a regression — the emitted entry `TORCH_CHECK`s `HD == BK` rather than computing
+  something wrong. It is a per-binding row, not a group write-off, so please keep reporting the
+  D=1024 row for those regions rather than marking the whole group failed.
+- **The block still will not admit at D=256**, so experiment 1's NOMAD column may be fillable at one
+  binding and not the other. Report both; do not average them.
+
+**What this run decides, and what it does not.** The CPU model says 0 mismatches, and a CPU model is
+**not a G4 row**. Until silicon says so we do not claim the block passes G4, and the proposal's
+§3(1) NOMAD column stays empty. **This run is the thing that fills it** — that is why it is first in
+line ahead of T10 and everything else.
+
+**One related finding, because it changes what the "efficient plan" was worth.** `fold_attn_scale` is
+a catalog rewrite rule that **claims a numerical transform and performs none** — `attn_scale_folded`
+is set and never consumed. So the three-region fused plan, reported all day as the project's G3
+success, was never going to pass G4 either, for the same root cause: **one defect behind two plans.**
+The rule is being withdrawn from the catalog rather than fixed, because a rule advertising a
+transform it does not perform is the exact "admitted ≠ correct" failure the paper is about — and with
+the scaffold now emitting the scale, a later consumer folding into `w_qkv` would **double-scale**.
+Note that `fold_attn_scale` is still present in a freshly generated `catalog.yaml` in our tree, so
+the withdrawal has not landed either; it should arrive with, or before, the scale commit.
+
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
 exits 2 with **exactly one** `L-TEMPLATE`, `norm`. · **`latency` half: OPEN again — the G4 references
