@@ -1247,6 +1247,48 @@ record their commit") as EXACT against `compile_sessions.csv`. That sentence no 
 was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
 as a statement about the project it is the very error being corrected. Disregard it.
 
+### ⚠️⚠️ E4 was citing an IMPOSSIBLE action as agent restraint — withdrawn from the paper
+
+The body said: *"not one of the 96 runs wrote `plan.yaml` or `graph.yaml` … the agent did not merely
+decline the one extra action — **it never touched the graph-level surface at all**."* And
+`check_numbers.py`'s own docstring called the `graph.yaml` zero **"the stronger one."**
+
+**Both had it exactly backwards.** `driver.py`'s write allowlist is
+`^(plan\.yaml|kernels/[A-Za-z_][A-Za-z0-9_.-]*\.pkir\.yaml)$`. Proven by executing `parse_updates`:
+
+```text
+plan.yaml                   -> parsed OK
+graph.yaml                  -> AgentError (ENDS THE RUN): "tried to write outside its workspace"
+kernels/qkv_proj.pkir.yaml  -> parsed OK
+```
+
+**No number of runs could ever have produced a `graph.yaml` write.** That zero is guaranteed by
+construction and says nothing whatever about what the agent chose. The zero that *is* evidence is
+`plan.yaml`'s, because `plan.yaml` is literally the first alternative in the allowlist — the action
+was reachable and went unused. **The half that read as the stronger finding was the vacuous half,
+and it flattered us.**
+
+Paper now withdraws the pairing explicitly rather than quietly dropping it, and says why. New
+`_agent_write_allowlist` pins the asymmetry: `plan.yaml` reachable (so its zero is a measurement),
+`graph.yaml` not (so its zero is a tautology), with `plan.yml` and `subdir/plan.yaml` as negative
+probes so a future widening to something like `.*\.yaml` surfaces here instead of silently making
+the null trivial for new paths.
+
+**Two implementation notes worth keeping.** The guard reads the regex out of `driver.py`'s *source*
+via `ast`, not by importing it — the first version imported it and errored, because
+`check_numbers.py` runs where `nomad` is not installed; and **`driver.py` loads `.env` at import, so
+a verification script must never import it.** A checker that reads secrets to check a regex has the
+wrong dependency.
+
+**How it was found:** GPU-LIAISON asked the right question — "what would distinguish *the agent never
+wrote it* from *we never looked where it would have written it*?" — and proposed a positive-control
+guard. Its three candidate fixes were all aimed at the tracking mechanism, which turned out to be
+sound (`apply_updates` records every accepted path, no filtering; 64 runs wrote *something*, so the
+column demonstrably works). One of its proposals — check `plan.yaml` is absent from the workspace —
+would have been **actively wrong**: `plan.yaml` is present, created by the harness, as the 29
+harness-created files already recorded here. **The right question found a real defect one level away
+from where it was pointed.**
+
 ### ⚠️ E2's most load-bearing fact was unguarded: the control's admission
 
 E2's per-mutant table is comprehensively pinned — all 13 rows, m11's `363,626` by equality, m05/m13

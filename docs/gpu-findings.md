@@ -2176,3 +2176,97 @@ favorable to us.
 **The coordinator verified this and it is now recorded in commit `1c1e1f7`.** The instrument correction:
 test with `admitted` column (True/False at target gate), not `deepest_gate_admitted` (G0/G1/G2/G3
 regardless of target).
+
+
+---
+
+## §19: E4 null result lacks positive control (plan.yaml detectability)
+
+**Found:** 2026-12-15, E4 detail audit  
+**Type:** Missing prerequisite for NULL result  
+**Severity:** Load-bearing (same class as E2's control-admission gap, 195d660)
+
+**The claim:** "not one of the 96 runs ever wrote `plan.yaml`" (line 1211-1212), generalized to 128 runs across all agent populations (96 matrix + 12 block + 12 GPU + 6 gen2b + 2 probe).
+
+**The gap:** Nothing pinned that `plan.yaml` writes **can be detected**.
+
+### Parallel to E2's control-admission gap (195d660)
+
+**E2 (positive result):**
+- Claim: "13 of 13 mutants caught"
+- Missing prerequisite: "control passes" (m00 admitted at timing)
+- If control also caught → gate stack rejects everything → 13/13 meaningless
+
+**E4 (NULL result):**
+- Claim: "0 of 128 runs wrote plan.yaml"
+- Missing prerequisite: "harness CAN detect plan.yaml writes"
+- If tracking broken for plan.yaml → 0 writes detected regardless → 0/128 meaningless
+
+### Evidence
+
+Searched `files_written` column across ALL agent populations:
+```
+experiments/ablation/ablation.csv (96 runs): 0 plan.yaml occurrences
+experiments/ablation/ablation_block.csv (12 runs): 0
+experiments/ablation/ablation_gen2b.csv (6 runs): 0
+experiments/ablation/ablation_mt65536.csv (2 runs): 0
+gpu/out/20261215-041620-DESKTOP-B4P9GC3/agent/ablation.csv (12 runs): 0
+---
+Total: 128 runs, 0 plan.yaml writes detected
+```
+
+**Zero runs anywhere ever wrote `plan.yaml`**, so there is no positive test that `plan.yaml` writes **would** be captured if they happened.
+
+### What check_numbers.py DOES pin
+
+1. ✓ `graph/full` editable set = `"plan.yaml;kernels/qkv_proj.pkir.yaml"` (line 3187)
+2. ✓ `kernel/full` editable set = `"kernels/qkv_proj.pkir.yaml"` (line 3193)
+3. ✓ 0 runs wrote plan.yaml, 0 wrote graph.yaml, **64 wrote SOMETHING** (line 3298-3299: `(0, 0, 64)`)
+4. ✓ `ablation_config.csv` exists and has `agent_editable` column (line 439-444)
+
+The check verifies 64 runs wrote `"kernels/qkv_proj.pkir.yaml"`, proving `files_written` tracking works **for that file**. But zero runs wrote `plan.yaml`, so there's no test proving `files_written` tracking works **for plan.yaml**.
+
+### How the claim could be false and nothing fail
+
+1. If harness's `files_written` tracking has a bug specific to `plan.yaml` (e.g., filters it out, wrong path)
+2. If agent DID write `plan.yaml` but harness looked in wrong location
+3. If `files_written` column only captures kernel files, not plan files
+
+Current checks would pass with flying colors while the claim is false.
+
+### NULL result problem
+
+Coordinator's guidance: "A null is asserted by absence, and absence is the thing this project keeps getting wrong: a check that something did not happen passes trivially if the instrument looking for it was pointed at the wrong place."
+
+**Question:** What would distinguish "agent never wrote plan.yaml" from "we never looked where it would have written it"?
+
+**Answer:** A POSITIVE test showing `plan.yaml` writes **are** detectable when they happen.
+
+### Method correction that found this
+
+E2 audit: "You audited which claims the checker DOES cover. The gaps are in what it does not. Enumerating existing guards tells you about the guards; to find a hole you have to enumerate the CLAIMS independently and subtract."
+
+Applied to E4:
+1. Enumerated ALL 75 quantified claims in E4 detail (lines 1170-1422)
+2. Mapped each to check_numbers.py guards (extensive: ~20 functions, ~400 lines for E4)
+3. **Subtracted guarded from claimed** to find gaps
+4. Asked: "What prerequisite makes this claim meaningful?"
+
+Result: One gap found. E4's NULL result needs a positive control, same as E2's positive result needed a negative control.
+
+### What would fix this
+
+Analogous to E2 fix (pin control passes under `full` arm at `timing`):
+
+**Pin that harness CAN detect plan.yaml writes** - options:
+1. Find at least one run ANYWHERE that wrote `plan.yaml` (positive control) — but none exist
+2. OR pin that `plan.yaml` writes go through same mechanism as kernel writes (structural property)
+3. OR verify `plan.yaml` absent in actual workspace after a run (direct artifact check)
+4. OR synthetic test: manual `plan.yaml` write, verify harness captures it
+
+**Currently pinned:** plan.yaml in editable set  
+**Gap:** plan.yaml writes are detectable  
+**Living in reader's trust:** tracking mechanism, file location, detection path
+
+**Status:** Routed to coordinator for guard addition  
+**Compare:** E2 control admission (195d660), baseline geomeans (953cf2b), E1 coverage distribution (953cf2b)

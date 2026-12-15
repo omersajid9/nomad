@@ -229,7 +229,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{155 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{156 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -379,9 +379,15 @@ full).
 
 \textbf{The ablation itself is a null, and structurally so.} \code{mode: graph} admits 18/24 against
 \code{mode: kernel}'s 23/32, Fisher $p = \mathbf{1.000}$ --- but \emph{not one of the 96 runs wrote
-\code{plan.yaml} or \code{graph.yaml}}: \code{qkv\_proj}'s graph has one op, so graph mode's extra
-action space is empty here, and the agent did not merely decline the one extra action --- it never
-touched the graph-level surface at all. Deciding E4 needs a multi-op task. On
+\code{plan.yaml}}: \code{qkv\_proj}'s graph has one op, so graph mode's extra
+action space is empty here, and the agent declined the one extra action it was given.
+\textbf{We previously paired that zero with \code{graph.yaml}, and we withdraw the pairing: it was
+true by construction, not by measurement.} The agent's write allowlist is exactly
+\code{plan.yaml} and \code{kernels/*.pkir.yaml}; a \code{graph.yaml} block aborts the run with
+\code{AgentError} rather than being recorded, so no number of runs could have produced a
+\code{graph.yaml} write and its zero says nothing about restraint. Only \code{plan.yaml}'s zero is
+evidence, because only that action was reachable --- which is the weaker claim and the one we can
+support. Deciding E4 needs a multi-op task. On
 \code{attention\_block}, whose six ops do give it something to decide and whose
 \code{norm}+\code{qkv} fusion is reachable \emph{by execution} rather than by assumption
 (\S\ref{sec:e1detail}), all \textbf{12} first-generation runs died

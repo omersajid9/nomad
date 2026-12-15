@@ -656,10 +656,23 @@ def _agent_plan_writes() -> tuple[int, int, int]:
     editable set and no run in either mode ever used it, because ``qkv_proj``'s graph has one op.
     If the first element ever stops being 0 the paper's structural explanation is wrong.
 
-    ``graph.yaml`` is counted beside it because the two answer different questions and the second
-    is the stronger one: declining the single extra action is one thing, never touching the
-    graph-level surface at all is another, and the second is the claim Sec.5.5 actually makes.
-    Every ``files_written`` value in the curated matrix is a kernel document or empty.
+    **The second element is NOT the stronger one, and this docstring said it was.** It claimed that
+    "never touching the graph-level surface at all" is a bigger result than declining the one extra
+    action, and the body said the same. It is the opposite: ``driver.py``'s ``_ALLOWED`` admits
+    exactly ``plan.yaml`` and ``kernels/*.pkir.yaml``, so a ``graph.yaml`` block raises
+    ``AgentError`` and ENDS the run instead of being written. **No number of runs could ever have
+    produced a ``graph.yaml`` write**, so that zero is guaranteed by construction and carries no
+    information about what the agent chose to do.
+
+    The two zeros are therefore not comparable evidence, and the one that looked stronger was the
+    vacuous one. ``plan.yaml``'s zero is the real null: that path IS on the allowlist, so a run that
+    wanted it could have had it. The third element is what makes even that readable -- 64 runs wrote
+    SOMETHING, so ``files_written`` demonstrably records writes, and the first zero is a fact about
+    agent behaviour rather than about a broken column.
+
+    ``graph.yaml`` is still counted, because 0 is still the right answer and a nonzero would mean
+    the allowlist had changed under us. But it is an invariant of the harness, not a finding.
+    ``_agent_write_allowlist`` pins the asymmetry so this cannot be misread back into a result.
     """
     rows = _agent_runs()
     wrote = [r for r in rows if r["files_written"]]
@@ -668,6 +681,64 @@ def _agent_plan_writes() -> tuple[int, int, int]:
         sum(1 for r in wrote if "graph.yaml" in r["files_written"]),
         len(wrote),
     )
+
+
+def _agent_write_allowlist() -> dict[str, object]:
+    """Which paths the agent may write at all -- the premise under E4's null.
+
+    E4's result is an ABSENCE, and an absence is only evidence if the thing was possible. This
+    reads ``driver.py``'s actual regex rather than restating it, so the paper's "the agent declined
+    the one extra action it was given" stays tied to what the code permits.
+
+    The asymmetry is the whole point: ``plan.yaml`` is reachable and was never used (a measurement),
+    ``graph.yaml`` is unreachable (a tautology). Pinning ``plan.yaml`` as reachable is what stops
+    the null from quietly becoming the E2 control problem in reverse -- there, a missing control let
+    a real result go unverified; here, an impossible action was being counted AS a result.
+
+    ``plan.yml`` and ``subdir/plan.yaml`` are included as negative probes so that a future widening
+    of the pattern to something like ``.*\\.yaml`` shows up here rather than silently making the
+    null trivial for a new set of paths.
+
+    The pattern is read out of the SOURCE rather than imported, for two reasons. This script runs in
+    environments where ``nomad`` is not installed -- the first version of this check imported it and
+    errored. And ``driver.py`` loads ``.env`` from the working directory at import, so a
+    verification script must not import it: nothing here should be able to touch an API key, even
+    by accident, and a checker that reads secrets to check a regex has the wrong dependency.
+    """
+    source = (ROOT / "src/nomad/agent/driver.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    literal: str | None = None
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "_ALLOWED" for t in node.targets)
+            and isinstance(node.value, ast.Call)
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Constant)
+        ):
+            literal = node.value.args[0].value
+    if literal is None:
+        raise AssertionError(
+            "could not find `_ALLOWED = re.compile(<literal>)` in src/nomad/agent/driver.py -- "
+            "E4's null rests on which paths the agent may write, so this must not be guessed"
+        )
+    allowed = re.compile(literal)
+
+    probe = (
+        "plan.yaml",
+        "kernels/qkv_proj.pkir.yaml",
+        "graph.yaml",
+        "task.yaml",
+        "plan.yml",
+        "subdir/plan.yaml",
+    )
+    return {
+        "writable by the agent": sorted(p for p in probe if allowed.fullmatch(p)),
+        "plan.yaml is reachable, so its zero is a measurement": bool(
+            allowed.fullmatch("plan.yaml")
+        ),
+        "graph.yaml is NOT, so its zero is a tautology": not allowed.fullmatch("graph.yaml"),
+    }
 
 
 def _agent_start_states_identical() -> dict[tuple[str, str], int]:
@@ -3298,6 +3369,16 @@ CHECKS: list[tuple[str, object, object, str]] = [
         _agent_plan_writes,
         (0, 0, 64),
         "Sec.5.5 (why E4 is null)",
+    ),
+    (
+        "...and WHICH of those two the agent could have written -- the premise under the null",
+        _agent_write_allowlist,
+        {
+            "writable by the agent": ["kernels/qkv_proj.pkir.yaml", "plan.yaml"],
+            "plan.yaml is reachable, so its zero is a measurement": True,
+            "graph.yaml is NOT, so its zero is a tautology": True,
+        },
+        "Sec.5.5",
     ),
     (
         "E4's two arms started byte-identically: distinct start docs per (start, device)",
