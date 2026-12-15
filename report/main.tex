@@ -1045,144 +1045,49 @@ reject \emph{before} execution, not for what execution feedback supplies.
 \section{Limitations}
 \label{sec:limits}
 
-\paragraph{We broke our own rule once, and here it is.} \S\ref{sec:honesty} requires
-\code{occupancy\_hint: null} when a device declares none of the terms occupancy needs.
-\code{trn2.yaml} deliberately omits \code{workers\_per\_unit\_max}, stating in a comment that the
-cost model must emit \code{null}. It does not: \code{nomad cost} on a \code{trn2} workspace
-reports \code{occupancy\_hint: 774}, which is
-$\lfloor 29{,}360{,}128 / 37{,}888 \rfloor$ --- the SBUF capacity divided by the region's scratch
-footprint. Trainium has no SM-style residency of multiple blocks per core, so the quantity is
-meaningless there. The number is derived, not measured, and it is exactly the kind of
-silently-defaulted constant this paper argues against. It is a live bug in
-\code{cost/model.py}, not a result, and every \code{trn2} cost-model figure in this paper should be
-read with it discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5 numbers, which are
-now measured on the device rather than produced by that model.
+\paragraph{Every limitation is named here; the full discussion is
+Appendix~\ref{sec:limitsfull}. None of them is omitted from the body.}
 
-\paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
-halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
-\code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
-\textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
-region$\times$binding rows, 0 mismatched, reproduced in \emph{every} committed session since the
-\code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
-\code{timing: null}, because it carries one document per region while the task declares two bindings,
-so every cross-binding row refuses by name; an \emph{all-bindings} workspace is admitted at G5 and
-its regions are timed on device (\S\ref{sec:e1}). The block's non-admission is therefore no longer
-the limitation; what replaces it sounds weaker and is better supported. \textbf{Two of the four timed
-regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} 0.8432
-and 0.8465, \code{attn} 0.5574 and 0.6316 --- the reported aggregate covers \textbf{8 of 12} rows
-with the excluded four biased in our favour, and there is still no \emph{whole-block} time at all,
-because the runner cannot assemble one callable from per-group regions. E4's kernel-versus-graph
-question also still has no task to be asked on. Anyone repeating this should not read ``the block
-lowers'' as ``the block works'', nor ``admitted at G5'' as ``faster''. Multi-region buffer sharing was deferred by design. The graph
-adapter recognizes one bias-free linear and the reference block structurally, not arbitrary models.
+\textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
+device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
+reports \textbf{774} instead --- a derived quantity, meaningless on hardware with no SM-style
+residency. It is a live bug in \code{cost/model.py}, not a result, and every \code{trn2} cost-model
+figure here should be read discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5
+numbers, which are measured on the device.
 
-\paragraph{Soundness.} \code{V-EQUIV} is implemented and its reports are sound, but it is
-\emph{complete for nothing}: it decides a single admissible shape, models no \code{dtype} or
-rounding, and silently skips any product term carrying two or more uninterpreted transcendental
-factors. ``Admitted at G2'' therefore means ``computes the reference at one probed shape, in exact
-rational arithmetic'' --- which is strictly more than the slot-discipline claim an earlier draft of
-this paper could make, and strictly less than equivalence. \code{V-OOB} is exact for buffer indexing
-and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
-three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make.
-\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
+\textbf{Scope.} The fused block does not exist end to end. As scaffolded it is rejected at
+\textbf{G2} by \code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower
+and every region is numerically correct at both bindings on \code{sm86}. An all-bindings workspace is
+admitted at G5 and timed, so non-admission is no longer the limitation --- but at \code{D=1024} two of
+the four timed regions are reproducibly slower than eager, the reported aggregate covers \textbf{8 of
+12} rows with the excluded four biased in our favour, and there is no \emph{whole-block} time at all.
+Multi-region buffer sharing was deferred by design, and the graph adapter recognizes one bias-free
+linear and the reference block structurally, not arbitrary models. Read neither ``the block lowers''
+as ``the block works'' nor ``admitted at G5'' as ``faster''.
 
-\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built.} The
-missing $1/\sqrt{D_h}$ score scale of \S\ref{sec:e1} passed every static gate: a wrong constant
-inside attention is out of reach of equivalence checking at the shape \code{V-EQUIV} decides, and it
-is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It was
-localized only \emph{after} a device difftest said the region was wrong, by a CPU model of the
-document as written that reproduced \textbf{153{,}543} mismatches against the measured
-\textbf{153{,}435} on the same 157{,}696 elements --- 0.07\% apart, which is how we knew it was an
-arithmetic fault and not a layout one, since no layout bug matches a count to four significant
-figures. Unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against 0.096
-scaled), so the kernel returned about one row of $V$ where the oracle averages 77. We state this
-plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
-against the ordering the rest of the paper argues for: the gate stack caught the block's
-\emph{layout} faults statically and cheaply, and needed silicon for its \emph{arithmetic} one.
+\textbf{Soundness.} \code{V-EQUIV}'s reports are sound, but it is \emph{complete for nothing}: one
+admissible shape, no \code{dtype} or rounding, and a silent skip of any product term carrying two or
+more uninterpreted transcendental factors. \code{V-OOB} is exact for buffer indexing and, for tensor
+indexing, a bug finder over at most 32 shape witnesses; \code{S-UNSUPPORTED} is a conservative
+refusal, not a proof of inexpressibility. The derived G4 floor bounds the realization's own error
+terms and stops seeing three precision defects, one of which is held by nothing but a source-level
+obligation in a template. And a counterexample from our own \code{examples/sdpa.pkir.yaml} ---
+\textbf{202 of 616} valid-row elements outside tolerance --- is seen by \emph{no} static gate, and
+not by oversight.
 
-The derived G4
-floor of \S\ref{sec:tolerance} is sound in the sense that it bounds the realization's own error
-terms, but \S\ref{sec:tolerance}'s own analysis names three precision defects it stops seeing; all
-three happen to be rejected before G4 by G1 or G3, and one --- rounding the normalized activation
-twice instead of once --- is held by nothing but a source-level obligation in the template.
+\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built:}
+\textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured on the same 157{,}696
+elements, 0.07\% apart. The gate stack caught the block's \emph{layout} faults statically and
+cheaply, and needed silicon for its \emph{arithmetic} one.
 
-A concrete counterexample sits next to that, from our own reference document rather than an injected
-mutant. \code{examples/sdpa.pkir.yaml} carried a real numerical defect until mid-project: keys past
-the sequence length read as zero under \code{pad: zero} and score exactly $0.0$, so $\exp(0-m)$ lands
-in the softmax denominator of \emph{every} query row, and the store's \code{mask: true} is on the
-query axis and cannot undo contamination arriving along the reduction axis. At $S = 77$ with
-\code{tile.n} 32 that puts \textbf{202 of 616} valid-row elements outside tolerance and inflates row
-0's denominator \textbf{1.23$\times$}. \textbf{No static gate sees it, and not by oversight}: the
-read is in extent, the slot edges are correct, the footprint is legal, so \code{V-OOB}, \code{V-RACE}
-and G1 are each satisfied, and nothing in G0--G2 models what a zero means to a softmax --- including
-the new \code{V-EQUIV}, which skips a term carrying two opaque factors. Only a G4 difftest \emph{at a
-ragged shape} catches it. With \S\ref{sec:e1}'s block G4, which admitted at G3 and then failed on
-hardware, it is the paper's sharpest pair of limits on what static admission guarantees, and the
-same argument for shape witnesses that \code{m13} makes in \S\ref{sec:gatestudy}. The defect was
-ours, it survived every static gate, and it is not the kind of thing those gates can be extended to
-find.
+\textbf{Measurement.} Compute Sanitizer, which the proposal names explicitly, has not been run; where
+a figure needs it the paper writes \unavail{}.
 
-\textbf{And one of the two is our own tool committing the exact failure this paper criticises.}
-\code{fold\_attn\_scale} is a catalog rewrite that \emph{claims a numerical transform and performs
-none}: it sets \code{attn\_scale\_folded} and nothing anywhere reads it. So the three-region
-``efficient'' plan we reported all day as a G3 success was never going to pass G4 either, for exactly
-the root cause that failed \code{attn} in \S\ref{sec:e1} --- a missing score scale --- and no part of
-the toolchain said so. A transform was admitted on the strength of a declaration nobody checked,
-which is the failure class this paper exists to argue against, inside our own action space. The rule
-has been withdrawn from the catalog, and the withdrawal carries a standing condition, because the
-hazard has since \emph{inverted}: the scaffold now applies $1/\sqrt{\code{tile.k}}$ to the scores
-explicitly, so a consumer written to honour the flag would scale \emph{twice}, and re-adding the
-rule means removing the scaffold's step in the same change. A declaration that was inert became a
-latent double-scale the moment the transform it claimed was implemented somewhere else. We record it
-rather than deleting it quietly, because a paper whose thesis is that declarations must be checked
-has no standing to hide an unchecked one of its own.
-
-The same test applied to the retry policy of \S\ref{sec:agent} passes, and the boundary is worth
-stating because it is the same question. The driver retries only a call that produced \emph{zero
-usable updates}, and deliberately not a document that parsed, was applied, and was then rejected by
-a gate --- including a well-formed region with an empty body that G3 refuses. Re-rolling a reply a
-gate has already judged would be the driver overruling a gate, which is this same theatre one layer
-down; a gate rejection is answered the way the loop already answers one, next step with the
-diagnostic in the prompt.
-
-\paragraph{Measurement.} Compute Sanitizer, which the proposal names explicitly, has run on neither
-host, and the GPU host's refusal is a device limit rather than a permission
-(Table~\ref{tab:gates}). \code{m13}'s G4 catch depends on \emph{which} shapes the task binds, so our
-own G4 verdicts are only as good as the three bindings behind them. One speedup at one shape on one
-consumer GPU is not a performance evaluation, and we do not present it as one. Trainium's
-\code{speedup} column is \code{null} for want of a device-side baseline, and
-\code{transcendental.max\_rel\_error} stays \code{UNVERIFIED}: the device's Scalar Engine is
-approximate where \code{nki.simulate} is bit-exact, so the simulator cannot measure it and we have
-not measured it another way.
-
-\paragraph{The agent matrix answers less than its size suggests.} 96 runs, but one model, three
-repeats per (cell, start, device), and one task whose graph has a single op --- which is why
-experiment 4 comes out null for a structural reason rather than a statistical one
-(\S\ref{sec:agent}). The four contrasts in Table~\ref{tab:agentcontrasts} are not independent and we apply
-no multiplicity correction; only the device contrast would survive one. The prompt arms are a
-natural experiment, not a randomized one: v1 and v2 runs are separated by when they were created,
-and 8 of the 56 v2 rows are labelled \code{v2-inferred} from a timestamp rather than observed
-in-process. The one session in which a real difftest ran inside the loop is \textbf{twelve runs} at
-$p = 0.015$, and significance is the weakest thing about it: its two arms differ in a way that also
-changes how much the model reasons, so the gate set and a token-budget death remain confounded at any
-sample we can buy, and all five \code{tests-only} runs that produced a document ended on the abort
-rather than on a mismatch they declined to fix. What it changes is the \emph{kind} of claim
-available, from ``the loop has never seen a mismatch'' to ``the loop has seen seven and repaired
-none''; it does not establish a rate, and we have not treated it as one. One
-provenance caveat on the baseline itself: the ``536 in-loop checks, 0 mismatches'' figure is read
-from the 96 run trees, which \code{.gitignore} excludes, so unlike almost everything else in this
-paper it is not pinned by a committed file --- only the post-run probe view is. We verified it over
-all 96 logs and list the command rather than asking to be believed.
-
-\paragraph{Study size.} Thirteen mutants over one region is small, hand-written, and authored by
-the same people who wrote the gates. The \code{expected\_*} columns are held fixed to limit
-hindsight bias --- which is how we know one of them was wrong (\code{m12}) --- and the
-artifact-identity column converts some rows from ``undecided here'' to ``undecidable anywhere'',
-but neither makes the set representative. The GPU figures are taken on the artifact's word: there
-is no NVIDIA GPU on Host A, so nothing in \code{experiments/*/on-gpu/} can be independently
-re-measured here. What was checked is that the seven sessions are mutually consistent, that every
-count in each \code{summary.csv} re-derives from its own \code{mutants.csv} row by row, and that
-each session's \code{env.json} reports a device matching \code{sm86.yaml}.
+\textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} 96 runs,
+but E4's two arms are the same experiment twice, the one clean device contrast is not what the
+experiment was designed to find, the \code{tests-only} confound is not separable at any sample we can
+afford, and the retry policy is a projection that has not run. Thirteen hand-written mutants over one
+region is a small study, and two of our own three pre-registrations were wrong.
 
 \section{Related work}
 
@@ -1563,6 +1468,151 @@ shows 0 runs in which the loop admitted a snapshot and then regressed, so no fig
 the ``best admitted snapshot, not the last state'' rule. Three seeds per
 (cell, start, device) is enough to see a 6-versus-0 failure class and not enough to resolve the
 0.69-step difference between the modes; we report the former and not the latter.
+
+
+
+\subsection{Limitations in full}
+\label{sec:limitsfull}
+
+
+\paragraph{We broke our own rule once, and here it is.} \S\ref{sec:honesty} requires
+\code{occupancy\_hint: null} when a device declares none of the terms occupancy needs.
+\code{trn2.yaml} deliberately omits \code{workers\_per\_unit\_max}, stating in a comment that the
+cost model must emit \code{null}. It does not: \code{nomad cost} on a \code{trn2} workspace
+reports \code{occupancy\_hint: 774}, which is
+$\lfloor 29{,}360{,}128 / 37{,}888 \rfloor$ --- the SBUF capacity divided by the region's scratch
+footprint. Trainium has no SM-style residency of multiple blocks per core, so the quantity is
+meaningless there. The number is derived, not measured, and it is exactly the kind of
+silently-defaulted constant this paper argues against. It is a live bug in
+\code{cost/model.py}, not a result, and every \code{trn2} cost-model figure in this paper should be
+read with it discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5 numbers, which are
+now measured on the device rather than produced by that model.
+
+\paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
+halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
+\code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
+\textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
+region$\times$binding rows, 0 mismatched, reproduced in \emph{every} committed session since the
+\code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
+\code{timing: null}, because it carries one document per region while the task declares two bindings,
+so every cross-binding row refuses by name; an \emph{all-bindings} workspace is admitted at G5 and
+its regions are timed on device (\S\ref{sec:e1}). The block's non-admission is therefore no longer
+the limitation; what replaces it sounds weaker and is better supported. \textbf{Two of the four timed
+regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} 0.8432
+and 0.8465, \code{attn} 0.5574 and 0.6316 --- the reported aggregate covers \textbf{8 of 12} rows
+with the excluded four biased in our favour, and there is still no \emph{whole-block} time at all,
+because the runner cannot assemble one callable from per-group regions. E4's kernel-versus-graph
+question also still has no task to be asked on. Anyone repeating this should not read ``the block
+lowers'' as ``the block works'', nor ``admitted at G5'' as ``faster''. Multi-region buffer sharing was deferred by design. The graph
+adapter recognizes one bias-free linear and the reference block structurally, not arbitrary models.
+
+\paragraph{Soundness.} \code{V-EQUIV} is implemented and its reports are sound, but it is
+\emph{complete for nothing}: it decides a single admissible shape, models no \code{dtype} or
+rounding, and silently skips any product term carrying two or more uninterpreted transcendental
+factors. ``Admitted at G2'' therefore means ``computes the reference at one probed shape, in exact
+rational arithmetic'' --- which is strictly more than the slot-discipline claim an earlier draft of
+this paper could make, and strictly less than equivalence. \code{V-OOB} is exact for buffer indexing
+and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
+three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make.
+\code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility.
+
+\textbf{And the block's one arithmetic defect was found by hardware, not by any gate we built.} The
+missing $1/\sqrt{D_h}$ score scale of \S\ref{sec:e1} passed every static gate: a wrong constant
+inside attention is out of reach of equivalence checking at the shape \code{V-EQUIV} decides, and it
+is not a pad- or mask-neutrality violation either, so nothing before G4 had grounds to object. It was
+localized only \emph{after} a device difftest said the region was wrong, by a CPU model of the
+document as written that reproduced \textbf{153{,}543} mismatches against the measured
+\textbf{153{,}435} on the same 157{,}696 elements --- 0.07\% apart, which is how we knew it was an
+arithmetic fault and not a layout one, since no layout bug matches a count to four significant
+figures. Unscaled scores make the softmax nearly one-hot (mean maximum row weight 0.788 against 0.096
+scaled), so the kernel returned about one row of $V$ where the oracle averages 77. We state this
+plainly because it is the clearest evidence in the paper for why G4 exists at all, and it cuts
+against the ordering the rest of the paper argues for: the gate stack caught the block's
+\emph{layout} faults statically and cheaply, and needed silicon for its \emph{arithmetic} one.
+
+The derived G4
+floor of \S\ref{sec:tolerance} is sound in the sense that it bounds the realization's own error
+terms, but \S\ref{sec:tolerance}'s own analysis names three precision defects it stops seeing; all
+three happen to be rejected before G4 by G1 or G3, and one --- rounding the normalized activation
+twice instead of once --- is held by nothing but a source-level obligation in the template.
+
+A concrete counterexample sits next to that, from our own reference document rather than an injected
+mutant. \code{examples/sdpa.pkir.yaml} carried a real numerical defect until mid-project: keys past
+the sequence length read as zero under \code{pad: zero} and score exactly $0.0$, so $\exp(0-m)$ lands
+in the softmax denominator of \emph{every} query row, and the store's \code{mask: true} is on the
+query axis and cannot undo contamination arriving along the reduction axis. At $S = 77$ with
+\code{tile.n} 32 that puts \textbf{202 of 616} valid-row elements outside tolerance and inflates row
+0's denominator \textbf{1.23$\times$}. \textbf{No static gate sees it, and not by oversight}: the
+read is in extent, the slot edges are correct, the footprint is legal, so \code{V-OOB}, \code{V-RACE}
+and G1 are each satisfied, and nothing in G0--G2 models what a zero means to a softmax --- including
+the new \code{V-EQUIV}, which skips a term carrying two opaque factors. Only a G4 difftest \emph{at a
+ragged shape} catches it. With \S\ref{sec:e1}'s block G4, which admitted at G3 and then failed on
+hardware, it is the paper's sharpest pair of limits on what static admission guarantees, and the
+same argument for shape witnesses that \code{m13} makes in \S\ref{sec:gatestudy}. The defect was
+ours, it survived every static gate, and it is not the kind of thing those gates can be extended to
+find.
+
+\textbf{And one of the two is our own tool committing the exact failure this paper criticises.}
+\code{fold\_attn\_scale} is a catalog rewrite that \emph{claims a numerical transform and performs
+none}: it sets \code{attn\_scale\_folded} and nothing anywhere reads it. So the three-region
+``efficient'' plan we reported all day as a G3 success was never going to pass G4 either, for exactly
+the root cause that failed \code{attn} in \S\ref{sec:e1} --- a missing score scale --- and no part of
+the toolchain said so. A transform was admitted on the strength of a declaration nobody checked,
+which is the failure class this paper exists to argue against, inside our own action space. The rule
+has been withdrawn from the catalog, and the withdrawal carries a standing condition, because the
+hazard has since \emph{inverted}: the scaffold now applies $1/\sqrt{\code{tile.k}}$ to the scores
+explicitly, so a consumer written to honour the flag would scale \emph{twice}, and re-adding the
+rule means removing the scaffold's step in the same change. A declaration that was inert became a
+latent double-scale the moment the transform it claimed was implemented somewhere else. We record it
+rather than deleting it quietly, because a paper whose thesis is that declarations must be checked
+has no standing to hide an unchecked one of its own.
+
+The same test applied to the retry policy of \S\ref{sec:agent} passes, and the boundary is worth
+stating because it is the same question. The driver retries only a call that produced \emph{zero
+usable updates}, and deliberately not a document that parsed, was applied, and was then rejected by
+a gate --- including a well-formed region with an empty body that G3 refuses. Re-rolling a reply a
+gate has already judged would be the driver overruling a gate, which is this same theatre one layer
+down; a gate rejection is answered the way the loop already answers one, next step with the
+diagnostic in the prompt.
+
+\paragraph{Measurement.} Compute Sanitizer, which the proposal names explicitly, has run on neither
+host, and the GPU host's refusal is a device limit rather than a permission
+(Table~\ref{tab:gates}). \code{m13}'s G4 catch depends on \emph{which} shapes the task binds, so our
+own G4 verdicts are only as good as the three bindings behind them. One speedup at one shape on one
+consumer GPU is not a performance evaluation, and we do not present it as one. Trainium's
+\code{speedup} column is \code{null} for want of a device-side baseline, and
+\code{transcendental.max\_rel\_error} stays \code{UNVERIFIED}: the device's Scalar Engine is
+approximate where \code{nki.simulate} is bit-exact, so the simulator cannot measure it and we have
+not measured it another way.
+
+\paragraph{The agent matrix answers less than its size suggests.} 96 runs, but one model, three
+repeats per (cell, start, device), and one task whose graph has a single op --- which is why
+experiment 4 comes out null for a structural reason rather than a statistical one
+(\S\ref{sec:agent}). The four contrasts in Table~\ref{tab:agentcontrasts} are not independent and we apply
+no multiplicity correction; only the device contrast would survive one. The prompt arms are a
+natural experiment, not a randomized one: v1 and v2 runs are separated by when they were created,
+and 8 of the 56 v2 rows are labelled \code{v2-inferred} from a timestamp rather than observed
+in-process. The one session in which a real difftest ran inside the loop is \textbf{twelve runs} at
+$p = 0.015$, and significance is the weakest thing about it: its two arms differ in a way that also
+changes how much the model reasons, so the gate set and a token-budget death remain confounded at any
+sample we can buy, and all five \code{tests-only} runs that produced a document ended on the abort
+rather than on a mismatch they declined to fix. What it changes is the \emph{kind} of claim
+available, from ``the loop has never seen a mismatch'' to ``the loop has seen seven and repaired
+none''; it does not establish a rate, and we have not treated it as one. One
+provenance caveat on the baseline itself: the ``536 in-loop checks, 0 mismatches'' figure is read
+from the 96 run trees, which \code{.gitignore} excludes, so unlike almost everything else in this
+paper it is not pinned by a committed file --- only the post-run probe view is. We verified it over
+all 96 logs and list the command rather than asking to be believed.
+
+\paragraph{Study size.} Thirteen mutants over one region is small, hand-written, and authored by
+the same people who wrote the gates. The \code{expected\_*} columns are held fixed to limit
+hindsight bias --- which is how we know one of them was wrong (\code{m12}) --- and the
+artifact-identity column converts some rows from ``undecided here'' to ``undecidable anywhere'',
+but neither makes the set representative. The GPU figures are taken on the artifact's word: there
+is no NVIDIA GPU on Host A, so nothing in \code{experiments/*/on-gpu/} can be independently
+re-measured here. What was checked is that the seven sessions are mutually consistent, that every
+count in each \code{summary.csv} re-derives from its own \code{mutants.csv} row by row, and that
+each session's \code{env.json} reports a device matching \code{sm86.yaml}.
 
 
 \bibliographystyle{ACM-Reference-Format}

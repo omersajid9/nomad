@@ -698,9 +698,25 @@ correct for one region shape and catastrophic for another cannot have a silent d
 
 ## Proposal audit (re-read 2026-12-15, `docs/proposal.pdf`)
 
-Every §2 implementation item is **built** and every §3 measurement is **taken**. One item is
-externally impossible and documented as such; one is in flight; **the paper's length is the only
-thing left between us and submission.**
+**Re-audited against the PDF line by line on 2026-12-15 with everything else measured. Every §2
+implementation item is built and every §3 measurement is taken.** One named item — Compute Sanitizer
+— is blocked on a host-admin action on the collaborator's machine, and we now know the exact remedy.
+**The paper's length is the only thing left between us and submission.**
+
+Two things this pass turned up that were not on any list:
+
+- **Fusion is verified *reachable*; whether it is verified *correct on silicon* is being confirmed,
+  not assumed.** `20261215-031522/fused-difftest-evidence.log` has the fused `norm_qkv` at G4 on a
+  real device — `ok: True`, 0 mismatched of 393,216, `max_abs_err 0.125` against a derived
+  `atol_floor 0.3466`. The `tests` stage runs `-m "not nki"`, so the gpu-marked tests run every
+  session (576 passed, 2 skipped). **But `-q` hides which tests those are and one of the two skips
+  is inside `test_fused_difftest.py`**, so a `-v -s` run is out with the box. This matters because
+  E4's null gets its force from the precondition: "the agent declines a move that works on the
+  device" is a much stronger claim than "declines a move that type-checks."
+- **The admitted G5 workspace is entirely unfused** — every group in `blkall/plan.yaml` is
+  `pattern: single`. The headline block result exercises no fusion at all, which is consistent with
+  E4 (the agent never wrote a `plan.yaml`) but should not be glossed over when the two are cited
+  together.
 
 | Proposal item | Verdict |
 |---|---|
@@ -710,12 +726,12 @@ thing left between us and submission.**
 | §2(3) spec-driven cost model | ✅ |
 | §2(4) verifier: memory safety, race/deadlock, **equivalence** | ✅ — `V-OOB`, `V-RACE`/`V-DEADLOCK`, `V-EQUIV` |
 | §3(1) block **correctness** at G4 on silicon | ✅ **12 of 12**, zero mismatched, real device oracle (`20261215-062004`) |
-| §3(1) block latency vs eager / `torch.compile` / SDPA | ⚠️ **NOMAD column still empty** — correctness is now proven, but no end-to-end *timed* block row exists yet |
+| §3(1) block latency vs eager / `torch.compile` / SDPA | ✅ **NOMAD column filled** — the all-bindings workspace is `admitted` at `timing` with cuda-event timing on a real device, in three sessions. Still no *whole-block* aggregate: `metrics.timing` is per region, so nothing here compares to the ~0.24 ms fused figures, and that limitation stays stated. |
 | §3(2) gate study, ~10 mutants, tests vs verifier | ✅ 13 mutants |
-| §3(2) …vs **Compute Sanitizer** | ❌ **externally impossible** — unavailable on WSL2/WDDM (B3, measured, log committed). Two-way comparison, not three. |
+| §3(2) …vs **Compute Sanitizer** | ❌ **blocked on a host-admin action, and the remedy is now known.** Not WSL2 and not our invocation: the tool names its own fix — `Failed to initialize WDDM debugger interface. Please run EnableDebuggerInterface.bat as an administrator`. That needs the machine's owner, with admin, on their own Windows host; it is reversible. **A second error line, `Device not supported`, may be independent**, in which case enabling the interface would not help — so any retry must report both lines, not just success. Fallback if declined: report the column unavailable with the tool's own string, which is what we do everywhere else. |
 | §3(2) agent with vs without gates | ✅ 5/5 vs 0/5, p = 0.0079 |
 | §3(3) portability / retarget cost | ✅ |
-| §3(4) ablation kernel-only vs graph-level | 🔄 **being decided now** — the abort seam is fixed and the loop runs 8 full steps; 5 of 6 rows in flight on a pinned start state |
+| §3(4) ablation kernel-only vs graph-level | ✅ **measured, and the null is reported as a null** — 6 rows on one start state, reconciled 6/6; `plan.yaml` written in **0 of 6**, Fisher p = 1.000; and a `max_tokens: 65536` probe shows **doubling the cap changes nothing** (2.2x tokens, identical outcome, failures move up to the new ceiling), which removes the budget confound rather than leaving it open |
 | Scope: Trainium via simulator + NEFF, *on-device a bonus* | ✅ **bonus achieved** — real silicon |
 | Stretch: on-device NKI runs | ✅ |
 | Stretch: Volta gate | ❌ not started (unbudgeted) |
