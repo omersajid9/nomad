@@ -1,0 +1,78 @@
+name: sm86
+model: a40
+arch: sm86
+backend: cuda
+runtime:
+  workers_per_block_max: 32
+  worker_lanes: 32
+  workers_per_unit_max: 48
+  parallel_units: 84
+  lanes_per_block_max: 1024
+memory_tiers:
+  global:
+    capacity_bytes: 48000000000
+    alignment_bytes: 256
+    max_per_block_bytes: null
+    roles:
+    - global
+  shared:
+    capacity_bytes: 102400
+    alignment_bytes: 16
+    max_per_block_bytes: 101376
+    roles:
+    - scratch
+  register:
+    capacity_bytes: 262144
+    alignment_bytes: 4
+    max_per_block_bytes: null
+    roles:
+    - register
+    - accumulator
+copy_engines:
+  chunk_bytes: 16
+  element_bytes: 2
+  async: true
+  commit_groups: true
+  zero_fill_on_guard_false: true
+capabilities:
+  matmul:
+    shapes:
+    - - 16
+      - 16
+      - 16
+    a:
+      dtype: f16
+      layout: row_major
+    b:
+      dtype: f16
+      layout: col_major
+    acc: f32
+    ldm_multiple: 8
+    accumulate_in: register
+  convert:
+    pairs:
+    - - f32
+      - f16
+    rounding: nearest_even
+  transcendental:
+    ops:
+    - exp
+    - rsqrt
+    max_rel_error: 0.001
+  reduce:
+    ops:
+    - add
+    - max
+    scopes:
+    - tile_row
+    - tile_col
+sync:
+  primitives:
+  - barrier
+  barrier_scope: block
+  async_wait: group
+cost:
+  peak_flops:
+    f16: 149700000000000.0
+    f32: 37400000000000.0
+  bandwidth_bytes_s: 696000000000.0
