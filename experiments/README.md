@@ -508,11 +508,65 @@ attn  2x16x77x64x2x2   pass   0/157696 differ, max_abs_err 0.00048828125
 attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 ```
 
-**It reproduced exactly in the next session.** `20261215-064005` gives the same 12/12 and the same
-`attn` figures to the last bit — `0.00048828125` and `0.0009765625`. Worth stating because the
-mutation study's own counts do *not* reproduce (see "Which mismatch counts are reproducible" above):
-these regions are deterministic computations, so a bit-identical repeat is the expected result and
-its absence would have been a finding. The committed table is `062004`, the first of the two.
+**It reproduced exactly in the next two sessions.** `20261215-064005` and `20261215-065008` each
+give the same 12/12 and the same `attn` figures to the last bit — `0.00048828125` and
+`0.0009765625`. Worth stating because the mutation study's own counts do *not* reproduce (see "Which
+mismatch counts are reproducible" above): these regions are deterministic computations, so a
+bit-identical repeat is the expected result and its absence would have been a finding. The committed
+table is `062004`, the first of the three.
+
+#### Reproducibility across independent sessions, stated as its own claim
+
+Both of this project's headline measurements have now been produced **more than once, by
+independent sweeps of the same runner on the same host, with no curation step in between**:
+
+| measurement | sessions | result |
+|---|---|---|
+| whole-block G4, per region per binding | `062004`, `064005`, `065008` | **12/12 pass, 0 mismatched, every figure bit-identical** |
+| mutation study, full gate set | every sweep from `030008` on — **seventeen** at the time of writing | **13/13 caught, 0 undecided** |
+
+**Two corrections to an earlier version of this table, both of which change what it is evidence
+for.** It first said "four consecutive sweeps", because I counted only the sessions I had curated
+rather than the series; REPORT counted the series. And the three sweeps before `030008` report 12,
+**not because a gate missed a mutant** but because `m09` came back `harness_error` with an empty gate
+and empty codes — the harness itself failed. Reading those three as a weaker detection result, and
+the later ones as an improvement, describes a change that did not happen.
+
+**The count reproduces. The attribution underneath it does not, and that is the more interesting
+fact.** Within the seventeen:
+
+| sweeps | `m09` | `m11` |
+|---|---|---|
+| `030008` – `041005` (first five) | G3 `L-TEMPLATE` | **G4 `D-MISMATCH`**, three shapes |
+| `043008` onward | **G2 `V-EQUIV`** | **G2 `V-EQUIV`** |
+
+Same 13, different gates. So **"13/13 held for seventeen sweeps" is evidence about the count only**
+— it is not evidence that any per-gate claim held, and ours did not. Any reproducibility sentence
+has to say which quantity reproduced.
+
+The migration is worth reading as a result rather than noise: `m11` moved from **requiring a device
+difftest** to being refused symbolically at G2 when `V-EQUIV` landed. A defect that needed a GPU to
+catch is now caught by reasoning over the document, which is the direction this whole project
+argues for — and it is visible only because the sweep ran enough times to show the gate changing
+underneath a constant total.
+
+This is a weaker-sounding claim than it is. A result quoted from one run cannot distinguish a
+property of the system from a property of that afternoon, and most of what gets published in this
+area is quoted from one run — so "it reproduced" is a claim worth making explicitly rather than
+leaving as an assumption a reader has to grant.
+
+**It also cost us something to be able to say, and the price is the honest part.** The reason these
+reproduced at all is that the `blk` and `mutants` stages run on *every* default sweep rather than
+when somebody remembers, and getting the block into that position took eight attempts and a day (see
+`docs/gpu-findings.md` §7b). The measurement itself is ~35 s warm. **Reproducibility is a property of
+the harness, not of the result** — the same numbers were available on the first day and we could not
+have claimed they repeated, because nothing was running them twice.
+
+The contrast with `m05`/`m13` is what keeps this honest rather than self-congratulatory: in the same
+artifact set, on the same host, two measurements reproduce to the last bit across four sweeps and two
+others have never produced the same number twice. Both facts come from the same runner. Reporting
+only the first pair would be a selection, and the second pair is what tells a reader which kind of
+claim each number is.
 
 **The D=1024 figure beat a pre-registered criterion.** The derived per-pattern floor for `sdpa` is
 `atol_floor = 8.99e-4` and the CPU model predicted ~1e-3; silicon measured **4.88e-4**, inside the
@@ -1012,6 +1066,15 @@ and are listed here as known gaps rather than silently absorbed:
   cheaper than output here, so `agent_ablation._record_usage` tees the driver's own HTTP response
   to recover the split. It changes neither the request nor the response. A field the provider
   omits is empty, never filled in.
+- **A tee that captures a sub-object silently discards everything beside it, and afterwards you
+  cannot tell what you did not keep.** `_record_usage` appended `payload["usage"]` and nothing
+  else. That looked like the complete record of a call; it is a slice of one. OpenRouter returns
+  the serving `provider` and a response `id` at the **top level** of the body, beside `usage`, so
+  those were in bytes this runner had already read and dropped on the floor. The cost of the gap
+  only appeared much later, when the question "were these three failures served by the same
+  upstream?" had to be answered by **inferring** identity from price instead of reading it. A
+  missing column announces itself; a missing *field beside the one you kept* does not. Capture the
+  envelope, not just the object you currently have a use for.
 - **Two cost columns, because they disagree.** `cost_usd` is computed from `rate_in_usd_per_mtok`
   and `rate_out_usd_per_mtok`, both carried in every row. `provider_cost_usd` is what OpenRouter
   says it charged (`usage.cost`). OpenRouter routes one model id to several upstream providers at
@@ -1019,7 +1082,20 @@ and are listed here as known gaps rather than silently absorbed:
   and the two columns differ. Neither is dropped in favour of the other. The spread is not small:
   in the `attention_block` matrix two runs with an **identical** 9,445 prompt + 32,768 completion
   split were charged **$0.010000 and $0.003445** — a factor of 2.9 for the same work, which is why
-  no per-row list-rate figure should be quoted as "the" cost.
+  no per-row list-rate figure should be quoted as "the" cost. **The two columns differ in both
+  directions**, so never phrase the gap as "the provider charges more than list": across the six
+  `ablation_gen2b.csv` runs `provider_cost_usd / cost_usd` spans **0.74x to 1.82x**.
+- **Do not compute an implied rate as `cost / (prompt + completion)`.** That blends two prices
+  which differ ~11x, so the result tracks the prompt/completion *ratio* rather than the price, and
+  two calls to the same upstream at different completion lengths get different "rates". A figure of
+  7.6x computed that way was retracted. Use `cost_details.upstream_inference_prompt_cost` and
+  `upstream_inference_completions_cost`, which give the two unit prices separately. Done that way
+  the 26 calls of generation 2b resolve into **seven exact, repeated completion prices** —
+  `0.1000` x11, `0.4800` x4, `0.3800` x3, `0.4000` x3, `0.5000` x3, `0.3000` x1, `0.8760` x1 —
+  discrete to four decimals. Repeated exact values are a published **tier**; pricing noise, a
+  mid-window repricing and attribution error all predict a continuum instead. Call these
+  **billing tiers, not providers**: a price pair is a proxy, two upstreams could share one and one
+  could reprice, and the serving provider is not captured (see the tee bullet above).
 - **The account delta is an upper bound, never a per-run attribution.** `--credits` brackets the
   matrix with OpenRouter's account-wide `total_usage`, and the key is shared across tracks. In the
   `attention_block` matrix, **$0.022913 of another track's spend landed between one batch's

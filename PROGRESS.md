@@ -151,14 +151,16 @@ not all at the cap; kernel cells should get materially more runs past step 1 tha
 failure modes**, and only one of them a retry can touch.
 
 ```text
- call step res  prompt  compl  reason  content     cost   implied $/Mtok
-    1    1 ok     9742  32768   30757     2011  0.013982   0.329
-    2    2 X      9948  32768   32768        0  0.014003   0.328
-    3    2 X      9948  32768   32768        0  0.014003   0.328   <- identical to 9 decimals
-    4    2 ok     9948  10662    9234     1428  0.004410   0.214
-   11    7 X      9895  32768   32768        0  0.004068   0.095
-   12    7 X      9895  32768   32768        0  0.030800   0.722   <- 7.6x spread
-   13    7 X      9895  32768   32768        0  0.003367   0.079
+ call step res  prompt  compl  reason  content     ($/Mtok prompt, completion)
+    1    1 ok     9742  32768   30757     2011
+    2    2 X      9948  32768   32768        0    (0.09,   0.40)
+    3    2 X      9948  32768   32768        0    (0.09,   0.40)  <- identical to 9 decimals
+    4    2 ok     9948  10662    9234     1428    (0.036,  0.38)
+    8    5 X      9950  32768   32768        0    (0.0096, 0.10)
+    9    5 ok     9950  11567   10399     1168    (0.0096, 0.10)  <- same tier, opposite outcome
+   11    7 X      9895  32768   32768        0    (0.08,   0.10)
+   12    7 X      9895  32768   32768        0    (0.2117, 0.876)
+   13    7 X      9895  32768   32768        0    (0.0092, 0.10)
 ```
 
 Three exact facts: **every failure is `completion == reasoning == 32768` with content exactly 0**;
@@ -166,15 +168,30 @@ Three exact facts: **every failure is `completion == reasoning == 32768` with co
 task needs ~1.2k–2k); and **call 1 succeeded while also spending the full 32,768**. So hitting the cap
 is *not* the failure — reasoning consuming all of it before any content is.
 
-**Two modes, both real.** Step 2's failures are identical to nine decimal places (same upstream,
-deterministic repeat at `temperature: 0.0`) and recovered on attempt 3 when re-routing delivered a
-different one. Step 7 failed 3 for 3 at billed rates spanning **7.6x**. So a retry rescues the
-*re-routing* mode and cannot touch the *hard-step* mode. **Raising `MAX_RETRIES` would therefore buy
-little** — it spends more identical calls at a step that already exhausted the budget every time.
+**Two modes, both real.** Step 2's failures are identical to nine decimal places — same upstream,
+deterministic repeat at `temperature: 0.0` — and recovered on attempt 3 at a different tier. **Step 7
+failed on three distinct price pairs**, so a retry rescues the *re-routing* mode and cannot touch the
+*hard-step* mode. **Raising `MAX_RETRIES` would therefore buy little** — more identical calls at a step
+that exhausted the budget every time.
 
-**A caution on the step-7 reading:** "three *different* providers" is inferred from the cost spread,
-not observed. Routed back to be read out of the ledger directly, or downgraded to what the spread
-supports. Same shape as the `m12`/trn2 error above — a derived quantity standing in for a measurement.
+**But provider identity is not destiny either:** at step 5, call 8 and call 9 share the *same* price
+pair `(0.0096, 0.10)` and the same prompt, and one failed while the other succeeded.
+
+**RETRACTED: an earlier version of this section cited a "7.6x spread in billed rates".** That figure
+was computed as `cost / (prompt + completion)`, and since prompt and completion are priced ~11x
+apart, the blend moves with the **prompt/completion ratio** rather than with price — it was partly an
+artifact of our own arithmetic, and the clustering argument built on it was junk. Redone from
+`cost_details`, which separates the two: across 26 calls the completion price takes **seven exact,
+repeated values** (`0.1000` ×11, `0.4800` ×4, …), discrete to four decimals. That is a published price
+*tier*, which pricing noise or attribution error would not produce — so several distinct upstreams
+served the stage, now evidenced properly.
+
+**Stated as "distinct billing tiers", not "distinct providers".** A price pair is a proxy: two
+upstreams could share one, and one could reprice. **The driver does not capture provider identity —
+OpenRouter returns `provider` at the top level of the response body, beside `usage`, and our tee reads
+only `payload["usage"]`.** The identity was in bytes we already had and was discarded. Being added as
+observation-only, *after* the in-flight runs, so the six gen-2b rows uniformly lack it and the
+population split stays clean.
 
 **Suggestive, underpowered, and stated as a prediction so the full table tests it:** per-step outcomes
 are `[clean 4, X. 0, XX. 2, XXX 1]` against `[3.23, 1.74, 0.94, 1.09]` expected under independence.
@@ -243,23 +260,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 13:04:21
+**Last watchdog poll:** 2026-12-15 13:10:11
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5475 |
+| REPORT | 5 | 5570 |
 | AGENT-EVAL | 11 | 2314 |
 | FUSED-G4 | 5 | 2286 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1756 |
-| GPU-LIAISON | 39 | 5145 |
+| GPU-LIAISON | 39 | 5167 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `556 passed, 92 deselected in 160.05s (0:02:40)`
+**CPU suite:** `556 passed, 92 deselected in 164.64s (0:02:44)`
 <!-- AUTO:END -->
 
 ---

@@ -45,7 +45,14 @@ ran a few hundred words low; the figures below supersede them.
 | `6fe7142` | 13,597 | block G2 rejection |
 | `f622b90` | 13,859 | block G4, `fold_attn_scale`, E4-on-the-block |
 | `e24a7e4` | 14,325 | Host B re-stamp, confound's second population, s6, retry result |
-| working tree | **15,612** | block G4 passing at both bindings (compressed 806→573w), UB-count classifier, 17-session containment |
+| `644e52e` | 15,658 | block G4 passing at both bindings (compressed 806→573w), UB-count classifier, 17-session containment |
+| `83ed6b8` | 15,782 | sweep-reproducibility paragraph (+124) |
+| working tree | **15,783** | one clause reworded so no sentence pins a count that grows |
+
+The last three rows were measured with a **reimplementation** of the counting rule, not the original
+script, so the series is comparable only to within about a hundred words: the reimplementation reads
+`e24a7e4` at 14,227 against the 14,325 recorded above. Deltas *within* the last three rows are exact,
+since all three came from the same script.
 
 The cut removed ~690 words; the results that landed in the same window added ~5,500. **Every
 authorised cut so far has been swamped within a day**, which is the number that matters for planning:
@@ -83,7 +90,7 @@ double-column float, which is worth roughly a page of main-body space.
 That does *not* move the word count (floats were never in it) — it buys pages, not words. The
 remaining lever is compressing how each §5 result is narrated. That work has **not** been done: it
 needs a careful pass that preserves every pinned figure, and it should be started fresh rather than
-tacked onto the end of a long session, because every one of the 136 checks mirrors a specific
+tacked onto the end of a long session, because every one of the 141 checks mirrors a specific
 sentence and a careless rewrite silently desynchronises the paper from its own checker.
 
 The cut was made as authorised: §5.5's device contrast and prompt-arm analysis were merged into one
@@ -182,7 +189,9 @@ They are listed because a reader of an earlier draft (or of `docs/`) will find t
 7. **Two GPU sessions the paper cites are not curated into `experiments/`** (the 6-run agent
    session and the whole-block G4). `check_numbers.py` reads them from `gpu/out/<session-id>/`,
    pinned by id, including the raw `log.jsonl`. Curating them is strictly an improvement: move the
-   accessors to `_on_gpu` and no expectation changes.## Check the numbers before you submit
+   accessors to `_on_gpu` and no expectation changes.
+
+## Check the numbers before you submit
 
 ```sh
 cd /fsx/mosajid/projects/nomad
@@ -190,7 +199,7 @@ cd /fsx/mosajid/projects/nomad
 ```
 
 This reads the experiment CSVs, the curated GPU tables, the on-silicon Trainium run and
-`src/nomad/devices/trn2.yaml`, recomputes **140** figures, and compares them to what the paper
+`src/nomad/devices/trn2.yaml`, recomputes **141** figures, and compares them to what the paper
 says. It also warns when the curated `experiments/*.csv` disagrees with the raw `results/*.csv`.
 `--source results` checks the raw copy instead, for the tables that have two copies; the `on-gpu/`
 and `trn2_device/` tables have only one and are read from `experiments/` regardless.

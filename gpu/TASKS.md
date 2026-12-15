@@ -202,6 +202,40 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > `--run-dir` flag on `latency`. **Nothing for you yet** — we will say when it is at HEAD, verified
 > from the pushed tree as usual.
 >
+> #### `blkall` is at HEAD as of `83ed6b8` and **is NOT yet runnable — do not request it.**
+>
+> Held at the pushed-tree check, which is what that check is for. The stage runs `block_g4.py
+> --run-dir "$OUT/blkall"` but **nothing creates `$OUT/blkall`** — unlike `blk`, whose
+> `block_binding()` runs `init` first. Reproduced against HEAD's own `stage()`, with both versions
+> in one script so the fix shows as a pass next to a failure rather than as an absence:
+>
+> ```text
+>     [blkall_head]  FAILED (exit 0 -> 1)   "<ws> has no graph.yaml/plan.yaml: is this a workspace?"
+>     [blkall_fixed] ok (exit 0)            admitted, 10 documents, report written
+> REACHED THE NEXT STAGE
+> ```
+>
+> The fix is one `init` line, mirroring `block_binding()`:
+>
+> ```sh
+> block_all() {
+>   local ws="$OUT/blkall"
+>   run_py -m nomad.harness.cli init attention_block "$ws" --device sm86 --start unfused || return 1
+>   run_py experiments/latency/block_g4.py --run-dir "$ws" --all-bindings --upto G5 \
+>     --out "$OUT/block_g5_all.json"
+> }
+> stage blkall "$RUNID/blkall" block_all
+> ```
+>
+> **Note what this was and was not.** `--all-bindings` is correct and verified at HEAD; the stage
+> wrapper was tested with a stubbed `run_py`, which emits the right command and records `ok` — and a
+> stub never runs the real script, so a missing workspace is invisible to it. **The component passed
+> and the wrapper passed; the path was not tested.** Same costume as attempt 7, one layer over. The
+> reproduction above runs the real script through HEAD's real `stage()`, which is the check that
+> distinguishes them. Thanks to the subshell fix this would have been recorded as `FAILED` and cost
+> only its own stage rather than the session — which is the first time one of these has been
+> contained.
+>
 > **Expect the number to be unflattering and we will publish it as measured.** An unfused six-region
 > block pays six kernel launches plus two full global round trips for `split` and `merge`, against
 > cuBLAS and a fused flash-attention kernel at ~0.24 ms. Slower-but-correct on real hardware against

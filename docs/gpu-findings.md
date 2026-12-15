@@ -577,6 +577,8 @@ declaration nobody re-checked at the level it was being used.
 | the rewrite list is `single norm_gemm attention attn_out …` | those are `patterns:` ids | they are `rewrites:` ids | a wrong list in a dispatched file |
 | the `blk` stage body works at both bindings | `block_g4.py` does | the stage that calls it does | a seventh failed T5 attempt, plus four lost stages |
 | "on trn2 the same deletion changes no instruction at all" | a comment the **sm86** backend generates says so | trn2 had been run | a false claim in a dispatched paragraph; refused by REPORT, then measured |
+| "the *ratio* of volatilities is the stable claim" | the absolute spreads had just been falsified | the ratio had been checked | committed to `experiments/README.md`; REPORT tested it and found 5.05x → 2.81x → 2.04x |
+| "the checker will fire on three rounded bounds" | **my** strict-bounds script flagged them | their checker had flagged them | nothing — their epsilon absorbed it, and the output disproving me was already on my screen |
 
 The last row is the same error in its most literal form. The stage body was verified by invoking
 `block_g4.py` directly at both bindings — correctly, and deliberately not by running the runner, to
@@ -607,6 +609,26 @@ and that step is invisible precisely because the part-level check *passed*. The 
 be in a tenth place, so the rule has to be about the step and not the places: **name the path, then
 ask what the check you just ran would still have said if the path were broken.** Where that answer is
 "the same thing", the check did not test what you think it tested.
+
+**The volatility-ratio row is the one worth singling out, because it is the general error applied to
+the act of correcting the general error.** The sequence: a published range was falsified by a new
+session; I said so directly, which was right; and then I reached for a quantity that *sounded* more
+robust — "the magnitudes move but the comparison holds" — and committed it without running against
+the seventeen sessions the check that had just falsified the original. REPORT ran it: **5.05x →
+2.81x → 2.04x**, monotonically falling, less stable than the spreads it was meant to replace.
+
+The instinct after a claim dies is to find a more durable-sounding statistic rather than to ask
+whether the replacement is also an artifact, and the replacement gets *less* scrutiny than the
+original did precisely because it arrives wearing the humility of a correction. **A correction is a
+claim. It needs the same evidence the thing it replaces failed to have** — and in this case the
+evidence was one script away, since the apparatus that falsified the original was already written
+and pointed at the same data.
+
+The rounding-false-positive row is the cheap counterpart: I ran my own strict-bounds script, saw
+three boundary values, and reported them as a prediction about REPORT's checker without reading it.
+Their checker's output was in front of me and named only the two genuine excursions — the
+disconfirming evidence was already on screen and I did not look at the thing I was making a claim
+about. That one cost nothing only because it never reached a file.
 
 The last row has a second lesson specific to this track's position. The claim that trn2 emits
 clipping unconditionally came from a `PORTABILITY WARNING` block that `lowering/cuda/tiled_gemm.py`

@@ -125,6 +125,16 @@ _SESSION_G4LOOP = "gpu/out/20261215-041620-DESKTOP-B4P9GC3"
 _SESSION_BLOCK_G4 = "gpu/out/20261215-062004-DESKTOP-B4P9GC3"
 _SESSION_DIRS = {_SESSION_G4LOOP, _SESSION_BLOCK_G4}
 
+#: First committed sweep in which the `full` arm reports 13 of 13. The three sweeps before it
+#: report 12 because m09 came back `harness_error` -- a harness fault, not a missed mutant -- and
+#: Sec.5.2 quotes them for exactly that reason. Read as a boundary, never as a window: sweeps
+#: keep landing and _full_arm_sweep_reproducibility asserts a floor on the suffix, not a count.
+_SWEEP_BOUNDARY = "20261215-030008"
+
+#: The two mutants whose catching GATE moved inside the reproducing suffix (m09: G3 L-TEMPLATE to
+#: G2 V-EQUIV; m11: G4 D-MISMATCH to G2 V-EQUIV). The 13-of-13 total is blind to both moves.
+_SWEEP_MIGRATED = ("m09-no-transpose", "m11-skipped-k-tile")
+
 #: How many committed sessions measured eager-vs-``torch.compile`` on the same host and the same
 #: three bindings. Sec.5.4 quotes a RANGE over all of them rather than one session's triple: a
 #: single triple cannot answer "does 0.448 reproduce?", and the drift between sessions is itself
@@ -1122,6 +1132,68 @@ def _difftest_count_reproducibility() -> dict[str, object]:
     }
 
 
+def _full_arm_sweep_reproducibility() -> dict[str, object]:
+    """Sec.5.2: the 13-of-13 count reproduces across sweeps, but the GATE under it moved.
+
+    Two separable claims, and the paragraph makes both because only the first is reproducibility:
+
+      1. Every committed `full`-arm sweep from _SWEEP_BOUNDARY onward reports 13 caught and 0
+         undecided. The three sweeps before it report 12, and the paper says WHY: m09 came back
+         `harness_error`, which is the harness failing rather than a gate missing a mutant. That
+         distinction is the whole reason the earlier sweeps are quoted at all instead of dropped.
+
+      2. Within the reproducing suffix the attribution is NOT stable: m09 migrated from G3
+         L-TEMPLATE to G2 V-EQUIV and m11 from G4 D-MISMATCH to G2 V-EQUIV, at the same boundary.
+         Sec.5.2 already self-corrects the m11 claim on this basis; this check pins the shape of
+         the evidence so the self-correction cannot quietly lose its support.
+
+    Written as FLOORS and suffix-properties, not equalities, because sessions keep landing: the
+    count of reproducing sweeps only grows, the five early-migration sweeps are historical and
+    frozen, and everything after them must be V-EQUIV. An equality here would be re-stamped on
+    every sweep, which is the failure mode _difftest_count_reproducibility documents.
+    """
+    by_session: dict[str, dict[str, object]] = {}
+    for path in sorted((ROOT / "gpu/out").glob("*/mutants/summary.csv")):
+        session = path.parts[-3]
+        for row in _read(path):
+            if row["gates"] == "full" and row["class"] == "all":
+                by_session.setdefault(session, {})["totals"] = (
+                    row["caught"],
+                    row["undecided"],
+                )
+    for path in sorted((ROOT / "gpu/out").glob("*/mutants/mutants.csv")):
+        session = path.parts[-3]
+        for row in _read(path):
+            if row["gates"] == "full" and row["mutant_id"] in _SWEEP_MIGRATED:
+                key = row["mutant_id"][:3]
+                by_session.setdefault(session, {})[key] = (
+                    row["status"],
+                    row["observed_codes"].split("|")[0],
+                )
+    sessions = sorted(by_session)
+    before = [s for s in sessions if s < _SWEEP_BOUNDARY]
+    after = [s for s in sessions if s >= _SWEEP_BOUNDARY]
+    early = after[:5]
+    late = after[5:]
+    return {
+        "reproducing sweeps (floor 17)": len(after) >= 17,
+        "earlier sweeps": len(before),
+        "all since boundary are 13/0": {by_session[s]["totals"] for s in after} == {("13", "0")},
+        "all before are 12/0": {by_session[s]["totals"] for s in before} == {("12", "0")},
+        "m09 before is a harness error": {by_session[s]["m09"] for s in before}
+        == {("harness_error", "")},
+        "first five: m09 at L-TEMPLATE, m11 at D-MISMATCH": (
+            {by_session[s]["m09"] for s in early} == {("caught", "L-TEMPLATE")}
+            and {by_session[s]["m11"] for s in early} == {("caught", "D-MISMATCH")}
+        ),
+        "every sweep after those: both at V-EQUIV": (
+            {by_session[s]["m09"] for s in late}
+            == {by_session[s]["m11"] for s in late}
+            == {("caught", "V-EQUIV")}
+        ),
+    }
+
+
 def _block_latency_runner_declines() -> bool:
     """Sec.5.4 quotes the runner refusing to time a whole block; this pins the quote to its source.
 
@@ -2027,6 +2099,20 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "m11 distinct counts": 1,
             "m11 count": ["363626"],
             "m11 worst": ["30.25"],
+        },
+        "Sec.5.2",
+    ),
+    (
+        "full-arm 13/13 reproduces across sweeps, but the gate under it moved -- Sec.5.2",
+        _full_arm_sweep_reproducibility,
+        {
+            "reproducing sweeps (floor 17)": True,
+            "earlier sweeps": 3,
+            "all since boundary are 13/0": True,
+            "all before are 12/0": True,
+            "m09 before is a harness error": True,
+            "first five: m09 at L-TEMPLATE, m11 at D-MISMATCH": True,
+            "every sweep after those: both at V-EQUIV": True,
         },
         "Sec.5.2",
     ),
