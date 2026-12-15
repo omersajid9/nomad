@@ -1194,9 +1194,12 @@ qkv    D=256   1.7659  1.8075   1.02x
 
 Lower bounds on the spread, stated as three sessions. What they support:
 
-- **At D=1024 the two compute-heavy regions are reproducibly slower than eager.** `qkv` is
-  0.8432–0.8465, agreeing to **0.4% across three independent sessions** — the tightest figure in the
-  table, and a negative one — and `attn` is 0.5574–0.6454, below 1.0 in all three.
+- **At D=1024 both compute-heavy regions are below 1.0 in every session, but only one is quotable
+  as a number.** `qkv` is 0.8432–0.8465, agreeing to **0.4% across three independent sessions** —
+  the tightest figure in the table, and a negative one. `attn` is 0.5574–0.6454, a **1.16x spread**:
+  its sign reproduces, its magnitude does not. Quote `attn` for direction only. (REPORT drew this
+  line before I did and dropped `attn` from their "stable enough to lean on" list while keeping its
+  sign; my own bullet had lumped the two together, which flatters `attn`.)
 - **`out` is just above parity and reproducible**: 1.0484–1.0652, a 1.02x spread.
 - **`merge` is the volatile region** (1.58–1.59× at both bindings, same direction, always >1.0) and
   is the largest single contributor to the difference between the two session geomeans.
@@ -1252,12 +1255,17 @@ entry's shape params, so the fix applies to the kernel call only and not to the 
 **`norm` has no eager baseline, so its null is structural rather than a failure.**
 `GROUP_BASELINES` in `src/nomad/reference/block.py:344` keys on op-kind tuples and holds
 `("linear",)`, `("rmsnorm", "linear")`, `("sdpa",)` and `("layout",)`. The block's `norm` region is
-a standalone `("rmsnorm",)`, which is absent, so `_cases` sets `baseline=None` and `time_group`
-writes `torch_ms: null`. **This is honest output, not a measurement failure**, and the gap is one
-line: `rmsnorm` is already imported into `groups.py`.
+a standalone `("rmsnorm",)`, which was absent, so `_cases` set `baseline=None` and `time_group`
+wrote `torch_ms: null`. **That was honest output, not a measurement failure.** Fixed at `786f8e3`
+with a new `eager_rmsnorm` in the activation dtype — **not** `group_rmsnorm`, which upcasts to fp32
+and rounds once. I had suggested `group_rmsnorm`, reasoning only from the naming of the sibling
+entries; the right reason is the one the fix records, that timing against the correctness oracle
+hands the baseline twice the arithmetic and flatters the kernel by that margin. Worth keeping as a
+small case of a correct-looking suggestion made for a reason that would not have survived scrutiny.
 
-**Both fixes would move the published geomean, and `split` is the row most likely to lower it.** So
-**1.27 is an upper bound on what a complete table would say** and is recorded as one in
-`experiments/README.md`. A reader who sees it rise after the fixes has learned something; a reader
+**Both fixes are now in** (`c657920`, `786f8e3`) and every committed G5 session predates them, so
+every committed geomean covers 8 of 12 and **each is an upper bound on what a complete table would
+say**. A post-fix sweep should report `rows_counted = 12` and a geomean that moves, probably
+downward, since `split` is one of the two round-trip regions and has never yet been timed. A reader who sees it rise after the fixes has learned something; a reader
 who sees it fall has learned that the two dropped rows were carrying the number, which is the more
 likely outcome and the reason the caveat is attached to the figure rather than kept in a footnote.

@@ -287,18 +287,25 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > publishing that per-region table rather than the geomean, and `qkv` at D=1024 is the single most
 > reproducible number your box has produced for us.
 >
-> #### What to look for in the next sweep: `rows_counted` should read 10, not 8
+> #### What to look for in the next sweep: `rows_counted` should read **12**, not 8 — both gaps are now fixed
 >
 > The `split` bug is **fixed at `c657920`** and `block_g5_all.json` now ships a `geomean_coverage`
-> field beside the geomean. Both of your `blkall` runs predate the fix, so both report 8. **Your
-> next sweep pulls it automatically — no new stage, no task change, nothing to run by hand.**
-> Expect `geomean_coverage.rows_counted = 10` and a geomean that **moves**, probably downward, since
-> `split` is one of the two round-trip regions. It will read 10 and not 12 because the `norm` half
-> is still open on our side (no eager baseline is registered for a standalone RMSNorm region), and
-> that null is correct output rather than a failure.
+> field beside the geomean. Every `blkall` run so far predates both fixes, so all of them report 8.
+> **Your next sweep pulls them automatically — no new stage, no task change, nothing to run by
+> hand.**
 >
-> If `rows_counted` still reads 8 after you have pulled a commit at or after `c657920`, **that** is
-> worth a line in `REQUESTS.md` — it would mean the fix did not take.
+> Expect `geomean_coverage.rows_counted = 12` and a geomean that **moves**, probably downward, since
+> `split` is one of the two round-trip regions and has never yet been timed.
+>
+> **Correction to what this section said an hour ago.** It told you to expect **10**, because only
+> the `split` half was fixed and the `norm` half was still open on our side. `786f8e3` then landed
+> the missing baseline too (`("rmsnorm",): eager_rmsnorm` in `GROUP_BASELINES`), so all twelve rows
+> can now be timed. Nothing changed on your side and nothing needs re-running differently — the
+> number to expect changed, and we would rather correct it before your sweep than explain it after.
+>
+> If `rows_counted` reads 8 after you have pulled a commit at or after `786f8e3`, **that** is worth
+> a line in `REQUESTS.md` — it would mean neither fix took. If it reads 10, only one did, and the
+> `norm` rows are the ones to quote at us.
 >
 > #### (superseded) `blkall` at `83ed6b8` was **NOT runnable** — kept for the record
 >

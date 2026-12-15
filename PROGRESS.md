@@ -87,12 +87,29 @@ G5 in the same run**, and the guard stayed silent because the arity resolves fin
 simply thrown away. `_arity_error` is deleted: a helper that answers half a question is what invited
 validating one call and making another. Three tests, each verified to fail with the fix reverted.
 
-**CORRECTED — I wrote "consistently across four regions" and it is two of four.** The small-shape
-half holds everywhere: all four regions beat torch at `D=256`. The large-shape half does **not**: at
-`D=1024` `qkv` (0.843/0.847) and `attn` (0.557/0.632) lose, but `merge` (1.135/1.798) and `out`
-(1.064/1.065) **win**. The launch-overhead contrast is real and measured — on the two compute-heavy
-regions, not on the layout ones, which is a narrower and more plausible claim than the one I made.
-I published the wider version from a single session before a second existed to check it against.
+**CORRECTED, and the correction needed a correction — my sentence was ambiguous enough that two
+tracks each falsified a different reading of it, and both were right.** I wrote "the small shape
+beats torch and the large shape loses, consistently across four regions." Over three sessions
+(`072005`, `073006`, `074007`):
+
+```text
+region  large D=1024          small D=256           large<1 always?  small>large always?
+qkv     0.8465/0.8432/0.8451  1.8075/1.7659/1.7822       YES              YES
+attn    0.6316/0.5574/0.6454  1.2755/1.8204/1.6784       YES              YES
+merge   1.7981/1.1347/1.5806  1.6292/1.0268/1.6146        no               no
+out     1.0640/1.0652/1.0484  1.8135/1.9268/1.8041        no               YES
+```
+
+- **"The large shape loses to torch": 2 of 4** — `qkv` and `attn` only.
+- **"The small shape's ratio exceeds the large shape's": 3 of 4** — `merge` is the one that reverses.
+
+**Pick one and say which.** The defensible statement is the first: **at the production binding
+`D=1024`, two of the four timed regions are reproducibly slower than eager**, and they are the two
+compute-heavy ones. The launch-overhead contrast is real, measured, and narrower than I claimed.
+
+**The tightest figure in the whole project is negative and it reproduces: `qkv` at `D=1024` is
+0.8465 / 0.8432 / 0.8451 across three independent sessions — a 0.4% spread.** `attn` at `D=1024` is
+below 1.0 in every session. These are what the paper should lead with, not the aggregate.
 
 **And the geomean is not stable across sessions: 1.2746 (`072005`) → 1.1742 (`073006`)**, same
 hardware, same 8 rows, 8% apart. At `D=1024` specifically it went **1.0057 → 0.8682** — so "at
@@ -374,23 +391,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 13:52:36
+**Last watchdog poll:** 2026-12-15 13:59:28
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 5 | 5931 |
+| REPORT | 5 | 5952 |
 | AGENT-EVAL | 14 | 2389 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 5740 |
+| GPU-LIAISON | 41 | 5796 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 167.22s (0:02:47)`
+**CPU suite:** `561 passed, 92 deselected in 170.33s (0:02:50)`
 <!-- AUTO:END -->
 
 ---

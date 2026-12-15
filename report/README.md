@@ -52,7 +52,8 @@ ran a few hundred words low; the figures below supersede them.
 | — | 15,668 | three stale tallies converted to quantifiers |
 | — | 15,552 | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
 | — | body 12,594 | **E4 moved to the appendix in full**; body/appendix now counted separately |
-| working tree | **body 13,138** | the block's first G5 (admitted, timed on device) written into §5.4 and §6 |
+| — | body 13,138 | the block's first G5 (admitted, timed on device) written into §5.4 and §6 |
+| working tree | **body 13,160** | G5 figures converted to cross-session ranges; Tab.5 caption re-quoted |
 
 ### The count that matters is now the *body* count
 
@@ -269,14 +270,23 @@ a *fourth* reason the artifact states itself: these are per-region speedups agai
 `torch` equivalent, there is no whole-block aggregate anywhere in the report, and summing regions
 never timed end to end — with `split` missing from the sum — would manufacture the number.
 
-What the paper quotes is the figure that reproduced, and it is negative: **`qkv` at `D=1024` measures
-0.8432 and 0.8465 (0.4% apart across independent sessions) and `attn` 0.5574 and 0.6316 — two of the
-four timed regions are reproducibly slower than eager at the production binding.** The aggregate is
-given as two session values (1.2746, 1.1742) with its **8-of-12** coverage and the bias in the
-exclusion set named: `split`, a global round trip, is dropped while its twin `merge` is kept. The
-`D=1024` geomean moved 1.0057 → 0.8682 between sessions, so it is not quoted as a property of the
-block. `_block_g5` asserts the non-reproduction *as the expectation*, so a future session that made
-those two agree fails the check instead of quietly becoming the new headline.
+What the paper quotes is the figure that reproduced, and it is negative: **`qkv` at `D=1024` stays
+within 0.8432–0.8465 across three independent sessions — a 0.4% spread, the tightest figure in the
+paper — and `attn` within 0.5574–0.6454, below 1.0 every time. Two of the four timed regions are
+reproducibly slower than eager at the production binding.** The aggregate is given as a range
+(1.17–1.27) with its **8-of-12** coverage and the bias in the exclusion set named: `split`, a global
+round trip, is dropped while its twin `merge` is kept. The `D=1024` geomean spans 0.87–1.01 and is
+below 1.0 in two of three sessions, so it straddles parity and is not quoted as a property of the
+block.
+
+Three generations of this material needed re-stamping in one afternoon because both the paper and
+the artifact enumerated sessions. Both now quantify. Two constructions came out of it worth reusing:
+`_block_g5` asserts the **non-reproduction as the expectation** (`D=1024 geomean spans 0.87--1.01 --
+it does NOT reproduce`), so a future session that made those agree *fails* the check rather than
+quietly becoming the headline; and `tmp/report/restamp_reason.py` re-stamps the Host A reason string
+from the artifact with an `ast.literal_eval` round-trip proving the rebuilt literal equals the field
+exactly — needed because the string contains both quote characters, so naive quoting corrupts the
+file (it did once).
 
 **The containment check has now fired three times, and the third is the instructive one.** Sessions
 13 and 17 each landed outside the GEMM range published before them (6% → 11% → 22%). Session **21**

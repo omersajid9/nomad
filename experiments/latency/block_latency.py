@@ -242,7 +242,7 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        **Never quote the geomean without its denominator.** It covers 8 of 12 rows in both
        sessions: both `norm` rows have no torch baseline (`GROUP_BASELINES` has no `("rmsnorm",)`
        entry) and both `split` rows raised `TypeError` in the timing path. The `split` half is
-       fixed at `c657920` and a post-fix session should report 10 of 12; the `norm` half is open.
+       fixed at `c657920` and the `norm` half at `786f8e3`, so a post-fix session reports 12 of 12.
        The dropped rows are not a random sample -- `split` and `merge` are the two layout regions
        doing a global round trip, and `split` is dropped while `merge` is kept.
 

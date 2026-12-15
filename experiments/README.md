@@ -511,10 +511,10 @@ refusal as a mismatch would manufacture a defect that does not exist.
 | D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
 | D=256 | the same six | **6/6 pass, 0 mismatched** |
 
-The committed file carries **three sessions, 96 rows**: `062004` (the first, two `per-binding`
-workspaces, 24 rows), then `072005` and `073006` (36 rows each — the two sessions that also produced
-an `all-bindings` workspace). Across all three: **60 `own_binding = yes`, all `pass`; 24 `refused`;
-12 off-binding passes.** Not one `mismatch` anywhere, in any session, at either binding.
+The committed file carries **four sessions, 132 rows**: `062004` (the first, two `per-binding`
+workspaces, 24 rows) and then every sweep that also produced an `all-bindings` workspace (36 rows
+each). Across all four: **84 `own_binding = yes`, all `pass`; 32 `refused`; 16 off-binding passes.**
+Not one `mismatch` anywhere, in any session, at either binding.
 
 **If you tally this file a different way you get a different number, and the paper says 12 of 12.
 Both are right; here is the bridge, stated so nobody has to reconstruct it.** Per `per-binding`
@@ -531,8 +531,8 @@ own-binding slice          12 = the verdicts that are about a document built for
 contributes **12 rows, all own-binding, all `pass`, 0 refused** — the per-binding pair reaches 12
 own-binding verdicts by pinning twice and declining 8 shapes, and `blkall` reaches the same 12 in one
 run by resolving every binding to a covering document. **Same verdicts, no refusals needed**, which
-is the `--all-bindings` design claim and is now measured rather than argued, twice. Whole file:
-96 = 60 own-pass + 12 off-pass + 24 refused.
+is the `--all-bindings` design claim and is now measured rather than argued, in every sweep that has
+run it. Whole file: 132 = 84 own-pass + 16 off-pass + 32 refused.
 
 **The flattener now refuses to write a table whose numbers moved between sessions.** Given more than
 one session it groups every row by `(workspace, region, shape)` and requires `max_abs_err` to be
@@ -541,7 +541,7 @@ one session it groups every row by `(workspace, region, shape)` and requires `ma
 deterministic computation against a deterministic oracle, so a repeat that **differed** is a finding
 about the kernel; G5 measures wall-clock, so a repeat that **matched** to four digits would be the
 suspicious result. The two tables get opposite checks rather than one check applied to both. Across
-the three committed sessions the check passes on all 36 repeated keys. It was also verified to
+the committed sessions the check passes on all 36 repeated keys. It was also verified to
 *fail*: perturbing one `attn` `max_abs_err` in a synthetic copy under `tmp/` made it exit 1 and name
 `blk1024/attn/2x16x77x64x2x2: [0.00048828125, 0.0009765625]`. **An assertion that has never fired is
 not known to work**, and this one has now fired on demand. (The synthetic tree goes in `tmp/`, never
@@ -569,7 +569,7 @@ attn  1x8x8x32x1x1     pass   0/2048   differ, max_abs_err 0.0009765625
 the same 12/12 own-binding verdicts and the same `attn` figures to the last bit, `0.00048828125` and
 `0.0009765625`. Worth stating because the mutation study's own counts do *not* reproduce (see "Which
 mismatch counts are reproducible" above): these regions are deterministic computations, so a
-bit-identical repeat is the expected result and its absence would have been a finding. **Three of
+bit-identical repeat is the expected result and its absence would have been a finding. **Several of
 those sessions are committed here and the flattener now enforces the bit-identity rather than
 asserting it** (above), so this sentence is checked by the tool that writes the table.
 
@@ -726,9 +726,10 @@ that way here rather than promoted to one. Rule 3 below: do not invent provenanc
 ### `on-gpu/block_g5.csv` — the whole block **admitted**, timed on silicon
 
 Session `20261215-072005` produced the project's **first admitted whole-block workspace**, and
-`20261215-073006` and `20261215-074007` reproduced it: all three are `verdict: admitted`, `gate: timing`, **0 diagnostics**,
-oracle `{"backend": "cuda", "runner": "lowered CUDA extension", "execution": "device", "simulated":
-false}`, and `timing_source: {"estimated": false, "measured": true, "source": "cuda-events"}`.
+**every sweep since that has run `blkall` has reproduced the admission**: each is `verdict:
+admitted`, `gate: timing`, **0 diagnostics**, oracle `{"backend": "cuda", "runner": "lowered CUDA
+extension", "execution": "device", "simulated": false}`, and `timing_source: {"estimated": false,
+"measured": true, "source": "cuda-events"}`.
 Flattened by `block_g5_rows.py`, which performs no arithmetic beyond copying fields:
 
 ```sh
@@ -779,10 +780,14 @@ qkv    D=256   1.7659  1.8075   1.02x
 These are **lower bounds on the spread, not converged ranges** — three sessions, stated as three.
 What they support:
 
-* **At D=1024 the two compute-heavy regions are reproducibly slower than eager.** `qkv` is
-  0.8432–0.8465 — agreeing to **0.4% across three independent sessions**, the tightest number in the
-  table and a *negative* one — and `attn` is 0.5574–0.6454, below 1.0 in all three.
+* **At D=1024 the two compute-heavy regions are below 1.0 in every session** — but only one of
+  them is reproducible enough to quote as a number. `qkv` is 0.8432–0.8465, agreeing to **0.4%
+  across three independent sessions**: the tightest figure in the table, and a *negative* one.
+  `attn` is 0.5574–0.6454, a **1.16× spread** — its *sign* reproduces and its *magnitude* does not,
+  so it belongs in a claim about direction and not in one about how much slower.
 * **`out` sits just above parity and is reproducible**: 1.0484–1.0652, a 1.02x spread.
+* **`qkv` and `out` are the only two values in this table stable enough to lean on as points.**
+  Everything else is a direction or a range.
 * **`merge` is the volatile region**, 1.58–1.59× spread at both bindings in the same direction,
   always above 1.0. It is also the single largest contributor to the geomean difference between the
   three sessions.
@@ -834,12 +839,18 @@ exactly the way the prediction itself was, and is corrected here rather than qui
   params — so the fix is to the kernel call only.
 * **`norm` has no eager baseline.** `GROUP_BASELINES` keys on op-kind tuples and holds
   `("rmsnorm", "linear")` but not `("rmsnorm",)`, and the block's `norm` region is a standalone
-  `("rmsnorm",)`. So `torch_ms: null` is **structural and honest, not a measurement failure** — and
-  it is a one-line gap, since `rmsnorm` is already imported into `groups.py`.
+  `("rmsnorm",)`. So `torch_ms: null` was **structural and honest, not a measurement failure**.
+  **Fixed at `786f8e3`**, which added `("rmsnorm",): eager_rmsnorm` — deliberately *not*
+  `group_rmsnorm`, the fp32 correctness oracle, because timing against the oracle would hand the
+  baseline twice the arithmetic and flatter the kernel by exactly that much. (This track had
+  suggested `group_rmsnorm` on the grounds that the sibling entries are all `group_*`/`eager_*`
+  forms; that was the wrong reason to pick it, and the fix is better than the suggestion.)
 
-Fixing either one changes the geomean, and `split` in particular is the row most likely to lower it.
-**The published 1.27 is therefore an upper bound on what a complete table would say**, and should be
-read as one.
+**Both are now fixed** (`c657920` and `786f8e3`), and every G5 session committed here predates them,
+so every committed geomean covers 8 of 12. A post-fix session should report
+`geomean_coverage.rows_counted = 12` and **a geomean that moves, probably downward**, since `split`
+is one of the two round-trip regions and has never yet been timed. **Every geomean in this table is
+therefore an upper bound on what a complete one would say**, and should be read as one.
 
 ### `cost_model.csv`
 
@@ -1289,6 +1300,14 @@ and are listed here as known gaps rather than silently absorbed:
   no per-row list-rate figure should be quoted as "the" cost. **The two columns differ in both
   directions**, so never phrase the gap as "the provider charges more than list": across the six
   `ablation_gen2b.csv` runs `provider_cost_usd / cost_usd` spans **0.74x to 1.82x**.
+- **A later validation does not retroactively convert an old inference into an observation.** The
+  `provider` field was added to the response tee after generation 2b was measured, and on its first
+  run the providers mapped **one-to-one** onto the price tiers inferred above: `Relace` $0.1000,
+  `Inferact vLLM` $0.3800, `Morph` $0.4000, `Wafer` $0.5000 per Mtok of completion. That is strong
+  evidence the tier inference was sound — and the generation-2b rows still carry no `provider`
+  field, so they still say **billing tiers**, not providers. A claim is bounded by what its own row
+  records, not by what was learned afterwards. The same rule applies to any row re-probed under a
+  newer gate stack (§5.2) and to any denominator that grew after the fact.
 - **Do not compute an implied rate as `cost / (prompt + completion)`.** That blends two prices
   which differ ~11x, so the result tracks the prompt/completion *ratio* rather than the price, and
   two calls to the same upstream at different completion lengths get different "rates". A figure of

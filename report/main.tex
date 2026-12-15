@@ -818,12 +818,13 @@ but across them the aggregate over those 8 rows spans 1.17--1.27 and the \code{D
 \textbf{0.87--1.01}, which is not a quantity we can report as the block's. So we report what
 \emph{did} reproduce, and it is a negative: \textbf{\code{qkv} at \code{D=1024} stays within
 0.8432--0.8465 in every session --- a spread of 0.4\%, the tightest figure in this paper --- and
-\code{attn} within 0.5574--0.6454, below 1.0 every time.} \textbf{Two of the four timed regions are
-reproducibly slower than eager at the production binding}, while at \code{D=256} every region wins in
-every session (geomean 1.59--1.72). That split by binding is the cost model's launch-overhead
-prediction measured rather than argued, but the per-region magnitudes are otherwise volatile ---
-\code{merge} swings by about 1.59$\times$ at \emph{both} bindings --- so only \code{qkv}'s and
-\code{out}'s figures are stable enough to lean on. Two things
+\code{attn} within 0.5574--0.6454, below 1.0 every time.} \textbf{At the production binding
+\code{D=1024}, two of the four timed regions are reproducibly slower than eager --- and they are the
+two compute-heavy ones} --- while at \code{D=256} every region wins in every session (geomean
+1.59--1.72). That split by binding is the cost model's launch-overhead prediction measured rather
+than argued. We state it per \emph{binding} and not per region, because the per-region magnitudes are
+volatile where the binding split is not: \code{merge} alone swings by about 1.59$\times$ at both
+bindings. Two things
 this is still not: a \emph{whole-block} time, because \code{block\_latency.py} cannot assemble one
 callable from per-group regions and \code{metrics.timing} is keyed by region only, so nothing here is
 comparable to the $\approx$0.24\,ms fused \code{sdpa} figures; and a settled number, because
