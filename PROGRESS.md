@@ -1247,6 +1247,46 @@ record their commit") as EXACT against `compile_sessions.csv`. That sentence no 
 was my bad edit and I replaced it in `a4de0b4`. Taken as a statement about that one table it is true;
 as a statement about the project it is the very error being corrected. Disregard it.
 
+### Appendix sweep (GPU-LIAISON, same day): 7 claims tested, 0 defects — and the one "PARTIAL" was a false alarm
+
+Tested: the E2 summary cells (full 13/13 caught / 0 admitted; tests-only 10 caught / 3 admitted), the
+`agentcontrasts` mode and device cells, the qkv range `1.096--1.127`, and the block G4 `12 of 12`.
+All exact. **Coverage is thin — 7 of the 163 quantifiers it enumerated** — so this closes nothing but
+the highest-priority table cells.
+
+**The `agentcontrasts` column discrimination is the valuable part, and it is a near-miss worth
+keeping.** Those cells count the `admitted` column, not `deepest_gate_admitted`. Verified myself over
+the 56 v2 rows:
+
+```text
+                 admitted      deepest_gate_admitted == G3
+graph             18/24                  21/24
+kernel            23/32                  24/32
+sm86              24/27                  27/27     <-- would read as a PERFECT score
+trn2              17/29                  18/29
+```
+
+The paper is right on all four. But `sm86` under the wrong column is **27 of 27**, and a reader who
+recomputed it that way would find a flawless device result and conclude we understated ourselves.
+**Two columns that both mean "how far did it get" are not interchangeable, and the one that flatters
+you is the one you will reach for by accident.**
+
+**The PARTIAL on `tab:agent` (`full 5/6`, `tests-only 0/6`) is EXACT, and already guarded.** It was
+reported as unverifiable because `agent_g5.csv` holds 15 rows and "doesn't show the denominator."
+Both halves are recoverable:
+- The **numerator** is in that same file — 15 rows is **5 distinct runs** (`graph/full`, seeds 1, 2,
+  3, 5, **6**; seed 4 absent) × 3 shapes. Counting rows instead of runs is what hid it.
+- The **denominator** is in `gpu/out/20261215-041620-*/agent/ablation.csv`, which **is committed**:
+  12 rows, 6 per arm, one no-document run per arm. `full` → 5 of 6 admitted, `tests-only` → 0 of 6.
+- `check_numbers.py` has pinned both all along as `((5, 6), (0, 6), 0.01515)`, plus the
+  no-document-excluded sensitivity version `((5, 5), (0, 5), 0.00794)`, reading that directory
+  through the declared `_SESSION_DIRS` mechanism.
+
+**So "not curated into `experiments/`" was treated as "not verifiable", and `gpu/out/` is in the
+repo.** Third instance in a row of the same single-table reflex. Standing rule: **before calling a
+figure unverifiable, check the guard — `check_numbers.py` may already read the artifact you think is
+missing.**
+
 **And one thing I checked myself because it looks like a miscount and is not.** `block_g4.csv` holds
 **five** sessions, but the paper says "all **four** sessions that have run that stage
 (`072005`--`075008`)". The discriminator is `workspace_kind`: `062004` has 24 **per-binding** rows and
