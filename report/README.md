@@ -50,7 +50,26 @@ ran a few hundred words low; the figures below supersede them.
 | — | 15,783 | one clause reworded so no sentence pins a count that grows |
 | — | 15,652 | `m11` migration dated to `043008` (+), three §5 paragraphs compressed (−) |
 | — | 15,668 | three stale tallies converted to quantifiers |
-| working tree | **15,552** | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
+| — | 15,552 | E4 narration cut (3,492 → 3,336); compile floor re-stamped at 21 sessions |
+| working tree | **body 12,594** | **E4 moved to the appendix in full**; body/appendix now counted separately |
+
+### The count that matters is now the *body* count
+
+E4's 237 lines of prose moved to `\appendix` as `\subsection{E4 in full}` (`\label{sec:e4detail}`),
+leaving a ~400-word summary in §5.5 that keeps every headline result and its *n*: the structural
+null (18/24 vs 23/32, p = 1.000, `plan.yaml` in 0 of 96, 12 of 12 `agent-error` on the block), the
+device contrast (24/27 vs 17/29, p = 0.015), both halves of the prompt fix (6/22 → 0/26 at p = 0.006
+*and* admission flat at p = 0.557), the cross-check (15 of 33 at G1), and the in-loop result
+(5/6 vs 0/6, p = 0.015, repaired 0 of 7). `Table~\ref{tab:agent}` stays in the body.
+
+| | excl. floats | incl. floats (PDF-comparable) |
+|---|---:|---:|
+| **body** (counts against the limit) | **12,594** | **13,553** |
+| appendix (does not) | 3,393 | 3,825 |
+
+Checker stayed at exit 0 across the move, which was the risk worth naming: the checks compare
+artifact values against expectations held in `CHECKS`, not against text scraped from `main.tex`, so
+relocating prose cannot drift them — only the `N figures` self-check reads the file.
 
 The last three rows were measured with a **reimplementation** of the counting rule, not the original
 script, so the series is comparable only to within about a hundred words: the reimplementation reads
