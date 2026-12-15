@@ -1,0 +1,58 @@
+# 2026-12-15T04:10:08-06:00
+# cmd: run_py -m pytest tests -m not nki -q
+
+........................................................................ [ 15%]
+.....................s................................................F. [ 31%]
+........................................................................ [ 46%]
+.................................
+1x64x512x8           floor 0.00074  atol 0.02000  margin 0.016
+2x77x256x4           floor 0.00074  atol 0.02000  margin 0.016
+2x128x256x4          floor 0.00069  atol 0.02000  margin 0.016
+1x1024x512x8         floor 0.00057  atol 0.02000  margin 0.010
+....s.................................. [ 62%]
+........................................................................ [ 77%]
+........................................................................ [ 93%]
+..............................                                           [100%]
+=================================== FAILURES ===================================
+___________ test_the_block_lowers_once_the_normalized_axis_is_pinned ___________
+
+tmp_path = PosixPath('/home/hk/nomad/tmp/pytest-of-hk/pytest-9/test_the_block_lowers_once_the0')
+
+    def test_the_block_lowers_once_the_normalized_axis_is_pinned(tmp_path):
+        """The whole block at G3, after the one edit its own G3 diagnostic asks for.
+    
+        The scaffold leaves the RMSNorm mean divisor at a placeholder and the normalized axis unpinned,
+        because `block_v0` binds `D` to **two** different values (1024 and 256), so no literal is right
+        for the task -- see `harness/templates.py`. Declaring the pin and dividing by it is one edit to
+        one document, and it is the agent's to make. With it, every region of the attention block
+        lowers and emits CUDA: the proposal's full-block lowering, which is what G4/G5 need to exist at
+        all.
+        """
+    
+        run = block_run(tmp_path)
+        doc = load_yaml(run / "kernels" / "norm.pkir.yaml")
+        doc["assume"] = ["D == 1024", *doc["assume"]]
+        doc["body"][2]["elementwise"]["operand"] = 1024.0
+        dump_yaml(run / "kernels" / "norm.pkir.yaml", doc)
+    
+        code, report = run_check(run, upto="G3")
+        assert code == 0, report.summary()
+        assert report.verdict == "admitted" and report.gate == "lower"
+        # `*.ptx.cu` is the device-only half `nvcc -ptx` is handed, not a region's artifact.
+        emitted = sorted(
+            path.name for path in (run / "lowered").glob("*.cu") if not path.name.endswith(".ptx.cu")
+        )
+        assert emitted == ["attn.cu", "merge.cu", "norm.cu", "out.cu", "qkv.cu", "split.cu"]
+        # G4 is the next question and this host cannot answer it: no CUDA runtime, so no kernel ran.
+        code, report = run_check(run, upto="G4")
+>       assert [d.code for d in report.bounded()] == ["D-UNAVAILABLE"]
+E       AssertionError: assert ['D-CRASH', '...H', 'D-CRASH'] == ['D-UNAVAILABLE']
+E         
+E         At index 0 diff: 'D-CRASH' != 'D-UNAVAILABLE'
+E         Left contains 4 more items, first extra item: 'D-MISMATCH'
+E         Use -v to get more diff
+
+tests/unit/test_harness_workspace.py:280: AssertionError
+=========================== short test summary info ============================
+FAILED tests/unit/test_harness_workspace.py::test_the_block_lowers_once_the_normalized_axis_is_pinned
+1 failed, 459 passed, 2 skipped, 70 deselected in 265.62s (0:04:25)

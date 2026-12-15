@@ -1,0 +1,57 @@
+# 2026-12-15T04:15:34-06:00
+# cmd: run_py experiments/latency/block_latency.py --device cuda --iters 100 --warmup 20 --out /home/hk/nomad/gpu/out/20261215-041005-DESKTOP-B4P9GC3/block_latency.csv
+
+{
+  "host": "DESKTOP-B4P9GC3",
+  "torch": "2.15.0+cu132",
+  "cuda_build": "13.2",
+  "cuda_runtime_available": true,
+  "gpu": "NVIDIA GeForce RTX 3070",
+  "device": "cuda",
+  "dtype": "torch.float16",
+  "iters": 100,
+  "warmup": 20,
+  "shapes": [
+    "b1s128d1024h16",
+    "b4s256d1024h16",
+    "b4s1024d1024h16",
+    "b1s2048d2048h16",
+    "b2s77d1024h16",
+    "b2s256d1024h16c"
+  ]
+}
+/home/hk/nomad/.venv/lib/python3.11/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+# wrote /home/hk/nomad/gpu/out/20261215-041005-DESKTOP-B4P9GC3/block_latency.csv
+shape,batch,seq,d_model,n_heads,causal,impl,device,dtype,timer,ms_median,ms_loop_mean,ms_p10,ms_p90,speedup_vs_best_baseline,max_abs_err,correct,status,reason
+b1s128d1024h16,1,128,1024,16,False,eager,cuda,float16,cuda_event,0.39325,0.42218,0.3736,0.44851,,8.545e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,sdpa,cuda,float16,cuda_event,0.25109,0.26945,0.22307,0.28688,,7.935e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,compile,cuda,float16,cuda_event,0.23142,0.24596,0.21062,0.26214,,4.883e-04,True,ok,
+b1s128d1024h16,1,128,1024,16,False,best-baseline,cuda,float16,cuda_event,0.23142,0.24596,0.21062,0.26214,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s128d1024h16,1,128,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+b4s256d1024h16,4,256,1024,16,False,eager,cuda,float16,cuda_event,0.60211,0.61175,0.60006,0.62157,,1.465e-03,True,ok,
+b4s256d1024h16,4,256,1024,16,False,sdpa,cuda,float16,cuda_event,0.41677,0.42357,0.41574,0.41882,,9.766e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,compile,cuda,float16,cuda_event,0.39629,0.40266,0.39526,0.39834,,4.883e-04,True,ok,
+b4s256d1024h16,4,256,1024,16,False,best-baseline,cuda,float16,cuda_event,0.39629,0.40266,0.39526,0.39834,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b4s256d1024h16,4,256,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+b4s1024d1024h16,4,1024,1024,16,False,eager,cuda,float16,cuda_event,3.47648,3.51855,3.41514,3.60858,,7.324e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,sdpa,cuda,float16,cuda_event,1.55341,1.57525,1.54522,1.56672,,9.766e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,compile,cuda,float16,cuda_event,1.60358,1.62089,1.59334,1.62406,,2.441e-04,True,ok,
+b4s1024d1024h16,4,1024,1024,16,False,best-baseline,cuda,float16,cuda_event,1.55341,1.57525,1.54522,1.56672,,9.766e-04,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b4s1024d1024h16,4,1024,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+b1s2048d2048h16,1,2048,2048,16,False,eager,cuda,float16,cuda_event,4.18509,4.24764,4.15027,4.48512,,3.052e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,sdpa,cuda,float16,cuda_event,2.74432,2.77227,2.74227,2.76275,,2.441e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,compile,cuda,float16,cuda_event,2.62246,2.65949,2.61939,2.65011,,1.221e-04,True,ok,
+b1s2048d2048h16,1,2048,2048,16,False,best-baseline,cuda,float16,cuda_event,2.62246,2.65949,2.61939,2.65011,,1.221e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b1s2048d2048h16,1,2048,2048,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+b2s77d1024h16,2,77,1024,16,False,eager,cuda,float16,cuda_event,0.4816,0.50525,0.4577,0.51677,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,sdpa,cuda,float16,cuda_event,0.26578,0.28978,0.2345,0.31334,,1.221e-03,True,ok,
+b2s77d1024h16,2,77,1024,16,False,compile,cuda,float16,cuda_event,0.24603,0.28566,0.22733,0.29696,,4.883e-04,True,ok,
+b2s77d1024h16,2,77,1024,16,False,best-baseline,cuda,float16,cuda_event,0.24603,0.28566,0.22733,0.29696,,4.883e-04,True,ok,"fastest of eager, sdpa, compile: compile"
+b2s77d1024h16,2,77,1024,16,False,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+b2s256d1024h16c,2,256,1024,16,True,eager,cuda,float16,cuda_event,0.55962,0.59882,0.52019,0.73421,,2.930e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,sdpa,cuda,float16,cuda_event,0.28826,0.30768,0.25702,0.37171,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.29542,0.30176,0.26214,0.33997,,1.953e-03,True,ok,
+b2s256d1024h16c,2,256,1024,16,True,best-baseline,cuda,float16,cuda_event,0.28826,0.30768,0.25702,0.37171,,1.953e-03,True,ok,"fastest of eager, sdpa, compile: sdpa"
+b2s256d1024h16c,2,256,1024,16,True,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
+GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,"no NOMAD measurement on any shape: no --run-dir given: there is no admitted attention_block workspace to time. The block passes G0-G2 and five of its six regions lower; as scaffolded, `norm` is rejected at G3 with L-TEMPLATE because the RMSNorm mean divisor is a placeholder and `assume` does not pin D, which is the agent's edit to make (block_v0 binds D to both 1024 and 256, so no literal is right for the task). With that one edit the whole block lowers and this column can be filled; without it there is no implementation to time."
