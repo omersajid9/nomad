@@ -1,0 +1,32 @@
+contract: 0
+task: qkv_proj
+device: sm86
+shapes: qkv_v0
+shape_sets:
+  qkv_v0:
+  - M: 128
+    K: 1024
+    N: 3072
+  - M: 1000
+    K: 1000
+    N: 3000
+  - M: 1
+    K: 64
+    N: 64
+  block_v0:
+  - B: 2
+    S: 77
+    D: 1024
+    H: 16
+  - B: 1
+    S: 8
+    D: 256
+    H: 8
+mode: graph
+gates: tests-only
+start: scratch
+seed: 0
+budget:
+  checks: 40
+  tokens: null
+  wall_clock_min: 120

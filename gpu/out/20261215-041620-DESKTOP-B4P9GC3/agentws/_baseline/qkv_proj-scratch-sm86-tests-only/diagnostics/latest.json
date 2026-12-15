@@ -1,0 +1,21 @@
+{
+  "contract": 0,
+  "submission": 3,
+  "verdict": "rejected",
+  "gate": "lower",
+  "diagnostics": [
+    {
+      "code": "L-TEMPLATE",
+      "file": "kernels/qkv_proj.pkir.yaml",
+      "line": 26,
+      "pointer": "/body",
+      "message": "expected `fill, for, copy, copy` (acc -> a scratch tile -> the masked store) or `fill, for, copy` (the epilogue merged into one acc -> tensor copy); this body has 0 top-level steps",
+      "group": "qkv_proj"
+    }
+  ],
+  "metrics": null,
+  "budget": {
+    "checks_left": 37,
+    "tokens_used": null
+  }
+}

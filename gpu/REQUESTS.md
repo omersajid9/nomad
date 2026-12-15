@@ -365,6 +365,12 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   continue) would let the difftest feedback actually be acted on. Not asking for a model change — the
   model is pinned.
 - **status:** open
+- **added 2026-12-15 04:29 (T9 seed 6):** a second shape of the same seam — the response arrived but
+  was unparseable: `row.reason = model request failed: Expecting value: line 5 column 1 (char 22)`,
+  `steps_used=0`, `$0.00`, run `graph-tests-only-scratch-sm86-s6` in
+  `gpu/out/20261215-041620-DESKTOP-B4P9GC3` (`agentws/graph-tests-only-scratch-sm86-s6/record.json`).
+  So it is not only empty content: `run_agent` also ends the run on a malformed one. Both lose the
+  difftest feedback that the step existed to act on, and a retry-on-bad-response policy covers both.
 
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15

@@ -1,0 +1,141 @@
+{
+  "row": {
+    "run_id": "graph-full-scratch-sm86-s4",
+    "cell": "graph/full",
+    "mode": "graph",
+    "gates": "full",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 4,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "a913070cbb60e2fa",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/graph-full-scratch-sm86-s4",
+    "reason": "model returned no content (a reasoning-only response); raise max_tokens or use a content-first model",
+    "start_first_rejecting_gate": "G1",
+    "start_codes": "S-CAPABILITY|S-CAPABILITY",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 1,
+    "submissions_used": 0,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 92.8,
+    "cost_usd": 0.006601,
+    "api_calls": 1,
+    "prompt_tokens": 2624,
+    "completion_tokens": 32768,
+    "total_tokens": 35392,
+    "reasoning_tokens": 32768,
+    "cached_prompt_tokens": 2560,
+    "provider_cost_usd": 0.009843,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G0",
+    "first_rejecting_gate": "G1",
+    "first_rejecting_gate_name": "static",
+    "first_rejecting_codes": "S-CAPABILITY|S-CAPABILITY",
+    "gate_ladder": "G0=admitted;G1=rejected(S-CAPABILITY|S-CAPABILITY);G2=rejected(S-CAPABILITY|S-CAPABILITY);G3=rejected(S-CAPABILITY|S-CAPABILITY);G4=rejected(S-CAPABILITY|S-CAPABILITY)",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "S-CAPABILITY|S-CAPABILITY",
+    "g4_reason": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2624,
+      "completion_tokens": 32768,
+      "total_tokens": 35392,
+      "cost": 0.009843072,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 2560,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.009843072,
+        "upstream_inference_prompt_cost": 1.2672e-05,
+        "upstream_inference_completions_cost": 0.0098304
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  ],
+  "driver_total_tokens": 35392,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G1",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "static",
+      "codes": [
+        "S-CAPABILITY",
+        "S-CAPABILITY"
+      ],
+      "reason": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']",
+      "status": "rejected"
+    },
+    {
+      "gate": "G2",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "static",
+      "codes": [
+        "S-CAPABILITY",
+        "S-CAPABILITY"
+      ],
+      "reason": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']",
+      "status": "rejected"
+    },
+    {
+      "gate": "G3",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "static",
+      "codes": [
+        "S-CAPABILITY",
+        "S-CAPABILITY"
+      ],
+      "reason": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']",
+      "status": "rejected"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "static",
+      "codes": [
+        "S-CAPABILITY",
+        "S-CAPABILITY"
+      ],
+      "reason": "PKIR tensors are missing group boundary tensor(s) ['w', 'x', 'y']",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "2eed05060129f35e"
+}

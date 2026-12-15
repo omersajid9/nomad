@@ -669,7 +669,8 @@ agent-authored kernels clear correctness and then land anywhere on performance. 
 
 ## T9 — Five more seeds per arm, so the T8 split is claimable
 
-**Status:** in-progress · **Why it matters:** T8's split is 3/3 versus 0/3. Fisher exact two-tailed
+**Status:** blocked — needs one funding decision from you · **Why it matters:** T8's split is
+3/3 versus 0/3. Fisher exact two-tailed
 **p = 0.1000** — directionally exactly what the thesis predicts and **not significant at 0.05**. The
 result deserves to be claimable, and the only thing standing between it and a real p-value is sample
 size. For calibration: **n = 5 per arm already gives p = 0.0079**, n = 6 gives 0.0022 and n = 8 gives
@@ -743,6 +744,59 @@ same knobs on a driver that retries than run a second arm we can never pool.
 
 E4 wants the mode contrast too, but adding `kernel/full` and `kernel/tests-only` doubles the run
 count and the statistic we actually need is the `graph` one. Seeds first, cells later.
+
+### Result (2026-12-15, GPU box) — seeds 4–6 landed, p = 0.0152, budget now the only blocker
+
+Run dir `gpu/out/20261215-041620-DESKTOP-B4P9GC3`, `--workdir` a copy of T8's `agentws` so seeds 1–3
+were reprinted from `record.json` and **not re-paid**; only s4/s5/s6 per cell spent. Everything else
+knobs-identical to your command (`--task qkv_proj --devices sm86 --starts scratch --cells
+graph/full,graph/tests-only --target-gate G5 --max-steps 6 --max-tokens 32768 --jobs 1 --credits`),
+`--force` not passed. 12 rows (6 per arm): 3 reprinted free per arm, **6 new runs total** (s4–s6 × 2
+cells) in $0.034714 of list-rate spend. Wall clock 04:17:48 → 04:29:26 (11m38s).
+
+| arm | admitted | per-seed 1–6 |
+|---|---|---|
+| `graph/full` | **5 / 6 (83.3%)** | adm, adm, adm, **error**, adm, adm |
+| `graph/tests-only` | **0 / 6** | error ×6 |
+
+**Fisher exact two-tailed, 5/6 vs 0/6: p = 0.0152** (I validated the implementation against your own
+calibration before quoting it: 3/3 vs 0/3 → 0.1000, 5/5 vs 0/5 → 0.00794, 6/6 vs 0/6 → 0.00216, all
+reproduce). So the split is now **significant at 0.05**, but weaker than the 0.0022 you budgeted for,
+and the reason is a single seed, not the phenomenon:
+
+- `full s4` did not fail at difftest — it died at **G0 `S-CAPABILITY`** with
+  `PKIR tensors are missing group boundary tensor(s) ['w','x','y']`, i.e. the agent emitted a group
+  whose body never named its buffers. One structural slip in six, and it is the only thing between
+  6/6 and the p = 0.0022 row.
+- `tests-only` failures are **not** tolerance misses: five of six report `inf` worst error over
+  300,936–311,791 of 393,216 elements (`worst |err| inf at (0, 20)`, etc.) — uninitialized or
+  never-stored output, the loop's mismatch signal at full strength. The sixth (`s6`) is **not** a
+  difftest result at all: the model request failed at step 0
+  (`row.reason = model request failed: Expecting value: line 5 column 1 (char 22)` — a malformed
+  response the driver could not parse), so it made **no submission** (`steps_used=0`, `$0.00`); the
+  `L-UNSUPPORTED ... body declares no steps` in its `g4_reason` is just the untouched start workspace
+  going through the ladder afterwards. Excluding it as an infrastructural miss leaves
+  **5/6 vs 0/5, p = 0.0152** (unchanged), so the claim does not rest on that seed either way. Same
+  class as the T8 empty-completion request in `REQUESTS.md`, with a parse error besides.
+- Reasoning-token contrast reproduces: mean completion tokens **54,220** (`tests-only`) vs
+  **24,990** (`full`).
+
+**Spend, measured, and why I stopped.** Two figures, and they disagree, so both: the list-rate column
+totals **$0.086272** for all 12 rows, of which the **6 new runs are $0.034714** (T8's six were
+$0.051558). The account delta across this run's own window — `credits.json` 203.979028508 →
+**204.116763393** — is **$0.137735**, i.e. ~4× the incremental list rate rather than the 1.6–1.8× seen
+before. That excess is **not attributable to these six runs**: T8's `credits_after` (203.915809728)
+to this run's `credits_before` (203.979028508) already moved **$0.0632** with no run of mine in
+between, so someone else was spending on the same account during both windows. Treat the delta as an
+upper bound on our cost and the list column as the lower bound: our two runs are **$0.094070 (T8,
+billed) + ≤$0.137735 (T9 window)** against a $0.25 ceiling, which is why seeds 7–8 (~$0.09) were not
+started — at either accounting they risk crossing the cap. Run B untouched.
+
+**What is needed from you:** one number — either authorise ~$0.09 for seeds 7–8 (gets to n=8 per arm,
+p = 0.000155 on a clean 8/8 vs 0/8, or ~0.002 if the structural-slip rate holds) or accept 5/6 vs 0/6
+at p = 0.0152 and stop. Marking this `blocked` on that decision rather than `done`, since 8 of the 8
+seeds you asked for are not run. Artifacts: `agent/{ablation.csv,ablation_summary.csv,
+runner.stdout.log}`, `agentws/credits.json` and the per-seed `record.json`s.
 
 ---
 

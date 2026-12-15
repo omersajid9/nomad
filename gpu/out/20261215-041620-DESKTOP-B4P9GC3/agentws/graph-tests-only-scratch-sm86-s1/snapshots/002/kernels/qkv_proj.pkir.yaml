@@ -1,0 +1,109 @@
+pkir: 0
+kernel: qkv_proj
+params:
+- M
+- K
+- N
+assume:
+- "K % 8 == 0"
+tensors:
+  x:
+    shape: [M, K]
+    dtype: f16
+    out: false
+  w:
+    shape: [N, K]
+    dtype: f16
+    out: false
+  y:
+    shape: [M, N]
+    dtype: f16
+    out: true
+tile:
+  m: 64
+  n: 64
+  k: 32
+grid:
+  bm: ceil_div(M, tile.m)
+  bn: ceil_div(N, tile.n)
+roles:
+  load_a:
+    kind: move
+  load_b:
+    kind: move
+  mma:
+    kind: matrix
+  init:
+    kind: vector
+  store:
+    kind: move
+buffers:
+  A:
+    tier: scratch
+    shape: [tile.m, tile.k]
+    dtype: f16
+    stages: 2
+  B:
+    tier: scratch
+    shape: [tile.n, tile.k]
+    dtype: f16
+    stages: 2
+  C:
+    tier: accumulator
+    shape: [tile.m, tile.n]
+    dtype: f32
+  Y:
+    tier: scratch
+    shape: [tile.m, tile.n]
+    dtype: f32
+placement:
+  sm86:
+    workers: 4
+    specialize: false
+    worker_tile:
+      unit: [32, 32]
+body:
+- fill:
+    role: init
+    dst: "C"
+    value: 0.0
+- for:
+    var: kt
+    trips: ceil_div(K, tile.k)
+    body:
+    - copy:
+        role: load_a
+        src: "x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]"
+        dst: "A[kt]"
+        async: true
+        pad: zero
+        wait: [free]
+        signal: [full]
+    - copy:
+        role: load_b
+        src: "w[bn*tile.n : bn*tile.n + tile.n, kt*tile.k : kt*tile.k + tile.k]"
+        dst: "B[kt]"
+        async: true
+        pad: zero
+        wait: [free]
+        signal: [full]
+    - matmul:
+        role: mma
+        acc: "C"
+        a: "A[kt]"
+        b: "B[kt]"
+        transpose_b: true
+        wait: [full]
+        signal: [free]
+- copy:
+    role: store
+    src: "C"
+    dst: "Y"
+    async: false
+- copy:
+    role: store
+    src: "Y"
+    dst: "y[bm*tile.m : bm*tile.m + tile.m, bn*tile.n : bn*tile.n + tile.n]"
+    cast: f16
+    pad: zero
+    async: false

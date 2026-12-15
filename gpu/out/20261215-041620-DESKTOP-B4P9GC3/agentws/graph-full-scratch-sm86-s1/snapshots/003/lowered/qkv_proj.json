@@ -1,0 +1,34 @@
+{
+  "tile": [
+    64,
+    64,
+    16
+  ],
+  "stages": 2,
+  "warps": [
+    2,
+    2
+  ],
+  "threads": 128,
+  "shared_bytes": 12288,
+  "group": "qkv_proj",
+  "backend": "cuda",
+  "kernel": "qkv_proj",
+  "module": "nomad_qkv_proj_9c79667f0423",
+  "source": "lowered/qkv_proj.cu",
+  "binary": "lowered/qkv_proj.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/qkv_proj.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}

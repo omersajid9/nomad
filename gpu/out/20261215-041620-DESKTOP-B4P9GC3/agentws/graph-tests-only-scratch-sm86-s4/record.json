@@ -1,0 +1,160 @@
+{
+  "row": {
+    "run_id": "graph-tests-only-scratch-sm86-s4",
+    "cell": "graph/tests-only",
+    "mode": "graph",
+    "gates": "tests-only",
+    "task": "qkv_proj",
+    "device": "sm86",
+    "seed": 4,
+    "start": "scratch",
+    "prompt_arm": "v2-measured",
+    "driver_sha256": "a913070cbb60e2fa",
+    "tag": "",
+    "target_gate": "G5",
+    "max_steps": 6,
+    "max_tokens": 32768,
+    "jobs": 1,
+    "start_sha256": "2eed05060129f35e",
+    "rate_in_usd_per_mtok": 0.018,
+    "rate_out_usd_per_mtok": 0.2,
+    "workspace": "gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/graph-tests-only-scratch-sm86-s4",
+    "reason": "model returned no content (a reasoning-only response); raise max_tokens or use a content-first model",
+    "start_first_rejecting_gate": "G3",
+    "start_codes": "L-TEMPLATE",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "admitted": false,
+    "agent_status": "agent-error",
+    "steps_used": 3,
+    "submissions_used": 2,
+    "loop_admissions": 0,
+    "files_written": "",
+    "final_verdict": "",
+    "final_gate": "",
+    "wall_clock_s": 145.5,
+    "cost_usd": 0.010694,
+    "api_calls": 3,
+    "prompt_tokens": 9931,
+    "completion_tokens": 52574,
+    "total_tokens": 62505,
+    "reasoning_tokens": 51262,
+    "cached_prompt_tokens": 768,
+    "provider_cost_usd": 0.013912,
+    "ladder_status": "ok",
+    "deepest_gate_admitted": "G3",
+    "first_rejecting_gate": "G4",
+    "first_rejecting_gate_name": "difftest",
+    "first_rejecting_codes": "D-MISMATCH|D-MISMATCH",
+    "gate_ladder": "G0=admitted;G3=admitted;G4=rejected(D-MISMATCH|D-MISMATCH);G1=disabled;G2=disabled",
+    "ladder_error": "",
+    "g4_status": "rejected",
+    "g4_codes": "D-MISMATCH|D-MISMATCH",
+    "g4_reason": "128x1024x3072: 311609 of 393216 elements differ; worst |err| inf at (0, 361)"
+  },
+  "usage_per_call": [
+    {
+      "prompt_tokens": 2625,
+      "completion_tokens": 18225,
+      "total_tokens": 20850,
+      "cost": 0.009157125,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 768,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.009157125,
+        "upstream_inference_prompt_cost": 4.4625e-05,
+        "upstream_inference_completions_cost": 0.0091125
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 17600,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 3358,
+      "completion_tokens": 1581,
+      "total_tokens": 4939,
+      "cost": 0.00116184,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00116184,
+        "upstream_inference_prompt_cost": 0.00040296,
+        "upstream_inference_completions_cost": 0.00075888
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 894,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    },
+    {
+      "prompt_tokens": 3948,
+      "completion_tokens": 32768,
+      "total_tokens": 36716,
+      "cost": 0.00359264,
+      "is_byok": false,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "audio_tokens": 0,
+        "video_tokens": 0
+      },
+      "cost_details": {
+        "upstream_inference_cost": 0.00359264,
+        "upstream_inference_prompt_cost": 0.00031584,
+        "upstream_inference_completions_cost": 0.0032768
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 32768,
+        "image_tokens": 0,
+        "audio_tokens": 0
+      }
+    }
+  ],
+  "driver_total_tokens": 62505,
+  "agent_report": {},
+  "gate_ladder": [
+    {
+      "gate": "G0",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "parse",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G3",
+      "exit": 0,
+      "verdict": "admitted",
+      "report_gate": "lower",
+      "codes": [],
+      "reason": "",
+      "status": "admitted"
+    },
+    {
+      "gate": "G4",
+      "exit": 1,
+      "verdict": "rejected",
+      "report_gate": "difftest",
+      "codes": [
+        "D-MISMATCH",
+        "D-MISMATCH"
+      ],
+      "reason": "128x1024x3072: 311609 of 393216 elements differ; worst |err| inf at (0, 361)",
+      "status": "rejected"
+    }
+  ],
+  "submission_sha256_after": "5691620a96fc39c0"
+}

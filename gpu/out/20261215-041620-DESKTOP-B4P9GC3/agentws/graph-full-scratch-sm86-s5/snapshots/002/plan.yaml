@@ -1,0 +1,10 @@
+plan: 0
+graph: qkv_proj
+groups:
+- id: qkv_proj
+  pattern: single
+  ops:
+  - qkv_proj
+  pkir: kernels/qkv_proj.pkir.yaml
+layouts: {}
+rewrites: []
