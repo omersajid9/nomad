@@ -1,0 +1,7 @@
+stage,status,exit,seconds,artifact,note
+env,ok,0,0,env.json,"cuda_available=yes sm=sm_86"
+tests,FAILED,1,19,-,"1 failed, 307 passed, 2 skipped, 61 deselected in 17.84s"
+gates,ok,0,24,20261215-025006-DESKTOP-B4P9GC3/gates,"  attention_block: scaffolded=6 deepest_admitted=G0"
+latency,ok,0,10,block_latency.csv,"GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,""no NOMAD measurement on any shape: no --run-dir given: there is no admitted a"
+baselines,ok,0,10,baselines.csv,"b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.30464,0.31344,0.27546,0.34934,1.953e-03,True,ok,"
+baselines,ok,0,7,baselines.csv,"b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.31744,0.3263,0.2775,0.36045,1.953e-03,True,ok,"
