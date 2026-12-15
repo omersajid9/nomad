@@ -740,6 +740,15 @@ python experiments/latency/block_g5_rows.py gpu/out/<session> [gpu/out/<session>
 **Pass every session you have.** The admission reproduces; **the timing does not**, and one session
 of it cannot be told apart from a property of that session.
 
+**Both `on-gpu/` block tables regenerate byte-identically from the committed tools and the archived
+sessions** — checked 2026-12-15 by writing each to a scratch path and `cmp`-ing against the committed
+copy: `block_g4.csv` from the five `blk*` sessions and `block_g5.csv` from the four `blkall` sessions
+both came back `IDENTICAL`. So a reader with this repo can rebuild them without the GPU box and
+without trusting the curation step. Worth stating explicitly because §5.1's other rules are all about
+what must **not** be regenerated (a session's reason string, a `gpu/out/` artifact); these two files
+are the opposite case, and the distinction is that they are *derived from* the archive rather than
+*part of* it.
+
 #### What reproduced: admission. What did not: the speedup.
 
 Reported `geomean_speedup`, with its coverage, and the per-binding geomeans **over the four regions

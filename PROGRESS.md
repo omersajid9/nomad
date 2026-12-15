@@ -169,6 +169,22 @@ Every mechanism the proposal promised now exists and runs, and **both numeric de
 gate are closed and reproduced on silicon**. One thing stands between us and submission: **the body
 is 8.08 pages against a 5-page target.** Nothing else on this page is blocking.
 
+**And rendering found a second defect the page count cannot see: text is running outside the
+column.** 302 overfull hboxes, **154 of them ≥10pt**, worst **176pt — over two inches past a ~240pt
+column**. Confirmed visually on p3, not just from the log: `transcendental.max_rel_error,` crosses
+the left column edge, `test_attention_block_unf` is clipped mid-identifier at the right, and Tab.1's
+caption overflows. Cause: **long `\code{}` identifiers cannot be hyphenated**, so TeX ships them past
+the margin — the paper's own precision idiom turned against it, in a document with hundreds of them.
+Worst floats are `tab:gates`, `tab:e2delta` (a `table*`, so it exceeds *full* text width) and
+`tab:agentcontrasts`. Fix the `\code` break rule and the table widths now (reflow-independent);
+leave per-paragraph tuning until after the length cut, since cutting 3 pages reflows all of it.
+
+**I reported "0 overfull boxes" from the first render and it was wrong.** The grep was anchored
+`^Overfull`, and tectonic prefixes its log lines (`warning: main.tex:96: Overfull ...`), so it
+matched nothing. **A check that is broken in the direction of good news is the expensive kind**, and
+this one would have shipped a paper with text in the margins. The unanchored count is in
+`build_pdf.sh` now, with the anchoring trap written next to it.
+
 **That sentence used to be a word count, and now it is a page count.** B10 is RESOLVED: `tectonic`
 0.17.0 renders the paper, `report/build_pdf.sh` measures it, and the first render is **22 pages,
 body ending on page 9, 0 undefined refs, 0 unresolved citations**. The decided 3,750-word budget was

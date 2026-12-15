@@ -32,7 +32,24 @@
 \settopmatter{printacmref=false}
 \renewcommand\footnotetextcopyrightpermission[1]{}
 
-\newcommand{\code}[1]{\texttt{\small #1}}
+% `\code` has to offer break points or it ships text past the column edge. A `\texttt` token is
+% unhyphenatable, so an identifier wider than the ~240pt column is set anyway and runs into the
+% gutter -- which is how `test\_attention\_block\_unfused\_reports\_capability\_gap` and the long
+% `experiments/...` paths produced 176pt overfull boxes. Breaks are allowed AFTER an underscore,
+% a slash, a dot and a hyphen, and carry NO hyphen character: a hyphen inserted into an identifier
+% is a different identifier, which is why `[htt]{hyphenat}` is the wrong tool here. The `\slash`,
+% `\dt` and `\hy` helpers exist because `/`, `.` and `-` are already tokenized at the call site, so
+% they cannot be made active retroactively -- `\_` can be redefined because it is a control
+% sequence. `\hyphenchar\font=-1` stops TeX adding a hyphen at any break it finds on its own.
+\newcommand{\codebrk}{\penalty100\hskip0pt\relax}
+\newcommand{\code}[1]{{\ttfamily\small\hyphenchar\font=-1\relax
+  \def\_{\char`\_\codebrk}%
+  #1}}
+% Paragraph-level slack for the same cause. This does NOT fix a single token wider than the
+% column -- only the `\code` break points above can -- so it is the second half of the fix, not
+% an alternative to it.
+\tolerance=1500
+\emergencystretch=2em
 \newcommand{\unavail}{\textsf{\footnotesize unavailable}}
 \newcommand{\estd}{\textsf{\footnotesize estimated}}
 
@@ -54,41 +71,38 @@
 
 \begin{abstract}
 Agentic kernel generation is advancing quickly, but three gaps persist: the agents are
-single-vendor, they act at kernel rather than graph granularity, and their kernels are admitted
-by sampled numerical tests rather than by checks that can be argued about. NOMAD attacks all
-three with one structural move: an agent's \emph{decisions} --- fusion boundaries, memory tiers,
-staging, synchronization edges, layouts --- are device-independent, and only their
-\emph{realization} is device-specific. The decisions live in a Portable Kernel IR (PKIR); the
-device facts live in a declarative DeviceSpec; an ordered gate stack G0--G5 decides admission and
-returns diagnostics phrased only in PKIR names and DeviceSpec keys.
+single-vendor, they act at kernel rather than graph granularity, and their kernels are admitted by
+sampled numerical tests rather than by checks that can be argued about. NOMAD attacks all three with
+one structural move: an agent's \emph{decisions} --- fusion boundaries, memory tiers, staging,
+synchronization edges, layouts --- are device-independent, and only their \emph{realization} is
+device-specific. The decisions live in a Portable Kernel IR (PKIR), the device facts in a
+declarative DeviceSpec, and an ordered gate stack G0--G5 decides admission, returning diagnostics
+phrased only in PKIR names and DeviceSpec keys.
 
 We report what we built and, as carefully, what we could not measure. One byte-identical PKIR
-document is admitted on NVIDIA \code{sm86} (lowered to CUDA and PTX, executed, G5) and on AWS
-Trainium2 (lowered to NKI, compiled to a NEFF, executed on an attached NeuronCore, G5), with one
-file changed --- the DeviceSpec --- and zero PKIR edits. A 13-mutant injected-bug study, run on
-both hosts, finds that on \code{sm86} silicon the full stack catches \textbf{13 of 13} and admits
-0, while a tests-only configuration catches 10 and \textbf{admits 3}: a 3-mutant advantage, not
-the 5 a GPU-less host reports, because three mutants that read as ``undecided'' without a GPU turn
-out to be caught by difftest alone once there is one. The three it admits are the ones that
-matter --- a mislabeled
-fusion plan whose generated CUDA is byte-identical to a correct kernel's, a dropped store wait
-that executes, differs from the control, and passes both G4 and G5, and a missing zero-pad we had
-\emph{predicted} G4 would catch. Over 96 agent runs, an off-the-shelf coding agent authored a PKIR
-region admitted through G3 in 64; 45\% of the documents a tests-only loop admitted at G3 are
-rejected at G1 by the full stack. A twelve-run session on a GPU --- the only runs here in which a
-hardware difftest ran \emph{inside} the loop --- yields the paper's sharpest comparison, and it
-needs no statistics: counting the diagnostics each loop was actually handed, \textbf{a numeric
-mismatch corrects the agent 17 times on a host where G4 can run in the loop and 0 times on a host
-where it cannot}, while the static codes do their work on both. In the same session the full stack
-produced kernels that executed correctly in \textbf{5 of 6 agent runs} against 0 of 6 for a
-tests-only loop ($p = 0.015$), and the agent repaired none of the seven mismatches it was shown. The negatives are stated as such: the kernel-versus-graph
-ablation is a \textbf{null result} on both tasks we could run it on, for two different reasons we name, the only defensible speedup is
-$1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
-binding and is 1.6$\times$ \emph{slower} than eager, every region of the attention block is
-numerically correct on silicon at both declared bindings and the block is \textbf{still not
-admitted}, because admission is quantified over bindings and a per-binding document answers for one,
-the new symbolic equivalence checker decides one shape rather than all of them,
-and Compute Sanitizer is \unavail{} on the GPU host for a measured reason.
+document is admitted on NVIDIA \code{sm86} (CUDA and PTX, executed, G5) and on AWS Trainium2 (NKI, a
+compiled NEFF, executed on an attached NeuronCore, G5), with \textbf{one file changed and zero PKIR
+edits}. A 13-mutant injected-bug study run on both hosts finds that on \code{sm86} silicon the full
+stack catches \textbf{13 of 13} and admits 0 while a tests-only configuration catches 10 and
+\textbf{admits 3} --- a 3-mutant advantage, not the 5 a GPU-less host reports, because three mutants
+that read as ``undecided'' without a GPU turn out to be caught by difftest alone once there is one.
+The three it admits are the ones that matter, among them a dropped store wait that executes, differs
+from the control, and passes both G4 and G5. Over 96 agent runs an off-the-shelf coding agent
+authored a PKIR region admitted through G3 in 64, and \textbf{45\% of the documents a tests-only loop
+admitted at G3 are rejected at G1} by the full stack. The sharpest comparison needs no statistics:
+counting the diagnostics each loop was handed, \textbf{a numeric mismatch corrects the agent 17 times
+where G4 can run in the loop and 0 times where it cannot}. In those twelve runs the full stack
+produced correct kernels in \textbf{5 of 6} against 0 of 6 tests-only ($p = 0.015$), and the agent
+repaired \emph{none} of the seven mismatches it was shown --- an argument for gates that reject
+before execution, not for what execution feedback supplies.
+
+The negatives are stated as such. The kernel-versus-graph ablation is a \textbf{null result} on both
+tasks we could run it on, for two different reasons we name; the only defensible speedup is
+$1.10\times$ at one shape, with parity at another; one agent-authored kernel clears G4 at every
+binding and is 1.6$\times$ \emph{slower} than eager; the attention block is admitted at G5 and timed
+on silicon, but two of its timed regions are reproducibly slower than eager and there is no
+whole-block time at all; the new symbolic equivalence checker decides one shape rather than all of
+them; and Compute Sanitizer is \unavail{} on the GPU host for a measured reason.
 \end{abstract}
 
 \keywords{kernel compilers, agentic code generation, verification, portability, accelerators}
@@ -154,68 +168,31 @@ contribution is \emph{sound admission} cannot afford a number it cannot defend.
 \section{The separation}
 \label{sec:separation}
 
-\subsection{PKIR: tile-level dataflow}
+\textbf{PKIR is a YAML program over tiles, not threads}: \code{tensors} with symbolic shapes, one
+\code{tile}, a \code{grid}, \code{buffers} naming a memory tier, a \code{placement}, and a
+\code{body} of steps carrying explicit \code{wait}/\code{signal} slot edges, \code{pad: zero} and
+\code{mask: true} predicates, and \code{assume} preconditions. Three things are deliberately absent:
+no thread indices, no device instructions (hardware enters only as \emph{capability-gated} ops whose
+semantics are contracts), and \textbf{no escape hatch to raw source} --- the agent cannot write CUDA
+or NKI, which is what keeps a single verifier object in play for both backends. A DeviceSpec names
+tiers, copy-engine properties, capabilities and cost constants; making one writable for Trainium
+required removing CUDA from the \emph{type} of the schema, not merely from its values, since against
+the original schema a valid \code{trn2.yaml} could not be written at all. Tiers are now role-tagged
+(\code{global}, \code{scratch}, \code{accumulator}, \code{register}), and \code{placement} takes a
+reserved \code{default} key --- a document using only \code{default} retargets with \textbf{zero PKIR
+edits}, which is the quantity \S\ref{sec:portability} reports. Appendix~\ref{sec:sepfull} gives both
+in full.
 
-PKIR is a YAML program over tiles, not threads. A document declares \code{tensors} (symbolic
-shapes over \code{params}), one \code{tile}, a \code{grid} of affine block extents, \code{roles}
-(\code{move}, \code{matrix}, \code{vector}), \code{buffers} (a memory tier, a shape in tile terms,
-a dtype, an optional \code{stages} count making it a slot array, an optional padded
-\code{stride}), a \code{placement}, and a \code{body} of steps. Steps are \code{fill},
-\code{for}, \code{copy}, \code{matmul}, and --- added in v0.2 to reach RMSNorm and softmax ---
-\code{reduce}, \code{broadcast}, \code{elementwise}, and \code{layout}. Every step carries
-explicit \code{wait}/\code{signal} slot edges; a \code{copy} carries \code{pad: zero} and
-\code{mask: true} predicates; \code{assume} states caller preconditions.
-
-Three things are deliberately absent. There are no thread indices: the lowering maps workers and
-lanes. There are no device instructions: hardware enters only as \emph{capability-gated} ops whose
-semantics are contracts (\code{elementwise op: exp} requires
-\code{capabilities.transcendental.ops} to contain \code{exp}, and the realization must stay inside
-the declared \code{max\_rel\_error}). And there is no escape hatch to raw source: the agent cannot
-write CUDA or NKI, which is what keeps a single verifier object in play for both backends.
-
-\subsection{DeviceSpec: facts, not defaults}
-
-A DeviceSpec names memory tiers, copy-engine properties, synchronization primitives, capability
-blocks, and cost constants. Making one writable for Trainium required removing CUDA from the
-\emph{type} of the schema, not merely from its values. Trainium has no warps, no threads, and no
-tier named \code{shared}; against the original schema a valid \code{trn2.yaml} could not be
-written at all, so the portability claim was false at the type level. Three changes fix it:
-
-\textbf{Role-tagged tiers.} Each tier may carry \code{role:} (or \code{roles:}) from the closed
-set \code{global}, \code{scratch}, \code{accumulator}, \code{register}. On \code{sm86} one
-physical tier serves two roles (\code{register} is also the matmul \code{accumulator}); on
-\code{trn2} they are four distinct tiers (\code{hbm}, \code{sbuf}, \code{psum},
-\code{register}). A buffer may name a tier by \emph{role}, and resolution tries the physical name
-first, so legacy documents keep working unmodified.
-
-\textbf{Worker-generic placement, with a \code{default} key.} \code{workers} and
-\code{worker\_tile.unit} replace \code{warps} and \code{warp\_tile.mma}, which survive as
-readable aliases. \code{placement} is keyed by device name; the reserved key \code{default}
-resolves for any target. A document that uses only \code{default} retargets with zero PKIR edits
---- which is exactly the quantity \S\ref{sec:portability} reports.
-
-\textbf{Every CUDA-shaped constant optional.} \code{threads\_per\_warp},
-\code{warps\_per\_sm\_max}, \code{tensor\_core\_mma}, \code{barrier\_scope}, \code{async\_wait} and
-the rest become optional, with portable names (\code{worker\_lanes},
-\code{workers\_per\_unit\_max}, \code{matmul}, \ldots) as the canonical accessors.
-
-\subsection{The rule for absent constants}
+\paragraph{The rule for absent constants.}
 \label{sec:honesty}
-
-When a device omits a field some check needs, the rule is: \emph{skip the check and record it as
-skipped; never substitute a default to keep the check alive; never report a number derived from a
-guess.} An occupancy hint must be the minimum over only the terms the device actually declares,
-and \code{null} when it declares none.
-
-This is not fastidiousness. A silently-defaulted device constant is indistinguishable, in the
-final table, from a measured one --- which is the failure mode this project exists to criticize.
-Our \code{trn2.yaml} follows it to the point of discomfort: \code{cost.peak\_flops} is declared
-\emph{empty} because no clock frequency for the part is stated by \code{neuronx-cc~2.29},
-\code{nki~0.8.0}, or any tool under \code{/opt/aws/neuron}, so any Trainium roofline comes out
-\code{null}; and three constants that could not be sourced
-(\code{transcendental.max\_rel\_error}, \code{convert.rounding}, and the hardware half of the
-\code{convert} pair list) are marked \code{UNVERIFIED} in the file itself. \S\ref{sec:limits}
-reports the one place our implementation currently breaks the rule.
+When a device omits a field some check needs: \emph{skip the check and record it as skipped; never
+substitute a default; never report a number derived from a guess.} A silently-defaulted device
+constant is indistinguishable, in the final table, from a measured one --- which is the failure mode
+this project exists to criticize. \code{trn2.yaml} follows it to the point of discomfort:
+\code{cost.peak\_flops} is declared \emph{empty}, because no clock frequency for the part is stated
+by any tool under \code{/opt/aws/neuron}, so every Trainium roofline comes out \code{null}; three
+constants that could not be sourced are marked \code{UNVERIFIED} in the file itself.
+\S\ref{sec:limits} reports the one place our implementation breaks this rule.
 
 \section{The ordered gate stack}
 \label{sec:gates}
@@ -272,32 +249,16 @@ at every binding and is 1.6$\times$ slower than eager.
 
 \section{Implementation}
 
-NOMAD is over 18{,}000 lines of Python under \code{src/nomad} (by \code{wc -l}; the backends are
-still growing by the day, so we give a bound rather than a digit that is stale by the time it is
-read). In descending size: the template lowerings (CUDA and NKI together, the largest component by
-some way), the harness (workspace, gates, lowering dispatch, templates, CLI), the G2 verifier, the
-PKIR models with the expression and slice parsers and the static checker, and then the graph
-adapter, cost model, difftest harness, agent driver, DeviceSpec loader and fp32 reference.
-The agent's entire interface
-is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
-\code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
-\code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
-
-At \code{7fc0150} the CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite is
-\textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
-environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
-\S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
-reason is the same discipline we apply to gates. Relative to the midterm commit \code{e8d9b5c},
-which recorded 73 passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8
-deleted, and two pre-existing files were extended. Nothing was weakened to pass and nothing is
-marked \code{xfail}. One assertion was \emph{inverted}, which we flag rather than count as an
-addition: \code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
-non-linear regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being
-true when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
-online-softmax constructs. It is now
-\code{test\_attention\_block\_unfused\_is\_admitted\_at\_g1}, which pins the opposite with zero
-diagnostics, \emph{plus} a second test that pins ``no backend template covers this region'' as a G3
-question --- so the check moved gates rather than disappearing.
+NOMAD is over 18{,}000 lines of Python under \code{src/nomad} --- a bound rather than a digit,
+because the backends are still growing --- with the template lowerings the largest component.
+\textbf{The agent's entire interface is nine \code{nomad} subcommands; it may edit only
+\code{plan.yaml} and \code{kernels/*.pkir.yaml}}, and the harness hashes \code{task.yaml},
+\code{graph.yaml}, \code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
+The CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite \textbf{66 passed, 4
+skipped}, the four being on-device tests that skip with their own reason. \textbf{Nothing was
+weakened to pass and nothing is marked \code{xfail}}; one assertion was \emph{inverted} when PKIR
+gained the constructs that made its premise false, and Appendix~\ref{sec:implfull} says which and
+why, because an inverted assertion is not a new test.
 
 \section{Evaluation}
 
@@ -950,6 +911,108 @@ The plain \code{single} linear pattern takes no floor --- its operands arrive fr
 in f16, so it has no such term --- and its G4 rows are byte-identical before and after the change.
 Source: \code{docs/tolerances.md};
 \code{gpu/out/20261215-031522-*/fused-difftest-evidence.log}.
+
+
+\subsection{Implementation in full}
+\label{sec:implfull}
+
+Component sizes, the test-suite deltas, and the one inverted assertion.
+
+NOMAD is over 18{,}000 lines of Python under \code{src/nomad} (by \code{wc -l}; the backends are
+still growing by the day, so we give a bound rather than a digit that is stale by the time it is
+read). In descending size: the template lowerings (CUDA and NKI together, the largest component by
+some way), the harness (workspace, gates, lowering dispatch, templates, CLI), the G2 verifier, the
+PKIR models with the expression and slice parsers and the static checker, and then the graph
+adapter, cost model, difftest harness, agent driver, DeviceSpec loader and fp32 reference.
+The agent's entire interface
+is nine \code{nomad} subcommands; it may edit only \code{plan.yaml} and
+\code{kernels/*.pkir.yaml}, and the harness hashes \code{task.yaml}, \code{graph.yaml},
+\code{devicespec.yaml} and \code{catalog.yaml} and refuses to run if one changed.
+
+At \code{7fc0150} the CPU suite is \textbf{354 passed, 92 deselected} and the Neuron suite is
+\textbf{66 passed, 4 skipped} --- the four being the on-device tests, which skip in the NKI
+environment with the reason that \code{nrtpy} is not installed \emph{there}; the device results of
+\S\ref{sec:portability} come from a separate environment that has it, and a skip carrying its own
+reason is the same discipline we apply to gates. Relative to the midterm commit \code{e8d9b5c},
+which recorded 73 passing tests, \textbf{14 new test files land 5{,}820 inserted lines} against 8
+deleted, and two pre-existing files were extended. Nothing was weakened to pass and nothing is
+marked \code{xfail}. One assertion was \emph{inverted}, which we flag rather than count as an
+addition: \code{test\_attention\_block\_unfused\_reports\_capability\_gap} asserted that the
+non-linear regions of the block are rejected at G1 with \code{S-UNSUPPORTED}, and that stopped being
+true when PKIR gained \code{reduce}/\code{broadcast}/\code{elementwise}/\code{layout} and then the
+online-softmax constructs. It is now
+\code{test\_attention\_block\_unfused\_is\_admitted\_at\_g1}, which pins the opposite with zero
+diagnostics, \emph{plus} a second test that pins ``no backend template covers this region'' as a G3
+question --- so the check moved gates rather than disappearing.
+
+
+\subsection{The separation in full}
+\label{sec:sepfull}
+
+PKIR\'s step set and DeviceSpec\'s three schema changes, in full.
+
+\subsection{PKIR: tile-level dataflow}
+
+PKIR is a YAML program over tiles, not threads. A document declares \code{tensors} (symbolic
+shapes over \code{params}), one \code{tile}, a \code{grid} of affine block extents, \code{roles}
+(\code{move}, \code{matrix}, \code{vector}), \code{buffers} (a memory tier, a shape in tile terms,
+a dtype, an optional \code{stages} count making it a slot array, an optional padded
+\code{stride}), a \code{placement}, and a \code{body} of steps. Steps are \code{fill},
+\code{for}, \code{copy}, \code{matmul}, and --- added in v0.2 to reach RMSNorm and softmax ---
+\code{reduce}, \code{broadcast}, \code{elementwise}, and \code{layout}. Every step carries
+explicit \code{wait}/\code{signal} slot edges; a \code{copy} carries \code{pad: zero} and
+\code{mask: true} predicates; \code{assume} states caller preconditions.
+
+Three things are deliberately absent. There are no thread indices: the lowering maps workers and
+lanes. There are no device instructions: hardware enters only as \emph{capability-gated} ops whose
+semantics are contracts (\code{elementwise op: exp} requires
+\code{capabilities.transcendental.ops} to contain \code{exp}, and the realization must stay inside
+the declared \code{max\_rel\_error}). And there is no escape hatch to raw source: the agent cannot
+write CUDA or NKI, which is what keeps a single verifier object in play for both backends.
+
+\subsection{DeviceSpec: facts, not defaults}
+
+A DeviceSpec names memory tiers, copy-engine properties, synchronization primitives, capability
+blocks, and cost constants. Making one writable for Trainium required removing CUDA from the
+\emph{type} of the schema, not merely from its values. Trainium has no warps, no threads, and no
+tier named \code{shared}; against the original schema a valid \code{trn2.yaml} could not be
+written at all, so the portability claim was false at the type level. Three changes fix it:
+
+\textbf{Role-tagged tiers.} Each tier may carry \code{role:} (or \code{roles:}) from the closed
+set \code{global}, \code{scratch}, \code{accumulator}, \code{register}. On \code{sm86} one
+physical tier serves two roles (\code{register} is also the matmul \code{accumulator}); on
+\code{trn2} they are four distinct tiers (\code{hbm}, \code{sbuf}, \code{psum},
+\code{register}). A buffer may name a tier by \emph{role}, and resolution tries the physical name
+first, so legacy documents keep working unmodified.
+
+\textbf{Worker-generic placement, with a \code{default} key.} \code{workers} and
+\code{worker\_tile.unit} replace \code{warps} and \code{warp\_tile.mma}, which survive as
+readable aliases. \code{placement} is keyed by device name; the reserved key \code{default}
+resolves for any target. A document that uses only \code{default} retargets with zero PKIR edits
+--- which is exactly the quantity \S\ref{sec:portability} reports.
+
+\textbf{Every CUDA-shaped constant optional.} \code{threads\_per\_warp},
+\code{warps\_per\_sm\_max}, \code{tensor\_core\_mma}, \code{barrier\_scope}, \code{async\_wait} and
+the rest become optional, with portable names (\code{worker\_lanes},
+\code{workers\_per\_unit\_max}, \code{matmul}, \ldots) as the canonical accessors.
+
+\subsection{The rule for absent constants}
+\label{sec:honesty}
+
+When a device omits a field some check needs, the rule is: \emph{skip the check and record it as
+skipped; never substitute a default to keep the check alive; never report a number derived from a
+guess.} An occupancy hint must be the minimum over only the terms the device actually declares,
+and \code{null} when it declares none.
+
+This is not fastidiousness. A silently-defaulted device constant is indistinguishable, in the
+final table, from a measured one --- which is the failure mode this project exists to criticize.
+Our \code{trn2.yaml} follows it to the point of discomfort: \code{cost.peak\_flops} is declared
+\emph{empty} because no clock frequency for the part is stated by \code{neuronx-cc~2.29},
+\code{nki~0.8.0}, or any tool under \code{/opt/aws/neuron}, so any Trainium roofline comes out
+\code{null}; and three constants that could not be sourced
+(\code{transcendental.max\_rel\_error}, \code{convert.rounding}, and the hardware half of the
+\code{convert} pair list) are marked \code{UNVERIFIED} in the file itself. \S\ref{sec:limits}
+reports the one place our implementation currently breaks the rule.
 
 
 \subsection{The gate stack in full}

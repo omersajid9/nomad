@@ -1506,10 +1506,31 @@ and concludes the fix does not exist. That is the specific damage, and it is the
 cannot see — `report/check_numbers.py` pins the whole reason string containing `c657920` **byte for
 byte** and passes, because what it verifies is that the string has not drifted, not that it is true.
 
-The independent confirmation of the tight boundary comes from the sessions themselves: `074007` ran
-at `248251e`, which contains neither commit — `split` errored. `075008` ran at `3a11883`, which
-contains both — `split` timed. That dates the behaviour change to the interval, and the diffstat
-picks `b720aeb` out of it.
+**The tight boundary is confirmed a third way, by the archive alone, and this is the version to
+quote.** Each session's `env.json` records the `git_head` it ran at, so the attribution can be
+settled without reading a diffstat or trusting a commit date — only the ancestry graph and the box's
+own record of what it had pulled:
+
+```text
+session  git_head   has b720aeb   has 786f8e3   split timed?
+072005   172f26a    no            no            NO  (TypeError)
+073006   2bf9349    no            no            NO  (TypeError)
+074007   248251e    no            no            NO  (TypeError)
+075008   3a11883     YES          no            YES (4.7668 / 4.4667)
+```
+
+The `split` column flips exactly where `b720aeb` enters and nowhere else. Three independent lines now
+agree — the diffstat (`b720aeb` edits `difftest/groups.py`, `c657920` edits no `src/` file), the
+commit timestamps (13:40 against 13:43), and this table, which uses neither. The third is the one to
+put in front of a reader, because it is the only one that cannot be wrong about *our* process: it
+reads what the box had, not what we think we did.
+
+It also settles a second thing in passing. **No committed session carries `786f8e3`**, so `norm`'s
+two rows are excluded in all four *because those sessions predate the baseline*, not because the
+baseline is missing. The entry has been at `src/nomad/reference/block.py:363` since 13:55. Anything
+that still gives "for want of an `rmsnorm` entry in `GROUP_BASELINES`" as the present-tense cause is
+describing the code as it was, not as it is — the archived-versus-generated distinction again, one
+level up: the artifact faithfully records a state the source has since left.
 
 **One copy of the wrong string is staying wrong, and the reason is the cleanest statement of a rule
 this whole track runs on.** `gpu/out/20261215-075008-DESKTOP-B4P9GC3/block_latency.csv` embeds

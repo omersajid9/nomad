@@ -461,6 +461,15 @@ every session** rather than quietly deselecting itself.
 > a line in `REQUESTS.md` — it would mean neither fix took. If it reads 10, only one did, and the
 > `norm` rows are the ones to quote at us.
 >
+> **Verified at HEAD 2026-12-15, so this is a prediction we have checked rather than inferred.** Both
+> commits are ancestors of `HEAD` (`b720aeb` and `786f8e3`), and `GROUP_BASELINES` at
+> `src/nomad/reference/block.py:363` now carries `("rmsnorm",): eager_rmsnorm` — the
+> **activation-dtype** baseline at `block.py:193`, deliberately not the fp32 correctness oracle
+> `group_rmsnorm` at `:151`, which would hand the baseline twice the arithmetic and flatter our
+> kernel by exactly that much. So a sweep from any current pull should report
+> `geomean_coverage.rows_counted = 12, rows_total = 12` with an **empty** `excluded` map. That is the
+> single line to read: `blkall/diagnostics/latest.json` → `metrics.geomean_coverage`.
+>
 > **Attribution correction: the `split` fix is `b720aeb`, not `c657920`.** We wrote `c657920` into
 > this file, into `docs/`, into `experiments/README.md` and into the paper. It is the wrong commit.
 > `git show --stat c657920` touches `docs/gpu-findings.md`, `experiments/latency/block_g5_rows.py`,

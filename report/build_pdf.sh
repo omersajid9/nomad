@@ -33,6 +33,17 @@ fi
 mkdir -p "$BUILD"
 cp "$ROOT/report/main.tex" "$ROOT/report/refs.bib" "$BUILD/"
 
+# Stamp the input. The paper is edited continuously while it is being measured,
+# so a page count with no provenance is a number about an unknown document --
+# two of these were taken ten minutes apart and read 9 and 8 body pages because
+# the file changed in between, not because anything was wrong with either. Quote
+# the digest with the count or quote neither.
+echo "=== input ==="
+echo "  main.tex sha256  $(sha256sum "$ROOT/report/main.tex" | cut -c1-16)"
+echo "  main.tex words   $(wc -w <"$ROOT/report/main.tex")  (source, incl. markup)"
+echo "  git HEAD         $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')$(git -C "$ROOT" diff --quiet -- report/main.tex 2>/dev/null || echo ' +uncommitted')"
+echo
+
 # -k keeps .aux/.bbl so citations resolve on a single pass after the first.
 # First run on a cold cache downloads acmart and its fonts; later runs are offline.
 ( cd "$BUILD" && "$TECTONIC" -k main.tex ) >"$BUILD/build.log" 2>&1 || {
@@ -40,6 +51,25 @@ cp "$ROOT/report/main.tex" "$ROOT/report/refs.bib" "$BUILD/"
   tail -30 "$BUILD/build.log" >&2
   exit 1
 }
+
+# Bad boxes are a submission defect the page count cannot see: 176pt too wide
+# is two inches of text sitting outside the column. Count them here so every
+# render reports them.
+#
+# DO NOT anchor this grep with ^Overfull. Tectonic prefixes its log lines
+# ("warning: main.tex:96: Overfull \hbox ..."), so an anchored pattern returns
+# 0 and reads as a clean bill of health. That is how this went unnoticed on the
+# first render: the check was wrong in the direction that looks like success.
+echo "=== bad boxes (severity is what matters, not the count) ==="
+grep -oE '(Overfull|Underfull) \\(hbox|vbox)' "$BUILD/build.log" | sort | uniq -c || true
+grep -oE 'Overfull \\hbox \([0-9.]+pt too wide' "$BUILD/build.log" |
+  grep -oE '[0-9.]+' | sort -gr |
+  awk '{if($1>=10)a++; else if($1>=5)b++; else c++}
+       END{printf "  overfull hbox >=10pt (visible): %d\n  5-10pt: %d\n  <5pt (cosmetic): %d\n", a+0, b+0, c+0}'
+echo "  worst offenders (source line, pt too wide):"
+grep -oE 'main\.tex:[0-9]+: Overfull \\hbox \([0-9.]+pt' "$BUILD/build.log" |
+  sed -E 's/: Overfull.*\(/ /; s/pt$//' | sort -u -k2 -gr | head -5 | sed 's/^/    /'
+echo
 
 # fonttools is not optional here: without it pypdf emits a screenful of CFF
 # Type1 encoding warnings per font and buries the measurement.
