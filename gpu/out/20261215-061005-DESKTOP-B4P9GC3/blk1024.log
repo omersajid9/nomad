@@ -1,0 +1,4 @@
+# 2026-12-15T06:13:25-06:00
+# cmd: block_binding 1024
+
+/home/hk/nomad/gpu/run_gpu.sh: line 229: d: unbound variable

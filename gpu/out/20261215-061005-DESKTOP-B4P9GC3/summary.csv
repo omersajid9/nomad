@@ -1,0 +1,7 @@
+stage,status,exit,seconds,artifact,note
+env,ok,0,0,env.json,"cuda_available=yes sm=sm_86"
+tests,ok,0,138,-,"554 passed, 2 skipped, 70 deselected in 125.60s (0:02:05)"
+gates,ok,0,34,20261215-061005-DESKTOP-B4P9GC3/gates,"  attention_block: scaffolded=6 deepest_admitted=G1"
+qkvcompile,ok,0,7,qkv_baselines.csv,"Geometric-mean torch.compile speedup over eager: 0.54×."
+latency,ok,0,10,block_latency.csv,"GEOMEAN,,,,,,nomad,cuda,float16,cuda_event,,,,,,,,unavailable,""no NOMAD measurement on any shape: no --run-dir given: there is no admitted a"
+baselines,ok,0,8,baselines.csv,"b2s256d1024h16c,2,256,1024,16,True,compile,cuda,float16,cuda_event,0.29338,0.29834,0.26829,0.34099,1.953e-03,True,ok,"
