@@ -33,11 +33,15 @@ the commit.
 | `20261215-031522` | `82ff10c` | T6: `gates` repeated **5x**, `mutants` 13/13; fused `norm_qkv` green (341 passed) |
 | `20261215-033005` | `7ec784b` | **first fully green sweep** — every stage `ok`, `tests` included |
 | `20261215-034029` | *(unrecorded)* | **T8**: first `D-MISMATCH` ever shown to an agent loop. No `env.json` — the agent runner writes none, which is §10's provenance finding |
+| `20261215-040353` | `e636438` | **four stages only** (`env gates latency baselines`) — a `--only` run, not a sweep; do not read a missing stage here as a failure |
+| `20261215-041005` | `fd97407` | ten stages, `tests` **FAILED** — one of the eight `tests` failures in §7 |
 | `20261215-041509` | *(unrecorded — see below)* | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
 | `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, takes the T8 split to **p = 0.0079**. Source for `latency/on-gpu/agent_g5.csv` |
-| `20261215-043008` | `6fc8f0f` | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1** |
+| `20261215-043008` | `22b226d` ~~`6fc8f0f`~~ | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1**. **The one row in this table whose commit was wrong** — `6fc8f0f` is the box's *push*, `22b226d` is the tree that ran, and `6fc8f0f`'s parent is `22b226d`. See the note below the table |
 | `20261215-044007` | `6f3ad4e` | `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
-| `20261215-045008` – `-060006` | `1691124` … `80f60d9` | six routine sweeps; `mutants` and `gates` identical throughout |
+| `20261215-045008` – `-060006` | `1691124` … `80f60d9` | ~~six~~ **seven** routine ten-stage sweeps — `045008` `050004` `051005` `052008` `053008` `055008` `060006`; `mutants` and `gates` identical throughout. `053008` has `tests` **FAILED**. **This range also spans two sessions that are not sweeps and are listed separately below, which is why the count and the span disagree** |
+| `20261215-050410` | *(unrecorded)* | **§9c's session**, and the range above would have hidden it: `blk1024` + `blk256` only, **no `summary.csv` and no `env.json`**. Head `1fa3a29` is the box's own report, not a recorded field |
+| `20261215-053444` | *(unrecorded)* | `agent` + `agentws` only — an agent run, no sweep, no `env.json` (same provenance gap as `034029`) |
 | `20261215-061005` | `4058b58` | **lost four stages to a `set -u` abort and reports six-for-six `ok`** (§12) |
 | `20261215-062004` | `6842899` | **the `env.json` in all three `on-gpu/` directories is this one.** First `blk1024`+`blk256`: 12 of 12 own-binding G4 verdicts on silicon |
 | `20261215-064005` – `-070009` | `8d14a12` … `644e52e` | `064005` widens the compile spreads (§ `compile_sessions.csv`); block G4 repeats |
@@ -46,6 +50,23 @@ the commit.
 | `20261215-073006` | `2bf9349` | admission reproduces, timing does not (§11) |
 | `20261215-074007` | `248251e` | last session without `b720aeb`; `split` still errors |
 | `20261215-075008` | `3a11883` | first session **with** `b720aeb`: `split` times, coverage 10 of 12 |
+
+**One row's commit was wrong, and the mechanism will catch others: the box cites its push, `env.json`
+records the tree.** I checked all 23 rows of this table that name a commit against the session's own
+`env.json: git_head`. Twenty-two match. `043008` did not: the table said `6fc8f0f`, the session ran
+`22b226d`, and **`6fc8f0f`'s parent is `22b226d`** — it is the commit in which the box *pushed the
+results of* that session. The box's own filings use the same convention (`gpu/REQUESTS.md:709`, "at
+`6fc8f0f`, pytest = 3 failed, 457 passed"), and they are not wrong to: from their side the push is how
+they name the work. But a column in a table whose stated purpose is "check `git_head` before reading
+an `on-gpu/` row as a hardware result" has to carry the tree, not the announcement.
+
+**Nothing measured is affected, and saying so is part of the correction.** `git diff 22b226d 6fc8f0f`
+touches `gpu/REQUESTS.md` and `gpu/TASKS.md` and nothing else — no `src/`, no `experiments/`, no
+`tests/`. The tree under test is identical, so every number from `043008` stands exactly as reported.
+This is a provenance-label error, not a measurement error, and the distinction is worth keeping clean:
+**the reason to fix it is that the next person to run `git show <commit>` to reconstruct what ran would
+get a file list with no code in it and no way to tell that was wrong.** The same off-by-one push/tree
+confusion is also in `gpu/TASKS.md:962`, which calls `6fc8f0f` the session's "head"; corrected there.
 
 **`041509`'s commit column said `dc333fa` and that figure is recorded nowhere in the session.** The
 directory contains one subdirectory, `blk/`, whose `run.json` has no commit, sha or digest field, and

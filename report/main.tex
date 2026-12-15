@@ -84,9 +84,9 @@ single-vendor, they act at kernel rather than graph granularity, and their kerne
 sampled numerical tests rather than by checks that can be argued about. NOMAD attacks all three with
 one structural move: an agent's \emph{decisions} --- fusion boundaries, memory tiers, staging,
 synchronization edges, layouts --- are device-independent, and only their \emph{realization} is
-device-specific. The decisions live in a Portable Kernel IR (PKIR), the device facts in a
-declarative DeviceSpec, and an ordered gate stack G0--G5 decides admission, returning diagnostics
-phrased only in PKIR names and DeviceSpec keys.
+device-specific. The decisions live in a Portable Kernel IR (PKIR), the device facts in a declarative
+DeviceSpec, and an ordered gate stack G0--G5 decides admission, with diagnostics phrased only in PKIR
+names and DeviceSpec keys.
 
 One byte-identical PKIR document is admitted on NVIDIA \code{sm86} (CUDA and PTX, executed, G5) and
 on AWS Trainium2 (NKI, a compiled NEFF, executed on an attached NeuronCore, G5), with \textbf{one
@@ -126,25 +126,25 @@ Current agentic kernel systems conflate the two, and three gaps follow.
 \textbf{(1) Single-vendor.} CAKE~\cite{cake} is NVIDIA-only, TritorX~\cite{tritorx} targets one
 ASIC, and the Trainium NKI agent~\cite{nki-agent} needs a Neuron device in the loop; none retargets
 from a declarative hardware description.
-\textbf{(2) Kernel-level, not graph-level.} Fusion~\cite{dnnfusion}, layout and rewrite
-synthesis~\cite{taso} are where end-to-end performance lives, yet they sit outside most agent action
-spaces, which are scoped to one kernel body.
+\textbf{(2) Kernel-level, not graph-level.} Fusion~\cite{dnnfusion} and rewrite
+synthesis~\cite{taso} are where end-to-end performance lives, yet sit outside agent action spaces
+scoped to one kernel body.
 \textbf{(3) Correctness is empirical.} Kernels are admitted by \code{np.allclose} or OpInfo sweeps,
 audits find many test-passing kernels broken~\cite{kernelbench-verified}, and the formal checkers
 that could decide the question are offline and NVIDIA-specific~\cite{gpuverify,proofwright,ptx-lean}.
 
 NOMAD's structural claim is that the first kind of decision is portable and the second is not, so
-they belong in different files. PKIR records the decisions, a DeviceSpec YAML records the device
-facts, template lowerings own the realization, and an ordered gate stack decides admission. We
-contribute a \textbf{DeviceSpec/PKIR separation} strong enough to be falsifiable --- role-tagged
-memory tiers, worker-generic placement with a reserved \code{default} key, every CUDA-shaped
-constant optional --- under which one byte-identical document is admitted on both
-(\S\ref{sec:portability}); an \textbf{ordered gate stack} G0--G5 with 27 located diagnostic codes
-whose central rule is that a gate which cannot execute returns \code{D-UNAVAILABLE} rather than a
-pass (\S\ref{sec:gates}); a \textbf{13-mutant study} on both hosts measuring which gate rejects each
-mutant first under the full stack versus tests-only, in which \emph{the two hosts disagree and the
-disagreement is the result} (\S\ref{sec:gatestudy}); and an \textbf{honesty discipline for missing
-device constants}, with the one place our own implementation violates it (\S\ref{sec:limits}).
+they belong in different files. PKIR records the decisions, a DeviceSpec YAML the device facts,
+template lowerings own the realization, and an ordered gate stack decides admission. We contribute a
+\textbf{DeviceSpec/PKIR separation} strong enough to be falsifiable --- role-tagged memory tiers,
+worker-generic placement with a reserved \code{default} key, every CUDA-shaped constant optional ---
+under which one byte-identical document is admitted on both (\S\ref{sec:portability}); an
+\textbf{ordered gate stack} G0--G5 with 27 located diagnostic codes whose central rule is that a gate
+which cannot execute returns \code{D-UNAVAILABLE} rather than a pass (\S\ref{sec:gates}); a
+\textbf{13-mutant study} on both hosts measuring which gate rejects each mutant first under the full
+stack versus tests-only, in which \emph{the two hosts disagree and the disagreement is the result}
+(\S\ref{sec:gatestudy}); and an \textbf{honesty discipline for missing device constants}, with the
+one place we violate it (\S\ref{sec:limits}).
 
 \paragraph{What this paper does not claim.} It claims exactly one measured speedup --- $1.109\times$
 at one shape on one GPU, quoted to three digits with its draw count because at two it sits on a
@@ -316,33 +316,32 @@ NEFF on an attached NeuronCore and reports \textbf{0 mismatched at all three sha
 times it at \textbf{9.0936 / 73.2606 / 0.0243\,ms}. \textbf{The \code{speedup} column stays
 \code{null}} --- there is no device-side eager baseline to divide by, and a CPU eager number is not a
 Trainium number, so we publish the measurement without a ratio. \code{trn2.yaml}'s
-\code{cost.peak\_flops} is deliberately empty, so the cost model produces no roofline at all, and the
-kernel is a $64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
+\code{cost.peak\_flops} is deliberately empty, so there is no roofline at all, and the kernel is a
+$64\times64\times32$ tiled GEMM written to be \emph{checkable} rather than tuned.
 Appendix~\ref{sec:e3detail} has the five reproduced diagnostics and both measurements in full.
 
 \subsection{E1: block latency and the cost model}
 \label{sec:e1}
 
 
-Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items, and we did not cut it --- it is
-reproduced whole in Appendix~\ref{sec:e1detail}, for space rather than for emphasis, along with the
-tolerance floor and its scaling check, the cost model's analytic estimates, the dated history of the
-fused difftest, and the \code{torch.compile} baselines. On Host A all 31 rows are \unavail{} for the
-host's reason; on Host B the 24 baseline rows are measured, with SDPA and \code{torch.compile} both
-$\approx$1.8$\times$ eager by geomean of the per-shape medians, and the NOMAD column empty on both.
+Table~\ref{tab:e1} is one of the proposal's two ``never cut'' items and is reproduced whole in
+Appendix~\ref{sec:e1detail}, with the tolerance floor, the analytic estimates, the dated history of
+the fused difftest and the \code{torch.compile} baselines. On Host A all 31 rows are \unavail{} for
+the host's reason; on Host B the 24 baseline rows are measured, SDPA and \code{torch.compile} both
+$\approx$1.8$\times$ eager by geomean of the per-shape medians, the NOMAD column empty on both.
 
 \textbf{The block is admitted at G5 and timed on silicon.} A workspace carrying a document per region
 \emph{per binding} comes back \code{admitted} at \code{timing} on \code{sm86}, with a real device
 oracle and cuda-event timing, in \emph{every} committed session. A \emph{per-binding} workspace is
 still \code{rejected} at G4 with \code{timing: null}, because admission is quantified over bindings
-and a per-binding document answers for one: eight regions pass at their own binding, four refuse the
-other by name, none is wrong.
+and such a document answers for one: eight regions pass at their own binding, four refuse the other
+by name, none is wrong.
 
 \textbf{We quote no block-wide speedup, and the reason is coverage rather than volatility alone.} The
 aggregate never covers all 12 region$\times$binding rows, and its coverage \emph{changes between
-sessions} --- 8 before a timing-harness fix, 10 after, with \code{norm} never timed in any session ---
-so two geomeans are comparable only at equal coverage. Held to the four regions timed in every
-session, the \code{D=1024} geomean spans \textbf{0.87--1.03}.
+sessions} --- 8 before a timing-harness fix, 10 after, \code{norm} never timed in any session --- so
+two geomeans are comparable only at equal coverage. Held to the four regions timed in every session,
+the \code{D=1024} geomean spans \textbf{0.87--1.03}.
 
 \textbf{What reproduces is one per-region negative.} Across \emph{all} committed sessions \code{qkv}
 at \code{D=1024} stays within \textbf{0.8432--0.8465} --- a 0.4\% spread, the tightest reproducing
@@ -356,12 +355,11 @@ runs of an unchanged pipeline.
 \textbf{For \code{qkv\_proj} the one speedup we will quote is 1.109$\times$}, the median of
 \textbf{32 draws from 28 sessions at 28 commits} at $1000\times1000\times3000$, observed range
 1.096--1.127. The quantifier is the result and the band is secondary: \emph{every} draw, from every
-session, is above 1.09. We give three digits rather than two because the median crossed the
-1.10/1.11 boundary when the sweep grew from 11 draws to 32, and a figure that flips on rounding is
-not one to lead with. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the
-1.36--2.08$\times$ at $1\times64\times64$ measures launch overhead rather than arithmetic. There is
-still no \emph{whole-block} time anywhere: the runner cannot assemble one callable from per-group
-lowered regions.
+session, is above 1.09. Three digits rather than two, because the median crossed the 1.10/1.11
+boundary when the sweep grew from 11 draws to 32, and a figure that flips on rounding is not one to
+lead with. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the 1.36--2.08$\times$ at
+$1\times64\times64$ measures launch overhead. There is still no \emph{whole-block} time anywhere: the
+runner cannot assemble one callable from per-group lowered regions.
 
 \subsection{E4: ablation, and the agent}
 \label{sec:agent}
@@ -409,21 +407,21 @@ reject \emph{before} execution, not for what execution feedback supplies.
 \section{Limitations}
 \label{sec:limits}
 
-\paragraph{Every limitation is named here; the full discussion is
-Appendix~\ref{sec:limitsfull}. None of them is omitted from the body.}
+Every limitation is named here and discussed in full in Appendix~\ref{sec:limitsfull}; none is
+omitted from the body, and none was cut to shorten it.
 
 \textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
 device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
 reports \textbf{774}. A live bug in \code{cost/model.py}: discount every \code{trn2} cost-model
-figure, though not \S\ref{sec:portability}'s G5 numbers, which are measured on the device.
+figure, though not \S\ref{sec:portability}'s G5 numbers, measured on the device.
 
-\textbf{Scope.} The fused block does not exist end to end. As scaffolded it is still rejected at
-\textbf{G2} by \code{V-EQUIV} and emits no code. At \code{D=1024} two timed regions are
-reproducibly slower than eager, the timed aggregate never covers all 12 region$\times$binding rows
-and its coverage \emph{changes between sessions} (8, then 10, \code{norm} never timed), and there is
-no \emph{whole-block} time at all. Multi-region buffer sharing was deferred by design; the graph
-adapter recognizes one bias-free linear and the reference block structurally. Read neither ``the
-block lowers'' as ``the block works'' nor ``admitted at G5'' as ``faster''.
+\textbf{Scope.} The fused block does not exist end to end: as scaffolded it is still rejected at
+\textbf{G2} by \code{V-EQUIV} and emits no code; at \code{D=1024} two timed regions are reproducibly
+slower than eager; the timed aggregate never covers all 12 region$\times$binding rows and its
+coverage \emph{changes between sessions} (8, then 10, \code{norm} never timed); and there is no
+\emph{whole-block} time at all. Multi-region buffer sharing was deferred by design and the graph
+adapter recognizes two structures, not arbitrary models. Read neither ``the block lowers'' as ``the
+block works'' nor ``admitted at G5'' as ``faster''.
 
 \textbf{Soundness.} \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing} --- one
 shape, no \code{dtype} or rounding, a silent skip of any product term with two or more uninterpreted
@@ -432,9 +430,8 @@ transcendental factors; \code{V-OOB} is a 32-witness bug finder for tensor index
 stops seeing three precision defects. A counterexample from our own \code{examples/sdpa.pkir.yaml}
 --- \textbf{202 of 616} valid-row elements outside tolerance --- is seen by \emph{no} static gate.
 \textbf{The block's one arithmetic defect was found by hardware rather than by any gate we built}:
-\textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured. The stack caught the
-block's \emph{layout} faults statically and needed silicon for its \emph{arithmetic} one. Compute
-Sanitizer has not been run; where a figure needs it we write \unavail{}.
+\textbf{153{,}543} predicted mismatches against \textbf{153{,}435} measured. Compute Sanitizer has
+not been run; where a figure needs it we write \unavail{}.
 
 \textbf{The agent matrix answers less than its size suggests, and the mutant study is small.} E4's two
 arms are the same experiment twice; its one clean contrast, the device, is not what it was designed
@@ -493,6 +490,12 @@ AI-assisted coding was used throughout; interpretation of all results is ours.
 \end{acks}
 
 \balance
+
+% `\clearpage`, not just `\appendix`: without it the first appendix float floats to the TOP of the
+% page the body tail is still finishing, so an appendix table physically occupies body page area and
+% the body needs more of that page, not less. Observed directly -- `tab:e2summary` sat above the
+% Conclusion's last paragraph. It also makes BODY_PAGES exact: the body then owns whole pages only.
+\clearpage
 
 \appendix
 

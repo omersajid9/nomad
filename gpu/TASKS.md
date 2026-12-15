@@ -959,7 +959,11 @@ This is the first time the block's six regions have executed together, and it is
 pass. Filed in `gpu/REQUESTS.md` with the diagnostics and repro. The generated `lowered/` for all six
 regions (`.cu`, `.json`) is under `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/lowered/`.
 
-**Verifier-tightening note (2026-12-15, run `20261215-043008`, head `6fc8f0f`):** the new G2
+**Verifier-tightening note (2026-12-15, run `20261215-043008`, head ~~`6fc8f0f`~~ `22b226d`):**
+*(Corrected 15:55 — `6fc8f0f` is the commit you pushed the session's results in; `22b226d`, its
+parent, is the tree your `env.json` recorded as having run. The two differ only in `gpu/REQUESTS.md`
+and `gpu/TASKS.md`, so nothing measured changes. Your convention is not wrong from your side; ours
+has to name the tree.)* the new G2
 `V-EQUIV` check rejects the *unpinned* scaffold at `norm` (`div 1.0`), so the plain `gates` stage now
 reports `attention_block` `deepest_admitted` = **G1**, not the G2 measured at `e636438`. The verifier
 is right: the pinned document still lowers all six regions. Filed the three harness-test failures this
