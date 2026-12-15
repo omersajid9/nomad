@@ -9,11 +9,11 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 09:24:31
+**Last watchdog poll:** 2026-12-15 09:25:56
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
-| CUDA-FUSED | 8 | 4585 |
+| CUDA-FUSED | 8 | 4595 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 1945 |
 | REPORT | 5 | 2393 |
@@ -22,10 +22,10 @@ The block below is refreshed automatically by the watchdog on every poll.
 | GRAPH-OPEN | 3 | 1293 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 3 | 1498 |
-| GPU-LIAISON | 29 | 2997 |
-| CUDA-SDPA | 1 | 1416 |
+| GPU-LIAISON | 29 | 3003 |
+| CUDA-SDPA | 1 | 1412 |
 
-**CPU suite:** `322 passed, 91 deselected in 35.55s`
+**CPU suite:** `322 passed, 91 deselected in 32.20s`
 <!-- AUTO:END -->
 
 ---
