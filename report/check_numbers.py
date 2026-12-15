@@ -606,6 +606,103 @@ def _ablation_block() -> tuple[int, int, set[str], set[str]]:
     )
 
 
+def _ablation_block_steps() -> tuple[int, int]:
+    """(runs that spent exactly one step, total runs) on the six-op task.
+
+    The paper's "wrote nothing" claim must rest on this and NOT on ``files_written``, which is
+    empty in all 12 only because the driver's file list is lost with the exception that ends the
+    run. An empty file list is therefore not independent evidence of an empty document; a
+    ``steps_used`` of 1 is evidence that the run died on its first model call.
+    """
+    rows = _rows("ablation/ablation_block.csv")
+    return sum(r["steps_used"] == "1" for r in rows), len(rows)
+
+
+def _reasoning_per_call_matrix() -> dict[str, int]:
+    """Reasoning tokens per API call by gate arm, over BOTH committed matrices.
+
+    Sec.5.5's confound paragraph also quotes 7,729 vs 15,499, which is the 12-run GPU session
+    (``_g4loop_reasoning_per_call``) and a 2.0x ratio. This is the same quantity over the 96-run
+    plus 12-run CSVs: a 1.46x ratio in the same direction. Both are real, they are DIFFERENT
+    POPULATIONS, and the paper attributes each. This one exists because it is the one a reader can
+    recompute from committed files, which the session figure needs ``gpu/out/`` to reproduce.
+    """
+    totals: dict[str, list[int]] = {}
+    for name in ("ablation/ablation.csv", "ablation/ablation_block.csv"):
+        for row in _rows(name):
+            acc = totals.setdefault(row["gates"], [0, 0])
+            acc[0] += int(row["reasoning_tokens"] or 0)
+            acc[1] += int(row["api_calls"] or 0)
+    return {arm: round(tok / calls) for arm, (tok, calls) in sorted(totals.items())}
+
+
+def _abort_rate_per_call() -> dict[str, tuple[int, int]]:
+    """Reasoning-only aborts as a fraction of MODEL CALLS, per task.
+
+    This is the quantity the retry bound was derived from, so it is per call and not per run. The
+    numerator counts runs whose terminal reason is the empty-content abort; the denominator is
+    every API call the arm made. Sec.5.5 turns these into p^3 (the chance two retries still lose a
+    step) and the paper's point is that 0.55 on the block does not come down far enough.
+    """
+    out: dict[str, tuple[int, int]] = {}
+    for key, name in (
+        ("qkv_proj", "ablation/ablation.csv"),
+        ("attention_block", "ablation/ablation_block.csv"),
+    ):
+        rows = _rows(name)
+        aborts = sum(r["reason"].startswith("model returned no content") for r in rows)
+        out[key] = (aborts, sum(int(r["api_calls"] or 0) for r in rows))
+    return out
+
+
+def _retry_policy_has_not_run() -> tuple[set[str], set[str]]:
+    """(driver digests in the committed matrices, values in the four retry columns).
+
+    Sec.5.5 claims the retry policy has NOT been measured, and this is what backs it: every row
+    carries the pre-retry digest and all four retry columns are empty. ``driver.py``'s own
+    comparability rule says a run at a different digest cannot be pooled with these, so if this
+    check ever fires with a new digest the retry paragraph is describing an outcome rather than a
+    projection and must be rewritten, not re-stamped.
+    """
+    digests: set[str] = set()
+    cells: set[str] = set()
+    for name in ("ablation/ablation.csv", "ablation/ablation_block.csv"):
+        for row in _rows(name):
+            digests.add(row["driver_sha256"])
+            cells.update(row[c] for c in ("attempts", "retries", "retry_kinds", "max_retries"))
+    return digests, cells
+
+
+def _latency_reasons_on_gpu() -> set[str]:
+    """The distinct non-empty reason strings in the GPU host's copy of the block-latency table.
+
+    Table 5 quotes Host B verbatim in its caption, exactly as it quotes Host A, but only Host A was
+    pinned -- so Host B's quote went two generations stale unnoticed (it still read "PKIR v0.1
+    lowers only single linear regions ... S-UNSUPPORTED" after the artifact had twice moved on).
+    Pinning both is the fix. Host B's current string is itself now false in two clauses, which the
+    caption says: as scaffolded the block is rejected at G2 by V-EQUIV rather than at G3, and the
+    column it calls fillable was not, because the block reached G4 and was rejected. That string is
+    the latency track's to regenerate; this check only stops the paper from misquoting it.
+    """
+    rows = _on_gpu("latency/on-gpu/block_latency.csv")
+    return {row["reason"] for row in rows if row["reason"]}
+
+
+def _compile_tie_is_an_identity() -> tuple[str, str, bool]:
+    """(eager ms, compile ms, are they the same string) at the binding that contributes 1.000.
+
+    Sec.5.4 claims this binding is not a tie but an identity -- both paths dispatching the same
+    cuBLAS kernel with the timer quantizing -- and that it pulls the geomean toward 1 for a reason
+    unrelated to torch.compile. Equal to the last digit is the evidence for that reading, so the
+    check compares the raw strings rather than parsed floats. The latency track reports the same
+    pair reproducing in four separate sessions; only the curated one is pinned here.
+    """
+    for row in _on_gpu("latency/on-gpu/qkv_baselines.csv"):
+        if row["shape"] == "M1000-K1000-N3000":
+            return row["eager_ms"], row["compile_ms"], row["eager_ms"] == row["compile_ms"]
+    raise KeyError("M1000-K1000-N3000")
+
+
 def _crosscheck_rows() -> list[dict[str, str]]:
     return _rows("ablation/ablation_crosscheck.csv")
 

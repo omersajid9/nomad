@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from nomad.agent.driver import (
+    MAX_RETRIES,
     OPENROUTER_ENDPOINT,
     OPENROUTER_MODEL,
     AgentError,
@@ -187,6 +188,7 @@ def _cmd_agent(args: argparse.Namespace) -> int:
             completer,
             upto=args.upto,
             max_steps=args.max_steps,
+            max_retries=args.max_retries,
             token_counter=completer.tokens,
         )
     except AgentError as exc:
@@ -197,6 +199,10 @@ def _cmd_agent(args: argparse.Namespace) -> int:
             {
                 "status": result.status,
                 "steps": result.steps,
+                # Printed even when zero: "this run needed no retry" is a measurement, and
+                # leaving it out would make it indistinguishable from "retries were not recorded".
+                "retries": result.retries,
+                "retry_kinds": list(result.retry_kinds),
                 "tokens": result.tokens,
                 "files": list(result.files),
                 "report": result.report,
@@ -231,6 +237,13 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--upto", choices=["G0", "G1", "G2", "G3", "G4", "G5"], default="G1")
     agent.add_argument("--max-steps", type=int, default=8)
     agent.add_argument("--max-tokens", type=int, default=32768)
+    # A reply that yields zero usable updates costs a retry, not a step. `0` reproduces the
+    # pre-retry loop call-for-call, which is the control an experiment needs to attribute a
+    # difference to the retry policy rather than to every other driver edit since
+    # `driver_sha256 == a913070cbb60e2fa`. The cap is reportable because a result can turn on it:
+    # at the block task's measured 54.5% per-call abort rate, two retries still leave ~16% of
+    # steps lost, so this is where recovery-per-dollar stops being steep, not where it ends.
+    agent.add_argument("--max-retries", type=int, default=MAX_RETRIES)
     agent.add_argument("--temperature", type=float, default=0.0)
     agent.set_defaults(func=_cmd_agent)
 

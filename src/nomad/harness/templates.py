@@ -52,12 +52,20 @@ because the justification written here is what let it survive:
   ``fold_attn_scale`` is **not** an alternative repair and never was: ``graph/rewrites.py`` sets
   ``attn_scale_folded`` and nothing reads it, so the rule performs no transform -- and anything that
   starts consuming it must remove this step, or the scores get scaled twice;
-* the head templates (``attention``, ``split``, ``merge``) are scaffolded **64 wide**, because in
-  them ``tile.k`` *is* the head dimension and a symbolic ``D / H`` cannot be resolved without a
-  shape binding the scaffold path does not receive. That is right at ``block_v0``'s first binding
-  and must be narrowed by hand at its second; the emitted host entry refuses loudly rather than
-  computing something wrong. See ``_tile_k`` for why deriving it is ill-posed rather than merely
-  unplumbed, and ``docs/blockers.md`` B13 for the shared root cause.
+* the head templates (``attention``, ``split``, ``merge``) are scaffolded **64 wide** when nobody
+  says otherwise, because in them ``tile.k`` *is* the head dimension and a symbolic ``D / H`` has no
+  one right value: ``block_v0`` binds two, 64 and 32. 64 is right at the first binding and refuses
+  loudly at the second, through the host entry's ``TORCH_CHECK(DH == BK, ...)``.
+
+  **Both this and the divisor above are resolved per binding rather than per task by**
+  `kernel_doc_for_binding`, which is the answer to "no single literal is right for the task": the
+  question was always wrong, because a document is correct for a *binding*, not for a task. Given
+  one, it emits the document that binding needs -- ``tile.k`` at that head dimension, the mean
+  divisor at that normalized extent, an ``assume`` pinning exactly the params whose values it bakes
+  in -- so `verifier/shapes.pins_from_assume` can tell which document covers which binding. Nothing
+  is weakened to get there: a region with no covering document still refuses by name. What stays a
+  v0.4 item is only that the IR cannot say "divide by the axis I just reduced", so this takes N
+  documents where one expressive enough would do (``docs/blockers.md`` B13).
 
 Every template above except the v0.1 tiled GEMM is written device-independently -- portable tier
 *roles* and the reserved ``default`` placement key -- so retargeting them edits no PKIR
@@ -1583,10 +1591,19 @@ def kernel_doc_for_group(
 def _axes_the_document_pins(graph: GraphDoc, plan: PlanDoc, group: Group) -> list[Any]:
     """The tensor axes whose *value* this group's document bakes in, so `_pins_for` can pin them.
 
-    A head dimension becomes ``tile.k``; an RMSNorm's normalized axis becomes the mean divisor.
+    Three things get baked in, and only these three:
+
+    * a **head dimension** becomes ``tile.k`` (the `attention`, `split`, `merge` templates);
+    * an **RMSNorm's normalized axis** becomes the mean divisor;
+    * an `attention` group's **flattened row count**, because folding the split and merge inside the
+      region leaves the host entry one tensor, and the launch grid ``ceil_div(S, tile.m) x B*H``
+      cannot be recovered from ``qkv[B*S, 3*D]``'s extents: ``H`` follows from the column count and
+      ``tile.k``, the ``(B, S)`` split of the row count follows from nothing. The template says so
+      itself, at ``/assume``, and asks for the pin.
+
     Every other axis is carried symbolically into a slice or a ``ceil_div`` and needs no pin -- a
-    ragged `S` is what `pad`/`mask` are for, and pinning it would refuse a binding the document
-    handles correctly.
+    ragged `S` in an unfused region is what `pad`/`mask` are for, and pinning it would refuse a
+    binding the document handles correctly.
     """
 
     axes: list[Any] = []
@@ -1596,6 +1613,8 @@ def _axes_the_document_pins(graph: GraphDoc, plan: PlanDoc, group: Group) -> lis
             axes.append(shape[3])
         elif len(shape) == 2 and any(graph.op(op).kind == "rmsnorm" for op in group.ops):
             axes.append(shape[1])  # the normalized axis is the mean divisor
+        elif len(shape) == 2 and group.pattern == "attention":
+            axes.append(shape[0])  # `B * S`: the launch grid the flattened entry cannot recover
     for op_id in group.ops:  # an `attention` group's head geometry is off the sdpa op's tensors
         op = graph.op(op_id)
         if op.kind == "sdpa":
@@ -1672,8 +1691,20 @@ def kernel_doc_for_binding(
     no pins. One document still covers it, and claiming otherwise would force a needless second.
     """
 
+    axes = _axes_the_document_pins(graph, plan, group)
+    unresolved = [str(axis) for axis in axes if _extent(axis, binding) is None]
+    if unresolved:
+        # The one silent path there could be: the tile falls back to its default while the `assume`
+        # pins a different axis, and the document then claims a binding it was not built for. A
+        # binding missing a graph param is a caller bug, so it is raised rather than papered over.
+        raise ValueError(
+            f"binding {dict(binding)} does not resolve {unresolved} for group {group.id!r}, whose "
+            "document bakes those extents in; the document would claim a binding it is not built "
+            "for. Pass a binding for every param the group's shapes are written over."
+        )
+
     doc = kernel_doc_for_group(graph, plan, group, device, template=template, binding=binding)
-    pins = _pins_for(_axes_the_document_pins(graph, plan, group), binding)
+    pins = _pins_for(axes, binding)
     if pins:
         existing = list(doc.get("assume") or [])
         doc["assume"] = [pin for pin in pins if pin not in existing] + existing

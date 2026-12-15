@@ -146,14 +146,44 @@ memcheck row; per your note, report the arm as unavailable with this measured re
 > It pins the divisor mechanically, so nobody has to hand-edit the YAML again — two agents on this
 > project broke the parse doing it by hand.
 
-### Re-run with the `attn` scale fix — **PREPARED, DO NOT RUN UNTIL THE COMMIT BELOW EXISTS**
+### Re-run with the `attn` scale fix — **OPEN, RUN THIS. The fix is pushed and verified.**
 
-**The `attn` defect is diagnosed and the fix is written, but as of this writing it is NOT COMMITTED —
-it exists only in our working tree. Do not pull and re-run yet; you would get a tree without it and
-reproduce the identical 153,435-element mismatch for a third time.** I checked rather than assumed:
-`git show HEAD:src/nomad/harness/templates.py` contains **zero** occurrences of the scale step and
-our working tree contains one. **Wait for a note here naming the commit.** I will add it the moment
-the fix is pushed, and I will re-verify from the pushed tree, not from ours.
+> **CLEARED TO RUN 2026-12-15. Pull `f622b90` or later (current HEAD `65ea721`) and re-run the block.**
+> I held this task back for one cycle because the fix was written but uncommitted — our working tree
+> had it and `HEAD` did not, so a "pull and re-run" then would have handed you a tree without it and
+> reproduced the identical 153,435-element mismatch for a third session. It is now pushed, and I
+> verified it **from the pushed tree** rather than from ours:
+>
+> | check | result at `HEAD` |
+> |---|---|
+> | scale step in `templates.py` | present (landed in `f622b90`) |
+> | `examples/sdpa.pkir.yaml` | updated, carries `op: scale` |
+> | `tests/unit/test_graph_open.py` + `test_lowering_sdpa.py` | **68 passed, 1 skipped** |
+> | `ruff check` on both previously-failing files | clean |
+> | fresh `init attention_block`, pinned, `--upto G3` | **admitted**, all six regions emit |
+> | `attn.cu` | `SCORE_SCALE` present, applied in fp32 before the mask |
+>
+> Your `052008` session ran at `a17205e`, which is **before** `f622b90`, so its `deepest_admitted=G1`
+> is expected and not a regression — it predates the fix.
+>
+> **The whole run, as two commands. No hand-editing of YAML — that is what broke it twice.**
+>
+> ```sh
+> git pull --rebase --autostash origin main
+> RUN=gpu/out/$(date +%Y%m%d-%H%M%S)-$(hostname -s)
+> for D in 1024 256; do
+>   .venv/bin/python -m nomad.harness.cli init attention_block "$RUN/blk$D" --device sm86
+>   .venv/bin/python experiments/latency/block_g4.py \
+>     --run-dir "$RUN/blk$D" --d "$D" --upto G4 --out "$RUN/blk$D.json"
+> done
+> ```
+>
+> `block_g4.py` pins the divisor mechanically (`assume: ["D == <n>"]` plus the matching operand),
+> is idempotent, refuses loudly if the scaffold's shape has changed rather than guessing, and prints
+> the per-region table with `atol`/`rtol` and the oracle. `--out` writes the report JSON tagged with
+> its binding, because a D=1024 report and a D=256 report are otherwise indistinguishable once they
+> are off your host. **Push `$RUN` and the two JSONs.** Expect `exit 1` at D=256 — see below; that is
+> information, not a failed run.
 
 **What the defect was.** The SDPA scaffold declared **no score scale at all**: the region scored
 `Q·Kᵀ` raw where the `sdpa` reference applies `1/sqrt(Dh)` before the softmax. Unscaled scores make
@@ -197,8 +227,20 @@ success, was never going to pass G4 either, for the same root cause: **one defec
 The rule is being withdrawn from the catalog rather than fixed, because a rule advertising a
 transform it does not perform is the exact "admitted ≠ correct" failure the paper is about — and with
 the scaffold now emitting the scale, a later consumer folding into `w_qkv` would **double-scale**.
-Note that `fold_attn_scale` is still present in a freshly generated `catalog.yaml` in our tree, so
-the withdrawal has not landed either; it should arrive with, or before, the scale commit.
+**Status of that withdrawal, checked at `HEAD` and NOT yet done — this matters for which plan you
+run.** The scale commit landed; the `fold_attn_scale` withdrawal did not. `fold_attn_scale` is still
+in `src/nomad/graph/catalog/v0.yaml` at `HEAD`. Consequences, stated precisely so you can pick:
+
+- **The unfused block plan — the one this task asks for — is unaffected.** It does not apply the
+  rule, the scaffold now emits the scale exactly once, and that is the configuration I verified to
+  G3 above. **Run this one.**
+- **The three-region fused plan is now riskier than it was, not safer.** Before the scale landed the
+  rule was a harmless no-op (`attn_scale_folded` set, never consumed) and the fused plan was merely
+  *unverified* at G4. Now that the scaffold scales, any consumer that later starts honouring the flag
+  by folding into `w_qkv` would **double-scale**. Nothing consumes it today, so this is a latent
+  hazard rather than a live wrong answer — but do not spend a session on the fused arm until the
+  withdrawal lands, and if you do run it, report it as a separate row and do not let a pass there be
+  read as the unfused block passing.
 
 **Status:** **`gates` half done** — measured 2026-12-15 at `e636438`, which already contains
 `8e9d683`, so the ask is satisfied from a *newer* commit: `deepest_admitted` = **G2** and `--upto G3`
@@ -1034,12 +1076,39 @@ knobs rather than Run B. Artifacts: `agent/{ablation.csv,ablation_summary.csv,ru
 
 ---
 
-## T10 — Can the agent repair a mismatch it is *shown*? — **PREPARED, DO NOT RUN YET**
+## T10 — Can the agent repair a mismatch it is *shown*? — **OPEN, but run T5 first**
 
-**Status: blocked on us, and deliberately not dispatched.** The driver change this depends on is
-mid-write and `driver_sha256` is **not final**. A run at a pre-retry driver would answer nothing and
-spend real money doing it. **Wait for a note here naming the commit to pull.** I will flip this the
-moment it lands, the same way T5 and T8 were flipped.
+> **UNBLOCKED 2026-12-15 — the retry policy is pushed. Verified at `HEAD` (`65ea721`), not in our
+> working tree.** This entry said "do not run yet, `driver_sha256` is not final". It is final now:
+>
+> | check | result at `HEAD` |
+> |---|---|
+> | `MAX_RETRIES` in `driver.py` | present, **default 2** |
+> | `driver.py` committed sha256[:16] | **`c9e85fe119f17ca7`** (was `a913070cbb60e2fa`) |
+> | `agent_ablation.py --max-retries` | present, default `MAX_RETRIES` |
+> | `max_retries` recorded per row | yes — it is a CSV column, so arms are distinguishable |
+> | terminal status when retries are spent | `no-updates`, not an exception |
+>
+> **The control arm exists and you should use it: `--max-retries 0` reproduces the pre-retry loop
+> call-for-call.** That is better than comparing against T8/T9, because it holds every other driver
+> change fixed; the driver's own docstring says `a913070cbb60e2fa` is "this file **without** the
+> retry policy", so the two differ by more than retries alone. Run **`--max-retries 0` and
+> `--max-retries 2` as two arms of one experiment** rather than treating T8/T9 as the baseline.
+>
+> **One thing is NOT pushed, so do not reach for it:** the single-run `nomad agent --max-retries`
+> CLI flag is still uncommitted. It does not block you — go through `agent_ablation.py`, which has
+> the flag at `HEAD`. Using `nomad agent --max-retries` would just exit 2 on an unknown argument.
+>
+> **Our own measured abort rates, now in the driver's comments, which set expectations:** 14.1% of
+> calls on the qkv task and **54.5% on the block task** (`ablation_block.csv`, 12 of 22) return an
+> unusable reply. Two retries leave ~16% of *steps* still lost, which over six steps is ~65% of runs
+> touched — so **two retries do not close the seam**, they narrow it. Closing it to 5% would need
+> four retries at 5x worst-case spend. If T10 still shows 0 repairs, check the `no-updates` count
+> before concluding anything about the agent.
+
+**Sequencing: T5 (the block G4 re-run) comes first.** It is cheap, it is the only thing blocking the
+proposal's §3(1) table, and it costs no API budget. T10 spends real money and answers a question that
+will still be there in an hour.
 
 **The question.** Across T8 and T9 the agent was shown a numeric `D-MISMATCH` and asked to fix it
 **7 times, and repaired it 0 times.** That looks damning, and it is the single most quotable number

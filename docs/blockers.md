@@ -22,7 +22,7 @@ Status values: `fixing` (a track owns it now) · `routed` (owner notified) · `o
 | B9 | trn2 peak FLOPs / HBM bandwidth unsourced | **vendor figure found** | — | `nki/compiler/ncc_driver.py:701-714` ships `_PEAK_OPS_PER_SEC['trn2'] = 128*128*2*2.4e9` (78.64 TFLOP/s/NeuronCore) and `_PEAK_HBM_BW = 716e9`. Vendor-shipped, not published docs — see below before quoting. |
 | B10 | The paper has never been typeset | external | — | No LaTeX toolchain on this node. Do not claim "5 pages" until it builds. |
 | B11 | Duplicate gate study in `experiments/bug_injection/` | external | human | Ours and Hemank's are complementary; merging is a conversation, not a patch. |
-| B13 | A PKIR document is pinned to one shape binding | open | v0.4 | The RMSNorm mean divisor must be a literal, and the head templates' `tile.k` *is* the head dimension — both frozen into a document whose task binds two shapes. Second place the frozen schema has bitten us (first: portability-contract §10.6) — see §B13. |
+| B13 | A PKIR document is pinned to one shape binding | **partly resolved** | CUDA-BLOCK / BINDING-SELECT | `kernel_doc_for_binding` now emits one document per binding — all six block regions × both `block_v0` bindings pass G0–G3 and compile, against four binding-2 refusals before. Plan-level selection of them is BINDING-SELECT's. What is left for v0.4 is the expressiveness that would make one document do (first instance: portability-contract §10.6) — see §B13. |
 
 ---
 
@@ -248,17 +248,43 @@ extent is not a multiple of 8 rather than emitting a document G1 would reject fo
 64 is the fallback for a **symbolic** extent, which is what the block graph declares: `q` is
 `[B, H, S, D / H]`.
 
-Deriving it under a binding was considered and rejected as **ill-posed, not merely unplumbed**.
-`block_v0` binds two shapes with two different head dimensions — `{B:2, S:77, D:1024, H:16}` gives
-64, `{B:1, S:8, D:256, H:8}` gives 32 — so there is no single value to derive, and whichever the
-generator picked would be wrong at the other binding. (It is also unplumbed: the binding lives in
-`task.yaml`, in scope at `harness/workspace.py` where `scaffold_group` is called, but not threaded
-through `kernel_doc_for_group` or the per-pattern builders.)
+Deriving it for *the task* is **ill-posed, not merely unplumbed**. `block_v0` binds two shapes with
+two different head dimensions — `{B:2, S:77, D:1024, H:16}` gives 64, `{B:1, S:8, D:256, H:8}` gives
+32 — so there is no single value to derive, and whichever the generator picked would be wrong at the
+other binding.
 
 **It fails loudly, never silently.** The emitted host entry carries
 `TORCH_CHECK(DH == BK, "... only correct at Dh == tile.k; see nomad.lowering.cuda.split_merge")`,
 and `difftest/groups.py::_run_case` catches a candidate's exception **per binding** — "a crash is a
 result, not an error" — so the second binding becomes one failing G4 row naming the repair while
-the first still reports normally. The cost is the same as B13's second cost: one agent repair spent
-on a schema limitation. The same v0.4 change fixes it, by letting the head extent be derived from
-the binding instead of frozen into the document.
+the first still reports normally.
+
+### Resolved per binding — `harness/templates.py::kernel_doc_for_binding`
+
+The question "what literal is right for the task" was the wrong question: **a PKIR document is
+correct for a *binding*, not for a task**, which is what this entry's title says and what the fix
+follows from. Given a binding, `kernel_doc_for_binding` emits the document that binding needs —
+`tile.k` at its head dimension, the mean divisor at its normalized extent, and an `assume` pinning
+exactly the params whose values the document bakes in, so `verifier/shapes.pins_from_assume` can
+decide which document covers which binding. Measured over `block_v0`: all six regions × both
+bindings pass G0–G3 and compile under `nvcc -ptx`, against four binding-2 refusals before
+(`norm` on `assume violated: D == 1024`, `split`/`merge` on `Dh == tile.k`, `attn` on
+`lowered for head_dim == 64, got 32`).
+
+Three properties worth keeping when this is wired into plan selection:
+
+* **no guard is weakened.** The temptation is to loosen an `assume` so one document covers both
+  bindings; that is the silently-wrong outcome this project argues against. A binding with no
+  covering document must still be refused by name.
+* **shape-general regions get one document, not two.** `qkv` and `out` were measured correct at
+  *both* bindings on silicon, carry no bound literal, and are returned unchanged with no pins.
+  Over-pinning refuses a binding the document is in fact correct for — the opposite failure, and
+  just as wrong.
+* **halving `tile.k` is not the whole edit for an attention region.** `worker_tile.unit` must tile
+  the carried accumulator `acc[tile.m, tile.k]` into exactly `workers` units. The scaffold writes
+  `[tile.m / 2, tile.n]`, which is right at binding 1 only because `tile.n` *happens* to equal
+  `tile.k / 2` there; at 32 it silently becomes a 2×1 grid for 4 workers, which the CUDA template
+  refuses at `/placement/default/workers`. `[tile.m / 2, tile.k / 2]` is correct at both.
+
+What remains a v0.4 item is only the expressiveness: the IR still cannot say "divide by the axis I
+just reduced", so this takes N documents where one would do.

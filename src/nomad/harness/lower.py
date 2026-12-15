@@ -52,6 +52,7 @@ BINARY_EXECUTION = {"cuda": "device", "nki": "cpu-simulator"}
 _REGION_FACTS = ("tile", "stages", "warps", "workers", "threads", "shared_bytes")
 #: Keys lifted from `lowered/GROUP.json` into the gate report's metrics.
 _METRIC_KEYS = (
+    "document",
     "backend",
     "source",
     "binary",
@@ -77,6 +78,10 @@ class LoweredArtifact:
     compile_error: str | None = None
     binary_error: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    #: The PKIR document this artifact was lowered from, as the plan spells it. A group may name
+    #: several (`graph/plan.py`), one per shape binding, and then it has one artifact per document;
+    #: the group alone no longer identifies an artifact, so the document is carried with it.
+    document: str = ""
 
     @property
     def ptx_path(self) -> Path | None:
@@ -240,6 +245,7 @@ def _region_meta(region: Any) -> dict[str, Any]:
 def _artifact_meta(
     *,
     group: str,
+    document: str,
     backend: str,
     kernel: Any,
     run_dir: Path,
@@ -258,6 +264,10 @@ def _artifact_meta(
     meta.update(
         {
             "group": group,
+            # Which of the group's documents this is. A one-document group names the same file its
+            # plan entry always named; a group with one document per shape binding needs it to tell
+            # its artifacts apart.
+            "document": document,
             "backend": backend,
             "kernel": kernel.function,
             "module": kernel.name,
@@ -283,17 +293,54 @@ def _artifact_meta(
     return meta
 
 
+def artifact_name(group_id: str, document: str, *, only: bool) -> str:
+    """The artifact key and file stem for one of a group's documents.
+
+    A group with a single document keeps the group id it has always used, so `lowered/qkv_proj.cu`
+    and every reader of `metrics.lowered[group]` are untouched. A group that names one document per
+    shape binding gets one artifact per document, which cannot all be called `norm`: the document's
+    own file stem disambiguates them (`norm.norm_d1024`, `norm.norm_d256`), and the group id stays
+    the prefix so `lowered/` still sorts by region.
+    """
+    if only:
+        return group_id
+    stem = Path(document).name
+    for suffix in (".pkir.yaml", ".pkir.yml", ".yaml", ".yml"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return f"{group_id}.{stem}"
+
+
+def _documents_of(group: Any, docs: Any) -> list[tuple[str, PkirDoc]]:
+    """Pair a group's document paths with their parsed documents, in plan order.
+
+    `docs[group.id]` is either one `PkirDoc` (the spelling every caller used before a group could
+    name several) or a sequence of them, and a sequence must be exactly as long as the group's
+    document list: a short one would silently lower fewer regions than the plan names, which is the
+    one failure mode this whole mechanism exists to prevent. `zip(strict=True)` is what says so.
+    """
+    parsed = docs[group.id]
+    if isinstance(parsed, PkirDoc):
+        parsed = [parsed]
+    return list(zip(group.documents, parsed, strict=True))
+
+
 def lower_run(
     run_dir: str | Path,
     plan: Any,
-    docs: dict[str, PkirDoc],
+    docs: dict[str, Any],
     device: DeviceSpec,
     *,
     want_binary: bool = False,
     build: bool = False,
     group_id: str | None = None,
 ) -> tuple[dict[str, LoweredArtifact], list[Diagnostic]]:
-    """Lower every group and write `lowered/GROUP.<suffix>` (+ the binary when requested)."""
+    """Lower every document of every group and write its source (+ the binary when requested).
+
+    Keyed by `artifact_name`, i.e. by group id while a group names one document, which is every
+    plan written before groups could name several.
+    """
     run_dir = Path(run_dir)
     root = run_dir / LOWERED_DIR
     root.mkdir(exist_ok=True)
@@ -303,65 +350,68 @@ def lower_run(
     for group in plan.groups:
         if group_id is not None and group.id != group_id:
             continue
-        doc = docs[group.id]
-        display = group.pkir
-        _, lines = load_yaml(run_dir / group.pkir)
-        try:
-            backend = backend_for(device)
-            kernel = lower(doc, device)
-        except LoweringError as exc:
-            diags.append(_lower_diag(exc, group.id, display, lines))
-            continue
-
-        suffix = str(getattr(kernel, "suffix", None) or SOURCE_SUFFIX.get(backend, ".txt"))
-        source_path = root / f"{group.id}{suffix}"
-        meta_path = root / f"{group.id}.json"
-        source_path.write_text(kernel.source, encoding="utf-8")
-
-        binary_path: Path | None = None
-        binary_error: str | None = None
-        if want_binary:
+        documents = _documents_of(group, docs)
+        for display, doc in documents:
+            name = artifact_name(group.id, display, only=len(documents) == 1)
+            _, lines = load_yaml(run_dir / display)
             try:
-                binary_path = compile_binary(
-                    kernel, backend, root / f"{group.id}{BINARY_SUFFIX.get(backend, '.bin')}"
-                )
+                backend = backend_for(device)
+                kernel = lower(doc, device)
             except LoweringError as exc:
-                binary_error = exc.message
                 diags.append(_lower_diag(exc, group.id, display, lines))
+                continue
 
-        compiled = False
-        compile_error: str | None = None
-        if build:
-            try:
-                kernel.build()
-                compiled = True
-            except Exception as exc:  # compilation is external; keep the message bounded
-                compile_error = f"{type(exc).__name__}: {exc}"[:300]
+            suffix = str(getattr(kernel, "suffix", None) or SOURCE_SUFFIX.get(backend, ".txt"))
+            source_path = root / f"{name}{suffix}"
+            meta_path = root / f"{name}.json"
+            source_path.write_text(kernel.source, encoding="utf-8")
 
-        meta = _artifact_meta(
-            group=group.id,
-            backend=backend,
-            kernel=kernel,
-            run_dir=run_dir,
-            source_path=source_path,
-            binary_path=binary_path,
-            compiled=compiled,
-            compile_error=compile_error,
-            binary_error=binary_error,
-        )
-        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        artifacts[group.id] = LoweredArtifact(
-            group=group.id,
-            kernel=kernel,
-            source_path=source_path,
-            meta_path=meta_path,
-            backend=backend,
-            binary_path=binary_path,
-            compiled=compiled,
-            compile_error=compile_error,
-            binary_error=binary_error,
-            meta=meta,
-        )
+            binary_path: Path | None = None
+            binary_error: str | None = None
+            if want_binary:
+                try:
+                    binary_path = compile_binary(
+                        kernel, backend, root / f"{name}{BINARY_SUFFIX.get(backend, '.bin')}"
+                    )
+                except LoweringError as exc:
+                    binary_error = exc.message
+                    diags.append(_lower_diag(exc, group.id, display, lines))
+
+            compiled = False
+            compile_error: str | None = None
+            if build:
+                try:
+                    kernel.build()
+                    compiled = True
+                except Exception as exc:  # compilation is external; keep the message bounded
+                    compile_error = f"{type(exc).__name__}: {exc}"[:300]
+
+            meta = _artifact_meta(
+                group=group.id,
+                document=display,
+                backend=backend,
+                kernel=kernel,
+                run_dir=run_dir,
+                source_path=source_path,
+                binary_path=binary_path,
+                compiled=compiled,
+                compile_error=compile_error,
+                binary_error=binary_error,
+            )
+            meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            artifacts[name] = LoweredArtifact(
+                group=group.id,
+                kernel=kernel,
+                source_path=source_path,
+                meta_path=meta_path,
+                backend=backend,
+                binary_path=binary_path,
+                compiled=compiled,
+                compile_error=compile_error,
+                binary_error=binary_error,
+                meta=meta,
+                document=display,
+            )
 
     return artifacts, diags
 
@@ -392,14 +442,17 @@ def lower_workspace(
     plan = PlanDoc.model_validate(plan_data)
     if group_id is not None and group_id not in {group.id for group in plan.groups}:
         raise ValueError(f"unknown group {group_id!r}")
-    docs: dict[str, PkirDoc] = {}
+    docs: dict[str, list[PkirDoc]] = {}
     for group in plan.groups:
         if group_id is not None and group.id != group_id:
             continue
-        doc, diags = parse_pkir(run_dir / group.pkir, display=group.pkir)
-        if diags or doc is None:
-            return {}, diags, {}
-        docs[group.id] = doc
+        parsed: list[PkirDoc] = []
+        for display in group.documents:
+            doc, diags = parse_pkir(run_dir / display, display=display)
+            if diags or doc is None:
+                return {}, diags, {}
+            parsed.append(doc)
+        docs[group.id] = parsed
     device = load_device_from_path(run_dir / "devicespec.yaml")
     artifacts, diags = lower_run(
         run_dir,

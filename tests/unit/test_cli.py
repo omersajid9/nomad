@@ -49,7 +49,9 @@ def test_explore_lists_feasible_orders(tmp_path, capsys):
     run = init_run("attention_block", tmp_path / "block", start="unfused")
     assert main(["explore", str(run)]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["applicable"] == ["fold_norm_gain", "fold_attn_scale"]
+    # `fold_attn_scale` was withdrawn from the catalog on 2026-12-15 (it performed no transform),
+    # so the block's action space is `fold_norm_gain` and, after it, `norm_as_row_scale`.
+    assert result["applicable"] == ["fold_norm_gain"]
     assert ["fold_norm_gain", "norm_as_row_scale"] in result["sequences"]
     assert ["norm_as_row_scale", "fold_norm_gain"] not in result["sequences"]
-    assert result["count"] == 8
+    assert result["count"] == 2

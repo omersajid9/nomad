@@ -117,6 +117,7 @@ FIELDS = [
     "retries",
     "retry_kinds",
     "retry_tokens",
+    "steps_ledger",
     "in_loop_checks",
     "in_loop_codes",
     "log_checks_total",
@@ -307,7 +308,13 @@ def attempt_summary(run_dir: Path) -> dict[str, Any]:
     **empty, not zero**: zero would assert "no retry fired" where the truth is "retries did not
     exist", and the blank is also what makes the two driver generations visibly non-poolable.
     """
-    blank = {"attempts": "", "retries": "", "retry_kinds": "", "retry_tokens": ""}
+    blank = {
+        "attempts": "",
+        "retries": "",
+        "retry_kinds": "",
+        "retry_tokens": "",
+        "steps_ledger": "",
+    }
     path = run_dir / "log.jsonl"
     if not path.is_file():
         return blank
@@ -321,20 +328,33 @@ def attempt_summary(run_dir: Path) -> dict[str, Any]:
             records.append(event)
     if not records:
         return blank
-    discarded = [event for event in records if not event.get("ok")]
+    # A retry is an extra call the policy actually spent, which is exactly a record the driver
+    # marked `retrying` - not merely a failed one. The difference is `not-retryable` (401/402/429,
+    # dead socket, timeout, path escape): the driver refuses to re-call those, and logs them so the
+    # ledger reconciles 1:1 against `api_calls`, but counting them as retries would inflate the
+    # retry rate with calls no retry policy ever made. `retrying` is false on a step's last
+    # attempt, so it also excludes the terminal failure of an exhausted step.
+    retried = [event for event in records if event.get("retrying") is True]
     kinds: dict[str, int] = {}
-    for event in discarded:
+    for event in retried:
         kind = str(event.get("kind") or "unknown")
         kinds[kind] = kinds.get(kind, 0) + 1
     # `tokens` is null when no token_counter was given and 0 for a `malformed-body` attempt, where
-    # the provider returned no usage object at all; sum only the integers, and leave the column
-    # empty rather than report a total that silently treats an absent number as free.
-    spent = [event["tokens"] for event in discarded if isinstance(event.get("tokens"), int)]
+    # the provider returned no usage object at all; that zero is a missing number, not a free call.
+    # Sum only when every retried attempt carried an integer, so the column is never a total that
+    # silently treats an absent number as zero.
+    spent = [event["tokens"] for event in retried if isinstance(event.get("tokens"), int)]
+    # `steps_used` is `result.steps if result else len(usages)`, so on a run that raised it counts
+    # CALLS, not steps, and with retries those differ. Criterion A ("did the loop get past step 1")
+    # cannot be read off that column at all for an `agent-error` row, so take the real step count
+    # from the distinct `step` values the ledger records.
+    steps = {event.get("step") for event in records if isinstance(event.get("step"), int)}
     return {
         "attempts": len(records),
-        "retries": len(discarded),
+        "retries": len(retried),
         "retry_kinds": ";".join(f"{kind}x{count}" for kind, count in sorted(kinds.items())),
-        "retry_tokens": sum(spent) if len(spent) == len(discarded) else "",
+        "retry_tokens": sum(spent) if len(spent) == len(retried) else "",
+        "steps_ledger": len(steps) if steps else "",
     }
 
 

@@ -380,6 +380,47 @@ def test_halving_the_head_dimension_also_moves_the_sdpa_worker_tile() -> None:
     assert "carried accumulator" in info.value.message
 
 
+@pytest.mark.parametrize("binding", TASK_SHAPES["block_v0"], ids=["binding1", "binding2"])
+def test_the_fused_attention_plan_also_lowers_once_its_grid_is_pinned(binding: dict) -> None:
+    """A side-effect worth keeping: the three-region plan lowers too, at both bindings.
+
+    Folding `split` and `merge` into the `attention` region leaves the host entry a single
+    `qkv[B*S, 3*D]`, and the launch grid `ceil_div(S, tile.m) x B*H` cannot be recovered from its
+    two extents -- `H` follows from the column count and `tile.k`, the `(B, S)` split of the row
+    count follows from nothing. The template refused at `/assume` and asked for the pin, which a
+    binding supplies, so `kernel_doc_for_binding` pins it. Before this the fused region was refused
+    at G3 for *every* binding, including the first.
+    """
+
+    graph = GraphDoc.model_validate(graph_attention_block())
+    plan = PlanDoc.model_validate(
+        {
+            "plan": 0,
+            "graph": graph.graph,
+            "groups": [
+                {
+                    "id": "attention",
+                    "pattern": "attention",
+                    "ops": ["split", "attn", "merge"],
+                    "pkir": "kernels/attention.pkir.yaml",
+                }
+            ],
+        }
+    )
+    group = plan.group("attention")
+
+    # Unpinned, the region is refused -- and the refusal names the pin it needs.
+    with pytest.raises(LoweringError) as unpinned:
+        lower_for(kernel_doc_for_group(graph, plan, group, "sm86"), load_device("sm86"))
+    assert unpinned.value.pointer == "/assume"
+    assert "S == <length>" in unpinned.value.message
+
+    doc = kernel_doc_for_binding(graph, plan, group, "sm86", binding)
+    assert f"S == {binding['S']}" in doc["assume"]
+    assert doc["tile"]["k"] == binding["D"] // binding["H"]
+    lower_for(doc, load_device("sm86"))
+
+
 def test_the_split_region_matches_and_states_its_geometry() -> None:
     kernel = lower_layout(scaffold("split"), SM86)
     region = kernel.region

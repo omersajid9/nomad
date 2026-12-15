@@ -35,8 +35,11 @@ device instructions, so the same diagnostics serve every backend.
   concrete `params` binding, so a region for which no admissible shape can be constructed gets no
   diagnostics *because nothing ran*, which is indistinguishable from a pass unless it is reported.
   `shape_coverage` therefore (a) honours an `assume` equality as a pin rather than discarding every
-  ladder value that contradicts it, and widens to the literals `assume` names when the two-tile
-  ladder admits nothing at all, and (b) returns the fact when even that finds nothing, so a caller
+  ladder value that contradicts it, and widens to the bounds `assume` names **and values strictly
+  inside them** when the two-tile ladder admits nothing at all -- a bound written against the tile
+  width is the one value at which the axis exactly fills the tile, so probing only the boundary
+  reports clean on precisely the ragged-edge defect the widening exists to find -- and (b) returns
+  the fact when even that finds nothing, so a caller
   can record "not checked" instead of "clean". `verify_region_detail` is the entry point that
   carries it; `verify_region` keeps the plain diagnostic list.
 * **Deadlock freedom** (`V-DEADLOCK`). Over the wait/signal slot graph of the region, a `wait` no

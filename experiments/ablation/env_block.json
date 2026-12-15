@@ -1,21 +1,18 @@
 {
-  "generated": "2026-12-15T11:14:06.580449+00:00",
+  "generated": "2026-12-15T11:27:25.439238+00:00",
   "python": "3.11.18",
   "platform": "Linux-6.17.0-1019-aws-x86_64-with-glibc2.39",
   "host": "compute1-st-queue2-4",
-  "git_head": "31e72937cbf9a0bc53ccc69ee088425ac24fcc7d",
+  "git_head": "65ea7210c0216435ec64b29862802b8dbc9a283d",
   "git_dirty": [
-    "M PROGRESS.md",
+    "M ARTIFACT.md",
     " M docs/blockers.md",
-    " M docs/gpu-findings.md",
     " M experiments/ablation/agent_ablation.py",
-    " M report/README.md",
-    " M src/nomad/agent/driver.py",
+    " M src/nomad/harness/cli.py",
     " M src/nomad/harness/templates.py",
-    " M tests/unit/test_agent_loop.py",
-    "?? scripts/repro_cpu.sh"
+    " M src/nomad/verifier/__init__.py"
   ],
-  "driver_sha256": "977d04529ef05fcc",
+  "driver_sha256": "c9e85fe119f17ca7",
   "prompt_arm": "v2-measured",
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "rates_usd_per_mtok": {

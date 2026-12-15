@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,11 +17,12 @@ from nomad.cost.model import estimate
 from nomad.devicespec.spec import load_device_from_path
 from nomad.diagnostics import Diagnostic, Report, write_report
 from nomad.difftest.groups import group_case, run_group, run_group_nki, shape_bindings, time_group
+from nomad.difftest.harness import ShapeResult
 from nomad.graph.catalog import load_catalog
-from nomad.graph.plan import PlanDoc
+from nomad.graph.plan import Group, PlanDoc
 from nomad.graph.schema import GraphDoc
 from nomad.graph.static import check_plan, is_supported_group
-from nomad.harness.lower import artifact_metrics, find_compiler, lower_run
+from nomad.harness.lower import artifact_metrics, artifact_name, find_compiler, lower_run
 from nomad.harness.workspace import (
     admit_snapshot,
     log_event,

@@ -14,6 +14,13 @@ its artifact). The per-experiment column semantics are in
 [`experiments/README.md`](experiments/README.md). Blockers B1–B13 are in
 [`docs/blockers.md`](docs/blockers.md). None of that is restated here.
 
+**Which ledger to trust when two disagree.** `report/README.md` is the current one.
+`docs/results-tables.md` is pinned to an 08:00Z snapshot and is **stale in one load-bearing way**:
+it lists symbolic equivalence (proposal §2(4)) as "the single largest gap" with `V-EQUIV` "declared
+but never emitted". That is no longer true — `src/nomad/verifier/equiv.py` is 2,088 lines,
+`harness/check.py` calls `equivalence_report()` inside G2, the code count is **27** not 25, and the
+gate fires in every run in §4.2 below. `PROGRESS.md` is the freshest statement of project state.
+
 **Every command in this file was executed before it was written down**, on the host described as
 Host A below, on 2026-12-15. Commands that could not be executed here are marked
 **`NOT RUN HERE`** with the reason, and the output they would produce is *not* invented.
@@ -48,12 +55,13 @@ $ .venv/bin/python -c "import torch; print(torch.cuda.is_available())"
 False
 $ compute-sanitizer --tool memcheck .venv/bin/python -c "import torch; torch.zeros(1, device='cuda')"
 ========= COMPUTE-SANITIZER
+Traceback (most recent call last):          # elided
 RuntimeError: No CUDA GPUs are available
 ========= Error: Target application terminated before first instrumented API call
 ```
 
 **Host B — the CUDA numbers, and they are not from this node.** Every G4/G5 CUDA figure, every
-eager / SDPA / `torch.compile` baseline, and the block's one real G4 were produced on a separate
+eager / SDPA / `torch.compile` baseline, and every block G4 were produced on a separate
 **RTX 3070 under WSL2**. That box runs [`gpu/run_gpu.sh`](gpu/run_gpu.sh) and pushes raw output to
 `gpu/out/<session-id>/`; sessions are curated into `experiments/*/on-gpu/` by the copy recipe in
 `experiments/README.md` §5.1. Each `on-gpu/` directory carries that session's own `env.json`
@@ -83,10 +91,11 @@ All checks passed!
 156 files already formatted
 
 $ uv run pytest -m "not gpu and not nki" -q
-486 passed, 92 deselected            # see the note below: the count moves, and ours was not clean
+3 failed, 486 passed, 92 deselected in 117.33s     # <- the literal line we got; read on
 ```
 
-All three observed on Host A on 2026-12-15. Two honest caveats about that third line.
+All three observed on Host A on 2026-12-15. The third line is quoted as we actually saw it rather
+than as we would like it to read, which needs two caveats.
 
 **The count moves hour to hour.** Several tracks were landing tests while this artifact was
 written: the collected total went 556 → 580 → 581 within half an hour, and the selected count went
@@ -159,6 +168,40 @@ Note the double Neuron probe. The device is unreachable until
 (`docs/blockers.md` B1, gap 3). **Probe once, without that env, and you will conclude there is no
 device on a box that has sixteen.**
 
+### 3.1 What to run, by situation
+
+```text
+CPU-only   uv sync --locked
+           bash scripts/repro_cpu.sh          # E2 'full', E3, cost model, block lowering, G0-G3
+           bash scripts/agent_dryrun.sh       # the agent path, no spend
+           .conda/nomad/bin/python report/check_numbers.py
+           OMITS: every CUDA G4/G5 row (D-UNAVAILABLE), the E2 tests-only verdicts,
+                  all of E1's baselines, and the sanitizer arm.
+
+NVIDIA     everything above, plus:
+           bash gpu/run_gpu.sh --only env,gates,latency      # E1 + the CUDA G4/G5 headline
+           bash gpu/run_gpu.sh --only mutants                # the E2 tests-only arm, decided
+           bash gpu/run_gpu.sh --only tests                  # the 22 gpu-marked tests
+           bash gpu/run_gpu.sh --only sanitizer              # the proposal's missing third arm
+           then curate: experiments/README.md 5.1
+           OMITS: everything NKI.
+
+Trainium   everything in the CPU-only block, plus:
+           source experiments/trn2_device/env.sh
+           $PY experiments/trn2_device/run_device_gates.py --run-dir <ws> --out <dir>
+           PATH=/opt/aws/neuron/bin:$PATH .conda/nomad-nki/bin/python -m pytest -m nki -q -rs
+           OMITS: everything CUDA, for the same reason the GPU box omits everything NKI.
+```
+
+The only commands in that block **not executed while writing this file** are the four
+`gpu/run_gpu.sh --only …` lines, for the obvious reason — only `bash gpu/run_gpu.sh --list` was
+run, which prints the nine stage names above and exits before creating anything. The runner's
+GPU-less behaviour is legible in the script itself (every GPU stage takes a
+`skip <stage> "<reason>"` branch when `HAS_CUDA != yes`, and `env.json` records
+`cuda_unavailable_reason`), and `PROGRESS.md` records the GPU-LIAISON track verifying it on this
+box. **This artifact deliberately did not re-run it here**, because doing so would write a session
+directory into `gpu/out/` that looks like a GPU session and is not one.
+
 ---
 
 ## 4. Claim → command → expected output
@@ -170,7 +213,7 @@ Columns mean: **HW** = the minimum hardware; **exists?** = whether the result is
 
 | id | claim | command | expected | HW | exists? |
 |---|---|---|---|---|---|
-| E1-a | the three PyTorch baselines, 6 shapes, fp16, CUDA-event median of 100 iters | `uv run python experiments/latency/block_latency.py --device cuda --iters 100 --warmup 20 --out <csv>` | 30 `ok` rows; `b1s128d1024h16` eager 0.4113 / sdpa 0.23962 / compile 0.2268 ms | **NVIDIA** | **yes** — `experiments/latency/on-gpu/block_latency.csv` |
+| E1-a | the three PyTorch baselines, 6 shapes, fp16, CUDA-event median of 100 iters | `uv run python experiments/latency/block_latency.py --device cuda --iters 100 --warmup 20 --out <csv>` | 31 rows: **24 `ok`** (4 impls × 6 shapes) and 7 `unavailable` (the NOMAD column + `GEOMEAN`). `b1s128d1024h16`: eager 0.4113 / sdpa 0.23962 / compile 0.2268 ms | **NVIDIA** | **yes** — `experiments/latency/on-gpu/block_latency.csv` |
 | E1-b | on a box with no CUDA runtime the same table is 31/31 `unavailable`, never zeros | `uv run python experiments/latency/block_latency.py --out <csv>` | 31 rows, 31 `unavailable`, every `ms_*`/`speedup`/`correct` cell empty, each row carrying *"no CUDA runtime on this host (`torch.cuda.is_available()` is False; this box is a trn2.48xlarge with no NVIDIA driver)"*. **Exit 1 by design** — the runner refuses to call a table with no usable row a success | any | **yes**, and it re-ran **byte-identical** to `experiments/latency/block_latency.csv` here |
 | E1-c | **the NOMAD column is empty on both hosts, for two different reasons** | — | GPU-less: no CUDA runtime. On the GPU: *"no `--run-dir` given: there is no admitted `attention_block` workspace to time"* | — | **yes**, and both strings are carried verbatim |
 | E1-d | the block's G4 **ran on real hardware and rejected** | read `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/diagnostics/latest.json`, and `gpu/out/20261215-050410-DESKTOP-B4P9GC3/blk{1024,256}/` | `rejected` at `difftest`: `D-MISMATCH` *"2x16x77x64x2x2: 153435 of 157696 elements differ; worst \|err\| 4.048 at (0, 15, 46, 15)"*, plus `D-CRASH` *"this kernel was lowered for head_dim == 64, got 32"*. The `050410` pair repeats it with the §4.1 pinning edits applied at **both** `block_v0` bindings: identical mismatch, and `D-CRASH assume violated: D == 1024` / `D == 256` — one document cannot serve both | **NVIDIA** | **yes** |
@@ -211,8 +254,8 @@ the run and never edited to match the outcome (`mutants/manifest.yaml`).
 | E2-a | the **`full` arm catches every mutant, and needs no accelerator at all** | `uv run python experiments/bug_injection/run_study.py --out <dir> --workdir <ws>` | `full` **13/13 caught, 0 undecided, 0 admitted** | any | **yes** (re-measured here; **differs from the committed GPU-less CSV — §9**) |
 | E2-b | the `tests-only` arm is **undecidable without a GPU**, and decides *against* itself with one | same command | here: `tests-only` 7/13 caught, **6 undecided**, 0 admitted. On Host B: 10/13 caught, 0 undecided, **3 admitted** (`m04`, `m06`, `m12` — known-broken kernels through G5, exit 0) | any / **NVIDIA** | **yes** — `experiments/bug_injection/{,on-gpu/}summary.csv` |
 | E2-c | **the proposal's third arm — Compute Sanitizer — does not exist, and cannot** | `bash gpu/run_gpu.sh --only sanitizer` on Host B | `skipped` with the reason. Measured output: *"Failed to initialize WDDM debugger interface"* then *"Device not supported"*, **exit 0** | NVIDIA, **non-WSL2** | **NO — see below** |
-| E2-d | one mutant is invisible to *any* execution-based gate on *any* host | `grep m04 <dir>/mutants.csv` | `m04`'s `lowered_sha256` equals the control's (`e45f3f1dceddc91a`): the generated CUDA is byte-identical, so no difftest can distinguish it | any | **yes** |
-| E2-e | the gate stack catches things earlier than we predicted, and we report the disagreement | `cut -d, -f1,10 <dir>/mutants.csv` | 4 `agreement` strings read `caught EARLIER than predicted`; `m07`/`m08` read *later* than the midterm brief predicted | any | **yes** |
+| E2-d | one mutant is invisible to *any* execution-based gate on *any* host | read `lowered_vs_control` / `lowered_sha256` for `m04-plan-pattern` and `m00-control-no-mutation` in `<dir>/mutants.csv` (command below) | in the **`tests-only`** arm both read `identical` / `e45f3f1dceddc91a` — the generated CUDA is byte-identical to the control's, so no difftest can distinguish `m04` on any hardware. In the `full` arm it reads `absent`, because G1 rejects it before anything is emitted | any | **yes** |
+| E2-e | the gate stack disagrees with our own written-ahead predictions, and the disagreement is a column, not an edit | `cut -d, -f1,4,15 <dir>/mutants.csv` | in the fresh run: `full` arm 9 `match` + **4 `caught EARLIER than predicted`** (`m09` G3→G2, `m11`/`m12`/`m13` G4→G2); `tests-only` arm **5 `caught LATER than predicted (G3 > G1)`**. `mutants/manifest.yaml` is never edited to match | any | **yes** |
 | E2-f | gates vs tests-only **with a real G4 in the loop** | read `gpu/out/20261215-041620-DESKTOP-B4P9GC3/agent/ablation.csv` | `full` **5/6** admitted vs `tests-only` **0/6** (Fisher p = 0.015; 5/5 vs 0/5, p = 0.0079, dropping the one no-document run per arm) | **NVIDIA** | **yes**, uncurated — §8 |
 
 Observed on Host A:
@@ -221,6 +264,17 @@ Observed on Host A:
 $ bash scripts/repro_cpu.sh --only e2
 e2       PASS  full: 13/13 caught, 0 undecided, 0 admitted | tests-only: 7/13 caught, 6 undecided, 0 admitted
          (the tests-only undecided rows need a GPU: see ARTIFACT.md claim E2-b)
+
+$ uv run python -c "
+import csv
+for r in csv.DictReader(open('tmp/artifact-repro/<stamp>/e2/mutants.csv')):
+    if r['mutant_id'] in ('m00-control-no-mutation', 'm04-plan-pattern'):
+        print(r['mutant_id'], r['gates'], r['lowered_vs_control'], r['lowered_sha256'])
+"
+m00-control-no-mutation full identical e45f3f1dceddc91a
+m04-plan-pattern full absent
+m00-control-no-mutation tests-only identical e45f3f1dceddc91a
+m04-plan-pattern tests-only identical e45f3f1dceddc91a
 ```
 
 **E2-c, stated plainly, because the proposal asked for it.** Proposal §3(2) promises bugs "caught
@@ -276,7 +330,7 @@ it does not answer the proposal's question.
 | id | claim | command | expected | HW | exists? |
 |---|---|---|---|---|---|
 | E4-a | the **action space** differs between the two modes — measured, not asserted | `uv run python experiments/ablation/run_ablation.py --out <dir>` (no `--agent`, no spend) | `agent_editable` read back from each workspace's own read-only hash set: `graph` may write `plan.yaml`, `kernel` may not; `tests-only` cells report `not-applicable` with *"G1 does not run under gates: tests-only"* | any | **yes** — `experiments/ablation/ablation_config.csv`. **`NOT RUN HERE`**: the sandbox blocked this invocation (`--help` runs); the committed CSV is the evidence |
-| E4-b | on `qkv_proj`, 96 runs, **no measurable kernel-vs-graph difference, for a structural reason** | read `experiments/ablation/ablation.csv` | `mode: graph` 18/24 vs `kernel` 23/32 admitted at G3, Fisher p = 1.000; `plan.yaml` in `files_written` for **0 of 96** runs, because `qkv_proj`'s graph has exactly one op | any (the runs themselves need a key) | **yes** |
+| E4-b | on `qkv_proj`, 96 runs, **no measurable kernel-vs-graph difference, for a structural reason** | read `experiments/ablation/ablation.csv` | `plan.yaml` appears in `files_written` in **0 of 96** rows (verified here by reading the CSV), because `qkv_proj`'s graph has exactly one op and `graph` mode's extra action space is therefore empty. Within the single-prompt-version subset (v2, 56 runs) `mode: graph` is 18/24 against `kernel` 23/32 admitted at G3, Fisher p = 1.000 | any (the runs themselves need a key) | **yes** |
 | E4-c | on `attention_block`, where the fusion move **does** exist, the agent never took it | read `experiments/ablation/ablation_block.csv` | 12 runs, `start_sha256 = 4f98df5574e30c2a` on all 12 (both arms started from byte-identical documents), `files_written` empty in every row, **0 of 12 admitted**, **12 of 12 `agent-error`** | any | **yes** |
 | E4-d | the move was **reachable** — checked by hand before any tokens were spent | fuse the two ops, scaffold the region, pin the divisor, `nomad check --upto G3` | `admitted at lower`; writing only `plan.yaml` without the region file gives a clean `P-SCHEMA` *"group 'norm_qkv' names missing PKIR file"*, not a trap | any | **yes** (recorded in `experiments/README.md` §6) |
 | E4-e | the diagnostic that would have unblocked it *narrows* on a second attempt, and no run ever got there | — | all 12 final documents still carry `assume: ['D % H == 0']`; no run ever added the pin | any | **yes** |
@@ -325,22 +379,24 @@ picking the flattering one:
 | account `total_usage` delta (`--credits`) | — | — | **$0.137735 (1.60×)** |
 
 The companion 6-run session `20261215-034029` spent $0.051558 at list against an account delta of
-$0.094070 — **1.82×**. So: **budget from 1.6–1.9× the list figure, not from the list figure.**
-Reproduce the deltas from the committed brackets:
+$0.094070 — **1.82×**. So: **budget at ~1.8× the list figure — the largest delta in a committed
+bracket — and never at the list figure itself. The multiplier is not a constant** (two further
+brackets, visible only under the gitignored `results/`, come out at 1.12× and 1.53×; see §8).
+Both committed brackets recompute from the repository:
 
 ```console
-$ cat gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/credits.json
-  "credits_before": { "total_usage": 203.979028508 },
-  "credits_after":  { "total_usage": 204.116763393 },
+$ cat gpu/out/20261215-041620-DESKTOP-B4P9GC3/agentws/credits.json     # excerpt
+  "credits_before": {"status": "ok", "total_credits": 240, "total_usage": 203.979028508},
+  "credits_after":  {"status": "ok", "total_credits": 240, "total_usage": 204.116763393},
   "cost_usd_total": 0.086272
-# delta = 0.137735 = 1.60 x the list figure
+# 204.116763393 - 203.979028508 = 0.137735 = 1.60 x the list figure
 ```
 
 **The account delta is an upper bound only, never an attribution.** The key is shared across
-tracks, so another track's spend can land inside the bracket: in the block matrix **$0.022913 of
-somebody else's usage** fell between one batch's `credits_after` and the next batch's
-`credits_before`. Use the per-call `provider_cost_usd` sum to attribute, the account delta only to
-bound.
+tracks, so another track's spend lands inside the bracket: `experiments/README.md` §6 records
+**$0.022913 of somebody else's usage** falling between one block batch's `credits_after` and the
+next batch's `credits_before` — inside the bracket, attributable to nothing in the table. Use the
+per-call `provider_cost_usd` sum to attribute, and the account delta only to bound.
 
 ---
 
@@ -366,9 +422,10 @@ bound.
 **Reproduces exactly.** Everything decided by G0–G3 is a pure function of the committed documents:
 the gate study's `full` arm, the whole portability ladder (byte-identical to the committed CSV
 here), all lowered `.cu`/`.ptx` bytes, and every diagnostic string. The sm86 `.cu` is
-byte-reproducible (6,893 B, sha256 `7e58cd27…`); the trn2 `.neff` is **not** (6,991 vs 6,996 B
-across two runs of the same document), which is why the paper quotes a magnitude there and not a
-digit.
+byte-reproducible (6,893 B, sha256 `7e58cd27…`; `.ptx` 23,074 B). **The trn2 `.neff` is not**, and
+we re-measured that here: the same document, re-lowered on the same box two hours apart, gave an
+identical 3,616 B `qkv_proj.py` and a `qkv_proj.neff` of **6,991 B then 6,996 B** — which is why
+the paper quotes a magnitude there and not a digit.
 
 **Reproduces numerically, not bit-wise.** Device timing. The two large Trainium shapes re-ran to
 within 0.01% of the committed figures; the 64-element toy shape moved **9.9%** (launch overhead,
@@ -415,8 +472,10 @@ rather than implied to reproduce. `report/check_numbers.py` lists each with its 
 |---|---|---|
 | the agent's buffer-tier tally across 29 scratch-admitted documents (`scratch` ×67, `accumulator` ×29, `global` ×3) | `results/ablation/*/kernels/*.pkir.yaml` | nothing committed; the runner would have to emit it as a CSV column |
 | the 536 in-loop `nomad check` records behind "the loop never saw a `D-MISMATCH`" | `results/ablation/*/log.jsonl` | `ablation.csv`'s `in_loop_codes` column pins the per-run tally (45 of 96 rows non-empty) |
-| the trn2 lowered artifact sizes (`qkv_proj.py` 3,616 B, `.neff` 6,991 B) | `results/runs/trn2-device-qkv/lowered/` | re-derivable with `run_device_gates.py --run-dir <your ws>` |
+| the trn2 lowered artifacts (`qkv_proj.py` 3,616 B, `qkv_proj.neff` 6,991 B) | `results/runs/trn2-device-qkv/lowered/` | re-derivable with `run_device_gates.py --run-dir <your ws>`; the `.py` reproduces byte-for-byte, the `.neff` does not (§7) |
 | the three pilot runs' logs | `results/runs/pilot-0{1,2,3}` | superseded; they ran at `max_tokens: 4096` and are not poolable |
+| two more account-spend brackets: a 48-run arm ($0.263518 list vs $0.402595 delta, **1.53×**) and a 6-run block batch ($0.052372 vs $0.058668, **1.12×**) | `results/ablation/credits.json`, `results/ablation/block/credits.json` | the two committed brackets in §5.2 (1.60× and 1.82×); together they are why the multiplier is a range, not a constant |
+| the $0.022913 of **another track's** spend that landed inside one block batch's bracket | the same uncommitted `credits.json` pair | stated in `experiments/README.md` §6; this artifact repeats it on that authority rather than as its own measurement |
 
 Two GPU sessions the paper cites are committed but **not curated** into `experiments/*/on-gpu/`:
 the 12-run G4-in-the-loop session (`gpu/out/20261215-041620-…`) and the whole-block G4
@@ -468,7 +527,7 @@ Stated against the proposal, so a reader does not go looking.
 |---|---|---|
 | "tests vs. verifier vs. **Compute Sanitizer**" (§3(2)) | **the third arm does not exist** | the only NVIDIA box is WSL2/WDDM, where the sanitizer cannot attach: `gpu/out/20261215-031003-…/sanitizer-t1.log`, B3 |
 | "RTX 3070 **for all measurements**" (§2, Scope) | **not met** | no NVIDIA hardware on the development node; the CUDA numbers come from a *separate* 3070 box in batched sessions, and the `sm86` DeviceSpec is calibrated against an A40 |
-| end-to-end **block** latency win | **no number, measured failure** | the block's first G4 rejected (97.3% of `attn` wrong); three regions have no reference |
+| end-to-end **block** latency win | **no number, measured failure** | every block G4 so far rejected (97.3% of `attn` wrong); three regions have no reference in `nomad.reference.block` |
 | ablation: kernel-only vs graph-level (§3(4)) | **undecided** | 0 of 12 runs took the distinguishing action; 12 of 12 were reasoning-only aborts |
 | Volta gate on final CUDA kernels (§4, unbudgeted stretch) | **not attempted** | — |
 | SDPA with **online softmax** running state (§2, Scope) | **deferred by design** | `docs/portability-contract.md` §9.6 |

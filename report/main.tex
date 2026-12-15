@@ -734,11 +734,14 @@ string said the column was fillable on a GPU host; G4 has now been measured and 
 \code{split} and \code{merge} crash on \code{head\_dim == 32}. The blocker is no longer the
 divisor --- it is \code{attn}'s numerics plus \code{head\_dim == 32} support.''} \\
 \multicolumn{4}{@{}p{7.6cm}@{}}{\footnotesize \emph{Host B, the 7 \code{nomad} and
-\code{GEOMEAN} rows:} ``no \code{-{}-run-dir} given: there is no admitted \code{attention\_block}
-workspace to time. PKIR v0.1 lowers only single linear regions
-(\code{norm}/\code{split}/\code{attn}/\code{merge} are \code{S-UNSUPPORTED}), so the NOMAD column has
-no implementation yet.'' \emph{That sentence is now wrong, it is ours rather than the GPU box's, and
-it is carried verbatim anyway --- see the prose.}} \\
+\code{GEOMEAN} rows:} ``\ldots\ The block passes G0--G2 and five of its six regions lower; as
+scaffolded, \code{norm} is rejected at G3 with \code{L-TEMPLATE} because the RMSNorm mean divisor is
+a placeholder and \code{assume} does not pin D \ldots\ With that one edit the whole block lowers and
+this column can be filled.'' \emph{Two clauses there are now false, and it is carried verbatim
+anyway because it is the artifact's:} as scaffolded the block is rejected at \textbf{G2} by
+\code{V-EQUIV}, not at G3; and with that edit the column was \emph{not} fillable --- the block
+reached G4 and was rejected there. Host A's copy of the string has been re-generated and says so;
+Host B's has not been. See the prose.} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -864,12 +867,15 @@ be read differently:
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
 GEMM: \code{torch.compile} measures \emph{slower} than eager on this region, at a geomean of
-\textbf{0.59$\times$} over the three bindings --- and the per-shape figures are the interesting part,
-because they are 0.448, 0.453 and \textbf{exactly 1.000} at
-$1000\times1000\times3000$, where compile and eager are the same call. An earlier draft of ours
-quoted a flat 0.44$\times$; that is the figure at one shape, and averaging it across a binding where
-the two implementations are identical overstated our own favourable comparison. We quote the geomean
-and name the shape where there is nothing to compare.
+\textbf{0.59$\times$} over the three bindings --- equivalently \textbf{$\approx$1.7$\times$ slower},
+which we give both ways because a ``0.59$\times$ speedup'' reads as a win. The per-shape figures are
+0.448, 0.453 and \textbf{exactly 1.000} at $1000\times1000\times3000$, where both implementations
+return \textbf{0.243712\,ms} --- bit-identical rather than close, in four separate sessions. That is
+the signature of both paths dispatching the same cuBLAS kernel with the timer quantizing, so it is
+not a binding where compile ties; it is a binding with nothing to compare, and it pulls the geomean
+toward 1 for a reason that has nothing to do with \code{torch.compile}. An earlier draft of ours
+quoted a flat 0.44$\times$; that is the figure at one shape, and averaging it across that binding
+overstated our own favourable comparison.
 
 What the cost model can produce is the analytic estimate, marked \code{estimated=true} on every row.
 For \code{qkv\_proj} on \code{sm86}: $8.05\times10^{8}$ FLOPs, 270{,}336\,B per block, 37{,}888\,B
@@ -934,9 +940,11 @@ Knob & \multicolumn{2}{l}{admitted at G3} & $p$ \\
 
 \smallskip
 {\footnotesize Fisher two-tailed $p = \mathbf{0.015}$. One run per arm wrote \emph{no document at
-all}; excluding both --- the same separation the cross-check paragraph makes for its two
-no-document rows --- it is 5/5 versus 0/5 and $p = \mathbf{0.008}$. We lead with the inclusive
-figure. Both
+all}, and the \code{tests-only} one is not a treatment outcome at all: its HTTP body was not JSON
+(\code{Expecting value: line 5 column 1}) and it records \textbf{zero} API calls, so the model never
+produced anything to judge --- its \code{L-UNSUPPORTED} is the untouched \code{scratch} scaffold
+being probed, not output. Excluding both: 5/5 versus 0/5, $p = \mathbf{0.008}$. We lead with the
+inclusive figure. Both
 arms: \code{graph}, \code{scratch}, \code{target\_gate: G5}, \code{max\_steps} 6, identical
 \code{driver\_sha256} and \code{start\_sha256} across all 12; they differ only in the gate set.
 Source: \code{gpu/out/20261215-041620-DESKTOP-B4P9GC3/}, which supersedes and \emph{contains} the
@@ -981,13 +989,29 @@ documents in all four \code{start}$\times$\code{device} combinations. No \code{k
 tripped the \code{plan.yaml} hash pin, because none ever tried to write it.
 \textbf{E4 is not decided by this data.} Deciding it needs a task whose plan has real fusion
 choices, and \code{attention\_block} with its six ops is that task --- so the matrix was re-run on
-it, and \textbf{it is not decided there either}. All \textbf{12} runs end \code{agent-error} with
-\code{files\_written} empty: the model produced no document at all for a six-region task, at a mean
-of 1.83 steps, so there is no variance to compare and \code{plan.yaml} again went unwritten. The two
+it, and \textbf{it is not decided there either}. All \textbf{12} runs end \code{agent-error} and
+\textbf{10 of the 12} spent exactly one step, dying on their first model call, at a mean of 1.83
+steps, so there is no variance to compare and \code{plan.yaml} again went unwritten.
+(\code{files\_written} is empty in all 12, but the exception path clears that column, so the step
+count is the evidence and the empty file list is not.) The two
 failures are different in kind and both are real --- on \code{qkv\_proj} graph mode has nothing to
 decide, and on \code{attention\_block} the model cannot get started --- and neither is evidence about
 fusion granularity. We state E4 as open rather than dressing either a $p = 1.000$ or a 0-of-12 as a
 finding.
+
+\paragraph{The abort rate is a measurement, and two retries do not close it.} The driver now
+re-calls on a reply that yields no usable update at all --- empty content, a non-JSON body,
+unparseable YAML --- and its bound was derived from our own failure rate rather than picked. Per
+model call that rate is \textbf{26 of 184} on \code{qkv\_proj} ($p = 0.14$) and \textbf{12 of 22} on
+\code{attention\_block} ($p = 0.55$). With two retries a step is still lost with probability $p^3$:
+\textbf{0.28\%} on \code{qkv\_proj}, which closes the seam, and \textbf{16.2\%} on the block, which
+does not --- over six steps that is a \textbf{65\%} chance of losing one, and reaching 5\% would
+take four retries, roughly the whole new budget. The cap is therefore where recovery per dollar
+stops being steep, not where the problem ends, and a later block result that turns on it is turning
+on a knob we are naming here. \textbf{And none of it has run}: every row in both committed matrices
+carries the pre-retry \code{driver\_sha256} \code{a913070cbb60e2fa} with all four retry columns
+empty, so these are projections from a measured abort rate and not an outcome --- and by the
+driver's own comparability rule, retried runs cannot be pooled with these.
 
 \paragraph{The one clean effect is the device, and the one clean failure class is the prompt.}
 \code{sm86} admits 24/27 and \code{trn2} 17/29, $p = \mathbf{0.015}$ --- the only contrast in the
@@ -1093,8 +1117,12 @@ what execution feedback fails to supply, not about what it supplies.
 \paragraph{The confound, because it weakens the causal half.} \textbf{All five} \code{tests-only}
 runs that produced a document ended on the reasoning-only abort of the previous paragraph, not on a
 mismatch they gave up on, and \emph{the abort is not independent of the arm}: reasoning tokens per
-API call are \textbf{7{,}729} under \code{full} and \textbf{15{,}499} under \code{tests-only}, a
-factor of two against the same 32{,}768 cap. The plausible mechanism is that a difftest rejection
+API call are \textbf{7{,}729} under \code{full} and \textbf{15{,}499} under \code{tests-only}
+\emph{in this session}, a factor of two against the same 32{,}768 cap, and the same direction holds
+over the whole committed matrix --- \textbf{11{,}691} against \textbf{17{,}074} per call over 206
+calls, $\mathbf{1.46\times}$. These are two populations and not one figure; the session ratio is the
+larger and the matrix ratio is the one a reader can recompute, and we do not quote them
+interchangeably. The plausible mechanism is that a difftest rejection
 payload --- six-figure mismatch counts across three bindings, \code{inf} errors --- provokes far more
 reasoning than a static diagnostic does, and the model then spends its whole budget there and returns
 no content. If that is right, the 0 of 6 is \emph{jointly} caused by the absent static gates and by a
@@ -1230,6 +1258,14 @@ which is the failure class this paper exists to argue against, inside our own ac
 has been withdrawn from the catalog. We record it rather than deleting it quietly, because a paper
 whose thesis is that declarations must be checked has no standing to hide an unchecked one of its
 own.
+
+The same test applied to the retry policy of \S\ref{sec:agent} passes, and the boundary is worth
+stating because it is the same question. The driver retries only a call that produced \emph{zero
+usable updates}, and deliberately not a document that parsed, was applied, and was then rejected by
+a gate --- including a well-formed region with an empty body that G3 refuses. Re-rolling a reply a
+gate has already judged would be the driver overruling a gate, which is this same theatre one layer
+down; a gate rejection is answered the way the loop already answers one, next step with the
+diagnostic in the prompt.
 
 \paragraph{Measurement.} Compute Sanitizer, which the proposal names explicitly, has run on neither
 host, and the GPU host's refusal is a device limit rather than a permission

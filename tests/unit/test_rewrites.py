@@ -27,11 +27,17 @@ def test_feasible_sequences_are_order_sensitive():
     assert ("fold_norm_gain", "norm_as_row_scale") in sequences
     assert ("norm_as_row_scale", "fold_norm_gain") not in sequences
     assert ("norm_as_row_scale",) not in sequences
-    assert len(sequences) == 8
+    # `fold_attn_scale` was WITHDRAWN from the catalog on 2026-12-15: it set
+    # `Facts.attn_scale_folded` and nothing consumed it, so a plan that applied it still scored
+    # Q.K^T unscaled (153,435 of 157,696 elements wrong at the block's first G4). The action space
+    # is two rules now, and these counts are what that costs -- see src/nomad/graph/catalog/v0.yaml.
+    assert len(sequences) == 2
     assert all(len(set(sequence)) == len(sequence) for sequence in sequences)
 
 
 def test_depth_limit():
     sequences = feasible_sequences(block(), load_catalog(), max_depth=1)
-    assert {sequence[0] for sequence in sequences} == {"fold_norm_gain", "fold_attn_scale"}
+    # only `fold_norm_gain` is applicable to the block at depth 1: `norm_as_row_scale` requires the
+    # gain folded first, and `fold_attn_scale` is withdrawn (see above).
+    assert {sequence[0] for sequence in sequences} == {"fold_norm_gain"}
     assert all(len(sequence) == 1 for sequence in sequences)
