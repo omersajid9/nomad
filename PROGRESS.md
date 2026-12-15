@@ -594,13 +594,28 @@ guard, not in the reader's head.**
 `ModuleNotFoundError: No module named 'nki'`. CI deselects them with `-m "not nki"`, so the gate
 never sees either number. **The backend is fine; the default env simply has no Neuron toolchain.**
 
-**But a missing optional dependency must SKIP, not FAIL.** I spent several minutes believing the
-Trainium backend was broken, which is the exact wrong conclusion, and anyone running the suite in the
-default env reaches it too. `tests/nki/test_nki_device.py` already does this correctly — its 4 skips
-carry a diagnostic naming `nrtpy` and `libnrt.so.1` — while `test_nki_lowering.py` and
-`test_nki_norm.py` import `nki` bare inside the test body. **Standing rule: a test that fails on an
-absent optional dependency is indistinguishable from a test that fails on a broken feature, and the
-cheap fix is a skip whose message names the interpreter that would work.**
+**FIXED** in `tests/nki/conftest.py`: the default env now reports **37 passed, 32 skipped, 0
+failed**, and the Neuron env is unchanged at **65 passed, 4 skipped**. The hook converts exactly one
+thing — a missing-`nki` import — into a skip whose message names the interpreter that works.
+
+Three details worth keeping, each of which cost a wrong first attempt:
+- **A module-level `importorskip` would have over-skipped.** 37 of these tests need no Neuron
+  anything; they lower PKIR to NKI source and assert on the generated Python. Skipping them in the
+  default env discards the only signal that env can give, to fix a presentation problem.
+- **Catching `ImportError` only fixed 16 of 22.** The other six come back as our own
+  `LoweringError("L-TOOLCHAIN")` — `lowering/nki/kernel.py:203` catches the import error and
+  re-raises it as a lowering diagnostic, which is *correct* for a compiler. The hook therefore walks
+  the `__cause__`/`__context__` chain and never needs to know `LoweringError` exists.
+- **The walk is bounded and tracks what it has seen**, because `__context__` chains can be cyclic.
+
+Negative-tested: fires on a bare `nki` ImportError, on `nki.language`, and on a wrapped one; refuses
+an unrelated missing module, a plain assertion failure, a real wrapped bug, and a `RuntimeError`
+whose *text* mentions nki. Terminates on a cyclic chain. The safety property that matters is that
+**the Neuron env's result did not move at all**, so the hook cannot fire where the toolchain exists.
+
+**Standing rule: a test that fails on an absent optional dependency is indistinguishable from a test
+that fails on a broken feature, and the fix must narrow to the dependency, not to the marker** — I
+spent several minutes believing the Trainium backend was broken, which is the exact wrong conclusion.
 
 The 4 remaining skips are the on-device *execution* tests: `nki.runtime` needs the `nrtpy` wheel,
 which `.conda/nomad-nki` does not have (`/opt/aws/neuron/lib/libnrt.so.1` IS present, and
