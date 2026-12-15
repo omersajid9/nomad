@@ -1,0 +1,381 @@
+pkir: 0
+kernel: attn
+params:
+- B
+- S
+- D
+- H
+assume:
+- D % H == 0
+tensors:
+  q:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  k:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  v:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+  o:
+    shape:
+    - B
+    - H
+    - S
+    - D / H
+    dtype: f16
+    out: true
+tile:
+  m: 64
+  n: 32
+  k: 64
+grid:
+  bm: ceil_div(S, tile.m)
+  bn: B * H
+roles:
+  load:
+    kind: move
+  vec:
+    kind: vector
+  mma:
+    kind: matrix
+buffers:
+  Qs:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f16
+    stride:
+    - tile.k + 8
+    - 1
+  Ks:
+    tier: scratch
+    shape:
+    - tile.n
+    - tile.k
+    dtype: f16
+    stages: 2
+    stride:
+    - tile.k + 8
+    - 1
+  Vs:
+    tier: scratch
+    shape:
+    - tile.n
+    - tile.k
+    dtype: f16
+    stages: 2
+    stride:
+    - tile.k + 8
+    - 1
+  Vt:
+    tier: scratch
+    shape:
+    - tile.k
+    - tile.n
+    dtype: f16
+    stride:
+    - tile.n + 8
+    - 1
+  Sc:
+    tier: accumulator
+    shape:
+    - tile.m
+    - tile.n
+    dtype: f32
+  Pf:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.n
+    dtype: f32
+    stride:
+    - tile.n + 4
+    - 1
+  Ph:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.n
+    dtype: f16
+    stride:
+    - tile.n + 8
+    - 1
+  mt:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.n
+    dtype: f32
+    stride:
+    - tile.n + 4
+    - 1
+  rmax:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  mnew:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  dmax:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  alpha:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  rsum:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  m:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+    carry: true
+  l:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+    carry: true
+  acc:
+    tier: accumulator
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+    carry: true
+  C:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+    stride:
+    - tile.k + 4
+    - 1
+placement:
+  default:
+    workers: 4
+    specialize: false
+    worker_tile:
+      unit:
+      - tile.m / 2
+      - tile.n
+body:
+- copy:
+    role: load
+    src: 'q[bn / H : bn / H + 1, bn % H : bn % H + 1, bm*tile.m : bm*tile.m + tile.m,
+      0 : tile.k]'
+    dst: Qs
+    pad: zero
+    async: true
+    wait:
+    - Qs.free
+    signal:
+    - Qs.full
+- fill:
+    role: vec
+    dst: m
+    value: -.inf
+- fill:
+    role: vec
+    dst: l
+    value: 0.0
+- fill:
+    role: mma
+    dst: acc
+    value: 0.0
+- for:
+    var: kt
+    trips: ceil_div(S, tile.n)
+    body:
+    - copy:
+        role: load
+        src: 'k[bn / H : bn / H + 1, bn % H : bn % H + 1, kt*tile.n : kt*tile.n +
+          tile.n, 0 : tile.k]'
+        dst: Ks[kt]
+        pad: zero
+        async: true
+        wait:
+        - Ks.free
+        signal:
+        - Ks.full
+    - copy:
+        role: load
+        src: 'v[bn / H : bn / H + 1, bn % H : bn % H + 1, kt*tile.n : kt*tile.n +
+          tile.n, 0 : tile.k]'
+        dst: Vs[kt]
+        pad: zero
+        async: true
+        wait:
+        - Vs.free
+        signal:
+        - Vs.full
+    - fill:
+        role: mma
+        dst: Sc
+        value: 0.0
+    - matmul:
+        role: mma
+        acc: Sc
+        a: Qs
+        b: Ks[kt]
+        transpose_b: true
+        wait:
+        - Qs.full
+        - Ks.full
+        signal:
+        - Qs.free
+        - Ks.free
+    - mask:
+        role: vec
+        dst: Sc
+        index:
+        - q_idx
+        - k_idx
+        where: kt*tile.n + k_idx < S
+        value: -.inf
+    - reduce:
+        role: vec
+        src: Sc
+        dst: rmax
+        op: max
+        axis: row
+    - elementwise:
+        role: vec
+        src: rmax
+        dst: mnew
+        op: max
+        operand: m
+    - elementwise:
+        role: vec
+        src: m
+        dst: dmax
+        op: sub
+        operand: mnew
+    - elementwise:
+        role: vec
+        src: dmax
+        dst: alpha
+        op: exp
+    - broadcast:
+        role: vec
+        src: mnew
+        dst: mt
+        axis: row
+    - elementwise:
+        role: vec
+        src: Sc
+        dst: Pf
+        op: sub
+        operand: mt
+    - elementwise:
+        role: vec
+        src: Pf
+        dst: Pf
+        op: exp
+    - reduce:
+        role: vec
+        src: Pf
+        dst: rsum
+        op: add
+        axis: row
+    - rescale:
+        role: vec
+        dst: l
+        factor: alpha
+        axis: row
+    - elementwise:
+        role: vec
+        src: rsum
+        dst: l
+        op: add
+        operand: l
+    - rescale:
+        role: mma
+        dst: acc
+        factor: alpha
+        axis: row
+    - copy:
+        role: vec
+        src: Pf
+        dst: Ph
+        cast: f16
+        wait:
+        - Ph.free
+        signal:
+        - Ph.full
+    - layout:
+        role: vec
+        src: Vs[kt]
+        dst: Vt
+        kind: transpose
+        perm:
+        - 1
+        - 0
+        wait:
+        - Vs.full
+        - Vt.free
+        signal:
+        - Vt.full
+        - Vs.free
+    - matmul:
+        role: mma
+        acc: acc
+        a: Ph
+        b: Vt
+        transpose_b: true
+        wait:
+        - Ph.full
+        - Vt.full
+        signal:
+        - Ph.free
+        - Vt.free
+    - copy:
+        role: vec
+        src: mnew
+        dst: m
+- rescale:
+    role: mma
+    dst: acc
+    factor: l
+    axis: row
+    op: div
+- copy:
+    role: mma
+    src: acc
+    dst: C
+    signal:
+    - C.full
+- copy:
+    role: load
+    src: C
+    dst: 'o[bn / H : bn / H + 1, bn % H : bn % H + 1, bm*tile.m : bm*tile.m + tile.m,
+      0 : tile.k]'
+    cast: f16
+    mask: true
+    wait:
+    - C.full

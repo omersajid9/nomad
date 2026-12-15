@@ -417,6 +417,22 @@ Use this shape, and **paste the real error text**, not a paraphrase:
 - **status:** open · routed. Not a regression — G4 never ran on this block before, so nothing that
   worked has stopped working; this is the next gate boundary becoming visible now that G3 cleared.
 
+**GPU confirmation, 2026-12-15 (run `20261215-041509`, head `dc333fa`):** ran the T5 pin recipe on
+hardware. All six regions lower; G4 rejects with exactly the three `D-CRASH` predicted above, plus two
+`attn` findings that the case-building check could not see:
+
+```text
+D-CRASH    attn  1x8x8x32x1x1: RuntimeError: this kernel was lowered for head_dim == 64, got 32
+D-MISMATCH attn  2x16x77x64x2x2: 153435 of 157696 elements differ; worst |err| 4.048 at (0,15,46,15)
+D-CRASH    merge layout: no group reference
+D-CRASH    norm  rmsnorm: no group reference
+D-CRASH    split layout: no group reference
+```
+
+So the D=1024 binding's `attn` kernel is numerically wrong, not merely unreferenced; and the D=256
+binding crashes on `head_dim == 32`. The three reference gaps are exactly as described above.
+Artifacts: `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/{lowered,diagnostics/latest.json}`.
+
 ---
 
 **CUDA-BLOCK track status, 2026-12-15 — done.** `rmsnorm` and `layout` templates landed with the

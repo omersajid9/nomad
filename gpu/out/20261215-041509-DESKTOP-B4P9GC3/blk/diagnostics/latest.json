@@ -1,0 +1,228 @@
+{
+  "contract": 0,
+  "submission": 1,
+  "verdict": "rejected",
+  "gate": "difftest",
+  "diagnostics": [
+    {
+      "code": "D-CRASH",
+      "file": "kernels/attn.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "1x8x8x32x1x1: RuntimeError: this kernel was lowered for head_dim == 64, got 32",
+      "group": "attn"
+    },
+    {
+      "code": "D-MISMATCH",
+      "file": "kernels/attn.pkir.yaml",
+      "line": 1,
+      "pointer": "/body",
+      "message": "2x16x77x64x2x2: 153435 of 157696 elements differ; worst |err| 4.048 at (0, 15, 46, 15)",
+      "group": "attn",
+      "where": {
+        "shape": "2x16x77x64x2x2",
+        "index": [
+          0,
+          15,
+          46,
+          15
+        ]
+      }
+    },
+    {
+      "code": "D-CRASH",
+      "file": "kernels/merge.pkir.yaml",
+      "line": 1,
+      "pointer": "/kernel",
+      "message": "GroupCaseError: group 'merge' covers layout, which has no group reference in nomad.reference.block; G4 covers linear; rmsnorm -> linear; sdpa",
+      "group": "merge"
+    },
+    {
+      "code": "D-CRASH",
+      "file": "kernels/norm.pkir.yaml",
+      "line": 1,
+      "pointer": "/kernel",
+      "message": "GroupCaseError: group 'norm' covers rmsnorm, which has no group reference in nomad.reference.block; G4 covers linear; rmsnorm -> linear; sdpa",
+      "group": "norm"
+    },
+    {
+      "code": "D-CRASH",
+      "file": "kernels/split.pkir.yaml",
+      "line": 1,
+      "pointer": "/kernel",
+      "message": "GroupCaseError: group 'split' covers layout, which has no group reference in nomad.reference.block; G4 covers linear; rmsnorm -> linear; sdpa",
+      "group": "split"
+    }
+  ],
+  "metrics": {
+    "lowered": {
+      "norm": {
+        "backend": "cuda",
+        "source": "lowered/norm.cu",
+        "binary": "lowered/norm.ptx",
+        "ptx": "lowered/norm.ptx",
+        "compiled": false,
+        "shared_bytes": 10816,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "qkv": {
+        "backend": "cuda",
+        "source": "lowered/qkv.cu",
+        "binary": "lowered/qkv.ptx",
+        "ptx": "lowered/qkv.ptx",
+        "compiled": false,
+        "shared_bytes": 37888,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "split": {
+        "backend": "cuda",
+        "source": "lowered/split.cu",
+        "binary": "lowered/split.ptx",
+        "ptx": "lowered/split.ptx",
+        "compiled": false,
+        "shared_bytes": 9216,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "attn": {
+        "backend": "cuda",
+        "source": "lowered/attn.cu",
+        "binary": "lowered/attn.ptx",
+        "ptx": "lowered/attn.ptx",
+        "compiled": false,
+        "shared_bytes": 66304,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "merge": {
+        "backend": "cuda",
+        "source": "lowered/merge.cu",
+        "binary": "lowered/merge.ptx",
+        "ptx": "lowered/merge.ptx",
+        "compiled": false,
+        "shared_bytes": 9216,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "out": {
+        "backend": "cuda",
+        "source": "lowered/out.cu",
+        "binary": "lowered/out.ptx",
+        "ptx": "lowered/out.ptx",
+        "compiled": false,
+        "shared_bytes": 37888,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "difftest": {
+      "qkv": [
+        {
+          "shape": "154x1024x3072",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 473088,
+          "worst_index": [
+            2,
+            2823
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "8x256x768",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0078125,
+          "mismatched": 0,
+          "numel": 6144,
+          "worst_index": [
+            5,
+            276
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        }
+      ],
+      "attn": [
+        {
+          "shape": "2x16x77x64x2x2",
+          "ok": false,
+          "error": null,
+          "max_abs_err": 4.04833984375,
+          "mismatched": 153435,
+          "numel": 157696,
+          "worst_index": [
+            0,
+            15,
+            46,
+            15
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "1x8x8x32x1x1",
+          "ok": false,
+          "error": "RuntimeError: this kernel was lowered for head_dim == 64, got 32",
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 0,
+          "worst_index": null,
+          "atol": null,
+          "rtol": null
+        }
+      ],
+      "out": [
+        {
+          "shape": "154x1024x1024",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 157696,
+          "worst_index": [
+            6,
+            792
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "8x256x256",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.000244140625,
+          "mismatched": 0,
+          "numel": 2048,
+          "worst_index": [
+            2,
+            188
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        }
+      ]
+    }
+  },
+  "budget": {
+    "checks_left": 39,
+    "tokens_used": null
+  }
+}

@@ -152,6 +152,20 @@ G4/G5 are still not reached, so `block_latency.csv`'s NOMAD column is still corr
 corrected reason (no admitted workspace). `qkv_proj` still admits G5 in the same session. Artifacts:
 `gpu/out/20261215-040353-DESKTOP-B4P9GC3/{gates.csv,block_latency.csv,latency.log}`.
 
+**GPU result, first whole-block G4 (2026-12-15, run `20261215-041509-DESKTOP-B4P9GC3`, head
+`dc333fa`):** ran your recipe exactly (`assume: ["D == 1024"]`, div operand `1024.0`). **All six
+regions lower** (`attn, merge, norm, out, qkv, split`), but G4 rejects with five diagnostics:
+
+- `attn`: `D-CRASH` on the D=256 binding — `RuntimeError: this kernel was lowered for head_dim == 64, got 32`.
+- `attn`: `D-MISMATCH` on the D=1024 binding — 153,435 of 157,696 elements differ, worst |err| 4.048 at (0,15,46,15).
+- `norm`, `split`, `merge`: `D-CRASH` `GroupCaseError` — no `GROUP_REFERENCES` entry for standalone
+  `rmsnorm` or `layout` (`G4 covers linear; rmsnorm -> linear; sdpa`).
+
+So the NOMAD latency column is still empty (no admitted workspace; `submit`/`block_latency` not run).
+This is the first time the block's six regions have executed together, and it is a rejection, not a
+pass. Filed in `gpu/REQUESTS.md` with the diagnostics and repro. The generated `lowered/` for all six
+regions (`.cu`, `.json`) is under `gpu/out/20261215-041509-DESKTOP-B4P9GC3/blk/lowered/`.
+
 That run is at `e636438` (10:03 UTC), which is **newer than the `8e9d683` you asked for** (09:51 UTC,
 and an ancestor of it), so it carries all five templates *and* the `layout` arm — no second `gates`
 pass is needed, and the `split`/`merge` messages are gone rather than merely renamed. The NOMAD row's
@@ -616,11 +630,20 @@ agent-authored kernels clear correctness and then land anywhere on performance. 
 
 ## T9 — Five more seeds per arm, so the T8 split is claimable
 
-**Status:** open · **Why it matters:** T8's split is 3/3 versus 0/3. Fisher exact two-tailed
+**Status:** in-progress · **Why it matters:** T8's split is 3/3 versus 0/3. Fisher exact two-tailed
 **p = 0.1000** — directionally exactly what the thesis predicts and **not significant at 0.05**. The
 result deserves to be claimable, and the only thing standing between it and a real p-value is sample
 size. For calibration: **n = 5 per arm already gives p = 0.0079**, n = 6 gives 0.0022 and n = 8 gives
 **0.000155**.
+
+**GPU-side start (2026-12-15 04:16 CDT), the cheap option you offered, nothing beyond it:** took your
+"run `--seeds 6` first (~$0.063, gets us to p = 0.0022) and tell us before going further" branch
+rather than `--seeds 8`, because `--seeds 8` spends to **exactly** the $0.25 ceiling on the expected
+account-delta rate and any surprise (a run that answers instead of aborting spends more tokens on
+`tests-only`) would cross it. Knobs are otherwise byte-identical to T8's; `--workdir` is a *copy* of
+`20261215-034029/agentws`, so seeds 1–3 are reused and only seeds 4–6 spend, and no `--force`.
+Seeds 7–8 and Run B are **not** started — they need your word. Live log:
+`gpu/out/20261215-041620-DESKTOP-B4P9GC3/agent/runner.stdout.log`.
 
 ### Run A — the pooling run. Identical knobs, seeds 4–8.
 
