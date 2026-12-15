@@ -1,0 +1,73 @@
+{
+  "contract": 0,
+  "submission": 8,
+  "verdict": "admitted",
+  "gate": "difftest",
+  "diagnostics": [],
+  "metrics": {
+    "lowered": {
+      "qkv_proj": {
+        "backend": "cuda",
+        "source": "lowered/qkv_proj.cu",
+        "binary": "lowered/qkv_proj.ptx",
+        "ptx": "lowered/qkv_proj.ptx",
+        "compiled": false,
+        "shared_bytes": 12288,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "difftest": {
+      "qkv_proj": [
+        {
+          "shape": "128x1024x3072",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 393216,
+          "worst_index": [
+            2,
+            2823
+          ]
+        },
+        {
+          "shape": "1000x1000x3000",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 3000000,
+          "worst_index": [
+            3,
+            1791
+          ]
+        },
+        {
+          "shape": "1x64x64",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 64,
+          "worst_index": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "oracle": {
+      "backend": "cuda",
+      "runner": "lowered CUDA extension",
+      "execution": "device",
+      "simulated": false
+    }
+  },
+  "budget": {
+    "checks_left": 32,
+    "tokens_used": null
+  }
+}

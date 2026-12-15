@@ -1,0 +1,3 @@
+cell,mode,gates,task,start,device,prompt_arm,runs,admitted,admitted_pct,agent_statuses,deepest_gate_admitted,first_rejecting_gates,steps_mean,steps_min,steps_max,submissions_mean,prompt_tokens_mean,completion_tokens_mean,total_tokens_mean,cost_usd_mean,cost_usd_min,cost_usd_max,cost_usd_total,provider_cost_usd_total,wall_clock_s_mean,wall_clock_s_min,wall_clock_s_max
+graph/full,graph,full,qkv_proj,scratch,sm86,v2-measured,3,0,0.0,unavailablex3,-x3,-x3,,,,,,,,,,,,,,,
+graph/tests-only,graph,tests-only,qkv_proj,scratch,sm86,v2-measured,3,0,0.0,unavailablex3,-x3,-x3,,,,,,,,,,,,,,,

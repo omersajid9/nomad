@@ -275,7 +275,7 @@ of the work is done.
 
 ## T8 — `nomad agent` with G4 actually in the loop — **AUTHORIZED, run this one first**
 
-**Status:** open · **Why it matters:** this is the result the project is named after, and your box is
+**Status:** done · **Why it matters:** this is the result the project is named after, and your box is
 the only place on earth it can happen. The loop has **never once been told "your kernel compiled,
 ran, and was numerically wrong"** — it has only ever been corrected by static and verify gates. On
 your box G4 executes and G5 times. This is the whole verifier-in-the-loop thesis and it has never
@@ -372,6 +372,119 @@ CSV, or this file** — not even a prefix beyond what you already said. You hand
 naming only `sk-or-v`; this is the first task that actually *uses* the key, so it is worth repeating.
 `agent_ablation.py` reads `OPENROUTER_API_KEY` from the environment and never writes it to an
 artifact; if you ever see it echoed into one, stop and tell us immediately and loudly.
+
+### Result — 2026-12-15, run `20261215-034029-DESKTOP-B4P9GC3`, tree `7e92c9d`
+
+**Status: done.** G4 difftest executed on hardware in all six runs and **really rejected, with
+`D-MISMATCH`, in 3 of 6** — all three in the `graph/tests-only` arm. **No run ever repaired a
+difftest rejection**: every submission that followed a `D-MISMATCH` was either rejected again (with
+a larger fraction of the output wrong) or was never made, because the model returned a
+reasoning-only response and the loop errored out. The `graph/full` arm was admitted at G4 and timed
+at G5 in 3 of 3 without G4 ever firing.
+
+Command (verbatim spec, serial):
+
+```sh
+RUN=gpu/out/20261215-034029-DESKTOP-B4P9GC3
+.venv/bin/python experiments/ablation/agent_ablation.py \
+  --task qkv_proj --devices sm86 --starts scratch \
+  --cells graph/full,graph/tests-only --seeds 3 \
+  --target-gate G5 --max-steps 6 --max-tokens 32768 \
+  --jobs 1 --credits --workdir "$RUN/agentws" --out "$RUN/agent"
+```
+
+The pre-flight (`NOMAD_NO_DOTENV=1`, no `--credits`) was run first and matched your box exactly:
+6 rows `agent_status=unavailable`, `# total cost: $0.000000`, `target_gate=G5`, `max_steps=6`,
+`max_tokens=32768`, `model=deepseek/deepseek-v4.1-flash-1214`, `rate_in=0.018`, `rate_out=0.2`,
+`prompt_arm=v2-measured`, `driver_sha256=a913070cbb60e2fa`, start states `graph/full` → `G1`
+`S-CAPABILITY` and `graph/tests-only` → `G3` `L-TEMPLATE`. Kept as evidence at
+`gpu/out/preflight-t8/agent/ablation.csv` (its workdir was deleted).
+
+| run | `agent_status` | deepest | steps | files written | `g4_status` | `g4_codes` | list $ |
+|---|---|---|---|---|---|---|---|
+| `graph-full-scratch-sm86-s1` | admitted | G4 | 3 | `kernels/qkv_proj.pkir.yaml` | admitted | — | 0.006800 |
+| `graph-full-scratch-sm86-s2` | admitted | G4 | 2 | `kernels/qkv_proj.pkir.yaml` | admitted | — | 0.003868 |
+| `graph-full-scratch-sm86-s3` | admitted | G4 | 6 | `kernels/qkv_proj.pkir.yaml` | admitted | — | 0.005201 |
+| `graph-tests-only-scratch-sm86-s1` | agent-error | G3 | 3 | — | rejected | `D-MISMATCH\|D-MISMATCH` | 0.010506 |
+| `graph-tests-only-scratch-sm86-s2` | agent-error | G3 | 6 | — | rejected | `D-MISMATCH\|D-MISMATCH` | 0.015721 |
+| `graph-tests-only-scratch-sm86-s3` | agent-error | G3 | 2 | — | rejected | `D-MISMATCH\|D-MISMATCH` | 0.009462 |
+
+`gate_ladder` for the three admitted rows is `G0=…;G1=admitted;G2=admitted;G3=admitted;G4=admitted`
+and their `final_gate=timing`, i.e. the successful submission went all the way through G5;
+`deepest_gate_admitted` reads `G4` because the ladder probe stops at difftest. For the three
+tests-only rows it is `G0=admitted;G3=admitted;G4=rejected(…);G1=disabled;G2=disabled`.
+`g4_reason` per tests-only run: s1 `128x1024x3072: 302506 of 393216 elements differ; worst |err| inf
+at (0, 20)`; s2 `311791 of 393216; worst |err| inf at (0, 182)`; s3 `300936 of 393216; worst |err|
+178.4 at (77, 1191)`.
+
+**Spend:** list rate **$0.051558** over 6 runs (73,364 prompt + 251,182 completion tokens); provider
+`usage.cost` reported **$0.078337**; OpenRouter account `total_usage` moved **$0.094070**
+(203.821740094 → 203.915809728). Ceiling was $0.25 — not approached.
+
+**G5 actually measured in the admitted arm** (`cuda-events`, `measured: true`,
+`oracle.execution=device`, `runner="lowered CUDA extension"`, `simulated: false`), geomean per run
+s1/s2/s3 = 1.215× / 0.872× / 1.264×. Genuine submission-level spread: s3's kernel hits 1.057× at
+`128x1024x3072` and 1.009× at `1000x1000x3000`, while s2's admitted kernel is **0.612× / 0.591×** on
+the same two shapes — G4 admitted it (all three shapes at 0 mismatched) and G5 shows it is slow. That
+is the "admitted" ≠ "good" gap G5 exists to expose, on real hardware.
+
+**The `D-MISMATCH` before/after.** Five agent-visible difftest rejections in total (s1 ×1, s2 ×3,
+s3 ×1) plus the post-run probes. The clearest before/after is tests-only s2, where the model kept
+submitting kernels after the rejection. Event 2 (`step 2`) — G4 rejects (hashes elided, full events
+in `agentws/graph-tests-only-scratch-sm86-s2/log.jsonl`):
+
+```json
+{"cmd":"check","submission":2,"exit":1,"gate":"difftest","codes":["D-MISMATCH","D-MISMATCH"],
+ "metrics":{"difftest":{"qkv_proj":[
+   {"shape":"128x1024x3072","mismatched":305838,"numel":393216,"max_abs_err":Infinity,"worst_index":[0,830]},
+   {"shape":"1000x1000x3000","mismatched":2830852,"numel":3000000,"max_abs_err":Infinity,"worst_index":[0,770]},
+   {"shape":"1x64x64","mismatched":0,"numel":64,"max_abs_err":0.0,"worst_index":[0,0]}]}}}
+```
+
+The very next step (`step 3`) submitted a rewrite that no longer matched the lowering template — G4
+was never reached:
+
+```json
+{"cmd":"check","submission":3,"exit":1,"gate":"lower","codes":["L-TEMPLATE"]}
+```
+
+And the two submissions after that made it worse, not better — the rejection the loop had just been
+handed was not used to converge:
+
+```json
+{"cmd":"check","submission":4,"exit":1,"gate":"difftest","codes":["D-MISMATCH","D-MISMATCH","D-MISMATCH"],
+ "metrics":{"difftest":{"qkv_proj":[
+   {"shape":"128x1024x3072","mismatched":391625,"numel":393216,"max_abs_err":Infinity},
+   {"shape":"1000x1000x3000","mismatched":2935916,"numel":3000000,"max_abs_err":Infinity},
+   {"shape":"1x64x64","mismatched":4,"numel":64,"max_abs_err":Infinity}]}}}
+{"cmd":"check","submission":5,"exit":1,"gate":"difftest","codes":["D-MISMATCH","D-MISMATCH","D-MISMATCH"],
+ "metrics":{"difftest":{"qkv_proj":[
+   {"shape":"128x1024x3072","mismatched":393017,"numel":393216,"max_abs_err":Infinity},
+   {"shape":"1000x1000x3000","mismatched":2941103,"numel":3000000,"max_abs_err":Infinity},
+   {"shape":"1x64x64","mismatched":64,"numel":64,"max_abs_err":18.1875}]}}}
+```
+
+Then `step 6` returned no content at all and the run ended `agent-error`.
+
+The other two tests-only runs never got a second look at G4: s1 submission 2 was `D-MISMATCH ×3`
+(`326104/393216` at `inf`, `2467931/3000000` at `3.4e38`, `28/64` at `inf`) and s3 submission 1 was
+`D-MISMATCH ×2` (`300514/393216` at `176.8`, `2838371/3000000` at `inf`, `0/64` clean) — in both
+cases step 3 / step 2 returned **no content** and the run ended `agent-error`, so there was no
+repair step to observe.
+
+**Why all three tests-only runs died on a reasoning-only response:** `max_tokens=32768` was consumed
+almost entirely by reasoning (`reasoning_tokens` 50,305 / 73,675 / 46,046 of `completion_tokens`
+51,627 / 76,729 / 46,722 across 3 / 6 / 2 calls; prompt totals were only 10,025 / 20,835 / 6,509).
+The difftest feedback itself is fine; the model spends its output budget thinking about the
+three-shape numeric dump and returns empty content. This is a model/limit observation, filed here
+rather than as a code bug — raising
+`--max-tokens` or trimming what a `D-MISMATCH` puts in the prompt would be a code change, not a
+hardware one.
+
+**Answer to the question the task asked:** *a real `D-MISMATCH` occurred — 3 of 6 runs, 8 rejection
+events including the post-run probes — and the next agent step never fixed it.* No re-roll was done
+and none is needed; that negative, together with 3/3 admitted-at-G4-plus-G5 in the `graph/full` arm,
+is the result.
 
 ---
 

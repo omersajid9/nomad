@@ -300,6 +300,35 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   length the literal divides by, alongside the existing `D % H == 0`. **Nothing for the GPU box to
   do on this one** — it reproduces on a CPU and needs no hardware.
 
+### agent loop ends the paid run on a reasoning-only completion
+- **date:** 2026-12-15
+- **stage:** agent (T8)
+- **file:line:** `src/nomad/agent/driver.py:360`
+- **what happened:** 3 of the 6 T8 runs ended with
+  `model returned no content (a reasoning-only response); raise max_tokens or use a content-first model`.
+  All three were `graph/tests-only` seeds and all three happened **after** a real
+  `G4 D-MISMATCH`, i.e. exactly at the step whose behaviour T8 exists to measure. The model had spent
+  the output budget on reasoning, not on prompt size:
+  `reasoning_tokens / completion_tokens = 50305/51627, 73675/76729, 46046/46722` with prompt totals of
+  only `10025 / 20835 / 6509` over `3 / 6 / 2` calls. `run_agent` raises instead of treating the empty
+  completion as a failed step, so the run ends and the rejected kernel is never revisited.
+- **repro:**
+  ```sh
+  .venv/bin/python experiments/ablation/agent_ablation.py \
+    --task qkv_proj --devices sm86 --starts scratch \
+    --cells graph/tests-only --seeds 3 --target-gate G5 --max-steps 6 --max-tokens 32768 \
+    --jobs 1 --workdir gpu/out/20261215-034029-DESKTOP-B4P9GC3/agentws --out /tmp/t8-repeat
+  ```
+  Evidence (already pushed): `gpu/out/20261215-034029-DESKTOP-B4P9GC3/agent/ablation.csv` rows
+  `graph-tests-only-scratch-sm86-s{1,2,3}`, `agent_status=agent-error`, and the matching
+  `agentws/*/log.jsonl`.
+- **why it blocks:** T8's second half — "did the next agent step fix the `D-MISMATCH`?" — cannot be
+  answered for 3 of 3 tests-only seeds, because the loop dies at that step rather than retrying with
+  more budget or re-prompting. A retry-on-empty-content policy (one re-call, or count it as a step and
+  continue) would let the difftest feedback actually be acted on. Not asking for a model change — the
+  model is pinned.
+- **status:** open
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_

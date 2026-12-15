@@ -1,0 +1,33 @@
+[
+  {
+    "gate": "G0",
+    "exit": 0,
+    "verdict": "admitted",
+    "report_gate": "parse",
+    "codes": [],
+    "reason": "",
+    "status": "admitted"
+  },
+  {
+    "gate": "G3",
+    "exit": 1,
+    "verdict": "rejected",
+    "report_gate": "lower",
+    "codes": [
+      "L-TEMPLATE"
+    ],
+    "reason": "expected `fill, for, copy, copy` (acc -> a scratch tile -> the masked store) or `fill, for, copy` (the epilogue merged into one acc -> tensor copy); this body has 0 top-level steps",
+    "status": "rejected"
+  },
+  {
+    "gate": "G4",
+    "exit": 1,
+    "verdict": "rejected",
+    "report_gate": "lower",
+    "codes": [
+      "L-TEMPLATE"
+    ],
+    "reason": "expected `fill, for, copy, copy` (acc -> a scratch tile -> the masked store) or `fill, for, copy` (the epilogue merged into one acc -> tensor copy); this body has 0 top-level steps",
+    "status": "rejected"
+  }
+]

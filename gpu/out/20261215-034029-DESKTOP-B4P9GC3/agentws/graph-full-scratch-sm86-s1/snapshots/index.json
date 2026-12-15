@@ -1,0 +1,197 @@
+[
+  {
+    "snapshot": "snapshots/001",
+    "submission": 3,
+    "metrics": {
+      "lowered": {
+        "qkv_proj": {
+          "backend": "cuda",
+          "source": "lowered/qkv_proj.cu",
+          "binary": "lowered/qkv_proj.ptx",
+          "ptx": "lowered/qkv_proj.ptx",
+          "compiled": false,
+          "shared_bytes": 12288,
+          "threads": 128,
+          "compile_error": null,
+          "binary_error": null,
+          "ptx_error": null
+        }
+      },
+      "difftest": {
+        "qkv_proj": [
+          {
+            "shape": "128x1024x3072",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0625,
+            "mismatched": 0,
+            "numel": 393216,
+            "worst_index": [
+              2,
+              2823
+            ]
+          },
+          {
+            "shape": "1000x1000x3000",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0625,
+            "mismatched": 0,
+            "numel": 3000000,
+            "worst_index": [
+              3,
+              1791
+            ]
+          },
+          {
+            "shape": "1x64x64",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0,
+            "mismatched": 0,
+            "numel": 64,
+            "worst_index": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "oracle": {
+        "backend": "cuda",
+        "runner": "lowered CUDA extension",
+        "execution": "device",
+        "simulated": false
+      },
+      "timing": {
+        "qkv_proj": [
+          {
+            "shape": "128x1024x3072",
+            "kernel_ms": 0.04907680034637451,
+            "torch_ms": 0.04601856231689453,
+            "speedup": 0.9376846492050107
+          },
+          {
+            "shape": "1000x1000x3000",
+            "kernel_ms": 0.22616064071655273,
+            "torch_ms": 0.24607744216918945,
+            "speedup": 1.0880648435976021
+          },
+          {
+            "shape": "1x64x64",
+            "kernel_ms": 0.011794240474700927,
+            "torch_ms": 0.02075615882873535,
+            "speedup": 1.7598554882154611
+          }
+        ]
+      },
+      "timing_source": {
+        "estimated": false,
+        "measured": true,
+        "source": "cuda-events"
+      },
+      "geomean_speedup": 1.215428821011024
+    }
+  },
+  {
+    "snapshot": "snapshots/002",
+    "submission": 4,
+    "metrics": null
+  },
+  {
+    "snapshot": "snapshots/003",
+    "submission": 5,
+    "metrics": null
+  },
+  {
+    "snapshot": "snapshots/004",
+    "submission": 6,
+    "metrics": null
+  },
+  {
+    "snapshot": "snapshots/005",
+    "submission": 7,
+    "metrics": {
+      "lowered": {
+        "qkv_proj": {
+          "backend": "cuda",
+          "source": "lowered/qkv_proj.cu",
+          "binary": "lowered/qkv_proj.ptx",
+          "ptx": "lowered/qkv_proj.ptx",
+          "compiled": false,
+          "shared_bytes": 12288,
+          "threads": 128,
+          "compile_error": null,
+          "binary_error": null,
+          "ptx_error": null
+        }
+      }
+    }
+  },
+  {
+    "snapshot": "snapshots/006",
+    "submission": 8,
+    "metrics": {
+      "lowered": {
+        "qkv_proj": {
+          "backend": "cuda",
+          "source": "lowered/qkv_proj.cu",
+          "binary": "lowered/qkv_proj.ptx",
+          "ptx": "lowered/qkv_proj.ptx",
+          "compiled": false,
+          "shared_bytes": 12288,
+          "threads": 128,
+          "compile_error": null,
+          "binary_error": null,
+          "ptx_error": null
+        }
+      },
+      "difftest": {
+        "qkv_proj": [
+          {
+            "shape": "128x1024x3072",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0625,
+            "mismatched": 0,
+            "numel": 393216,
+            "worst_index": [
+              2,
+              2823
+            ]
+          },
+          {
+            "shape": "1000x1000x3000",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0625,
+            "mismatched": 0,
+            "numel": 3000000,
+            "worst_index": [
+              3,
+              1791
+            ]
+          },
+          {
+            "shape": "1x64x64",
+            "ok": true,
+            "error": null,
+            "max_abs_err": 0.0,
+            "mismatched": 0,
+            "numel": 64,
+            "worst_index": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "oracle": {
+        "backend": "cuda",
+        "runner": "lowered CUDA extension",
+        "execution": "device",
+        "simulated": false
+      }
+    }
+  }
+]
