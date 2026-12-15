@@ -885,9 +885,27 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     quantization -- and parsing would hide exactly the digits that make the point.
 
     Worth knowing when reading Sec.5.4: of the superseded triple, 0.448 and 1.000 sit well inside
-    their ranges but 0.453 sits near the TOP of the small shape's 0.355-0.468, so quoting that one
-    alone flattered torch.compile on the binding whose spread is widest. The range says so; the
-    single session could not.
+    their ranges, but 0.453 is high on the small shape, so quoting that one alone flattered
+    torch.compile on the binding whose spread is widest. The range says so; the single session
+    could not.
+
+    State that carefully, because two different quantities get called the same thing. Over the 24
+    sessions at M1-K64-N64 the spread is 0.3469-0.5145 and 0.453 sits:
+
+        - at the 92nd PERCENTILE of the distribution -- only 2 of 24 observations are above it;
+        - at 63% of the way along the RANGE, min to max.
+
+    Those are not the same number and only the first is a percentile. An earlier correction to this
+    comment proposed "63rd percentile", which is the range position wearing the distribution's name;
+    on the measure the word denotes, the original "near the TOP" was substantially right and the
+    proposed fix would have weakened a true statement. What was actually stale was the BOUND: the
+    old 0.468 max predates session 064005's 0.5145.
+
+    Quote the spread as a FLOOR, not as the extent. It has widened on three successive refreshes --
+    32% -> 45% -> 48% -> and a spread that grows every time it is measured is not converging, so the
+    current figure bounds what we have seen rather than what the quantity does. The GEMM shape, by
+    contrast, has returned a bit-identical 1.000 in all 24 sessions, and the large shape has not
+    moved since session 17; only this binding is still moving.
 
     Two sources are read and cross-checked: the session directories, and the curated
     ``latency/on-gpu/compile_sessions.csv`` that transcribes them with per-row provenance. The

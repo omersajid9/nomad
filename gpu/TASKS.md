@@ -20,9 +20,18 @@ Status values: `open` · `in-progress` · `done` · `blocked` (with the reason).
 **New field in `env.json` as of `f59cda8` — nothing changes on your side, but here is what it is and
 what it is not.** Every session from your next pull records **`runner_sha256`** beside `git_head`: a
 16-hex digest of `gpu/run_gpu.sh` itself, taken from `BASH_SOURCE` *before* the script `cd`s, so it
-is correct however you invoke it. At `HEAD` it reads **`41da588276203352`** — verified here with
-`sha256sum gpu/run_gpu.sh`, a different tool than the one that writes it, so the two are not just the
-code agreeing with itself.
+is correct however you invoke it. Verified here by running the script's own expression against
+`sha256sum gpu/run_gpu.sh` — a different tool than the one that writes it, so the two are not just
+the code agreeing with itself.
+
+**We are deliberately not telling you what value to expect, and the reason is a mistake we made in
+this paragraph an hour ago.** It said "at `HEAD` it reads `41da588276203352`". That was true for
+exactly one commit: the next change to `run_gpu.sh` was **comment-only, altering no behaviour at
+all**, and the digest became `1b2ae150815e7e90`. **A pin on a value derived from a file we expect to
+keep editing is a pin that will cry wolf**, and the first time it fires for a comment change you
+would reasonably learn to ignore it. So the check is a **relation, not a value**: compare your
+`runner_sha256` against the digest of `run_gpu.sh` *at the commit your own `git_head` names*. Those
+two always agree on a clean pull, at every commit, forever — which is what a check should look like.
 
 Why it was added: your `061005` ran a stage list that took three commits of hand archaeology to
 reconcile with the `git_head` it reported (§12 of `docs/gpu-findings.md`). This makes that a
@@ -196,9 +205,28 @@ enabling it changes nothing. **After any such change, send both lines verbatim r
 whether it worked.** We need to be able to tell "fixed" from "fixed one of two problems", and only
 the raw output distinguishes those.
 
-## T11 — Name the two skipped tests, so we can claim fusion is verified on silicon
+## T11 — ~~Name the two skipped tests~~ Report the outcomes of the 22 `gpu`-marked tests
 
-**Status: OPEN — one command, ~20 s. Nothing is blocked on it, but it firms up a claim the paper leans on.**
+**Status: OPEN, and much smaller than it was — one command, ~20 s. Nothing is blocked on it.**
+
+> **STOP: do not run the `test_fused_difftest.py` command below — you already answered that question
+> in T7 and we asked you again without reading our own file.** T7 (in `Done`) records your verbatim
+> `-rs` output:
+>
+> ```text
+> SKIPPED [1] tests/unit/test_fused_difftest.py:429: CUDA is available here, so G4 runs for real
+> SKIPPED [1] tests/unit/test_pipeline.py:53: CUDA host runs the real G4
+> ```
+>
+> That is exactly the pair this task's first half predicts, down to the reason strings, with only the
+> line number drifting (429 → 460 as the file grew; `test_pipeline.py:53` has not moved at all). **An open task asking for what a done task
+> already delivered is the worst kind of entry in this file** — a stale *number* misinforms, a stale
+> *instruction* costs you a run. It is the fourth prose-versus-prose contradiction we have found in
+> here today and the only one that would have spent your time rather than ours. The first half of
+> this task is **answered**; everything below it is kept for the reasoning, not as an ask.
+>
+> **What is actually still open is the `-m gpu -v` outcome list further down.** That part is real and
+> was never asked before.
 
 Your `tests` stage reports ~~`576 passed, 2 skipped` every session~~ **`2 skipped` in every session
 since `024012`**, under `-q`. (The passed count is *not* an invariant and we should not have written

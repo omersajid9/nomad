@@ -1,12 +1,56 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 12:45 · **Deadline:** 2026-12-18
-**Tests:** 556 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
+**Updated:** 2026-12-15 15:16 · **Deadline:** 2026-12-18
+**Tests:** 561 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **If you pull and it is red, read the clock before you read the failure** — two tracks are
 usually mid-write, and any red older than a couple of minutes is stale. Reds are pushed deliberately
 rather than held, so nobody blocks on someone else's half-landed file; the owning track fixes
 forward and the commit message says whose it is.
+
+## ⚠️ The headline speedup is being restated: 11 draws → 32, and the published interval was wrong
+
+**`qkv_g4_g5.csv` carried 33 rows from 7 sessions. Every session since also produced a `qkv_proj` G5
+row; all 28 give 96 rows, 32 draws per shape.** Verified independently, exact:
+
+```text
+shape            published (11 draws, 7 sess)   all 28 sessions (32 draws)
+128x1024x3072    0.9092 - 1.0352                0.9026 - 1.0368   spread 14.87%
+1000x1000x3000   1.1010 - 1.1087  med 1.1035    1.0956 - 1.1268   med 1.1090, spread 2.85%
+1x64x64          1.6461 - 2.0504                1.3557 - 2.0771   spread 53.22%
+```
+
+**At the headline shape, 18 of 32 draws fall outside the published `1.101–1.109`** — two below,
+sixteen above, max 1.1268. **That interval is not the range; it is the range of the first seven
+sessions, and the majority of our own evidence sits outside it.** We invite reviewers to regenerate
+the table from the artifact, so this is a correctness defect, not a precision preference.
+
+**The honest version is the stronger one.** Every one of 32 draws, from 28 sessions at 28 different
+commits spanning the whole day, is above 1.09 — and above 1.00. A median of **1.109 over 32 draws**
+beats 1.104 over 11, even at a 2.85% band instead of 0.69%, because **an invariant surviving many
+states of the tree is evidence about the quantity, whereas a tight band inside one cluster of
+week-old commits is partly evidence about the cluster.** G4 gains outright with nothing withdrawn:
+all 96 rows `g4_ok`, `mismatched: 0`, and `max_abs_err` takes **one distinct value per shape across
+all 28 sessions** — determinism goes 7 → 28 at an unchanged number.
+
+**The headline moves upward, and "unchanged at 1.10×" was wrong.** Median 1.1035 → 1.1090 crosses
+the two-decimal boundary: 1.1090 is **1.11**, so `1.10×` understated our own result at the precision
+we stated it to. It is published as **`1.109` with its draw count** rather than 1.11×, because the
+1.10/1.11 boundary is a rounding artifact that would flip again at the next sweep and three
+significant figures with *n* attached cannot.
+
+**Pinned by quantifier, not extremally — this is the part that stops it recurring.** This table keeps
+accumulating sessions and its spread has widened at every refresh, so an extremal pin schedules the
+same incident for tomorrow. Pinned: all draws above 1.09, all above 1.00, median 1.109 at n=32, one
+distinct `max_abs_err` per shape. The observed range lives in prose with its *n* and is not pinned.
+**Three tables, three pin shapes, matched to whether the data is still arriving** — `compile_sessions`
+quantifier, `qkv_g4_g5` quantifier, `attn` extremal (settled at four observations, where quoting a
+proper subset was the error being prevented). **Quantifier pins make a table safe to refresh;
+extremal pins make it safe to quote.**
+
+Also corrected: *"both timers are stable to under 2%"* is **false** — over 32 draws `kernel_ms` spans
+**2.86%** and `torch_ms` **1.73%**. "Both" is what made the claim checkable and wrong; the kernel
+timer is the looser one and gets named.
 
 ## ✅ The whole attention block is numerically correct on real silicon — 12 of 12
 
@@ -456,23 +500,23 @@ track reports and `pytest` passes. Treat anything below 100% as "in flight, unpr
 The block below is refreshed automatically by the watchdog on every poll.
 
 <!-- AUTO:BEGIN -->
-**Last watchdog poll:** 2026-12-15 15:12:19
+**Last watchdog poll:** 2026-12-15 15:18:13
 
 | Track | Files touched | Lines changed |
 |---|---:|---:|
 | CUDA-FUSED | 10 | 7065 |
 | NKI-NORM | 8 | 3934 |
 | SDPA | 3 | 2012 |
-| REPORT | 6 | 6712 |
+| REPORT | 6 | 6716 |
 | AGENT-EVAL | 17 | 2434 |
 | FUSED-G4 | 5 | 2350 |
 | GRAPH-OPEN | 5 | 1764 |
 | TRN-DEVICE | 12 | 2375 |
 | FUSED-ACC | 4 | 1769 |
-| GPU-LIAISON | 41 | 6297 |
+| GPU-LIAISON | 41 | 6444 |
 | CUDA-SDPA | 2 | 2192 |
 
-**CPU suite:** `561 passed, 92 deselected in 171.79s (0:02:51)`
+**CPU suite:** `561 passed, 92 deselected in 167.85s (0:02:47)`
 <!-- AUTO:END -->
 
 ---

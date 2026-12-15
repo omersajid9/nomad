@@ -1159,10 +1159,18 @@ uv run python experiments/latency/gpu_gates.py --session $RUN \
    --out experiments/latency/on-gpu/qkv_g4_g5.csv
 ```
 
-`gpu_gates.py` accepts `--session` more than once, which is how `qkv_g4_g5.csv` currently carries
-three repeats of the same three shapes: the G5 speedup at `128x1024x3072` is 0.963 / 1.034 / 0.963
-across them, so one session alone would have made parity look like a 3.4% win or a 3.7% loss
-depending on which one you quoted.
+`gpu_gates.py` accepts `--session` more than once, which is how `qkv_g4_g5.csv` carries repeats of
+the same three shapes rather than one session's triple: the G5 speedup at `128x1024x3072` moved
+0.963 / 1.034 / 0.963 across the first three, so one session alone would have made parity look like a
+3.4% win or a 3.7% loss depending on which one you quoted.
+
+**This table is itself behind, and by more than any other on-gpu table has been.** It carries
+**33 rows over 7 sessions** (`023650`–`033005`). **28 sessions have produced a `qkv_proj` G5 timing
+row**, and passing all of them to the same generator yields **96 rows / 32 draws per shape**. The
+sentence above said "currently carries three repeats", which was true two refresh generations ago —
+the count has been wrong in this file through two of them, because nothing recomputes it. See the
+routing note in `docs/gpu-findings.md` §1 before regenerating: the refresh moves figures the paper
+pins, so it is not a safe unilateral `cp` the way `compile_sessions.csv` was.
 
 ### `on-gpu/agent_g5.csv` — the same gates, on kernels the *agent* wrote
 

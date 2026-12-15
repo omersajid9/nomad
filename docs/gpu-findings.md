@@ -33,7 +33,7 @@ the commit.
 | `20261215-031522` | `82ff10c` | T6: `gates` repeated **5x**, `mutants` 13/13; fused `norm_qkv` green (341 passed) |
 | `20261215-033005` | `7ec784b` | **first fully green sweep** — every stage `ok`, `tests` included |
 | `20261215-034029` | *(unrecorded)* | **T8**: first `D-MISMATCH` ever shown to an agent loop. No `env.json` — the agent runner writes none, which is §10's provenance finding |
-| `20261215-041509` | `dc333fa` | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
+| `20261215-041509` | *(unrecorded — see below)* | **first whole-block G4**: all six regions lower, G4 rejects with 2 real failures + 3 reference gaps (§9b) |
 | `20261215-041620` | *(unrecorded)* | **T9**: 6 seeds/arm, takes the T8 split to **p = 0.0079**. Source for `latency/on-gpu/agent_g5.csv` |
 | `20261215-043008` | `6fc8f0f` | filed the G2 `V-EQUIV` test regressions; scaffolded block drops to **G1** |
 | `20261215-044007` | `6f3ad4e` | `V-EQUIV` moves `m09` and `m11` to G2 (§2) |
@@ -47,6 +47,25 @@ the commit.
 | `20261215-074007` | `248251e` | last session without `b720aeb`; `split` still errors |
 | `20261215-075008` | `3a11883` | first session **with** `b720aeb`: `split` times, coverage 10 of 12 |
 
+**`041509`'s commit column said `dc333fa` and that figure is recorded nowhere in the session.** The
+directory contains one subdirectory, `blk/`, whose `run.json` has no commit, sha or digest field, and
+there is no `env.json`. So the attribution was **inferred from timing and sat in the same column as
+values that were actually recorded** — the table's own convention marks `034029` and `041620` as
+*(unrecorded)* for exactly this situation, so one table was treating the same case two ways. Now
+marked. **A recorded commit and a reconstructed one must not share a column unmarked**, which is the
+same rule as a GPU-measured and a GPU-less number never sharing one.
+
+**Six session directories have no `env.json` at all** — `034029`, `041509`, `041620`, `050410`,
+`053444` and `preflight-t8` — because each bypassed `run_gpu.sh` and was invoked by hand. That set
+includes **all three agent sessions the paper's §5.5 rests on** and the first whole-block G4 that
+§9b rests on. **So the new `runner_sha256` field cannot describe any of the sessions whose provenance
+is weakest, because its value comes from running the script they did not run.** That is not an
+argument against the field — it closes a real gap for the twenty-eight sessions that *do* go through
+the runner — but it is worth stating, because a provenance field is most tempting to trust precisely
+where it is absent. `run_gpu.sh`'s own comment already names the mechanism: *"a task reachable only
+by hand gets run by hand occasionally and skipped the rest of the time."* The corollary is that it
+also gets *recorded* by hand, which is to say inconsistently.
+
 **That table is a list, not a count, deliberately.** It was nine rows ending at `044007` and claiming
 `044007` was "the current curated source for all three `on-gpu/` directories" — stale on both halves.
 The `env.json` in each of those directories carries `git_head 6842899`, i.e. `062004`; and the
@@ -59,27 +78,92 @@ name their sessions rather than re-point a provenance field.
 
 ## 1. `qkv_proj` is admitted through G5 on silicon
 
-The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, 33 rows = 3 shape
-bindings x 11 draws, over seven sessions at seven different commits.
+The headline. `gpu/out/*/gates.csv` → `experiments/latency/on-gpu/qkv_g4_g5.csv`, **96 rows = 3 shape
+bindings x 32 draws, over 28 sessions at 28 different commits** (refreshed 2026-12-15 from 33 rows /
+11 draws / 7 sessions — see the subsection below for what that changed).
 
-**G4 difftest passes at every binding, in all 33 measured rows.** `mismatched: 0` of 393,216 /
-3,000,000 / 64 elements; `max_abs_err` 0.0625 / 0.0625 / 0.0, identical in every session. The plain
+**G4 difftest passes at every binding, in all 96 measured rows.** `mismatched: 0` of 393,216 /
+3,000,000 / 64 elements; `max_abs_err` 0.0625 / 0.0625 / 0.0 — **exactly one distinct value per shape
+across all 28 sessions**. The plain
 `single` linear pattern takes no `GROUP_ATOL` floor (§7 of `docs/tolerances.md`), so these pass on
 `ATOL = RTOL = 2e-2` both before and after the tolerance work. This is the first time the project's
 correctness gate has judged anything by execution rather than by argument.
 
-**G5 timing, against the group's eager fp16 baseline. 11 draws per shape** — seven sessions, one of
+**G5 timing, against the group's eager fp16 baseline. 32 draws per shape** — 28 sessions, one of
 which (`20261215-031522`, T6) repeated the stage 5x on purpose:
 
-| shape | speedup median | geomean | range | `kernel_ms` spread | `torch_ms` spread | reading |
+| shape | speedup median | geomean | observed range (n=32) | `kernel_ms` spread | `torch_ms` spread | reading |
 |---|---:|---:|---|---:|---:|---|
-| `128x1024x3072` | 0.966 | 0.984 | 0.909 – 1.035 | 6.7% | 7.4% | **parity** |
-| `1000x1000x3000` | 1.104 | 1.105 | 1.101 – 1.109 | 2.0% | 1.7% | **1.10x**, reproducible |
-| `1x64x64` | 1.880 | 1.853 | 1.646 – 2.050 | 32.7% | 25.7% | not quotable — see below |
+| `128x1024x3072` | 0.968 | 0.975 | 0.903 – 1.037 | 7.7% | 7.5% | **parity** |
+| `1000x1000x3000` | **1.109** | 1.109 | 1.096 – 1.127 | 2.9% | 1.7% | **every draw above 1.00** |
+| `1x64x64` | 1.847 | 1.818 | 1.356 – 2.077 | 64.0% | 30.4% | not quotable — see below |
 
-The one defensible speedup claim in this project is **1.10x at `1000x1000x3000`**. Eleven draws agree
-to better than a percent, and both timers are stable, because at 0.22 ms the shape is long enough to
-swamp the measurement floor.
+The one defensible speedup claim in this project is **median 1.109x at `1000x1000x3000` over 32
+draws**, because at 0.22 ms the shape is long enough to swamp the measurement floor. **Quote three
+significant figures with the draw count, not two decimals**: the median is 1.1090, which rounds to
+**1.11** and not to the 1.10 this file carried, and a two-decimal headline sitting exactly on a
+rounding boundary will be wrong again at the next sweep. `1.109 (n=32)` cannot be.
+
+### This table covers 7 of 28 sessions, and refreshing it strengthens the headline while breaking two of its supporting claims
+
+**The committed table is the most out-of-date artifact on this track, on the project's single most
+load-bearing number.** It carries 33 rows over seven sessions (`023650`–`033005`). **Every session
+since has also produced a `qkv_proj` G5 timing row** — 28 in total — and passing all of them to the
+same `gpu_gates.py` yields **96 rows, 32 draws per shape**:
+
+| shape | published (11 draws, 7 sessions) | all 28 sessions (32 draws) |
+|---|---|---|
+| `128x1024x3072` | 0.909 – 1.035 | **0.9026 – 1.0368**, spread 14.9% |
+| `1000x1000x3000` | **1.101 – 1.109**, median 1.104 | **1.0956 – 1.1268**, median **1.1090**, geomean 1.1089, spread **2.85%** |
+| `1x64x64` | 1.646 – 2.050 | **1.3557 – 2.0771**, spread 53.2% |
+
+**Of the 32 draws at the headline shape, 18 fall outside the published `1.101–1.109`** — two below
+(1.0956, 1.0990) and sixteen above. So the published interval is not the range; it is the range of
+the first seven sessions, and the majority of the evidence sits outside it. *"Both timers are stable
+to under 2%"* also fails: over 32 draws `kernel_ms` spans **2.86%** and `torch_ms` **1.73%**, so the
+kernel timer is the one that breaks it.
+
+**Say the weakening plainly, and then say what got stronger, because the second is larger.** What the
+refresh costs is a precision claim. What it buys is coverage: **every one of the 32 draws is above
+1.09, and every one is above 1.00**, across 28 sessions at 28 different commits spanning the whole
+day. A median of 1.1090 over 32 draws from 28 independent sessions is a *better* result than 1.104
+over 11 draws from 7, even though the band around it is 2.85% rather than 0.7% — and it is better
+for the reason this file keeps returning to: **an invariant that survives many different states of
+the tree is evidence about the quantity, whereas a tight band inside one week-old cluster of commits
+is partly evidence about the cluster.** The honest interval is **1.096–1.127**, stated as the
+*observed range with its n* and never as "the" interval; the honest draw count is 32.
+
+**One more correction, and it goes against us: I wrote "the honest headline is unchanged at 1.10x"
+and that is wrong.** The median moved **1.1035 → 1.1090**, which at two decimals is **1.11**. The old
+figure rounded to 1.10 honestly; the new one does not, so quoting 1.10x now *understates our own
+result at the precision we state it to*. The fix is **not** to quote 1.11x — 1.1090 sits almost
+exactly on the rounding boundary and a two-decimal headline will be wrong again at the next sweep.
+**Quote `1.109` with `n = 32`.** Three significant figures with its draw count attached cannot be
+falsified by one more session the way a rounded two-decimal figure can. (Caught by the coordinator;
+I had assumed the headline was the stable part and checked everything around it.)
+
+**G4 gains outright, with nothing to withdraw.** All 96 rows are `g4_ok` with `mismatched: 0`, and
+`max_abs_err` takes **exactly one distinct value per shape across all 28 sessions** — 0.0625 / 0.0625
+/ 0.0. That is the G4-determinism claim going from seven sessions to 28 with no change in the number.
+
+**Refreshed 2026-12-15 as a coordinated change, because this one was not a safe unilateral `cp`.**
+`report/main.tex` stated `1.101–1.109`, `11 draws`, `33 measured rows` and `seven sessions` in at
+least three places (`:1389`, `:1792`, `:1798`), and `report/check_numbers.py` pinned against the
+committed CSV. Unlike `compile_sessions.csv` — whose pins are quantifier-based, which is why
+refreshing *that* one was safe to do alone — this table's pins were **extremal**, so the regeneration
+had to land with the paper's edits in one commit. The arithmetic was reported first and the decision
+taken by the coordinator; the CSV was then regenerated and **read back from disk** rather than
+trusted from the generator's own stdout.
+
+**And the pins are being converted from extremal to quantifier form, which is the part that stops
+this recurring.** A min–max pin on a table that keeps accumulating sessions is a scheduled
+stale-figure event — this table's spread has widened on every refresh, exactly like
+`M1-K64-N64`. What gets pinned instead are the claims that survive accumulation: **every draw above
+1.09**, **every draw above 1.00**, **median 1.109 at n=32**, **one distinct `max_abs_err` per
+shape**. The observed range lives in prose with its *n* and is not pinned. `attn`'s min/max pin stays
+extremal, because that set is settled at four observations and quoting a proper subset was the error
+being prevented. **Three tables, three pin shapes, each matched to whether its data is still
+arriving.**
 
 The other two need saying plainly:
 
