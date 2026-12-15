@@ -306,7 +306,18 @@ def main(argv: list[str] | None = None) -> int:
     print(f"# regions emitting CUDA ({len(emitted)}): {' '.join(emitted) or 'none'}")
 
     diags = data.get("diagnostics") or []
-    if not diags:
+    if not (run_dir / "diagnostics" / "latest.json").is_file():
+        # `data` is {} both when every region passed and when no report was written, and this
+        # branch used to print "every region passed this gate" for both. That is a manufactured
+        # admission, and it is the most dangerous instance of the shape in this repo because THIS
+        # TOOL'S STDOUT IS PROSE: the GPU box transcribes it into gpu/TASKS.md and REPORT.md, which
+        # is the one route into the paper with no checker on it. Distinguish the two before saying
+        # anything, and say the honest thing when the check did not run. Re-stat the path here
+        # rather than widen `check`'s return: `data == {}` cannot tell the two apart, and the file
+        # is the only thing that can.
+        print(f"# NO REPORT WRITTEN (exit {code}): this gate did not decide anything.")
+        print("#   Do not transcribe this as a pass. Re-run, or report it as a harness error.")
+    elif not diags:
         print("# no diagnostics: every region passed this gate")
     else:
         print(f"\n# {len(diags)} diagnostic(s), per region:")

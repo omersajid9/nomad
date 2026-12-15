@@ -146,8 +146,22 @@ def init_workspace(run_dir: Path, task: str, device: str) -> None:
 
 
 def run_gate(run_dir: Path, gate: str) -> dict[str, Any]:
-    done = _run([sys.executable, "-m", "nomad.harness.cli", "check", str(run_dir), "--upto", gate])
+    """One gate on the device, with a field in which "this gate did not run" can be said.
+
+    Two defects fixed here together, both the same shape. (1) The report was read on EXISTENCE, so
+    re-gating an archived workspace relabelled the previous gate's report as this gate's -- and this
+    tool is a re-gating path, which is how that stops being theoretical. (2) With no report the row
+    still asserted ``"gate": gate`` and returned ``codes: []``, the signature of an admission, with
+    no field anywhere in the dict distinguishing "ran and passed" from "did not run". That is the
+    `delta_of()` defect in a different file: a verdict-shaped return value that cannot express "I
+    don't know". ``ran`` is that field. The committed artifacts are clean -- ``gates.json`` has all
+    six ladder rows at ``exit=0`` with real verdicts, and ``g4_difftest.csv``/``g5_timing.csv``
+    carry ``execution: device`` throughout -- so nothing published moves; this only stops the next
+    re-gate from inventing one.
+    """
     report_path = run_dir / "diagnostics" / "latest.json"
+    report_path.unlink(missing_ok=True)
+    done = _run([sys.executable, "-m", "nomad.harness.cli", "check", str(run_dir), "--upto", gate])
     report: dict[str, Any] = {}
     if report_path.is_file():
         report = json.loads(report_path.read_text(encoding="utf-8"))
@@ -156,6 +170,9 @@ def run_gate(run_dir: Path, gate: str) -> dict[str, Any]:
     timing_source = metrics.get("timing_source") or {}
     return {
         "gate": gate,
+        # The distinguishing column. False means every other field in this row is absence, not
+        # measurement, and must not be read as one.
+        "ran": report_path.is_file(),
         "exit": done.returncode,
         "verdict": report.get("verdict"),
         "stopped_at": report.get("gate"),

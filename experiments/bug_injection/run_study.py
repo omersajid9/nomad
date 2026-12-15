@@ -151,7 +151,21 @@ def _python() -> str:
 
 
 def run_check(run_dir: Path, upto: str, *, timeout: int = 1800) -> CheckOutcome:
-    """Run `nomad check` in a fresh process and read back `diagnostics/latest.json`."""
+    """Run `nomad check` in a fresh process and read back `diagnostics/latest.json`.
+
+    The report is REMOVED first, so what is read back cannot be one an earlier probe left behind.
+    Existence is not freshness, and in THIS runner that gap is live rather than theoretical: every
+    mutant is probed twice in one ``run_dir`` (``run_mutant`` runs the baseline, returns early
+    unless it exits 0, then runs the mutant), so at the second probe the report on disk is an
+    ADMITTED one carrying no diagnostics. A mutant probe that wrote nothing was therefore read as
+    ``verdict: admitted, codes: ()`` and recorded as "the mutant was not caught" -- understating the
+    catch rate under ``gates: full`` and inflating the admitted count under ``tests-only``, which is
+    the abstract's claim. No committed row has this shape (neither ``mutants.csv`` nor its
+    ``on-gpu/`` copy has a row with ``observed_gate`` empty or ``unknown``). It has not fired
+    because every committed artifact was produced in one pass over a freshly created workspace,
+    which is exactly the condition under which existence and freshness coincide.
+    """
+    (run_dir / "diagnostics" / "latest.json").unlink(missing_ok=True)
     env = dict(os.environ)
     env.setdefault("TMPDIR", str(REPO_ROOT / "tmp"))
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -166,6 +180,8 @@ def run_check(run_dir: Path, upto: str, *, timeout: int = 1800) -> CheckOutcome:
     )
     report_path = run_dir / "diagnostics" / "latest.json"
     stderr = (proc.stderr or "").strip().splitlines()
+    # The guard below is sound because this function unlinked the report before probing; see the
+    # docstring for why existence alone was not enough in this runner specifically.
     # Exit 2 no longer means "the harness refused to run". Since agent-contract §6 landed, a G3
     # rejection under `gates: full` also exits 2 (G1 and G2 passed, so lowering is at fault) and it
     # DOES write a report. Treating that as a harness error loses a real gate catch: `m09` showed up

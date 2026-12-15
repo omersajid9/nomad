@@ -70,6 +70,57 @@ within-`tests-only` comparison isolates the alternation. Also recorded: we retai
 (the full ladder) against 3 for one that dies — so stripping a fixed `[:-3]` made the control arm
 look like it regressed in all 6 runs. Splitting at the probe's re-entry into `parse` is correct.
 
+## Audited all 19 experiment runners for "absence scored as a result": 8 hits, 3 fixed
+
+After finding that bug twice in two days, swept all of `experiments/**/*.py` (19 files, 6904 lines)
+for the one pattern. **8 hits. Every committed artifact is clean — 0 contaminated rows anywhere**,
+verified per hit rather than assumed.
+
+**Why clean is weaker reassurance than it sounds:** every committed artifact was produced in a
+single pass over a workspace the same run had just created, which is exactly the condition under
+which existence and freshness coincide. The guards are *untested*, not validated. They start failing
+the moment anyone re-gates an archive — which we did twice this week, and both times it produced a
+false admission. **Four of the eight are re-gating paths.**
+
+Fixed the three that reach published numbers through a live path:
+
+1. **`latency/block_g4.py:311`** — printed `"# no diagnostics: every region passed this gate"` when
+   *no report was written*, because `data == {}` covers both cases. The most dangerous instance in
+   the repo: **this tool's stdout is prose**, transcribed by the GPU box into `gpu/TASKS.md` and
+   `REPORT.md` — the one route into the paper with no checker on it. Now prints `NO REPORT WRITTEN
+   (exit N): this gate did not decide anything. Do not transcribe this as a pass.`
+2. **`bug_injection/run_study.py:153`** — existence-not-freshness, and live rather than theoretical
+   here: each mutant is probed **twice in one `run_dir`**, and reaching the second probe *requires*
+   the baseline to have exited 0, so the report on disk is an **admitted** one. A mutant probe that
+   wrote nothing read as `verdict: admitted, codes: ()` — filed as "mutant not caught", which
+   understates the catch rate under `gates: full` and inflates the admitted count under
+   `tests-only`, the abstract's claim. Now unlinks before probing. Reaches Tab.2, Tab.3, §5.2.
+3. **`trn2_device/run_device_gates.py:148`** — with no report the row still asserted `"gate": gate`
+   and `codes: []` (an admission signature) with **no field anywhere able to say "did not run"**.
+   Same defect as `crosscheck.py`'s, different file. Added a `ran` column and an unlink. Reaches
+   §5.3 and the abstract's 88.56 GFLOP/s. No guard or consumer reads `gates.json`, so nothing
+   published moves.
+
+**Not fixed, deliberately** — ranks 4–8: `block_g4_rows.py:72` (absent `ok` → `"mismatch"`, the value
+check #151 pins at 0; cannot fire because `ShapeResult` is a frozen dataclass that always carries
+`ok` — protection by an unrelated class, not by the guard), `run_ablation.py:102` (discards exit 2 as
+`harness-error` although it writes a full report — the opposite of what its two siblings concluded;
+but this pipeline already carries a `ladder_status` column, so "did not run" *is* representable),
+and three `pragma: no cover` paths. Left alone because they cannot currently produce a wrong number
+and the artifacts are verified consistent.
+
+**Not done: the refactor.** Six runners implement the same probe-and-read loop six ways, disagreeing
+about exit 2 (two treat it as a measurement, one as a harness error), about freshness (one mtime,
+two unlink, four existence), and about whether "did not run" is representable at all (two have a
+field, four do not). One shared helper would close all eight — and six copies is why fixing it twice
+did not fix it. **Deliberately deferred: it touches every runner that produced a committed artifact,
+and 2.5 days out that risk outweighs eight latent bugs that no artifact exhibits.**
+
+The one-line test for the next reviewer: **can this return value express "I don't know"?**
+Every hit is a verdict-shaped value with no field in which "no verdict" can be said; every artifact
+that survived the audit has such a field (`ladder_status`, `status: skipped`, `status:
+not-applicable`, `measured` beside `source` and `reason`).
+
 ## CI has been RED on every commit for days — one test, and it was never about the changes
 
 Checked CI status instead of assuming, and found `conclusion: failure` on **every** recent commit —
