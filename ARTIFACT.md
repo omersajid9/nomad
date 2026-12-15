@@ -90,9 +90,10 @@ $ uv run ruff check . && uv run ruff format --check .
 All checks passed!
 265 files already formatted            # .py AND .md: ruff formats python blocks inside markdown
                                        # Verified in a clean clone at ba77b36, not just this tree.
-                                       # It rises as files land (241 at 7b32b46, eight commits
-                                       # earlier) -- the count is not a result, `All checks
-                                       # passed!` is. Do not treat it as a constant.
+                                       # It rises by exactly 3 per GPU session landed (each adds
+                                       # REPORT.md, baselines.md, qkv_baselines.md) -- 241 at
+                                       # 7b32b46, 265 at ba77b36. The count is not a result;
+                                       # `All checks passed!` is. Never treat it as a constant.
 
 $ uv run pytest -m "not gpu and not nki" -q
 562 passed, 92 deselected in 211.54s   # BOTH counts rise as tracks land -- see the caution below

@@ -1332,6 +1332,67 @@ def _admission_path_is_fail_closed() -> dict[str, object]:
     }
 
 
+def _occupancy_is_absent_not_guessed() -> dict[str, object]:
+    """Sec.6 and the Limitations appendix: the ``occupancy_hint: 774`` bug, and that it is FIXED.
+
+    This entry was UNCHECKABLE and the paper had gone stale behind it in the WORST direction for a
+    paper about honesty -- it confessed a defect as "a live bug" that had already been repaired, so
+    a reader checking our own confession would find it false. Running ``nomad cost`` on a fresh
+    ``trn2`` workspace reports ``occupancy_hint: null``.
+
+    The arithmetic is pinned because the paper quotes it: 29360128 (SBUF capacity, ``trn2.yaml``)
+    over 37888 (the region's scratch footprint) floors to 774. Both operands are still live -- the
+    footprint is still REPORTED, correctly, because a footprint is a footprint fact -- so the check
+    confirms the ratio is still computable and still not reported.
+
+    THE BLAST-RADIUS FACT IS THE ONE WORTH PINNING. The paper told readers to discount every
+    ``trn2`` cost-model figure. ``occupancy_hint`` has no consumer anywhere in ``src/``: it is a
+    reported field, never passed to ``constructs``, which is what computes the rollup. So no time
+    estimate could have carried it and the remedy was broader than the defect. That is a structural
+    property a refactor could quietly undo by wiring occupancy into the estimate, which is exactly
+    when someone would need to re-read this paragraph.
+    """
+    model = (ROOT / "src/nomad/cost/model.py").read_text(encoding="utf-8")
+    spec = (ROOT / "src/nomad/devices/trn2.yaml").read_text(encoding="utf-8")
+    tree = ast.parse(model)
+    occupancy = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_occupancy"
+    )
+    body = ast.get_source_segment(model, occupancy) or ""
+    guard = body.index("return None")
+    ratio = body.index("capacity_bytes //")
+    consumers = [
+        path
+        for path in (ROOT / "src/nomad").rglob("*.py")
+        if "occupancy_hint" in path.read_text(encoding="utf-8")
+    ]
+    return {
+        "the quoted ratio still floors to the published figure": 29360128 // 37888,
+        "trn2.yaml still omits workers_per_unit_max on purpose": (
+            "workers_per_unit_max" in spec and "workers_per_unit_max:" not in spec
+        ),
+        "absence returns null BEFORE any capacity ratio is formed": guard < ratio,
+        "the whole repo reports occupancy_hint in exactly one place": len(consumers),
+        "that place is the cost model, so nothing consumes it": [p.name for p in consumers],
+        "constructs() -- which computes the rollup -- is not given it": (
+            "occupancy"
+            not in (
+                ast.get_source_segment(
+                    model,
+                    next(
+                        n
+                        for n in ast.walk(tree)
+                        if isinstance(n, ast.FunctionDef) and n.name == "constructs"
+                    ),
+                )
+                or ""
+            )
+        ),
+    }
+
+
 def _fused_g4_floor_on_silicon() -> dict[str, object]:
     """Sec.3 and Sec.5.2: the derived G4 floor as the GPU measured it. Was UNCHECKABLE for no good
     reason -- the evidence is a COMMITTED log, so the figures are as frozen as any CSV here; the
@@ -4435,6 +4496,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.3",
     ),
     (
+        "the occupancy_hint 774 bug is FIXED: absence returns null, and the field has no consumer",
+        _occupancy_is_absent_not_guessed,
+        {
+            "the quoted ratio still floors to the published figure": 774,
+            "trn2.yaml still omits workers_per_unit_max on purpose": True,
+            "absence returns null BEFORE any capacity ratio is formed": True,
+            "the whole repo reports occupancy_hint in exactly one place": 1,
+            "that place is the cost model, so nothing consumes it": ["model.py"],
+            "constructs() -- which computes the rollup -- is not given it": True,
+        },
+        "Sec.6",
+    ),
+    (
         "the derived G4 floor on silicon: 0.125 is 0.36 of a 0.34662 bound, so it was not fitted",
         _fused_g4_floor_on_silicon,
         {
@@ -4947,10 +5021,6 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "s/^\\( *\\)sm86:$/\\1default:/' <b>/kernels/qkv_proj.pkir.yaml ; "
         "for w in <a> <b>; do nomad check $w --upto G3; done ; "
         "sha256sum <a>/lowered/qkv_proj.cu <b>/lowered/qkv_proj.cu",
-    ),
-    (
-        "trn2 occupancy_hint 774 == floor(29360128 / 37888)  [the Sec.6 self-reported bug]",
-        "nomad cost <trn2-ws> --group qkv_proj",
     ),
     (
         # ONLY the test count is a paper figure (Sec.A at `covered by 37 unit tests`); the line

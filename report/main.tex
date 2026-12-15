@@ -246,7 +246,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{167 figures, all matching} --- with a further 20 listed in its \code{UNCHECKABLE} table.
+--- \textbf{168 figures, all matching} --- with a further 19 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -460,10 +460,12 @@ reject \emph{before} execution, not for what execution feedback supplies.
 
 Every limitation is named here and discussed in full in Appendix~\ref{sec:limitsfull}.
 
-\textbf{We broke our own rule once.} \S\ref{sec:honesty} requires \code{occupancy\_hint: null} when a
-device declares none of the terms occupancy needs; \code{nomad cost} on a \code{trn2} workspace
-reports \textbf{774}. A live bug in \code{cost/model.py}: discount every \code{trn2} cost-model
-figure, though not \S\ref{sec:portability}'s G5 numbers, measured on the device.
+\textbf{We broke our own rule once, and have since fixed it.} \S\ref{sec:honesty} requires
+\code{occupancy\_hint: null} when a device declares none of the terms occupancy needs; \code{nomad
+cost} on a \code{trn2} workspace reported \textbf{774}, a footprint ratio dressed as a residency. It
+reports \code{null} now, pinned by assertion. The field has \emph{no consumer} --- it never reached
+the rollup --- so no timing figure here was ever affected, which makes our own earlier instruction to
+discount every \code{trn2} cost-model figure wider than the defect deserved.
 
 \textbf{Scope.} The fused block does not exist end to end: as scaffolded it is still rejected at
 \textbf{G2} by \code{V-EQUIV} and emits no code; at \code{D=1024} two timed regions are reproducibly
@@ -1760,14 +1762,24 @@ the ``best admitted snapshot, not the last state'' rule. Three seeds per
 \code{occupancy\_hint: null} when a device declares none of the terms occupancy needs.
 \code{trn2.yaml} deliberately omits \code{workers\_per\_unit\_max}, stating in a comment that the
 cost model must emit \code{null}. It does not: \code{nomad cost} on a \code{trn2} workspace
-reports \code{occupancy\_hint: 774}, which is
+reported \code{occupancy\_hint: 774}, which is
 $\lfloor 29{,}360{,}128 / 37{,}888 \rfloor$ --- the SBUF capacity divided by the region's scratch
 footprint. Trainium has no SM-style residency of multiple blocks per core, so the quantity is
-meaningless there. The number is derived, not measured, and it is exactly the kind of
-silently-defaulted constant this paper argues against. It is a live bug in
-\code{cost/model.py}, not a result, and every \code{trn2} cost-model figure in this paper should be
-read with it discounted. It does \emph{not} affect \S\ref{sec:portability}'s G5 numbers, which are
-now measured on the device rather than produced by that model.
+meaningless there. The number was derived, not measured, and it is exactly the kind of
+silently-defaulted constant this paper argues against. A \emph{portable} document is what surfaced
+it, because its \code{tier: scratch} resolves onto SBUF where the legacy \code{tier: shared} does
+not resolve at all --- so the portability the paper argues for is also what exposed the defect.
+
+\textbf{It is fixed, and the fix is the rule rather than a patch.} \code{\_occupancy} returns
+\code{null} the moment \code{workers\_per\_unit\_max} is absent, before any capacity ratio is
+formed, so absence propagates instead of defaulting; two assertions pin \code{null} for both the
+portable and the fused \code{trn2} regions. The footprint it was built from is still reported --
+\code{tier\_bytes} is \code{\{sbuf: 37{,}888, psum: 16{,}384\}} -- because a footprint \emph{is} a
+footprint fact. \textbf{We also overstated the blast radius.} The earlier text told a reader to
+discount every \code{trn2} cost-model figure. \code{occupancy\_hint} has no consumer anywhere in
+\code{src/}: it is not passed to \code{constructs}, which computes the rollup, so no time estimate
+could have carried it. The confession was right and the remedy we prescribed for it was too broad,
+which is its own small lesson about reporting a defect before tracing its reach.
 
 \paragraph{Scope not reached.} The fused attention block does not exist end to end, and its two
 halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by

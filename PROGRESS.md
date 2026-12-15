@@ -45,6 +45,33 @@ stale figure can hide under a green run. Two items cleared, one of them a real d
   carried (`norm_gemm_atol` takes inputs only, scales in `w` and `g`, invariant in `x`) are asserted
   in `tests/unit/test_fused_difftest.py:272-306`, and the "do not restore the CPU figure" warning
   now lives in the check's own docstring.
+### The paper confessed a bug that was already fixed
+
+The worst direction for a paper about honesty: §6 and the Limitations appendix both called the
+`occupancy_hint: 774` defect **"a live bug in `cost/model.py`"**. It is not. A reader checking our
+own confession would have found it false.
+
+- **`nomad cost` on a fresh `trn2` workspace reports `occupancy_hint: null`.** Ran it to be sure.
+  `_occupancy` returns `null` the moment `workers_per_unit_max` is absent, *before* any capacity
+  ratio is formed — absence propagates instead of defaulting, which is the contract §7 rule.
+- **Pinned by assertion already:** `test_cost_constructs.py:269-270` asserts `null` for both the
+  portable and the fused `trn2` region, and its docstring describes the 774 in the past tense.
+- **The footprint is still reported** (`tier_bytes = {sbuf: 37,888, psum: 16,384}`) — correctly,
+  because a footprint *is* a footprint fact. Only the residency claim was fabricated.
+- **A portable document is what surfaced the bug**, because `tier: scratch` resolves onto SBUF where
+  the legacy `tier: shared` does not resolve at all. The portability the paper argues for is what
+  exposed the defect — that is now in the appendix, because it is the better story.
+- **We also overstated the blast radius, and that is in the paper too.** The old text told readers
+  to discount *every* `trn2` cost-model figure. `occupancy_hint` has **no consumer anywhere in
+  `src/`** — it is never passed to `constructs`, which computes the rollup — so no time estimate
+  could have carried it. Confession right, prescribed remedy too broad.
+- **No committed artifact was ever contaminated.** Every `774` under `experiments/` and `gpu/out/`
+  is an incidental digit substring in a timing value; none is an occupancy field. Checked.
+- **Now check #168**, so it cannot go stale again: the ratio still floors to 774, `trn2.yaml` still
+  omits the term on purpose, the null guard still precedes the ratio, and `occupancy_hint` still has
+  exactly one mention in `src/`. That last one fires if anyone wires occupancy into the estimate.
+- **UNCHECKABLE 20 → 19, checks 167 → 168.**
+
 ### The artifact told an evaluator to run a script that is not in the repository
 
 - **`ARTIFACT.md` pointed three times at `bash tmp/ci_gate.sh`, and `tmp/` is gitignored.** Same
