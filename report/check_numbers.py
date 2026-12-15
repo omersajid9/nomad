@@ -1332,6 +1332,46 @@ def _admission_path_is_fail_closed() -> dict[str, object]:
     }
 
 
+def _fused_g4_floor_on_silicon() -> dict[str, object]:
+    """Sec.3 and Sec.5.2: the derived G4 floor as the GPU measured it. Was UNCHECKABLE for no good
+    reason -- the evidence is a COMMITTED log, so the figures are as frozen as any CSV here; the
+    script just was not reading it. Parsed from the one dict the run printed.
+
+    The number that carries the argument is the RATIO, not the floor. 0.125 of a 0.34662 bound is
+    0.36 of it, and a constant picked to go green would have sat just above 1.0 of it. That is what
+    makes this an anti-fitting argument rather than a tolerance that happens to pass, so the ratio
+    is pinned here as its own entry instead of being left for a reader to divide.
+
+    DELIBERATELY NOT PINNED: the CPU cost model's ~0.344 prediction, which the same log records.
+    The floor is operand-dependent, the two runs used different operands, and 12 draws at this shape
+    span 0.3328-0.3640 (stdev 2.4%), so two figures 0.76% apart is a third of one stdev -- it cannot
+    distinguish "the model is right" from "both drew from one distribution". The paper dropped that
+    corroboration on purpose; re-adding it here would smuggle it back in through the guard.
+    """
+    path = ROOT / "gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log"
+    line = next(ln for ln in path.read_text(encoding="utf-8").splitlines() if "atol_floor" in ln)
+    ev = ast.literal_eval(line[line.index("{") :])
+    row = ev["results"][0]
+    return {
+        "atol_floor, to the 5 significant figures the paper quotes": round(ev["atol_floor"], 5),
+        "max_abs_err": ev["max_abs_err"],
+        "max_abs_err as a fraction of the derived bound": round(
+            ev["max_abs_err"] / ev["atol_floor"], 2
+        ),
+        "elements that missed the old 2e-2 constant": ev["mismatched_at_the_old_2e-2_constant"],
+        "the worst |ref| among those": round(ev["max_abs_ref_among_those"], 3),
+        "rms |ref|": round(ev["rms_abs_ref"], 1),
+        "max |ref|": ev["max_abs_ref"],
+        "the shape binding, normalized axis included": row["shape"],
+        "at the derived floor the row passes with zero mismatches": (
+            row["ok"] is True and row["mismatched"] == 0
+        ),
+        "the floor is used, not merely computed: atol_used == atol_floor": (
+            ev["atol_used"] == ev["atol_floor"]
+        ),
+    }
+
+
 def _v_equiv_declared_incompleteness() -> dict[str, object]:
     """Sec.3 and Appendix: V-EQUIV's three incompletenesses, pinned as a SOURCE fact.
 
@@ -4395,6 +4435,23 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.3",
     ),
     (
+        "the derived G4 floor on silicon: 0.125 is 0.36 of a 0.34662 bound, so it was not fitted",
+        _fused_g4_floor_on_silicon,
+        {
+            "atol_floor, to the 5 significant figures the paper quotes": 0.34662,
+            "max_abs_err": 0.125,
+            "max_abs_err as a fraction of the derived bound": 0.36,
+            "elements that missed the old 2e-2 constant": 3,
+            "the worst |ref| among those": 0.282,
+            "rms |ref|": 31.3,
+            "max |ref|": 154.875,
+            "the shape binding, normalized axis included": "128x1024x1024x3072",
+            "at the derived floor the row passes with zero mismatches": True,
+            "the floor is used, not merely computed: atol_used == atol_floor": True,
+        },
+        "Sec.3",
+    ),
+    (
         "V-EQUIV declares three incompletenesses, and the opaque set includes max",
         _v_equiv_declared_incompleteness,
         {
@@ -4906,20 +4963,6 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "pytest tests/unit/test_lowering_fused.py -q",
     ),
     (
-        "the derived G4 floor confirmed on silicon: atol_floor 0.34661795, max_abs_err 0.125, "
-        "rms|ref| 31.3277, max|ref| 154.875, 3 elements missing the old 2e-2 at max|ref| 0.281982 "
-        "among them. The log also records a CPU model predicting ~0.344, and the paper NO LONGER "
-        "quotes the agreement, deliberately: the floor is operand-dependent, the two runs used "
-        "DIFFERENT operands, and 12 draws at this shape span 0.3328-0.3640 (stdev 2.4%). Two "
-        "figures 0.76% apart is a third of one stdev -- it cannot tell 'the CPU model is right' "
-        "from 'both "
-        "drew from the same distribution'. Do not restore it as corroboration. What carries the "
-        "anti-fitting argument is draw-independent: 0.125 is 0.36 of the bound, norm_gemm_atol() "
-        "takes inputs only, and the floor scales exactly in w and g while being exactly invariant "
-        "in x",
-        "gpu/out/20261215-031522-DESKTOP-B4P9GC3/fused-difftest-evidence.log ; docs/tolerances.md",
-    ),
-    (
         "Compute Sanitizer unavailable on the GPU box: 'Device not supported' under WSL2/WDDM, "
         "only /dev/dxg present, and the attach failure returns exit 0",
         "gpu/out/20261215-031003-DESKTOP-B4P9GC3/sanitizer-t1.log ; docs/blockers.md B3",
@@ -5088,6 +5131,22 @@ def main() -> int:
         failures.append(
             f"DRIFT  Sec.4's check count [Sec.4]: artifact says {len(CHECKS)}, "
             f"paper says {stated.group(1)}"
+        )
+
+    # The SAME sentence also states how many numbers this script declines to check, and that half
+    # was unguarded until an audit retired an entry by making it checkable -- which moves BOTH
+    # counts in opposite directions at once. An honesty claim that miscounts its own exceptions is
+    # worse than no claim, so the exception count is now covered on the same footing as the first.
+    declined = re.search(
+        r"with a further (\d+) listed in its \\code\{UNCHECKABLE\} table",
+        (ROOT / "report/main.tex").read_text(),
+    )
+    if declined is None:
+        failures.append("ERROR  Sec.4's 'a further N listed' clause is missing [Sec.4]")
+    elif int(declined.group(1)) != len(UNCHECKABLE):
+        failures.append(
+            f"DRIFT  Sec.4's UNCHECKABLE count [Sec.4]: artifact says {len(UNCHECKABLE)}, "
+            f"paper says {declined.group(1)}"
         )
 
     print()

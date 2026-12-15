@@ -29,6 +29,27 @@ stale figure can hide under a green run. Two items cleared, one of them a real d
 - **One stale figure in the aid itself**, same class as the earlier 840-vs-887: it recorded
   `test_verifier_equiv.py` as "42 passing tests"; it is **53**. The paper quotes no number there.
 
+### Then a second UNCHECKABLE entry turned out to be checkable all along
+
+- **The derived G4 floor on silicon is now check #167.** Its evidence is a **committed** log
+  (`gpu/out/20261215-031522-*/fused-difftest-evidence.log`) — as frozen as any CSV here. The script
+  simply was not reading it. Parsed now: `atol_floor` 0.34662, `max_abs_err` 0.125, 3 elements
+  missing the old 2e-2 at |ref| ≤ 0.282, rms|ref| 31.3, max|ref| 154.875, zero mismatches at the
+  derived floor, and `atol_used == atol_floor` (the floor is *used*, not merely computed).
+- **The ratio is pinned as its own entry**, because 0.125 being **0.36 of the bound** is what makes
+  this an anti-fitting argument — a constant picked to go green sits just above 1.0 of it.
+- **Deliberately still not pinned:** the CPU model's ~0.344 prediction in the same log. 12 draws at
+  this shape span 0.3328–0.3640 (stdev 2.4%), so two figures 0.76% apart is a third of one stdev.
+  The paper dropped that corroboration on purpose; the guard would have smuggled it back.
+- **UNCHECKABLE 21 → 20, checks 166 → 167.** Nothing was lost retiring it: the scaling facts it
+  carried (`norm_gemm_atol` takes inputs only, scales in `w` and `g`, invariant in `x`) are asserted
+  in `tests/unit/test_fused_difftest.py:272-306`, and the "do not restore the CPU figure" warning
+  now lives in the check's own docstring.
+- **And the audit found the hole it came through.** §4's sentence states *both* counts, and only the
+  first was guarded — retiring an entry moves the two in **opposite directions at once**, so a
+  silent miscount was one edit away. The exception count is now checked on the same footing, and
+  falsified: claiming 21 against 20 fails with `DRIFT ... artifact says 20, paper says 21`.
+
 ## Latest: the tightest number in the paper was a coincidence, and it is withdrawn
 
 - **`qkv` at `D=1024` was published as 0.8432–0.8465, "a 0.4% spread, the tightest reproducing
