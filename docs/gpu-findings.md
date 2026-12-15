@@ -1817,3 +1817,64 @@ archaeology rather than a lookup. That is the coordinator's rule from the same a
 count without its input digest is a number about an unknown document* — applied to a stage list.
 `gpu/run_gpu.sh` is not this track's file; the change is one line next to `git_head`, a sha256 of the
 script, and it is routed rather than made.
+
+## 13. The box is six hours behind us, and I twice reasoned as if it were not
+
+Session directories are named from the **box's** clock, which is **UTC−06:00** — every log on the box
+opens with a stamp like `# 2026-12-15T07:13:16-06:00`. Our commits are recorded in UTC. So the
+session named `075008` did not run at 07:50 "our" time; it ran at **13:50 UTC**, and a commit of ours
+timestamped 13:40 landed *ten minutes before it*, not six hours after.
+
+I got this wrong twice in one afternoon, in the same direction both times, and the second time it
+nearly produced a false bug report. Asking "which sessions could have had the `("layout",)` G4
+reference, committed 10:35?", I compared 10:35 against session names and concluded *none of them* —
+the newest session was `075008`. The ancestry check says **seventeen** of them had it, from `045008`
+onward. Then, finding that `071008`'s `blkall` stage failed with `has no graph.yaml/plan.yaml`, I
+concluded that the runner's own explanation of that failure could not be right, because the commit
+it credits was already in `071008`'s tree by six hours. It was not in its tree at all.
+
+**The rule: never compare a session name to a rendered commit time.** Two reasons, and the second is
+the one that bites even after you learn the first:
+
+1. The two clocks are six hours apart.
+2. `git log --date=format:...` renders in the **author's** timezone, and on this project that is
+   *not constant* — 17 of the 28 timestamped sessions name a head commit rendered `+00:00` and 11
+   name one rendered `-06:00`. Two of our own commits are therefore not comparable to each other by
+   their printed digits either.
+
+The instrument that needs no clock is `git merge-base --is-ancestor <commit> <session's git_head>`.
+It is the only one of the three methods used on this track that has never given a wrong answer, and
+it reproduced the `b720aeb` flip point (present in `075008` and in no earlier session) independently
+of the `git_head`-string comparison that first found it.
+
+**Compared as instants rather than as digits, the clocks agree perfectly and say something useful.**
+Across all 28 sessions with both an `env.json` and a timestamped log, the session started **after**
+the commit it names, every time, by between **0.6 minutes** (`031522`) and **8.9** (`023650`), median
+**4.74**. There is not one inversion in 28 tries. That is a tight, consistent pull-then-run loop, and it means a session's
+`git_head` can be trusted as a statement about the tree that ran — which is the premise every table
+in this file rests on, and which had not actually been checked until now.
+
+It also dates the one stage failure this track could not previously explain. `071008`'s `blkall` log
+line is stamped `07:14:15-06:00` = 13:14:15 UTC. The commit that introduced the `block_all()` wrapper
+with its missing `init` — `63e8d58`, not the commit a `git log -S` pickaxe first suggested — is
+stamped **13:16:10 UTC**. The stage failed **one minute and fifty-five seconds** before the fix
+existed. Every `blkall` since (`072005`, `073006`, `074007`, `075008`) has it and all four report
+`ok`.
+
+**And the pickaxe deserves its own line, because it is the same trap in a new costume.** `git log -S`
+finds a *string*, not a construct. Searching for the `init attention_block ... --start unfused` line
+returned `18e6bd7` as its earliest commit, which is an ancestor of `071008`'s head — apparently
+contradicting everything above. The string was there; it was in a **different function**. `-S` counts
+occurrences across the whole file and cannot tell you which block they are in. The check that
+settles it is to read the construct at the candidate commit: `git show <rev>:gpu/run_gpu.sh | grep -A6
+'^block_all()'` returns *nothing* at `071008`'s head, because the function did not exist yet. This is
+the fourth member of the family in §7b — grep answers a question about lines, `-S` answers a question
+about strings, and neither can answer a question about scope.
+
+**Postscript, same section, five minutes later.** The first draft of the paragraphs above said
+*nineteen* sessions, *29* sessions, and a *17/12* split. The real figures are **seventeen**, **28**
+and **17/11**: I counted rows off a table on screen instead of asking the script that had just
+printed it, in a section whose entire subject is reasoning from the wrong instrument. All three are
+hand-tallies. That keeps this track's record exactly where it has been all day — **every correction
+so far has been to a number I counted, and none to a number I read out of an artifact** — and it is
+the reason the tables in this file carry their own denominators as rows rather than as prose.

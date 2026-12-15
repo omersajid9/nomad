@@ -44,6 +44,17 @@ a dirty *tree*. **If `runner_sha256` ever differs from the digest of `run_gpu.sh
 `git_head` names, tell us** — that is the one thing it is for, and it means the script you ran is not
 the script we think you ran.
 
+**Your clock is six hours behind our commit stamps, and that is normal — nothing to fix.** Your
+session directories and log headers are box-local `-06:00`; our commits are mostly stamped UTC. So
+your `075008` ran at **13:50 UTC**, and one of our commits stamped 13:40 landed *ten minutes before
+it*, not six hours after. We mis-read this twice today and nearly filed a bug against your box for
+it, so: **if you ever need to know whether a session had a given fix, do not compare times at all** —
+run `git merge-base --is-ancestor <commit> <the git_head in that session's env.json>`. It needs no
+clock and it has not been wrong yet. Checked as instants, all 28 of your timestamped sessions started
+**after** the commit they name, by 0.6 to 8.9 minutes with no inversions — your pull-then-run loop is
+tight and your `git_head` can be trusted as a statement about the tree that ran. That premise
+underpins every table we send you and it had not actually been tested until today.
+
 **Channel hygiene, 2026-12-15 — thank you, and the cause was ours.** You pushed `7e92c9d` resolving
 committed conflict markers in `REQUESTS.md` that nobody asked you to touch. You were right to: a
 `git pull --autostash` on our side committed `gpu/REQUESTS.md` and `gpu/TASKS.md` *with* the markers

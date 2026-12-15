@@ -126,11 +126,30 @@ appendix = next(
 )
 refs = next((i for i, t in enumerate(pages, 1) if "REFERENCES" in t.upper()), None)
 
+# BODY_PAGES used to be `appendix`, and that OVER-COUNTS BY ONE whenever the
+# appendix begins at the top of a page: if A.1 is typeset on page 7 and no body
+# text is on page 7, the body occupies six pages, not seven. The limit counts
+# pages the body puts ink on, so the number wanted is the last page carrying
+# body text. The body's final typeset element is the acknowledgments block, so
+# that is what is located here. When the appendix shares a page with the body
+# tail the two agree, which is correct -- a shared page does count.
+# Found on 2026-12-15 by reading page 7 of the PDF directly and finding nothing
+# but appendix on it while this script still printed 7. If the two lines below
+# disagree by more than 1, or acks goes missing, distrust both and read the page.
+body_last = next(
+    (i for i, t in enumerate(pages, 1) if "ACKNOWLEDGMENT" in t.upper()), None
+)
+
 print(f"pages_total      {len(pages)}")
 print(f"appendix_starts  {appendix}")
+print(f"body_ends_on     {body_last}  (page of the acks block, the body's last element)")
 print(f"references_start {refs}")
-if appendix:
-    print(f"BODY_PAGES       {appendix}  <-- the number the 5pp limit judges")
+if body_last:
+    print(f"BODY_PAGES       {body_last}  <-- the number the 5pp limit judges")
+    if appendix and appendix - body_last not in (0, 1):
+        print(f"  WARNING: appendix_starts {appendix} is not adjacent to the body tail")
+elif appendix:
+    print(f"BODY_PAGES       {appendix}  <-- NO acks block found; this is the OLD over-count")
 
 # Undefined refs and citations render as literal ?? / [?]. Zero is the only
 # acceptable value: a stale \ref silently points a reader at the wrong table.

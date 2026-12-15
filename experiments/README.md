@@ -664,8 +664,9 @@ every binding to a covering document, there is no "other" binding to refuse, and
 its own binding by construction.** The flattener's `blk*` glob matches both names, and the old
 `blk<digits>` rule gave `blkall` an empty `d_pinned`, which compares unequal to every declared `D`
 and would have silently marked all twelve of its rows off-binding — zeroing the one tally this file
-exists to protect. Caught before it fired: `071008` failed `blkall` at `init` so no directory
-existed, and **`072005` is the next successful sweep and did produce one** — the column was in place
+exists to protect. Caught before it fired: `071008` failed `blkall` for want of an `init` — at
+that commit the stage called `block_g4.py` straight from `stage` and nothing created the workspace at
+all, so the failure was *no* `init` rather than a failing one, and no directory existed — and **`072005` is the next successful sweep and did produce one** — the column was in place
 first, and the twelve rows it would have mislabelled are in this file labelled correctly. An
 unrecognised `blk*` name now writes a loud stderr line and leaves `own_binding` blank rather than
 inventing a verdict.
