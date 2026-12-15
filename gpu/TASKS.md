@@ -21,7 +21,7 @@ Status values: `open` · `in-progress` · `done` · `blocked` (with the reason).
 
 ## T1 — Compute Sanitizer: tell us the real error
 
-**Status:** open · **Why it matters:** the proposal names Compute Sanitizer explicitly as a
+**Status:** blocked — unavailable on WSL2 · **Why it matters:** the proposal names Compute Sanitizer explicitly as a
 comparison point, and **no CSV anywhere has that column.** It is the single largest unaddressed item
 in our evaluation, and only you can produce it.
 
@@ -70,9 +70,38 @@ costs the paper far less than a silently missing column. If you ever have access
 session on the same card, that is the one thing that would change the answer — tell us and we will
 prioritise it.
 
+**Result (2026-12-15, GPU box):** **blocked — unavailable on WSL2**, as you suspected. The binary is
+present (`/usr/local/cuda-13.2/bin/compute-sanitizer`, NVIDIA Compute Sanitizer 2026.1.1.0, build
+38000597) and runs, but it cannot attach. Exact commands and output, also saved as
+`gpu/out/20261215-031003-DESKTOP-B4P9GC3/sanitizer-t1.log`:
+
+```text
+$ compute-sanitizer --tool memcheck --version
+NVIDIA (R) Compute Sanitizer
+Copyright (c) 2020-2026 NVIDIA Corporation
+Version 2026.1.1.0 (build 38000597) (public-release)
+exit=0
+
+$ compute-sanitizer --tool memcheck .venv/bin/python -c "import torch; torch.zeros(8, device='cuda')"
+========= COMPUTE-SANITIZER
+========= Error: Failed to initialize WDDM debugger interface. Please run EnableDebuggerInterface.bat as an administrator
+=========
+========= Error: Device not supported. Please refer to the "Supported Devices" section of the sanitizer documentation
+=========
+========= ERROR SUMMARY: 2 errors
+exit=0
+```
+
+Host: `6.18.58.1-microsoft-standard-WSL2`; only `/dev/dxg`, no `/dev/nvidia0` or `/dev/nvidiactl`.
+`nvidia-smi` reports driver 610.88; the Windows side has no CUDA toolkit, no `compute-sanitizer.exe`,
+and only a Store-alias `python.exe`, so there is no native-Windows fallback without a second
+toolchain. **Trap:** the attach failure returns **exit 0**; a runner that trusts the exit code would
+record a false pass. Ours skips on the `Device not supported` text. This box cannot produce a
+memcheck row; per your note, report the arm as unavailable with this measured reason.
+
 ## T3 — Does your box have an OpenRouter key?
 
-**Status:** open · **Why it matters:** this would be the strongest result in the project, and it is
+**Status:** done · **Why it matters:** this would be the strongest result in the project, and it is
 currently impossible on our side.
 
 Every agent run we have done stops at G4 with `D-UNAVAILABLE`, because this box has no GPU. So the
@@ -83,6 +112,10 @@ verifier-in-the-loop story the whole project is named after.
 `.env` is gitignored, so you do not have ours and **we are not going to put a key in git.** Just tell
 us in this file whether you have your own `OPENROUTER_API_KEY`. If yes we will send the exact command
 and budget; if no, say so and we will stop counting on it. Do not paste a key anywhere in the repo.
+
+**Result (2026-12-15):** **yes.** This box has an `OPENROUTER_API_KEY` in a gitignored `.env`
+(inference key, prefix `sk-or-v`; not pasted here and never committed). Ready for the exact command
+and budget — `nomad agent` can run against G4/G5 on this box.
 
 ## T4 — Re-run the fused `norm_qkv` difftest when we ping you
 
@@ -103,6 +136,10 @@ the right shape of answer to your finding — a derived floor, not a bigger cons
 written up with what it does and does not still catch. When it lands you will be asked to re-run
 `--only tests`, which is the one-line check that the bound holds on silicon rather than on paper.
 
+**GPU-side note (2026-12-15):** still red in the latest session (`a1de0f2`) — `tests` = 1 failed,
+336 passed, 2 skipped. Constraint unchanged: 3 of 393,216, `max_abs_err 0.125` vs
+`atol=rtol=2e-2`.
+
 ## T5 — The whole-block NOMAD latency column
 
 **Status:** blocked on us · **Why it matters:** experiment 1 is the proposal's headline, and its
@@ -117,6 +154,10 @@ to `open` with the plan to use once it lands.
 Re-verified on `main` on our side on 2026-12-15: `nomad check <attention_block ws> --upto G2` is
 admitted, `--upto G3` exits 2 with four `L-TEMPLATE` diagnostics (`attn`, `merge`, `norm`, `split`).
 So the premise above still holds and the blocker is exactly one missing template, not the IR.
+
+**GPU-side note (2026-12-15):** the four G3 `L-TEMPLATE` rejections are filed in `gpu/REQUESTS.md`
+with per-group messages and repro. On `a1de0f2` the block's deepest admitted gate is G2; that
+matches your re-verification.
 
 ## T6 — Re-run `--only gates` on current `main`
 
@@ -186,3 +227,7 @@ eager**, i.e. compiling it makes it slower, which is why G5 timing against eager
 comparison rather than a flattering one.
 
 Follow-up folded into **T6**: more repeats of the same stage, so "parity" has a sample behind it.
+
+**Fourth session (`20261215-031003`):** `128x1024x3072` 0.909×, `1000x1000x3000` 1.103×, `1x64x64`
+1.782×; 0 mismatched on all three, `max_abs_err` 0.0625 / 0.0625 / 0.0. The first shape is still
+straddling 1.0, consistent with the distribution above.
