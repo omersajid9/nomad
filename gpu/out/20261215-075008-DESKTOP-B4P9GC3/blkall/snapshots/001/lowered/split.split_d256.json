@@ -1,0 +1,32 @@
+{
+  "unguarded_reads": [],
+  "tile": [
+    64,
+    1,
+    32
+  ],
+  "workers": 1,
+  "threads": 32,
+  "shared_bytes": 5120,
+  "group": "split",
+  "document": "kernels/split_d256.pkir.yaml",
+  "backend": "cuda",
+  "kernel": "split",
+  "module": "nomad_split_0e52bd4cc453",
+  "source": "lowered/split.split_d256.cu",
+  "binary": "lowered/split.split_d256.ptx",
+  "compiled": false,
+  "compile_error": null,
+  "binary_error": null,
+  "provenance": {
+    "backend": "cuda",
+    "toolchain": "nvcc",
+    "execution": "device"
+  },
+  "ptx": "lowered/split.split_d256.ptx",
+  "ptx_error": null,
+  "cuda_cflags": [
+    "-O3",
+    "-gencode=arch=compute_86,code=sm_86"
+  ]
+}
