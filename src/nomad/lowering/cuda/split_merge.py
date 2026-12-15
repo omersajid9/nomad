@@ -126,10 +126,11 @@ def _tensor_of(ref: Any, pointer: str) -> str:
 def _model_dim(head_dim: str, heads: str) -> str | None:
     """The `D` of a head dimension written `D / H`, so an `assume` over `D` can be checked.
 
-    `D` is not an extent of any tensor this region's host entry receives, but `D == H * Dh` holds by
-    the same `D % H == 0` the graph declares, so the host can bind it. Returns `None` when the head
-    dimension is not that shape (a literal, say), in which case no name is bound and an `assume`
-    naming it is reported rather than dropped.
+    `D` is not an extent of any tensor this region's host entry receives, but the flattened tensor's
+    column count is `parts * D`, so the host binds it from there and a predicate like `D % H == 0`
+    becomes a real check on the input rather than a tautology. Returns `None` when the head dimension
+    is not that shape (a literal, say), in which case no name is bound and an `assume` naming it is
+    reported rather than dropped.
     """
     try:
         node = ast.parse(head_dim, mode="eval").body
@@ -140,6 +141,29 @@ def _model_dim(head_dim: str, heads: str) -> str | None:
             denominator == heads
         ):
             return dim
+    return None
+
+
+def _declared_parts(cols: str, model_dim: str | None) -> int | None:
+    """The `parts` of a flattened column count written `D` or `parts * D`, else `None`.
+
+    Cross-checks the declared shape against the body: a `qkv[B*S, 3*D]` whose body carries two
+    `copy` pairs covers only two thirds of its own tensor, and that is a region defect rather than
+    something to discover at runtime.
+    """
+    if model_dim is None:
+        return None
+    try:
+        node = ast.parse(cols, mode="eval").body
+    except SyntaxError:
+        return None
+    match node:
+        case ast.Name(id=name) if name == model_dim:
+            return 1
+        case ast.BinOp(
+            left=ast.Constant(value=int() as parts), op=ast.Mult(), right=ast.Name(id=name)
+        ) if name == model_dim and not isinstance(parts, bool):
+            return parts
     return None
 
 
@@ -231,10 +255,19 @@ def match(doc: Mapping, target: CudaTarget = SM86) -> LayoutRegion:
     produced = heads if to_heads else (flat,)
     for name in produced:
         _expect(tensors[name].get("out") is True, f"/tensors/{name}/out", "a written tensor")
+    flat_shape = [str(d) for d in tensors[flat]["shape"]]
     _expect(
-        len(tensors[flat]["shape"]) == 2,
+        len(flat_shape) == 2 and _flat(flat_shape[0]) == _flat(f"{batch} * {seq}"),
         f"/tensors/{flat}/shape",
-        "the flattened tensor is [B*S, parts*D]",
+        f"the flattened tensor is [{batch} * {seq}, parts * D]",
+    )
+    model_dim = _model_dim(head_dim, n_heads)
+    declared_parts = _declared_parts(flat_shape[1], model_dim)
+    _expect(
+        declared_parts in (None, len(heads)),
+        f"/tensors/{flat}/shape/1",
+        f"the body carries {len(heads)} `copy` pair(s) but {flat} declares {declared_parts} part(s) "
+        f"of {model_dim}; the region would cover only part of its own tensor",
     )
 
     # Slices: the template realizes the canonical index maps only, built from the document's own

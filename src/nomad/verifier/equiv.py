@@ -462,7 +462,9 @@ class _Interpreter:
         text = text.strip()
         if "[" not in text:
             owner, bound = self._extents(text, env)
-            return _Rect(owner, text, None, (0,) * len(bound), bound, bound, text)
+            return _Rect.make(
+                owner, text, self._bare_stages(text), (0,) * len(bound), bound, bound, text
+            )
         try:
             part = parse_slice(text)
         except ExprError as exc:
@@ -475,7 +477,7 @@ class _Interpreter:
             index = text.split("[", 1)[1].rsplit("]", 1)[0]
             trip = self._int(index, env, f"{what} stage index")
             stage = trip % int(buffer.stages)
-            return _Rect(owner, part.name, stage, (0,) * len(bound), bound, bound, text)
+            return _Rect.make(owner, part.name, (stage,), (0,) * len(bound), bound, bound, text)
         if len(part.ranges) != len(bound):
             raise Skip(f"{what} {text!r} has rank {len(part.ranges)} against extents {list(bound)}")
         starts: list[int] = []
@@ -489,38 +491,49 @@ class _Interpreter:
                 raise Skip(f"{what} {text!r} has an empty range at this instance")
             starts.append(lo)
             extents.append(hi - lo)
-        return _Rect(owner, part.name, None, tuple(starts), tuple(extents), bound, text)
+        return _Rect.make(
+            owner,
+            part.name,
+            self._bare_stages(part.name),
+            tuple(starts),
+            tuple(extents),
+            bound,
+            text,
+        )
 
     # -- element access ----------------------------------------------------------------------
 
-    def _stages(self, rect: _Rect) -> list[int | None]:
-        if rect.stage is not None:
-            return [rect.stage]
-        buffer = self.doc.buffers.get(rect.name)
+    def _bare_stages(self, name: str) -> tuple[int | None, ...]:
+        """Every stage a reference without a stage index touches (`fill A` fills all of them)."""
+
+        buffer = self.doc.buffers.get(name)
         if buffer is not None and buffer.stages:
-            return list(range(int(buffer.stages)))
-        return [None]
+            return tuple(range(int(buffer.stages)))
+        return (None,)
 
     def read(self, rect: _Rect, index: tuple[int, ...], *, pad: bool, what: str) -> Expr:
-        self.alg.visit()
-        globally = tuple(start + offset for start, offset in zip(rect.start, index, strict=True))
-        if any(
-            value < 0 or value >= size for value, size in zip(globally, rect.bound, strict=True)
-        ):
-            if pad:
-                return ZERO_EXPR  # `pad: zero`: out-of-extent source elements read as zero
-            raise Skip(
-                f"{what} reads {rect.name}{list(globally)} outside its extent {list(rect.bound)} "
-                f"and the step declares no `pad: zero`"
+        if rect.direct:
+            globally = index
+        else:
+            globally = tuple(
+                start + offset for start, offset in zip(rect.start, index, strict=True)
             )
+            if any(
+                value < 0 or value >= size for value, size in zip(globally, rect.bound, strict=True)
+            ):
+                if pad:
+                    return ZERO_EXPR  # `pad: zero`: out-of-extent elements read as zero
+                raise Skip(
+                    f"{what} reads {rect.name}{list(globally)} outside its extent "
+                    f"{list(rect.bound)} and the step declares no `pad: zero`"
+                )
         if rect.owner == "tensor":
             if self.doc.tensors[rect.name].out:
                 raise Skip(f"{what} reads the region's own output tensor {rect.name!r}")
             return self.alg.element(rect.name, globally)
-        stages = self._stages(rect)
-        if len(stages) != 1:
+        if len(rect.stages) != 1:
             raise Skip(f"{what} reads staged buffer {rect.name!r} without naming a stage")
-        cell = self.buffers.get((rect.name, stages[0]), {}).get(globally)
+        cell = self.buffers.get((rect.name, rect.stages[0]), {}).get(globally)
         if cell is None:
             raise Skip(
                 f"{what} reads {rect.name}{list(globally)} before any step in the region writes it"
@@ -537,21 +550,25 @@ class _Interpreter:
         what: str,
         path: tuple[Any, ...],
     ) -> None:
-        self.alg.visit()
-        globally = tuple(start + offset for start, offset in zip(rect.start, index, strict=True))
-        if any(
-            value_ < 0 or value_ >= size for value_, size in zip(globally, rect.bound, strict=True)
-        ):
-            if masked:
-                return  # `mask: true`: the store is predicated on the destination extent
-            raise Skip(
-                f"{what} writes {rect.name}{list(globally)} outside its extent "
-                f"{list(rect.bound)} and the step declares no `mask: true`"
+        if rect.direct:
+            globally = index
+        else:
+            globally = tuple(
+                start + offset for start, offset in zip(rect.start, index, strict=True)
             )
+            if any(
+                place < 0 or place >= size for place, size in zip(globally, rect.bound, strict=True)
+            ):
+                if masked:
+                    return  # `mask: true`: the store is predicated on the destination extent
+                raise Skip(
+                    f"{what} writes {rect.name}{list(globally)} outside its extent "
+                    f"{list(rect.bound)} and the step declares no `mask: true`"
+                )
         if rect.owner == "tensor":
             self.stores.setdefault(rect.name, {})[globally] = (value, path)
             return
-        for stage in self._stages(rect):
+        for stage in rect.stages:
             self.buffers.setdefault((rect.name, stage), {})[globally] = value
 
     def _zip(self, rects: list[_Rect], what: str):
