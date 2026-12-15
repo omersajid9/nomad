@@ -51,7 +51,12 @@
   \def\_{\char95\relax\codebrk}#1}}
 % BOTH halves are needed, and this was established by removing each and re-rendering rather than by
 % argument. `\code`'s break points alone: 256 overfull hboxes, 114 of them >=10pt, worst 141pt.
-% Those break points PLUS this slack: 4 boxes, 1 distinct >=10pt at 14.6pt. An earlier comment here
+% Those break points PLUS this slack: 4 boxes, 1 distinct >=10pt at 14.6pt. That last residual is
+% now GONE -- the render is at 0 overfull hboxes at every severity. It was not fixed here: the two
+% survivors were a too-wide `tabular` (Table~\ref{tab:agent}, fixed with \footnotesize) and one
+% unbreakable `gpu/out/...` path, split into per-segment \code{} groups with \allowbreak between
+% them at its only use site. So the numbers below are still the right setting for this macro; they
+% simply are no longer the binding constraint. An earlier comment here
 % claimed the slack earned nothing -- that was wrong, and it was wrong because both knobs were
 % changed in the same render, so the surviving 800/1.5em was still carrying the result that got
 % attributed to the break points. Underfull hboxes are the price: 80 without, 206 with. Settled at
@@ -101,7 +106,7 @@ produced correct kernels in \textbf{5 of 6} against 0 of 6 ($p = 0.015$) and the
 \emph{none} of the seven mismatches shown it.
 
 The negatives are stated as such: the kernel-versus-graph ablation is a \textbf{null result} on both
-tasks we could run it on; the only defensible speedup is $1.109\times$ at one shape, the median of 33
+tasks we could run it on; the only defensible speedup is $1.108\times$ at one shape, the median of 36
 draws, with parity at another; one agent-authored kernel clears G4 at every binding and is
 1.6$\times$ \emph{slower} than eager; the attention block is admitted at G5 and timed on silicon, yet
 two of its timed regions are reproducibly slower than eager and there is no whole-block time at all;
@@ -146,7 +151,7 @@ stack versus tests-only, in which \emph{the two hosts disagree and the disagreem
 (\S\ref{sec:gatestudy}); and an \textbf{honesty discipline for missing device constants}, with the
 one place we violate it (\S\ref{sec:limits}).
 
-\paragraph{What this paper does not claim.} Exactly one measured speedup --- $1.109\times$ at one
+\paragraph{What this paper does not claim.} Exactly one measured speedup --- $1.108\times$ at one
 shape on one GPU, quoted to three digits with its draw count because at two it sits on a rounding
 boundary the next sweep will flip --- with parity at a second and launch overhead at a third, rather
 than a geomean over the three. No kernel-versus-graph result, no Trainium speedup, no sound
@@ -229,14 +234,14 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{158 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{161 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
 \textbf{Host A}, a \code{trn2.48xlarge} with 16 Neuron devices, has \textbf{no NVIDIA GPU}:
 \code{nvcc} exists, so G3 emits CUDA and PTX, but an \code{sm86} kernel reaches G4 and stops at
 \code{D-UNAVAILABLE}. Trainium itself is fully live here, on silicon. \textbf{Host B} is an RTX 3070
-(8.6, 46 SMs) under WSL2, with \emph{at least} 29 sessions curated into \code{experiments/*/on-gpu/}.
+(8.6, 46 SMs) under WSL2, with \emph{at least} 32 sessions curated into \code{experiments/*/on-gpu/}.
 \textbf{453 of the 559} curated rows name their \code{session} (5 of the 13 files carry the column),
 and \textbf{29 of the 30} sessions record a \code{git\_head}; the exception is \code{041620}, whose
 run predates the agent runner recording one --- the next agent session, \code{053444}, writes an
@@ -344,18 +349,18 @@ showing up inside a rejection. None is wrong.
 
 \textbf{We quote no block-wide speedup, and the reason is coverage rather than volatility alone.} The
 aggregate's coverage \emph{changes between sessions}, on a trajectory
-\textbf{8, 8, 8, 10, 12} --- 8 rows in the first three, 10 in \code{075008} after a timing-harness
-fix, and \textbf{all 12 in \code{133005}}, the first session to carry commit \code{786f8e3}, which
-gave \code{norm} a baseline. So two geomeans are comparable only at equal coverage. \textbf{For
-four sessions \code{norm} was timed at both bindings and contributed to none of them}, having no
-\code{torch} reference to divide by --- a region with a time but no baseline is excluded from a
-\emph{ratio} rather than unmeasured. That is now fixed in the tree and observed once: \code{norm}
-is compared 2 of 10 rows, \code{split} 4 of 10. Held to the four regions compared in every session, the
+\textbf{8, 8, 8, 10, 12, 12, 12} --- 8 rows in the first three, 10 in \code{075008} after a
+timing-harness fix, and \textbf{all 12 from \code{133005} onwards}, the first session to carry commit
+\code{786f8e3}, which gave \code{norm} a baseline. So two geomeans are comparable only at equal
+coverage. \textbf{For four sessions \code{norm} was timed at both bindings and contributed to none of
+them}, having no \code{torch} reference to divide by --- a region with a time but no baseline is
+excluded from a \emph{ratio} rather than unmeasured. That is now fixed in the tree and has held for
+the four sessions since: \code{norm} is compared 8 of 16 rows, \code{split} 10 of 16. Held to the four regions compared in every session, the
 \code{D=1024} geomean spans \textbf{0.87--1.03}.
 
-\textbf{What reproduces is one per-region negative.} Across all four sessions \code{qkv} at
-\code{D=1024} stays within \textbf{0.8432--0.8465} --- a 0.4\% spread, the tightest reproducing
-\emph{speedup} in this paper --- and \code{attn} stays below 1.0 at that binding in all four.
+\textbf{What reproduces is one per-region negative --- its sign, not its magnitude.} Across all
+eight block sessions \code{qkv} at \code{D=1024} stays below 1.0, spanning \textbf{0.8132--0.8542},
+and \code{attn} stays below 1.0 at that binding in all eight.
 \textbf{At the
 production binding two of the timed regions are reproducibly slower than eager, and they are the two
 compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there wins, in every
@@ -365,13 +370,15 @@ launch-overhead prediction measured rather than argued. \code{qkv} and \code{out
 \emph{through} the harness change that moved everything else --- a stronger form of reproducibility
 than four agreeing runs of an unchanged pipeline.
 
-\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.109$\times$}, the median of
-\textbf{33 draws from 29 sessions at 29 commits} at $1000\times1000\times3000$, observed range
+\textbf{For \code{qkv\_proj} the one speedup we will quote is 1.108$\times$}, the median of
+\textbf{36 draws from 32 sessions at 32 commits} at $1000\times1000\times3000$, observed range
 1.096--1.127. The quantifier is the result and the band is secondary: \emph{every} draw, from every
 session, is above 1.09. Three digits rather than two, because the median crossed the 1.10/1.11
 boundary when the sweep grew from 11 draws to 32, and a figure that flips on rounding is not one to
-lead with. At $128\times1024\times3072$ the kernel is at \emph{parity}, and the 1.36--2.08$\times$ at
-$1\times64\times64$ measures launch overhead. The regions are timed; the \emph{block} is not. There
+lead with --- though the third digit is now also the digit that moves, having gone 1.109 to 1.108 on
+a single arriving session, so read 1.10$\times$ and the quantifier rather than the third place. At
+$128\times1024\times3072$ the kernel is at \emph{parity}, and the 0.942--4.324$\times$ at
+$1\times64\times64$ measures launch overhead and nothing else. The regions are timed; the \emph{block} is not. There
 is still no \textbf{end-to-end} whole-block time anywhere, because the runner cannot assemble one
 callable from per-group lowered regions.
 
@@ -601,7 +608,7 @@ in this paper in which a difftest against real hardware ever ran \emph{inside} t
 with the 96-run matrix (Table~\ref{tab:agentcontrasts}): \code{max\_steps} and \code{target\_gate}
 differ.}
 \label{tab:agent}
-\small
+\footnotesize
 \begin{tabular}{@{}llll@{}}
 \toprule
 \code{gates} & adm. & deepest & G4 on hardware \\
@@ -829,6 +836,60 @@ version in the vendor's own tested lock needs a runtime library this host does n
 other public build needs a newer \code{glibc} than this host has, so the pairing is a property of
 the machine rather than a free choice.
 
+\paragraph{Most of that gap was the schedule, not the lowering: the inherited \code{sm86} tile costs
+46$\times$ on Trainium.} The region ships with \code{tile: \{m: 64, n: 64, k: 32\}}, and
+\code{examples/qkv\_proj\_trn2.pkir.yaml} states in its own header that those three integers were
+``inherited unchanged from the \code{sm86} document so the two are the same region, not two
+regions''. We had asserted that without ever measuring what the inherited schedule costs. We
+measured it: the same PKIR document, three integers changed, each arm taken to G5 through the same
+gate stack on silicon.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{$128\times1024\times3072$} & \multicolumn{2}{c}{$1000\times1000\times3000$} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+tile $m,n,k$ & trips & ms & trips & ms & \textmu s/trip \\
+\midrule
+64,\,64,\,32    &  3072 &  8.1963 & 24064 & 66.7960 & 2.67--2.78 \\
+128,\,128,\,32  &   768 &  2.0675 &  6144 & 17.8848 & 2.69--2.91 \\
+128,\,128,\,128 &   192 &  0.5289 &  1536 &  4.5076 & 2.76--2.94 \\
+128,\,512,\,128 &    48 &  0.1777 &   384 &  1.6970 & 3.70--4.42 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent \textbf{The cost is the inner-loop trip count, and nothing else.} With
+$\text{trips} = \lceil M/m\rceil\lceil N/n\rceil\lceil K/k\rceil$, the cost \emph{per trip} is
+constant to within 10\% --- \textbf{2.668--2.935\,\textmu s} --- across the six arms with
+$n\le512$, which span a \textbf{125$\times$} range in trip count and a 16$\times$ range in
+arithmetic per trip. A fixed per-trip cost with the arithmetic invisible underneath it is the
+signature of a kernel bound by \emph{instruction count}, not by FLOPs or bandwidth: at the shipped
+tile the kernel moves 25.17\,MB in 9.09\,ms, which is 2.77\,GB/s against this part's
+716\,GB/s. The per-trip figure rises only at $n=512$, and that is the result rather than an
+exception --- it is the first schedule under which a trip contains enough work to outweigh its own
+fixed cost. \textbf{Taking the tile to the hardware maximum is 46.1$\times$ and 39.4$\times$},
+leaving us 1.35$\times$ off torch eager at the first binding.
+
+\textbf{G4 is identical at every tile}: \code{mismatched: 0} in all twelve arms and exactly one
+\code{max\_abs\_err} per binding (0.0625 and $2.44\times10^{-4}$), unchanged by the schedule. That is
+the fact which makes this a statement about PKIR rather than about GEMM tuning. If accuracy moved
+with the tile, the tile would be part of what the region \emph{means} and the region/schedule split
+would be in question; it does not, so the schedule is a free parameter that the device gets to
+choose. \textbf{The \code{sm86} tile is legal, correct, and 46$\times$ slow here} --- which is the
+sharpest evidence in this paper for the separation \code{pkir-spec}~§1 already asserts, and it
+arrived as a refutation of our own header sentence rather than as a confirmation of our thesis.
+\emph{The portable artifact is the region; the schedule has to be re-chosen per device.}
+
+Two honesty notes. We do \textbf{not} retire \code{g5\_timing.csv}: it records the region as
+shipped, and deleting the slow measurement would delete the finding, so \S\ref{sec:limits} keeps the
+9.0936\,ms figure as the number our pipeline actually produced. And the tile does not close the
+second binding --- 1.6970\,ms is still 9.3$\times$ off torch, because the operand is re-read
+$\lceil M/128\rceil$ times and $m$ cannot exceed 128 (the stationary-operand limit), so
+\emph{no} tile value removes it. That residue needs a different loop nest, not a different document,
+and we did not attempt it.
+
 
 \subsection{Methodology in full}
 \label{sec:methodfull}
@@ -872,15 +933,15 @@ distinguishable).
 \paragraph{Host B, \code{sm86}.} An RTX 3070, compute capability 8.6, 46 SMs,
 \code{torch 2.15.0+cu132}, under WSL2. The runner records
 \code{matches\_sm86\_devicespec: true} --- i.e.\ the part the session measured is the part
-\code{sm86.yaml} describes --- and \emph{at least} 29 sessions are curated into
+\code{sm86.yaml} describes --- and \emph{at least} 32 sessions are curated into
 \code{experiments/*/on-gpu/}. We state that as a floor rather
 than a tally because the
 sweep is still running: the count was 7 when this section was first written, and every figure here
 that depends on it carries its own $n$. G0--G3 are host-independent, so a disagreement between an
 \code{on-gpu/} row and a Host A row \emph{at those gates} is a code difference, not a hardware one.
 \textbf{That provenance is carried by two differently named columns, and they corroborate each
-other:} \code{commit} in \code{qkv\_g4\_g5.csv} covers 29 sessions and \code{git\_head} in
-\code{compile\_sessions.csv} covers 25, and on the \textbf{25 sessions both describe they agree
+other:} \code{commit} in \code{qkv\_g4\_g5.csv} covers 32 sessions and \code{git\_head} in
+\code{compile\_sessions.csv} covers 28, and on the \textbf{28 sessions both describe they agree
 exactly --- 0 disagreements}, which is what makes the union a cross-check rather than a larger
 tally. Together they place \textbf{29 of the 30} sessions at \textbf{29 distinct commits}, one
 apiece; \code{041620} is the one session neither covers, as above. The three \code{on-gpu/}
@@ -1485,8 +1546,8 @@ agent-authored kernel passed G4 with 0 mismatched at all three bindings and is
 said slow. That is this paper's \emph{admitted $\neq$ good} caveat
 (\S\ref{sec:gates}) stated with a measurement instead of an argument, and it is the clearest reason
 in the project for G5 being a gate rather than a formality. It also puts \S\ref{sec:e1}'s one
-speedup in context: our hand-written \code{qkv\_proj} holds a median \textbf{1.109} at that binding
-across 33 draws, range 1.096--1.127, while the five agent-authored kernels that clear G4 span
+speedup in context: our hand-written \code{qkv\_proj} holds a median \textbf{1.108} at that binding
+across 36 draws, range 1.096--1.127, while the five agent-authored kernels that clear G4 span
 \textbf{0.591--1.088} --- two slower than eager (0.591, 0.958), two within 1.1\% of it (1.009,
 1.010), one at 1.088. The agent clears correctness and lands anywhere on performance. We name the
 five landing spots rather than counting how many are ``at parity'' because that phrase has no
@@ -1546,21 +1607,22 @@ now measured on the device rather than produced by that model.
 halves fail at opposite ends of the stack. As scaffolded it is now rejected at \textbf{G2} by
 \code{V-EQUIV} and emits no code at all; with the pinning edits all six regions lower and
 \textbf{every region is numerically correct at both bindings on \code{sm86}} --- 12 of 12
-region$\times$binding rows, 0 mismatched, in all four sessions that have run that stage
-(\code{072005}--\code{075008}), every one of them since the \code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
+region$\times$binding rows, 0 mismatched, in all eight sessions that have run that stage
+(\code{072005}--\code{150004}), every one of them since the \code{attn} repair landed. A \emph{per-binding} workspace is nevertheless \code{rejected} at G4 with
 \code{timing: null}, because it carries one document per region while the task declares two bindings,
 so every cross-binding row refuses by name; an \emph{all-bindings} workspace is admitted at G5 and
 its regions are timed on device (\S\ref{sec:e1}). The block's non-admission is therefore no longer
 the limitation; what replaces it sounds weaker and is better supported. \textbf{Two of the timed
-regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} holds
-0.8432--0.8465 across all four sessions that ran the stage, and \code{attn} stays below 1.0 at that
-binding in all four but ranges over 0.5574--0.8012, so its \emph{sign} reproduces and its magnitude
-does not. The reported aggregate reaches all 12 region$\times$binding rows in only one of five
+regions are reproducibly \emph{slower} than eager at the production binding} --- \code{qkv} stays
+below 1.0 in all eight sessions that ran the stage but ranges over 0.8132--0.8542, and \code{attn}
+stays below 1.0 in all eight but ranges over 0.5574--0.8012, so for both of them the \emph{sign}
+reproduces and the magnitude does not. The reported aggregate reaches all 12
+region$\times$binding rows in four of eight
 sessions, and its coverage
-changes between sessions (8, 8, 8, 10, 12), with the excluded rows biased in our favour \emph{in
-the first four}, where \code{norm} was timed every time and compared none --- the fifth session
-compares it, at 0.5395$\times$, so that bias argument is now scoped to the sessions it describes
-rather than asserted of the set; and there is still no
+changes between sessions (8, 8, 8, 10, 12, 12, 12), with the excluded rows biased in our favour
+\emph{in the first four}, where \code{norm} was timed every time and compared none --- the last
+four compare it, at 0.5029--0.6276$\times$, so that bias argument is now scoped to the sessions it
+describes rather than asserted of the set; and there is still no
 \emph{end-to-end}
 whole-block time at all,
 because the runner cannot assemble one callable from per-group regions. E4's kernel-versus-graph
@@ -1764,33 +1826,66 @@ and its reported geomean rises to \textbf{1.7427} from 1.17--1.29. \emph{That is
 the same quantity}, and reading it as one would be the claim shape \S\ref{sec:limits} forbids: it is
 a geomean over a \emph{different region set}. Held to the four regions timed in \emph{every} session,
 that run is unremarkable --- \code{D=1024} reads 1.0319 against 0.8682--1.0057 for the others, so the
-honest span is \textbf{0.87--1.03}. \textbf{\code{norm} has still never been \emph{compared} in any
-session, which is not the same as never measured:} it carries a device \code{kernel\_ms} in all eight
-of its rows (four sessions $\times$ two bindings, \code{timing\_measured: true}), reproducing to
-0.1399--0.1429\,ms at \code{D=1024} and 0.030586--0.030618\,ms at \code{D=256}. What it has never had
-is a \code{torch} reference, so it yields no ratio and enters no geomean. We previously wrote ``never
-timed'', which understated our own measurement: the gap is a missing \emph{baseline}, not a missing
-number. And
+honest span is \textbf{0.87--1.03}. \textbf{\code{norm} is now \emph{compared} in half the sessions, and was always \emph{measured} in
+all of them:} it carries a device \code{kernel\_ms} in all 16 of its rows (eight sessions $\times$
+two bindings, \code{timing\_measured: true}) and a \code{torch} reference in 8 of those 16, the ones
+from commit \code{786f8e3} onwards. Before that commit it yielded no ratio and entered no geomean.
+We previously wrote ``never timed'', which understated our own measurement --- the gap was a missing
+\emph{baseline}, not a missing number --- and then wrote ``never compared'', which outlived its own
+artifact by four sessions. \textbf{What the comparison shows is that \code{norm}'s volatility is the
+baseline's, not ours.} At \code{D=1024} our kernel spans 0.139837--0.142920\,ms, a spread of
+\textbf{2.2\%}, while \code{torch\_ms} spans 0.070472--0.089692\,ms, a spread of \textbf{27.3\%} ---
+an order of magnitude more --- so the four speedups (0.5029--0.6276$\times$) disagree with each other
+mostly because the reference moves. At \code{D=256} the kernel spans 0.030586--0.033625\,ms (9.9\%)
+against a baseline spanning 8.3\%. We quote those endpoints as the extent observed at the curation
+cutoff and not as bands: an earlier draft printed \code{D=256} as ``0.030586--0.030618'', a 0.1\%
+spread, which was four sessions of agreement and is now a 9.9\% one. And
 \code{split}, the newly-timed region, is the \emph{fastest} row in the table at $4.77\times$ --- but
 that ratio is a copy against a copy, because its \code{eager\_layout} baseline is itself a
 reshape-permute-contiguous round trip, so it is not evidence of a fusion win.
 
-\textbf{What reproduces is the admission and one per-region negative.} All four sessions that ran the
+\textbf{What reproduces is the admission and one per-region negative.} All seven sessions that ran the
 all-bindings stage come back \code{admitted} at \code{timing} with 0 diagnostics and the same device
-oracle. And across all four, including the one whose coverage differs, \textbf{\code{qkv} at
-\code{D=1024}
-stays within 0.8432--0.8465 --- a spread of 0.4\%, the tightest reproducing \emph{speedup} in this
-paper, and
-a negative result} --- with \code{attn} at \code{D=1024} within 0.5574--0.8012, below 1.0 every time.
-\code{qkv} and \code{out} held their bands \emph{through} the harness change that moved everything
-else in the table, which is a stronger form of reproducibility than four agreeing runs of an
-unchanged pipeline: the quantity survived while the apparatus around it did not. \code{attn}'s sign
-is reproducible and its magnitude is not --- a $1.44\times$ spread --- so we quote the sign only.
+oracle. And across all eight, including the four whose coverage differs, \textbf{\code{qkv} at
+\code{D=1024} stays below 1.0} --- as does \code{attn} at \code{D=1024}, every time. For both, the
+\emph{sign} is reproducible and the magnitude is not: \code{attn} ranges over 0.5574--0.8012, a
+$1.44\times$ spread, and \code{qkv} over 0.8132--0.8542. We quote the signs only.
+
+\textbf{We previously quoted \code{qkv}'s magnitude as well, and withdraw it.} Through the first
+five sessions that row held 0.8432--0.8465, and this paper published that 0.4\% spread as ``the
+tightest reproducing \emph{speedup}'' in it. Sessions \code{144009} and \code{145006} then broke the
+band in \emph{opposite} directions within a day --- 0.8542 high, then 0.8132 low --- and the true
+extent over seven sessions is \textbf{0.8132--0.8542}, a 5.0\% spread, twelve times the published
+one. \textbf{The mistake was the original quote, not the new data.} Over those seven sessions
+\code{kernel\_ms} spans 0.05406--0.05767 (6.7\%) and \code{torch\_ms} spans 0.04566--0.04867
+(6.6\%), and the two correlate at $r=0.86$ because host load moves both. That correlation is the
+only reason the ratio is \emph{tighter} than either of its parts --- but a quotient of two
+quantities that each wander by 6.6\% is not a 0.4\% quantity, and five agreeing draws were never
+evidence that it was. The band was a coincidence of sampling that we reported as a property of the
+measurement, and the tell was available before the data arrived: we quoted four significant figures
+off five draws. Accordingly we no longer claim that \code{qkv} and \code{out} ``held their bands
+through the harness change that moved everything else'' --- \code{qkv} did not hold its band;
+\code{out} is unaffected and is treated below. \textbf{One session has arrived since, and it landed
+inside}: \code{150004} moved neither endpoint, which is the first evidence that 0.8132--0.8542 is
+wide enough to be honest rather than merely the next band waiting to break. One confirming draw is
+not much, and we claim no more from it than that.
+
+\textbf{We are not replacing the superlative, because the episode is an argument against the
+category.} The narrowest band in this table is now \code{out} at \code{D=1024} --- 1.0484--1.0652, a
+1.6\% spread over all eight sessions, barely above parity --- but we decline to promote it the way
+\code{qkv} was promoted, and the reason is the one this section just learned. Narrowness is not
+precision when the draw count is small: \code{out}'s 1.6\% rests on \emph{eight} observations, while
+the $1000\times1000\times3000$ band of \S\ref{sec:e1} is \emph{wider} at 2.8\% and far
+better evidenced, resting on 36 draws across 32 sessions. Ranking those two by spread would repeat
+the mistake in a subtler form. The durable version of this result is the \emph{signs}, which have
+not moved in any region at either binding; every magnitude in the table should be read as the
+extent observed so far, not as a property of the kernel.
+
 \textbf{At the production binding, two of the timed regions are reproducibly slower than eager, and
 they are the two compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there
 wins, in every session in which it is timed}: \code{attn} 1.2755--1.8838, \code{merge}
-1.0268--1.7294, \code{out} 1.6185--1.9268 and \code{qkv} 1.7659--2.0298, each four of four, with
-\code{norm} compared 2 of 10 rows and \code{split} 4 of 10. That split by binding is the cost model's
+1.0151--1.8152, \code{out} 1.4387--1.9652 and \code{qkv} 1.5134--2.0401, each eight of eight, with
+\code{norm} compared 8 of 16 rows and \code{split} 10 of 16. That split by binding is the cost model's
 launch-overhead prediction measured rather than argued. We state
 it per \emph{binding} rather than per region because the per-region magnitudes are volatile where the
 binding split is not: \code{merge} alone swings by about 1.59$\times$ at both bindings. Two things
@@ -1802,9 +1897,11 @@ every session, so a later run that supplies its baseline would compare 12 rows a
 figures again''. Commit \code{786f8e3} supplied it and session \code{133005} is that run: 12 of 12
 rows counted, reported geomean \textbf{1.6099}. We record the prediction landing rather than
 quietly restating the new number, and we note what it cost us --- \code{norm} at \code{D=1024} is
-\textbf{0.5395$\times$}, our 0.1398\,ms against torch's 0.0754\,ms, i.e.\ \textbf{1.85$\times$
-slower} and the lowest per-region figure anywhere in \code{block\_g5.csv}, below \code{attn}'s
-0.5574 floor. The region we could not compare for four sessions turned out to be the one that
+\textbf{0.5029--0.6276$\times$} over the four sessions that now compare it --- at the floor, our
+0.140123\,ms against torch's 0.070472\,ms, i.e.\ \textbf{1.99$\times$ slower} --- the lowest
+per-region figures anywhere in \code{block\_g5.csv}, below \code{attn}'s 0.5574 floor. We first
+recorded this as a single observation of 0.5395$\times$; it has since reproduced four times and
+drifted downward, and the 1.85$\times$ we published is now 1.99$\times$ at the worst draw. The region we could not compare for four sessions turned out to be the one that
 flatters us least.
 
 \textbf{As scaffolded, however, the block now gets no further than G2, and zero regions lower.} We
@@ -1843,8 +1940,10 @@ G2 in the same window.
 
 \paragraph{Every region of the whole block is numerically correct on silicon, at both declared
 bindings --- and the block is still not admitted.} Two sessions on Host~B
-(\code{gpu/out/20261215-062004-DESKTOP-B4P9GC3/\{blk1024,blk256\}}, \code{execution: device},
-\code{simulated: false}) took the block to G4 at $D\!=\!1024$ and $D\!=\!256$. \textbf{All six
+(\code{gpu/}\allowbreak\code{out/}\allowbreak\code{20261215-062004-}\allowbreak%
+\code{DESKTOP-B4P9GC3/}\allowbreak\code{\{blk1024,blk256\}},
+\code{execution: device}, \code{simulated: false}) took the block to G4 at $D\!=\!1024$ and
+$D\!=\!256$. \textbf{All six
 regions report \code{mismatched: 0} at the binding they were built for: 12 of 12 own-binding
 verdicts, and not one mismatched element in either session}, with \code{split} and \code{merge}
 bit-exact at both. Session \code{064005} reproduces it exactly, including \code{attn}'s residual to
@@ -1920,55 +2019,76 @@ unfused GEMM needs no such term because its operands arrive from memory already 
 cannot judge.} It is still not \emph{timed} against a fused baseline.
 
 \paragraph{The one region that is timed, and the only speedup we will quote.} \code{qkv\_proj}
-passes G4 and G5 on both devices. On \code{sm86}, over \textbf{99 measured rows} --- 3 shape
-bindings $\times$ 33 draws across \textbf{29 sessions at 29 different commits} --- G4 reports
+passes G4 and G5 on both devices. On \code{sm86}, over \textbf{108 measured rows} --- 3 shape
+bindings $\times$ 36 draws across \textbf{32 sessions at 32 different commits} --- G4 reports
 \code{mismatched: 0} at every binding, with \code{max\_abs\_err} 0.0625 / 0.0625 / 0.0. Those are not
 three figures that happen to recur: within each binding \code{max\_abs\_err} takes \emph{exactly one
-distinct value} across all 29 sessions, which is the form the guard pins. G5 times the kernel against
+distinct value} across all 32 sessions, which is the form the guard pins. G5 times the kernel against
 the group's eager fp16 baseline with the same timer on the same inputs, and the three bindings must
 be read differently:
 
 \begin{itemize}
-\item $1000\times1000\times3000$: median $\mathbf{1.109\times}$ over 33 draws, observed range
-  1.096--1.127. \textbf{Every draw, in every one of the 29 sessions, is above 1.09} --- and that
+\item $1000\times1000\times3000$: median $\mathbf{1.108\times}$ over 36 draws, observed range
+  1.096--1.127. \textbf{Every draw, in every one of the 32 sessions, is above 1.09} --- and that
   quantifier, not the band, is what we publish. A 2.9\%-wide band inside one cluster of
   same-afternoon commits is partly evidence about the cluster; an invariant that survives 28
   different states of the tree is evidence about the quantity. The earlier 11-draw figure was a
   tighter band (1.101--1.109, a 0.7\% spread) over fewer and more similar commits, and its interval
-  excluded 19 of the 33 draws we now have --- 17 above it and 2 below. The timers span
+  excluded 19 of the 36 draws we now have --- 17 above it and 2 below. The timers span
   under 3\%, the kernel timer being the looser at 2.9\% against \code{torch\_ms}'s 1.7\%, because at
   $\approx$0.22\,ms the shape is long enough to swamp the measurement floor.
   \textbf{This is the one defensible speedup claim in this project.}
 \item $128\times1024\times3072$: \textbf{parity}, and most of the spread is in the baseline rather
-  than in the kernel. 29 of the 33 \code{kernel\_ms} draws sit in a band 1.3\% wide
-  (0.0473--0.0480\,ms), while \code{torch\_ms} is \emph{bimodal} --- 26 draws at
-  $\approx$0.0460 and 6 at $\approx$0.0490, with a 2.6\,$\mu$s gap and nothing inside it. The
-  separation is \emph{perfect}: the 6 draws above 1.0 are exactly the 6 in the slow \code{torch\_ms}
-  cluster, and all 26 fast-baseline draws are below 1.0. So the \emph{sign} of this comparison is
+  than in the kernel. 32 of the 36 \code{kernel\_ms} draws sit in a band 2.6\% wide
+  (0.047340--0.048579\,ms), while \code{torch\_ms} is \emph{bimodal} --- 29 draws at
+  $\approx$0.0460 and 7 at $\approx$0.0491, with a 2.645\,$\mu$s gap and nothing inside it, against a
+  next-widest gap of 0.135\,$\mu$s. The
+  separation is \emph{perfect}: the 7 draws above 1.0 are exactly the 7 in the slow \code{torch\_ms}
+  cluster, and all 29 fast-baseline draws are below 1.0. So the \emph{sign} of this comparison is
   decided by which cluster eager's dispatch lands in and by nothing else. One session,
   \code{20261215-031522}, settles that it is per-run rather than per-session: five repeats from a
   single pull of a single commit (\code{82ff10c}) returned 1.0352, 1.0307, 1.0290, 0.9647, 0.9644
   --- three high and two low \emph{within one session}, which no amount of cross-session data could
   have shown and which rules out tree state, driver and build together. Two qualifications, because
-  both cut against us. The two \code{kernel\_ms} draws outside that band are the two \emph{lowest}
-  speedups in the whole table (0.9026, 0.9092), so the bottom of the published range is a kernel
-  excursion, not baseline behaviour. And ``parity'' is right because the gap is small, not because
-  the sign is balanced: the kernel is behind eager in 26 of 33 draws, over a range 0.903--1.037 with
+  both cut against us. The four \code{kernel\_ms} draws outside that band are exactly the four
+  \emph{lowest} speedups in the whole table (0.8804, 0.9026, 0.9092, 0.9399), so the bottom of the
+  published range is a kernel excursion, not baseline behaviour --- and the lowest of the four
+  belongs to \code{145006}, the same session that holds the kernel maximum at $1\times64\times64$
+  and the \code{qkv} floor in \S\ref{sec:e1detail}. \textbf{The unit of correlated error here is the
+  session, not the draw.} We state this as a rank coincidence rather than as a count above a cutoff
+  because an earlier version of our own check fitted a 0.0500\,ms threshold to the observed gap, and
+  that gap has since narrowed from 2.661 to 1.688\,$\mu$s; the rank form needs no threshold and in
+  fact runs one draw deeper than the fitted one could see. And ``parity'' is right because the gap is small, not because
+  the sign is balanced: the kernel is behind eager in 29 of 36 draws, over a range 0.880--1.037 with
   median 0.968. An earlier draft of this paper's supporting notes quoted $0.966\times$
   from one session as if it were a measurement; it is one draw of a two-valued distribution, and
   another session would have supported ``3.4\% faster'' equally well. We report this shape as
   parity and quote no ratio for it.
-\item $1\times64\times64$: 64 elements. The median is 1.849$\times$ over 33 draws, but the draws run
-  \textbf{1.356--4.324} --- the ceiling more than doubling the 2.077 we published a day earlier ---
-  and \code{kernel\_ms} alone swings 64\% run to run. That is launch and event overhead, not
-  arithmetic. \textbf{The 4.324 is one session and we say which, because the number and its cause
-  must not be separable:} in \code{133005} our \code{kernel\_ms} is 0.01046\,ms against a
-  0.01046\,ms median --- dead on the middle of the distribution, unmoved --- while \code{torch\_ms}
-  is 0.04524\,ms against a 0.02073\,ms median, \textbf{2.2$\times$ slow}. The kernel did not get
-  faster; the baseline got slower. This is the same session, and the same loaded host, as the 0.5495
-  ceiling in \S\ref{sec:e1detail}, reached through a different instrument --- which is itself the
-  corroboration that it is the host and not either measurement. It is in the table because it was
-  measured; it is not evidence of a fast kernel, and we do not quote it.
+\item $1\times64\times64$: 64 elements. The median is 1.847$\times$ over 36 draws, but the draws run
+  \textbf{0.942--4.324} --- a $4.6\times$ range --- and \code{kernel\_ms} alone swings 64\% run to
+  run. That is launch and event overhead, not arithmetic. \textbf{Both extremes are single sessions
+  and we say which, because the number and its cause must not be separable}, and they turn out to be
+  mirror images of each other:
+  \begin{itemize}
+  \item \emph{The 4.324 ceiling, session \code{133005}.} Our \code{kernel\_ms} is 0.01046\,ms against
+    a 0.01095\,ms median --- 0.96$\times$, essentially unmoved --- while
+    \code{torch\_ms} is 0.04524\,ms against a 0.02091\,ms median, \textbf{2.16$\times$ slow}. The
+    kernel did not get faster; the baseline got slower.
+  \item \emph{The 0.942 floor, session \code{145006}.} Exactly the reverse: \code{torch\_ms} is
+    0.02095\,ms against a 0.02091\,ms median --- \emph{1.00$\times$}, as close to the centre as the
+    instrument resolves --- while our \code{kernel\_ms} is 0.02223\,ms against a 0.01095\,ms median,
+    \textbf{2.03$\times$ slow}. The baseline did not get faster; the kernel got slower.
+  \end{itemize}
+  \textbf{So this shape now has one host excursion from each side, and its sign no longer reproduces
+  either} --- 35 draws above 1.0 and one below. The 133005 excursion is the same loaded host as the
+  0.5495 ceiling in \S\ref{sec:e1detail}, reached through a different instrument, which is itself the
+  corroboration that it is the host and not either measurement. Session \code{145006} corroborates
+  the mechanism a third way: it holds the maximum \code{kernel\_ms} for \emph{two} of the three
+  shapes (this one at 2.03$\times$ its median and $128\times1024\times3072$ at 1.10$\times$) while the
+  compute-bound $1000\times1000\times3000$ is untouched at 1.01$\times$. \textbf{The excursion is per
+  session rather than per row, and it spares the compute-bound shape} --- which is the clearest
+  argument available that the one row we do quote is the right one to quote. These draws are in the
+  table because they were measured; they are not evidence about the kernel, and we quote neither.
 \end{itemize}
 
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a

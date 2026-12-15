@@ -406,13 +406,16 @@ a *fourth* reason the artifact states itself: these are per-region speedups agai
 `torch` equivalent, there is no whole-block aggregate anywhere in the report, and summing regions
 never timed end to end — with `split` missing from the sum — would manufacture the number.
 
-What the paper quotes is the figure that reproduced, and it is negative: **`qkv` at `D=1024` stays
-within 0.8432–0.8465 across every committed session — a 0.4% spread, the tightest figure in the
-paper — and `attn` stays below 1.0 in all of them while ranging over 0.5574–0.8012, so its *sign*
-reproduces and its magnitude does not. Two of the timed regions are reproducibly slower than eager at
-the production binding.** No aggregate is quoted as a single figure: coverage **changes between
-sessions** (8 rows, then 10, with `norm` never timed in any of them), so two reported geomeans are
-comparable only at equal coverage, and the bias in the exclusion set is named. Held to the regions
+What the paper quotes is the figure that reproduced, and what reproduced is a *sign*: **`qkv` at
+`D=1024` stays below 1.0 in all seven committed sessions while ranging over 0.8132–0.8542, and
+`attn` stays below 1.0 in all of them while ranging over 0.5574–0.8012. For both, the sign
+reproduces and the magnitude does not. Two of the timed regions are reproducibly slower than eager at
+the production binding.** The paper previously quoted `qkv` as "0.8432–0.8465, a 0.4% spread, the
+tightest figure in the paper"; sessions 144009 and 145006 broke that band in opposite directions
+within a day and it is withdrawn — see §A.1, which explains why the quote was unsound when written
+rather than merely overtaken. No aggregate is quoted as a single figure: coverage **changes between
+sessions** (8, 8, 8, 10, 12, 12, 12, with `norm` carrying no baseline in the first four), so two
+reported geomeans are comparable only at equal coverage, and the bias in the exclusion set is named. Held to the regions
 timed in *every* session the `D=1024` geomean spans **0.87–1.03**, straddling parity, and is not
 quoted as a property of the block.
 

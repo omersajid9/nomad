@@ -8,6 +8,19 @@
 #   * `placement` uses only the reserved `default` key, so retargeting edits no PKIR at all.
 # `tile`, `stages` and `stride` are schedule decisions, not device parameters (pkir-spec §1): they
 # are inherited unchanged from the sm86 document so the two are the same region, not two regions.
+#
+# DO NOT COPY THIS TILE AS A TRN2 DEFAULT. Inheriting it unchanged is the point of this file -- it
+# demonstrates that retargeting edits no PKIR -- but it is a BAD schedule for this device, and
+# measured as such on silicon. `experiments/trn2_device/tile_schedule.csv` sweeps this exact region
+# through the real gate stack at four tiles: `128x512x128` is **46.1x** faster at 128x1024x3072 and
+# **39.4x** faster at 1000x1000x3000 than the `64,64,32` below. The kernel is bound by transposing-DMA
+# instruction count, and cost per trip is flat to within 10% (2.668-2.935 us) across a 125x range in
+# trip count, so the tile sets the trip count and the trip count sets the time.
+#
+# It is left at `64,64,32` on purpose: Sec.5.3's published `g5_timing.csv` numbers were measured at
+# this tile, and silently re-baselining the example would make those numbers unreproducible from the
+# tree. G4 passes at all four tiles with `max_abs_err` IDENTICAL at every one of them, which is what
+# makes the schedule a free parameter of the region rather than part of what the region means.
 pkir: 0
 kernel: qkv_proj
 params: [M, N, K]

@@ -95,6 +95,14 @@ _EXPERIMENT_FILES = {
     # The output-budget probe. A SEPARATE POPULATION from ablation.csv: different driver_sha256 and
     # max_tokens 65536 against the matrix's 32768, so its rows are never pooled with the 96.
     "ablation/ablation_mt65536.csv",
+    # T10, the retry-policy control. A FOURTH population, and the first in this project to vary
+    # exactly one knob on the agent loop: `max_retries` 0 vs 2, six seeds each, every other column
+    # (cell, mode, gates, task, start, device, model, prompt_arm, driver_sha256, target_gate,
+    # max_steps, max_tokens, start_sha256) identical across all 12 rows -- which is checked
+    # mechanically by `_ablation_t10`, not asserted. A separate FILE rather than a column on
+    # ablation.csv for the reason the two files above are separate: a shared file invites the
+    # pooling that the differing driver_sha256 forbids.
+    "ablation/ablation_t10.csv",
 }
 
 #: GPU-session tables, which have no ``results/`` counterpart: the GPU box pushes to ``gpu/out/``
@@ -941,6 +949,54 @@ def _block_baseline_geomeans() -> dict[str, object]:
     }
 
 
+def _tile_schedule_sweep() -> dict[str, object]:
+    """Sec.5.3's tile sweep: the inherited sm86 schedule costs ~46x on trn2, at unchanged accuracy.
+
+    The claim this guards is not "a bigger tile is faster" -- that is unsurprising -- but the two
+    facts that make it a result about PKIR's region/schedule split rather than about GEMM tuning:
+
+      * G4 is IDENTICAL at every tile. If accuracy moved with the schedule, the schedule would be
+        part of the region's meaning and the whole separation would be in question. It does not: one
+        `max_abs_err` per binding across all four tiles, `mismatched: 0` everywhere.
+      * The per-trip cost is FLAT below n=512, so the kernel is bound by the NUMBER of inner-loop
+        trips and the tile matters only because trips = ceil(M/m)*ceil(N/n)*ceil(K/k) divides by its
+        volume. Pinned as a range over the n<=128 arms rather than as a mean, because a mean would
+        pass on a set whose spread had doubled.
+
+    The flatness bound deliberately EXCLUDES the n=512 arms (3.70-4.42 us/trip). They are not
+    anomalies -- they are the first arms where a trip holds enough arithmetic to exceed the fixed
+    cost, which is the point -- but folding them in would turn a tight claim into a loose one, and a
+    reader cannot check "roughly flat".
+
+    `g5_timing.csv` is NOT re-pinned here and is not superseded: it records the region as shipped.
+    Dropping the slow measurement would drop the finding.
+    """
+    rows = [r for r in _read(ROOT / "experiments/trn2_device/tile_schedule.csv") if r["kernel_ms"]]
+    by: dict[tuple[str, str], float] = {
+        (f"{r['tile_m']},{r['tile_n']},{r['tile_k']}", r["binding"]): float(r["kernel_ms"])
+        for r in rows
+    }
+    flat = [
+        float(r["kernel_ms"]) * 1000 / int(r["trips"])
+        for r in rows
+        if r["binding"] != "1x64x64" and int(r["tile_n"]) <= 128
+    ]
+    gemms = ("128x1024x3072", "1000x1000x3000")
+    return {
+        "tiles swept": sorted({f"{r['tile_m']},{r['tile_n']},{r['tile_k']}" for r in rows}),
+        "inherited sm86 tile over the trn2 maximum": {
+            b: round(by[("64,64,32", b)] / by[("128,512,128", b)], 1) for b in gemms
+        },
+        "us per trip below n=512, as a range": (round(min(flat), 3), round(max(flat), 3)),
+        "every arm passes G4": all(r["g4_ok"] == "True" for r in rows),
+        "no mismatched element at any tile": {r["mismatched"] for r in rows} == {"0"},
+        "one max_abs_err per binding, unchanged by the schedule": {
+            b: sorted({r["max_abs_err"] for r in rows if r["binding"] == b})
+            for b in ("128x1024x3072", "1x64x64")
+        },
+    }
+
+
 def _curated_rows_naming_their_session() -> tuple[int, int, int, int]:
     """(rows naming a session, total curated rows, files carrying the column, files) -- Sec.5.2.
 
@@ -1102,6 +1158,81 @@ def _retry_policy_has_not_run() -> tuple[set[str], set[str]]:
             digests.add(row["driver_sha256"])
             cells.update(row[c] for c in ("attempts", "retries", "retry_kinds", "max_retries"))
     return digests, cells
+
+
+def _ablation_t10() -> dict[str, object]:
+    """T10: the retry policy measured as a control, 6 seeds per arm, one knob varied.
+
+    This is the counterpart to ``_retry_policy_has_not_run`` above, and the two must be read
+    together or they look contradictory. That guard says the retry columns are empty across
+    ``ablation.csv`` and ``ablation_block.csv``, and it still passes -- the 108 rows the matrix
+    figures come from are all pre-retry and cannot be pooled with these. What changed is the
+    *implicature*: the policy HAS now run on hardware, so Sec.5.5 may no longer say "none of it has
+    run". Three populations have run it (``gen2b``, ``mt65536``, and this); none of them is the
+    matrix.
+
+    The first key is the design claim and the reason this table is worth having at all. A control is
+    only a control if one knob moved, and that is checked here mechanically over thirteen columns
+    rather than asserted in prose -- an earlier generation of this project compared arms that
+    differed in ``max_steps`` and ``target_gate`` as well, and the paper had to carry a caveat
+    saying so.
+
+    ``survived`` is ``agent_status == "max-steps"``: the run exhausted its step budget instead of
+    dying on an unusable reply. It is NOT a success -- ``admitted`` is False in all 12 -- which is
+    the whole point of returning both. **Retries buy survival and do not buy repairs.** The two
+    halves are deliberately in one dict so neither can be quoted without the other.
+    """
+    rows = _rows("ablation/ablation_t10.csv")
+    held = (
+        "cell",
+        "mode",
+        "gates",
+        "task",
+        "start",
+        "device",
+        "model",
+        "prompt_arm",
+        "driver_sha256",
+        "target_gate",
+        "max_steps",
+        "max_tokens",
+        "start_sha256",
+    )
+    per_arm: dict[str, object] = {}
+    for arm in ("0", "2"):
+        a = [r for r in rows if r["max_retries"] == arm]
+        kinds = {k.split("x")[0] for r in a for k in (r["retry_kinds"] or "").split(";") if k}
+        per_arm[arm] = {
+            "runs": len(a),
+            "survived (max-steps, not success)": sum(
+                1 for r in a if r["agent_status"] == "max-steps"
+            ),
+            "died on an unusable reply": sum(1 for r in a if r["agent_status"] == "agent-error"),
+            "retries": sum(int(r["retries"] or 0) for r in a),
+            "retry kinds": sorted(kinds),
+        }
+    codes: dict[str, int] = {}
+    for r in rows:
+        for code, n in re.findall(r"([A-Z]-[A-Z]+)x(\d+)", r["in_loop_codes"] or ""):
+            codes[code] = codes.get(code, 0) + int(n)
+    return {
+        "max_retries is the ONLY column that varies": sorted(
+            c for c in held + ("max_retries",) if len({r[c] for r in rows}) > 1
+        ),
+        "rows": len(rows),
+        "by arm": per_arm,
+        # 0 of 12, at a driver digest the matrix does not share. Do NOT pool this with the earlier
+        # 0 of 7 to claim 0 of 19 -- different driver, and the pooling rule is the same one that
+        # keeps ablation_t10.csv out of ablation.csv.
+        "admitted, over both arms": sum(1 for r in rows if r["admitted"] == "True"),
+        "loop admissions, over both arms": sum(int(r["loop_admissions"] or 0) for r in rows),
+        # The agent was shown real hardware mismatches, repeatedly, and repaired none. Counted with
+        # multiplicity: `in_loop_codes` encodes `CODExN`, so a plain substring count returns the
+        # number of RUNS carrying the code (12) rather than the number of codes (59). That is an
+        # easy off-by-5x and it is the reason this is pinned here rather than recomputed in prose.
+        "in-loop codes, with multiplicity": dict(sorted(codes.items())),
+        "in-loop checks": sum(int(r["in_loop_checks"] or 0) for r in rows),
+    }
 
 
 def _latency_reasons_on_gpu() -> set[str]:
@@ -1965,7 +2096,21 @@ def _block_g5() -> dict[str, object]:
         # and reads as a transcription error rather than as a 0.1% spread.
         "norm kernel_ms at D=1024": (round(min(norm_large), 4), round(max(norm_large), 4)),
         "norm kernel_ms at D=256": (round(min(norm_small), 6), round(max(norm_small), 6)),
-        "qkv at D=1024 within 0.8432--0.8465": (min(qkv_large), max(qkv_large)) == (0.8432, 0.8465),
+        # Was "qkv at D=1024 within 0.8432--0.8465", a containment band quoted at four decimals off
+        # five sessions that happened to cluster. Sessions 144009 and 145006 broke it in OPPOSITE
+        # directions within a day -- 0.8542 high, then 0.8132 low -- so this is the `attn` lesson
+        # twenty lines down arriving at the sibling row, and it gets the same treatment: the exact
+        # extent, not a band, so quoting any proper subset of the sessions fails here.
+        #
+        # Why the 0.4% was never a property of the measurement. Over seven sessions `kernel_ms`
+        # spans 0.05406--0.05767 (6.67%) and `torch_ms` spans 0.04566--0.04867 (6.60%); the two
+        # correlate at r = 0.860 because host load moves both, which is why the RATIO (5.04%) is
+        # tighter than either part. A ratio of two 6.6% quantities cannot be a 0.4% quantity, and
+        # five agreeing draws were not evidence that it was. The sign is the finding; the
+        # magnitude is not, and "the tightest reproducing speedup in this paper" is withdrawn.
+        "qkv at D=1024 spans exactly 0.8132--0.8542": (
+            (min(qkv_large), max(qkv_large)) == (0.8132, 0.8542)
+        ),
         "attn at D=1024 below 1.0 in EVERY session": max(attn_large) < 1.0,
         # Equality, not containment, and the reason is a drift this check did not catch: the paper
         # once quoted `attn` as "0.5574 and 0.6316", which were the two LOWEST of four observations
@@ -2147,39 +2292,138 @@ def _gpu_speedup(shape: str) -> tuple[int, float, float, float]:
     )
 
 
-def _gpu_parity_structure() -> tuple[bool, bool, int, bool, int, bool]:
-    """Everything Sec.5.4's parity paragraph asserts about ``128x1024x3072``, in one tuple.
+def _gpu_1x64x64_mirror_excursions() -> dict[str, object]:
+    """Sec.A.8's claim that ``1x64x64``'s two extremes are mirror images of one host effect.
+
+    The paper declines to quote this shape, and the reason it gives is structural rather than a
+    shrug about noise: the ceiling and the floor are each ONE session, they move in opposite
+    directions, and in each case the moving side is the one the speedup is NOT about. Pinned here
+    because the argument is only as good as that symmetry.
+
+    Each session's two figures are expressed as a MULTIPLE OF THAT COLUMN'S MEDIAN, not as the raw
+    ms -- the raw numbers drift with every arriving session (the kernel median moved 0.01046 ->
+    0.01095 while this very paragraph was being written, which silently falsified an earlier
+    "dead on the median, unmoved" phrasing), whereas the structure the paper argues from is the
+    ratio. A guard pinned to the raw ms would fire on arrival; one pinned to the ratio fires on a
+    changed claim.
+
+    The last two keys carry the cross-shape half: 145006 is a whole-session excursion that spares
+    the compute-bound shape, which is what the paper offers as its reason for quoting
+    ``1000x1000x3000`` and nothing else. If that ever stops holding, the quoting decision loses its
+    stated justification and the prose has to change with it.
+    """
+    rows = _on_gpu("latency/on-gpu/qkv_g4_g5.csv")
+    small = [r for r in rows if r["shape"] == "1x64x64" and r["speedup"]]
+    k_med = statistics.median(float(r["kernel_ms"]) for r in small)
+    t_med = statistics.median(float(r["torch_ms"]) for r in small)
+
+    def _at(prefix: str) -> tuple[float, float]:
+        row = next(r for r in small if r["session"].startswith(prefix))
+        return (
+            round(float(row["kernel_ms"]) / k_med, 2),
+            round(float(row["torch_ms"]) / t_med, 2),
+        )
+
+    speedups = [float(r["speedup"]) for r in small]
+    hi = max(small, key=lambda r: float(r["speedup"]))["session"][:15]
+    lo = min(small, key=lambda r: float(r["speedup"]))["session"][:15]
+
+    # Does 145006 hold the max kernel_ms at each shape, and how far above that shape's median is it?
+    per_shape: dict[str, object] = {}
+    for shape in ("1x64x64", "128x1024x3072", "1000x1000x3000"):
+        draws = [r for r in rows if r["shape"] == shape and r["kernel_ms"]]
+        med = statistics.median(float(r["kernel_ms"]) for r in draws)
+        mine = next(r for r in draws if r["session"].startswith("20261215-145006"))
+        per_shape[shape] = round(float(mine["kernel_ms"]) / med, 2)
+
+    return {
+        "draws above 1.0": sum(1 for s in speedups if s > 1.0),
+        "draws below 1.0": sum(1 for s in speedups if s < 1.0),
+        "the ceiling session": hi,
+        "ceiling (kernel, torch) as multiples of each median": _at("20261215-133005"),
+        "the floor session": lo,
+        "floor (kernel, torch) as multiples of each median": _at("20261215-145006"),
+        # The symmetry itself, as a predicate rather than as two numbers a reader must compare:
+        # at the ceiling the BASELINE moved and the kernel did not; at the floor, the reverse.
+        "ceiling moved the baseline, floor moved the kernel": (
+            _at("20261215-133005")[1] > 1.5 >= _at("20261215-133005")[0]
+            and _at("20261215-145006")[0] > 1.5 >= _at("20261215-145006")[1]
+        ),
+        "145006 kernel_ms as a multiple of each shape's median": per_shape,
+    }
+
+
+def _gpu_parity_structure() -> dict[str, object]:
+    """Everything Sec.5.4's parity paragraph asserts about ``128x1024x3072``.
 
     (1) the measured ratio straddles 1.0, so no single draw is quotable;
-    (2) ``torch_ms`` is bimodal -- every draw is either below 0.0470 or above 0.0485 ms, with a
-        gap in between -- so most of the spread is the baseline's, not the kernel's;
-    (3) how many draws sit in the fast ``torch_ms`` cluster. This is also, exactly, the number of
-        draws below 1.0;
+    (2) ``torch_ms`` is bimodal, so most of the spread is the baseline's, not the kernel's;
+    (3) how many draws sit in the fast ``torch_ms`` cluster -- also, exactly, the number below 1.0;
     (4) and that coincidence is not one: the separation is PERFECT. Every slow-cluster draw is
         above 1.0 and every fast-cluster draw below it, which is what licenses attributing the
         sign of the comparison to eager's dispatch rather than to the kernel;
-    (5) how many ``kernel_ms`` draws sit above 0.0500 ms -- a threshold in the middle of the 2.66 us
-        gap that separates them from the band the other 30 occupy (0.0473--0.0480 ms, 1.3% wide),
-        chosen round rather than fitted to the observed edge;
-    (6) and that those outliers are the lowest speedups in the table -- so the bottom of the range
-        the paper publishes is a kernel excursion, not baseline behaviour.
+    (5)/(6) the high ``kernel_ms`` draws are the lowest speedups, so the bottom of the published
+        range is a kernel excursion rather than baseline behaviour.
 
-    Elements (3)-(6) are counted per draw, deliberately. A largest-gap statistic cannot tell (2)
-    from (5): ``torch_ms``'s gap separates 26 draws from 6 and ``kernel_ms``'s separates 30 from 2,
-    and the two gaps are within 1% of each other in width (2.645 vs 2.661 us). Same statistic,
-    opposite structure -- a cluster split in one case and two outliers in the other.
+    **This used to hardcode 0.0470 / 0.0485 / 0.0500 and those constants were fitted to an observed
+    gap, which made the guard look structural while actually being three magic numbers.** They were
+    eroding: the ``kernel_ms`` gap they sat in the middle of fell from 2.661 to 1.688 us when a
+    third outlier landed, and the docstring's "the other 30 occupy 0.0473--0.0480 ms, 1.3% wide" was
+    by then 0.047340--0.048937, 3.4% wide. The window 0.0470--0.0485 was 1.5 us of a 3.45 us
+    observed range -- 43% of it -- with only 0.698 us of margin below and 0.447 us above, so one
+    draw in that window would have falsified "bimodal" AND "perfect separation" at once and taken
+    the paper's licence with it. Splits are therefore DERIVED from the data here.
+
+    The two columns get different treatment because they have different structure, which is the
+    point the old docstring made and then undercut by using one threshold style for both.
+    ``torch_ms`` is genuinely bimodal: its largest gap is 2.645 us against a next-largest of 0.135,
+    a dominance of ~19x, so splitting at the largest gap is well posed. ``kernel_ms`` is a TAIL, not
+    two clusters: its largest gap (1.688) is only 1.35x its second (1.251), so a dominance test is
+    the wrong instrument and a split point there would be arbitrary. The claim the paper actually
+    makes about it needs no threshold at all -- it is a statement about RANKS -- so that is how it
+    is checked: are the k highest ``kernel_ms`` draws exactly the k lowest speedups.
+
+    ``bimodality margin`` is returned as a floor rather than a value so the check acts as a LEADING
+    indicator: it fires while the gap is merely narrowing, not at the cliff where bimodality fails.
     """
     rows = [r for r in _on_gpu("latency/on-gpu/qkv_g4_g5.csv") if r["shape"] == "128x1024x3072"]
     draws = [(float(r["torch_ms"]), float(r["kernel_ms"]), float(r["speedup"])) for r in rows]
     ratios = [d[2] for d in draws]
-    straddles = min(ratios) < 1.0 < max(ratios)
-    gapped = all(d[0] < 0.0470 or d[0] > 0.0485 for d in draws)
-    fast = [d for d in draws if d[0] < 0.0470]
-    separated = all(d[2] < 1.0 for d in fast) and all(d[2] > 1.0 for d in draws if d not in fast)
-    outliers = [d for d in draws if d[1] > 0.0500]
-    by_ratio = sorted(ratios)
-    lowest = all(d[2] in by_ratio[: len(outliers)] for d in outliers)
-    return straddles, gapped, len(fast), separated, len(outliers), lowest
+
+    def _largest_gap(values: list[float]) -> tuple[float, float, float]:
+        """(widest gap, the value below it, the next-widest gap) over a sorted copy."""
+        ordered = sorted(values)
+        spans = sorted(
+            ((ordered[i + 1] - ordered[i], ordered[i]) for i in range(len(ordered) - 1)),
+            reverse=True,
+        )
+        return spans[0][0], spans[0][1], spans[1][0]
+
+    t_gap, t_below, t_next = _largest_gap([d[0] for d in draws])
+    fast = [d for d in draws if d[0] <= t_below]
+    slow = [d for d in draws if d[0] > t_below]
+
+    # How many of the highest kernel_ms draws are exactly the lowest speedups: walk k upward while
+    # the two rank sets agree, and report the largest k that holds.
+    by_kernel = [d for d in sorted(draws, key=lambda d: -d[1])]
+    by_ratio = [d for d in sorted(draws, key=lambda d: d[2])]
+    k = 0
+    while k < len(draws) and set(by_kernel[: k + 1]) == set(by_ratio[: k + 1]):
+        k += 1
+
+    return {
+        "straddles 1.0": min(ratios) < 1.0 < max(ratios),
+        "torch_ms is bimodal, split DERIVED at its widest gap": len(fast) > 0 and len(slow) > 0,
+        # 19.6x today. A floor, not the value: this fires at 5x, long before bimodality breaks.
+        "...and that gap dominates the next by at least 5x": t_gap >= 5 * t_next,
+        "draws in the fast torch_ms cluster": len(fast),
+        "...which is exactly the number below 1.0": len(fast) == sum(1 for r in ratios if r < 1.0),
+        "sign separation across that split is PERFECT": (
+            all(d[2] < 1.0 for d in fast) and all(d[2] > 1.0 for d in slow)
+        ),
+        # Threshold-free: the claim is about ranks, so k is the claim.
+        "the k highest kernel_ms draws are exactly the k lowest speedups, k =": k,
+    }
 
 
 def _gpu_headline_invariants() -> tuple[int, int, bool, bool]:
@@ -2742,10 +2986,15 @@ _RETIRED_LITERALS: dict[str, int] = {
     # 11 draws / 7 sessions / 33 rows, superseded 2026-12-15 by 32 draws / 28 sessions / 96 rows.
     "1.101--1.109": 1,  # Sec.A.8 names it as the superseded band, and says what it excluded
     "11 draws": 1,  # Sec.5.4, naming the sweep the median grew out of
-    # Was 2. The "25% the first seven sessions showed" spread went with the 1x64x64 rewrite,
-    # which now attributes its ceiling to one loaded host instead of to a trend. One historical
-    # hand-check remains.
-    "seven sessions": 1,
+    # Was `"seven sessions": 1`, tracking the retired '25% the first seven sessions showed' spread
+    # that went with the 1x64x64 rewrite (its ceiling is now attributed to one loaded host, not to a
+    # trend). That bare substring has stopped discriminating: the block population REACHED seven
+    # sessions on 2026-12-15, so "seven sessions" is now a literally correct phrase appearing seven
+    # times in Sec.5.4 and Sec.A.1, and the guard fired on true statements. Retargeted at the
+    # distinctive wording of the retired claim instead, which is strictly better aimed -- the old
+    # form permitted one occurrence of ANY text containing the substring, where this permits none of
+    # the claim itself. If the trend reading ever comes back it still trips.
+    "first seven sessions": 0,
     "33 measured": 0,
     "10 of 11": 0,
     "stable to under 2": 0,  # false at 32 draws: kernel_ms spans 2.86%
@@ -3124,18 +3373,18 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "every row admitted at timing on device": True,
             "sessions (floor 4)": True,
             "every session is 12 rows": True,
-            "sessions counting all 12": 1,
+            "sessions counting all 12": 4,
             "coverage DIFFERS between sessions": True,
-            "counted rows per session, sorted": [8, 8, 8, 10, 12],
+            "counted rows per session, sorted": [8, 8, 8, 10, 12, 12, 12, 12],
             "reasons rows are excluded": [
                 "no torch reference for this region",
                 "timing harness error",
             ],
-            "norm rows carrying a speedup": 2,
+            "norm rows carrying a speedup": 8,
             "...but norm IS timed, in every one of its rows": True,
             "norm kernel_ms at D=1024": (0.1398, 0.1429),
-            "norm kernel_ms at D=256": (0.030586, 0.030618),
-            "qkv at D=1024 within 0.8432--0.8465": True,
+            "norm kernel_ms at D=256": (0.030586, 0.033625),
+            "qkv at D=1024 spans exactly 0.8132--0.8542": True,
             "attn at D=1024 below 1.0 in EVERY session": True,
             "attn at D=1024 spans exactly 0.5574--0.8012": True,
             "qkv below 1.0 in EVERY session": True,
@@ -3245,33 +3494,63 @@ CHECKS: list[tuple[str, object, object, str]] = [
     (
         "qkv G4 on sm86 (rows, mismatched, max_abs_err, worst per-shape spread)",
         _gpu_g4_clean,
-        (99, {"0"}, {"0.0625", "0.0"}, 1),
+        (108, {"0"}, {"0.0625", "0.0"}, 1),
         "Sec.5.4",
     ),
     (
         "qkv G5 1000x1000x3000 -- the one defensible speedup (n, median, min, max)",
         lambda: _gpu_speedup("1000x1000x3000"),
-        (33, 1.109, 1.096, 1.127),
+        (36, 1.108, 1.096, 1.127),
         "Sec.5.4, abstract",
     ),
     (
         "qkv G5 1000x1000x3000 invariants (n, sessions, all above 1.09, all above 1.00)",
         _gpu_headline_invariants,
-        (33, 29, True, True),
+        (36, 32, True, True),
         "Sec.5.4, abstract",
     ),
     (
         "qkv G5 128x1024x3072 is PARITY: straddle, bimodal baseline, perfect sign separation, "
-        "two kernel outliers at the bottom of the range",
+        "kernel excursions at the bottom of the range",
         _gpu_parity_structure,
-        (True, True, 26, True, 2, True),
+        {
+            "straddles 1.0": True,
+            "torch_ms is bimodal, split DERIVED at its widest gap": True,
+            "...and that gap dominates the next by at least 5x": True,
+            "draws in the fast torch_ms cluster": 29,
+            "...which is exactly the number below 1.0": True,
+            "sign separation across that split is PERFECT": True,
+            # 4, not the 3 the old hardcoded 0.0500 ms threshold reported. The rank coincidence runs
+            # one draw deeper than the fitted constant could see, so retiring the threshold did not
+            # just de-fragilise the check -- it found a slightly stronger version of the claim.
+            "the k highest kernel_ms draws are exactly the k lowest speedups, k =": 4,
+        },
         "Sec.5.4, abstract",
     ),
     (
         "qkv G5 1x64x64 is launch overhead, recorded and not quoted (n, median, min, max)",
         lambda: _gpu_speedup("1x64x64"),
-        (33, 1.849, 1.356, 4.324),
+        (36, 1.847, 0.942, 4.324),
         "Sec.5.4",
+    ),
+    (
+        "qkv G5 1x64x64's ceiling and floor are mirror images of one host effect",
+        _gpu_1x64x64_mirror_excursions,
+        {
+            "draws above 1.0": 35,
+            "draws below 1.0": 1,
+            "the ceiling session": "20261215-133005",
+            "ceiling (kernel, torch) as multiples of each median": (0.96, 2.16),
+            "the floor session": "20261215-145006",
+            "floor (kernel, torch) as multiples of each median": (2.03, 1.0),
+            "ceiling moved the baseline, floor moved the kernel": True,
+            "145006 kernel_ms as a multiple of each shape's median": {
+                "1x64x64": 2.03,
+                "128x1024x3072": 1.1,
+                "1000x1000x3000": 1.01,
+            },
+        },
+        "Sec.A.8",
     ),
     # ---- Trainium on silicon -------------------------------------------------------------------
     (
@@ -3592,29 +3871,48 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.A.1",
     ),
     (
+        "trn2 tile sweep: the inherited sm86 schedule costs ~46x, at identical accuracy",
+        _tile_schedule_sweep,
+        {
+            "tiles swept": ["128,128,128", "128,128,32", "128,512,128", "64,64,32"],
+            "inherited sm86 tile over the trn2 maximum": {
+                "128x1024x3072": 46.1,
+                "1000x1000x3000": 39.4,
+            },
+            "us per trip below n=512, as a range": (2.668, 2.935),
+            "every arm passes G4": True,
+            "no mismatched element at any tile": True,
+            "one max_abs_err per binding, unchanged by the schedule": {
+                "128x1024x3072": ["0.0625"],
+                "1x64x64": ["0.000244140625"],
+            },
+        },
+        "Sec.5.3",
+    ),
+    (
         "curated rows that name their own session, and the files carrying the column",
         _curated_rows_naming_their_session,
-        (453, 559, 5, 13),
+        (615, 721, 5, 13),
         "Sec.5.2",
     ),
     (
-        "Host B provenance: 29 of 30 sessions placeable, from two columns that agree",
+        "Host B provenance: 32 of 33 sessions placeable, from two columns that agree",
         _on_gpu_provenance_coverage,
         {
-            "curated sessions": 30,
-            "placeable in the tree's history": 29,
+            "curated sessions": 33,
+            "placeable in the tree's history": 32,
             "with no commit under any spelling": ["041620"],
             "carriers, by exact column name": {
                 "latency/on-gpu/compile_sessions.csv": "git_head",
                 "latency/on-gpu/qkv_g4_g5.csv": "commit",
             },
             "coverage per carrier": {
-                "latency/on-gpu/compile_sessions.csv": 25,
-                "latency/on-gpu/qkv_g4_g5.csv": 29,
+                "latency/on-gpu/compile_sessions.csv": 28,
+                "latency/on-gpu/qkv_g4_g5.csv": 32,
             },
-            "the two carriers overlap on this many sessions": 25,
+            "the two carriers overlap on this many sessions": 28,
             "...and agree on every one of them": True,
-            "distinct commits over the placeable sessions": 29,
+            "distinct commits over the placeable sessions": 32,
             "the three env.json git_heads are ONE shared curation commit": True,
         },
         "Sec.5.2",
@@ -3632,9 +3930,38 @@ CHECKS: list[tuple[str, object, object, str]] = [
         "Sec.5.5",
     ),
     (
-        "the retry policy has NOT run: pre-retry digest everywhere, all four retry columns empty",
+        "retry policy has not run ON THE MATRIX: pre-retry digest, retry columns empty",
         _retry_policy_has_not_run,
         ({"", "a913070cbb60e2fa"}, {""}),
+        "Sec.5.5",
+    ),
+    (
+        "T10: retries buy survival (4/6 vs 1/6) and do not buy repairs (0/12), one knob varied",
+        _ablation_t10,
+        {
+            "max_retries is the ONLY column that varies": ["max_retries"],
+            "rows": 12,
+            "by arm": {
+                "0": {
+                    "runs": 6,
+                    "survived (max-steps, not success)": 1,
+                    "died on an unusable reply": 5,
+                    "retries": 0,
+                    "retry kinds": [],
+                },
+                "2": {
+                    "runs": 6,
+                    "survived (max-steps, not success)": 4,
+                    "died on an unusable reply": 2,
+                    "retries": 8,
+                    "retry kinds": ["empty-content"],
+                },
+            },
+            "admitted, over both arms": 0,
+            "loop admissions, over both arms": 0,
+            "in-loop codes, with multiplicity": {"D-MISMATCH": 59, "L-TEMPLATE": 23},
+            "in-loop checks": 47,
+        },
         "Sec.5.5",
     ),
     (

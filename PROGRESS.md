@@ -1,6 +1,87 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-15 20:55 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-15 23:59 · **Deadline:** 2026-12-18
+
+## Latest: the tightest number in the paper was a coincidence, and it is withdrawn
+
+- **`qkv` at `D=1024` was published as 0.8432–0.8465, "a 0.4% spread, the tightest reproducing
+  speedup in this paper".** Sessions `144009` and `145006` broke it in **opposite directions within
+  one day** — 0.8542 high, then 0.8132 low. True extent over seven sessions: **0.8132–0.8542, 5.0%**.
+- **The quote was unsound when written, not merely overtaken.** `kernel_ms` spans 6.7% and
+  `torch_ms` 6.6% across those sessions, correlated at **r = 0.86** because host load moves both.
+  That correlation is the only reason the ratio is tighter than its parts — but a quotient of two
+  quantities that each wander 6.6% is not a 0.4% quantity. Four significant figures off five draws
+  was the tell, and it was available before the data arrived.
+- **What survives is the sign:** `qkv` below 1.0 in 7 of 7, `attn` below 1.0 in 7 of 7. Fixed in
+  `main.tex` (§5.4 + §A.1), `report/README.md`, `experiments/latency/block_latency.py`, and above.
+- **Session `145006` holds the max `kernel_ms` for two of three `qkv` shapes** (1×64×64 at 2.03× its
+  median, 128×1024×3072 at 1.10×) while the compute-bound 1000×1000×3000 is untouched at 1.01×. The
+  excursion is **per session, not per row**, and it spares the compute-bound shape — independent
+  support for quoting that row and nothing else. `1x64x64` now has a draw **below 1.0** (0.942), so
+  even its sign has stopped reproducing; the paper already declined to quote it.
+- **Curation is now frozen** at session **`20261215-150004`**, commit **`84fc530`**. The box emits ~1
+  session/hour and each one costs a paper edit plus a rebuild; we are long past the n where another
+  draw changes a conclusion. Later sessions accumulate in `gpu/out/` uncurated, cutoff stated in §5.2.
+  Tables at the cutoff: `compile_sessions` 84/28, `qkv_g4_g5` 108/32, `block_g5` 96/8, `block_g4` 312/9.
+- **The widened band then survived its first test.** Session `150004` landed *inside* 0.8132–0.8542
+  and moved neither endpoint — the first evidence it is wide enough to be honest rather than the next
+  band waiting to break. One confirming draw; we claim no more from it than that.
+- **One session, three of this paper's broken pins.** `145006` holds the max `kernel_ms` at
+  `1x64x64` *and* at `128x1024x3072`, set the `qkv` D=1024 floor of 0.8132, and produced the sub-1.0
+  `1x64x64` draw. **The unit of correlated error is the session, not the row** — which is now the
+  paper's stated reason for quoting `1000x1000x3000` and nothing else.
+
+## A guard that looked structural was three fitted constants
+
+- **`_gpu_parity_structure` hardcoded 0.0470 / 0.0485 / 0.0500 ms**, fitted to an observed gap, and
+  the paper leaned on it for "perfect sign separation". The thresholds were **eroding**: the
+  `kernel_ms` gap they sat in fell 2.661 → 1.688 µs, and the docstring's "1.3% wide" rest-band was
+  by then 3.4%. The forbidden window was 43% of the observed range with 0.45 µs of margin — one draw
+  inside would have falsified "bimodal" *and* "perfect separation" at once.
+- **Fixed by deriving both splits from the data.** `torch_ms` is genuinely bimodal (widest gap 2.645
+  µs against a next-widest of 0.135, ~19×) so it splits at its widest gap; `kernel_ms` is a *tail*
+  (1.688 vs 1.251, only 1.35×) so a split there is arbitrary and the claim is checked as a **rank
+  coincidence** instead — are the *k* highest `kernel_ms` draws exactly the *k* lowest speedups.
+  Bimodality is now pinned as a **floor** (dominance ≥ 5×), so the check fires while the gap narrows
+  rather than at the cliff.
+- **Retiring the threshold found a stronger claim:** *k* = **4**, where the fitted 0.0500 ms cutoff
+  could only see 3.
+- **The durability rule, for future pins:** a pin is durable when a new observation can only
+  *confirm* it (a sign, quantifier, floor, containment window, structural invariant, or count) and
+  fragile when a new observation can *move* it (a min, max, full-precision median, or a threshold
+  fitted to an observed gap).
+
+## Also landed
+
+- **T10 is curated and guarded.** `experiments/ablation/ablation_t10.csv`, 12 rows, as a *separate
+  file* (pooling it into `ablation.csv` is forbidden by the differing `driver_sha256`). The new
+  `_ablation_t10` guard verifies **mechanically across 13 columns that `max_retries` is the only
+  thing that varies** — the control-design claim is now checked, not asserted — and pins survival
+  1/6 vs 4/6 alongside 0/12 repairs in one dict so neither half can be quoted without the other.
+- **Three stale prose passages fixed** that no guard covered: §A.1 still said "`norm` has never been
+  *compared* in any session" (it is, in 4 of 8, with 16 rows not 8); the parity paragraph was two
+  generations stale; and §5.4 said `1x64x64` spans "1.36–2.08×" while §A.8 said 0.942–4.324.
+- **`norm`'s volatility is the baseline's, not ours:** at D=1024 our kernel spans **2.2%** and
+  `torch_ms` spans **27.3%**. The four speedups disagree mostly because the reference moves.
+
+**Known, pre-existing, not a regression:** `check_numbers.py --source results` exits 1 with three
+`FileNotFoundError`s — `ablation_block.csv`, `m12_cross_device.csv` and now `ablation_t10.csv` are
+box-sourced and have no `results/` counterpart, so their guards cannot run in that mode. The first
+two were already failing before this work; the third joins the same pattern. The default
+`--source experiments` mode is what CI and the paper use and it is green at 161/161. The clean fix
+is a `_NO_RESULTS_COUNTERPART` set whose guards always read the curated copy; deferred as scope.
+
+## Paper renders clean for the first time: 0 overfull hboxes
+
+- **26pp, 0 undefined refs, 0 unresolved cites, and 0 overfull hboxes at every severity.** The two
+  survivors were a too-wide `tabular` (fixed with `\footnotesize`) and one unbreakable `gpu/out/...`
+  path (split into per-segment `\code{}` groups).
+- **That exposed a latent bug in `report/build_pdf.sh`.** Under `set -euo pipefail` its box-reporting
+  `grep`s exit 1 when they match nothing, so a *clean* render aborted the script: RC=1, nothing on
+  stderr, for a document with nothing wrong with it. A reporting path that only works while defects
+  exist turns "the paper is clean" into "the build is broken". Fixed with `|| true` on both.
+- **`BODY_PAGES` is 6 against the 5pp limit** — known, and deferred per your "add everything for
+  now, I'll trim it down later".
 **Tests:** 561 passed, 0 failed, 92 deselected at last green. Started at 73; the original 73 still
 pass unmodified. `bash tmp/ci_gate.sh` is the gate (ruff check + ruff format + pytest, exactly what
 CI runs). **`report/check_numbers.py` exiting 0 does NOT mean the paper is right** — it verifies the
@@ -27,18 +108,95 @@ binding            NOMAD (device,ms)   eager (host,ms)   compile (host,ms)   eag
 - **We lose by 69× and 401× on the two real GEMMs.** The timing bias runs *in our favour* (ours is
   device-only, theirs includes host dispatch) and the gap survives it, so the bias cannot have
   produced it. The 1×64×64 "4.56× win" is pure bias and we do not claim it.
-- **torch eager hits 32.85 TFLOP/s = 41.8% of the vendor's 78.64 TFLOP/s; we hit 0.113%.** So this
-  is not overhead on both sides — torch is doing real arithmetic near the rated rate.
-- **`torch.compile` is slower than eager at all three bindings** (1.22×, 1.14×, 1.30×) — same
-  direction as sm86, now on a second vendor's compiler. This one is a genuine cross-device result.
+- **torch eager hits 32.85 TFLOP/s = 20.9% of the two-core 157.28 TFLOP/s; we hit 0.113% of one
+  core.** So this is not overhead on both sides — torch is doing real arithmetic. *(Was "41.8% of
+  78.64": that divided a two-core measurement by the per-core peak. The vendor figure is BF16 and
+  per core.)*
+- **`torch.compile` is slower than eager at all three bindings** (1.22×, 1.14×, 1.30×) — but the
+  cross-vendor reading is **withdrawn**: measured on device, eager is 0.0805 ms and compile 0.0796
+  ms, so the 1.18× is dynamo *host* overhead, not a compiler result.
 - **Withdrawn:** Sec.5.3 said `speedup` was null because "`torch-neuronx` is not installed". It is
   installed. The real reason is the device-vs-host measurement asymmetry.
-- **Four profilers are running now** on where the 69× goes: NEFF/dispatch granularity, tile size vs
-  the 128×128 PE array, the `tile.k + 8` stride padding (an sm86 bank-conflict idiom inherited
-  verbatim), and an adversarial audit of my own torch measurement. Open question: easy fix or
-  structural.
+- **Profiling is done and the answer is the DMA instruction count, not arithmetic.** Delete every
+  `nc_matmul` and keep the 6144 transposing DMAs: 9.0753 ms, **99.81% of baseline**. Hoist the DMAs
+  out and keep 3072 matmuls: 0.2943 ms, 3.24%. Bandwidth is 2.77 GB/s against 716 GB/s HBM; it is
+  one NEFF for the whole problem, σ=0.013%; the `tile.k + 8` stride hypothesis is **disproved** (all
+  three variants lower to byte-identical NKI, same sha256). PE occupancy is a minority cause and
+  bounds the loss at ~9.6× against a measured 46×.
+- **A tile sweep on silicon fixes most of it: 46.1× and 39.4× faster** at `128×512×128` vs the
+  shipped `64×64×32`, same region, same PKIR, through the real gate stack. Cost per trip is constant
+  to within 10% (2.668–2.935 µs) across six arms spanning a 125× range in trip count, then rises
+  above `n=512`. **G4 passes at all 12 arms with `max_abs_err` identical at every tile** — which is
+  what makes it a PKIR result and not a rewrite. Artifact: `experiments/trn2_device/tile_schedule.csv`.
 - Why that torch build and not the vendor's own pin: runtime lib 2.34.10 lacks a symbol the 2.36
   build needs; the fallback wants glibc 2.43 and we have 2.39. See `docs/trainium-torch-baseline.md`.
+
+## ⚠️ The inherited sm86 tile costs ~46× on Trainium — one line of PKIR
+
+**Device-measured, by three independent runs agreeing to 3 s.f.** `examples/qkv_proj_trn2.pkir.yaml`
+ships `tile: {m: 64, n: 64, k: 32}`, which its own header says was "inherited unchanged from the
+sm86 document". At the trn2 hardware maximum `{m: 128, n: 512, k: 128}`:
+
+```text
+tile           128x1024x3072        1000x1000x3000       us/trip
+               trips       ms       trips        ms
+64,64,32        3072    8.1963      24064    66.7960     2.67-2.78
+128,128,32       768    2.0675       6144    17.8848     2.69-2.91
+128,128,128      192    0.5289       1536     4.5076     2.76-2.94
+128,512,128       48    0.1777        384     1.6970     3.70-4.42
+                                            speedup 46.1x / 39.4x
+```
+
+- **Mechanism is DMA instruction count, not PE occupancy.** Trips =
+  `ceil(M/m)*ceil(N/n)*ceil(K/k)`. Cost per trip is constant to within **10%** (2.668-2.935 us)
+  across the six arms with n<=512, spanning a **125x** range in trip count and 16x in arithmetic
+  per trip. Deleting every `nc_matmul` leaves 99.8% of the time; bandwidth is 2.77 GB/s of 716.
+  Occupancy alone bounds the loss at ~9.6x, so geometry is a minority of the 46x.
+- **G4 is byte-identical at both tiles** (`max_abs_err` 0.0625 / 0.0625 / 0.000244), G0–G5 clean on
+  silicon. `max_abs_err != 0.0` is the proof it was the device: the simulator returns exactly 0.0.
+- **Quote 46×, not 51×.** A fresh same-session baseline is 8.196 ms where the committed artifact says
+  9.0936 ms, so dividing by the committed row inflates the win by ~11%.
+- Takes the headline shape from **69× slower than torch eager to 1.35×**. Shape 2: 401× → 9.3×.
+- Being landed as an ADDITIONAL artifact (`tile_schedule.csv`), not as an overwrite of
+  `g5_timing.csv` — deleting the slow measurement would delete the finding.
+
+## ✅ The agent loop is genuinely multi-turn (asked and verified)
+
+`driver.py:500` loops `for step in range(1, max_steps + 1)` and re-renders the prompt each step with
+`diagnostics/latest.json` appended, under "Gates stop at the FIRST failure, so if diagnostics are
+present, fix the first one." Across 116 committed runs: `steps_used` 1→61, 2→18, 3→16, 4→9, 5→3,
+6→2, 7→1, 8→5, 13→1. **55 of 116 took 2+ steps; deepest 13.** Caveat: the loop *iterates* but does
+not *repair* — T10 closed at **0 repairs in 12 runs** with the retry policy live.
+
+## ⚠️ Four things I asserted too strongly, now corrected
+
+All four were in our favour, which is the pattern worth noting.
+
+1. **"the bias can only have shrunk the ratio"** — false. Two asymmetries, opposite directions: torch
+   got 2 NeuronCores (host is `logical-neuroncore-config: 2`), our kernel is pinned to 1 because
+   `neuronx-cc` targets LNC 1 and a LNC-2 runtime cannot load its NEFF. Matched: **68× and 362×**.
+2. **"41.8% of peak"** — divided a 2-core measurement by a per-core peak. It is **20.9%**.
+3. **The `torch.compile` cross-vendor claim** — withdrawn. On device eager is 0.0805 ms and compile
+   0.0796 ms; the 1.18× is `dynamo` host overhead, not generated code.
+4. **"399 of the 505 curated rows name their session"** — actually 453 of 559, and **no guard read
+   it**, so it drifted invisibly. Now guarded and negative-tested.
+
+## ✅ `norm` has a baseline for the first time
+
+Commit `786f8e3` gave the `norm` region a latency baseline and session `133005` is the first to carry
+it, so coverage is now **8, 8, 8, 10, 12** and all 12 rows count once. §A.1 predicted this in
+writing. It does not flatter us: `norm` at D=1024 is **0.5395×** — 1.85× slower than torch, the
+lowest per-region figure in `block_g5.csv`.
+
+## My own three failed verification attempts, recorded because the failure mode is the point
+
+Trying to confirm the tile result I produced three wrong answers before a right one: (1) `nomad init
+--device trn2` scaffolds the *sm86* document, which G1 rejects — both arms died at `static`;
+(2) a copied workspace carried an expired budget clock, so `check` never ran and printed the **stale**
+archived report — both arms identical to 16 digits of std, which is the tell; (3) `.conda/nomad-nki`
+has no `nrtpy` and the system `libnrt` 2.34.10.0 rejects this compiler's NEFF, so G5 fell back to the
+**cost model** while still exiting 0 and printing "admitted at timing". `env.sh` exists for exactly
+this. A gate that exits 0 is not evidence that it measured anything.
 
 ## ⚠️ Corrected same day: the 58% spread was a loaded host, not a trend
 
@@ -232,6 +390,14 @@ compute-heavy ones. The launch-overhead contrast is real, measured, and narrower
 0.8465 / 0.8432 / 0.8451 / 0.8436 across four independent sessions — a 0.4% spread.** `attn` at
 `D=1024` is below 1.0 in every session. These are what the paper should lead with, not the aggregate.
 
+> **WITHDRAWN 2026-12-15 (sessions 144009, 145006).** The band broke in *opposite* directions within
+> a day — 0.8542 high, then 0.8132 low. True extent over seven sessions: **0.8132–0.8542, a 5.0%
+> spread**, twelve times the one published. The quote was unsound when written: `kernel_ms` spans
+> 6.7% and `torch_ms` 6.6% across these sessions, correlated at r=0.86, and a ratio of two
+> quantities that each wander 6.6% is not a 0.4% quantity. Four significant figures off five draws
+> was the tell. **What survives is the sign** — `qkv` below 1.0 in 7 of 7. The tightest band is now
+> `out` at `D=1024` (1.0484–1.0652, 1.6%), recorded as a current extent and not as a property.
+
 **And the fourth session is the one that makes it evidence rather than repetition.** `075008` carries
 the `split` fix, which moved almost everything in the table — and `qkv` still came back 0.8436,
 inside its existing band, with `out` at 1.0631 inside 1.0484–1.0652. **An invariant that survives a
@@ -255,7 +421,8 @@ hardware, same 8 rows, 8% apart. At `D=1024` specifically it went **1.0057 → 0
 `D=1024` this is parity" was written from one run and was 13% below parity in the next. What
 survives both sessions is the per-row range, not a point estimate, and the two tightest figures in
 it are both **negative results**: `qkv` at `D=1024` agrees to 0.4% (0.8432/0.8465) and `attn` at
-`D=1024` is below 1.0 in every session. `merge` is the volatile region (1.58–1.59x spread at both
+`D=1024` is below 1.0 in every session. [**`qkv`'s 0.4% withdrawn — see the note above; the extent
+is 0.8132–0.8542 over seven sessions. The sign survives, the magnitude does not.**] `merge` is the volatile region (1.58–1.59x spread at both
 bindings) and the largest single contributor to the gap between the two session geomeans — which
 matters, because `merge` is counted in the geomean while `split`, its twin round-trip region, is the
 one excluded by the arity bug.

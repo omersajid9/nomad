@@ -410,7 +410,7 @@ its curated session wrote (rule 3) and nothing pinned to it moves.
 python experiments/latency/compile_sessions.py --out experiments/latency/on-gpu/compile_sessions.csv
 ```
 
-Across **every committed session** on the same host (25 at the time of writing, and the sweep runs on a timer, so read the quantifier rather than the count):
+Across **every committed session** on the same host (28 at the time of writing, and the sweep runs on a timer, so read the quantifier rather than the count):
 
 | shape | n | `eager_over_compile` | reading |
 |---|---:|---|---|
@@ -441,6 +441,17 @@ byte-identical), which is the tell: only the launch-dominated binding moved. Rea
 *supports* the launch-overhead thesis rather than undermining it, but a ceiling set by one loaded
 session is not a measurement of the spread, and this row should not be cited as a fourth independent
 widening. `M1000-K1000-N3000` is identical in **25 of 25**.
+
+**And the next three sessions confirmed that reading rather than extending it — 28 sessions, 84
+rows, 2026-12-15 at 21:40.** `144009` came back at `0.4557 / 1.0000 / 0.3616`, `145006` at
+`0.4348 / 1.0000 / 0.4405` and `150004` at `0.4519 / 1.0000 / 0.4334` — all comfortably inside
+every published range, with `144009`'s
+`eager_ms` at `M1-K64-N64` back to `0.038944` against `133005`'s `0.081056`. **The excursion did not
+repeat on the very next sweep, which is the evidence the loaded-host attribution needed and did not
+have when it was written.** No range moved: `M1-K64-N64` is still `0.347–0.549`,
+`M128-K1024-N3072` still `0.411–0.501`, and `M1000-K1000-N3000` identical in **28 of 28**. So the
+58% figure is now explicitly a **bound set by one session's host load**, not a trend with three
+points behind it — quote it as the widest excursion observed, never as the spread.
 
 **The row that keeps moving and the row that never does are the finding, not the numbers.** Three
 successive refreshes have widened `M1-K64-N64` (32% → 45% → 48%) and left `M128-K1024-N3072`
@@ -538,9 +549,9 @@ refusal as a mismatch would manufacture a defect that does not exist.
 | D=1024 | `norm` `qkv` `split` `attn` `merge` `out` | **6/6 pass, 0 mismatched** |
 | D=256 | the same six | **6/6 pass, 0 mismatched** |
 
-The committed file carries **four sessions, 132 rows**: `062004` (the first, two `per-binding`
+The committed file carries **nine sessions, 312 rows**: `062004` (the first, two `per-binding`
 workspaces, 24 rows) and then every sweep that also produced an `all-bindings` workspace (36 rows
-each). Across all four: **84 `own_binding = yes`, all `pass`; 32 `refused`; 16 off-binding passes.**
+each). Across all nine: **204 `own_binding = yes`, all `pass`; 72 `refused`; 36 off-binding passes.**
 Not one `mismatch` anywhere, in any session, at either binding.
 
 **If you tally this file a different way you get a different number, and the paper says 12 of 12.
@@ -722,8 +733,8 @@ after it are about a bug in how this very table was built, and that story needs 
 | D=1024 (`B2 S77 H16`) | `norm`, `split`, `merge`, `qkv`, `out` | **`attn` mismatch**, 153,435/157,696, max err 4.048 |
 | D=256 (`B1 S8 H8`) | `norm`, `out`, `qkv` | `attn`, `split`, `merge` **refused** on `head_dim == 32` |
 
-**Current, read from `on-gpu/block_g4.csv` on 2026-12-15 at 20:10: 204 rows over six sessions,
-`pass` 156 / `refused` 48 / `mismatch` **0**, and of the 132 own-binding verdicts, 132 pass.** Not one
+**Current, read from `on-gpu/block_g4.csv` on 2026-12-15 at 21:40: 312 rows over nine sessions,
+`pass` 240 / `refused` 72 / `mismatch` **0**, and of the 204 own-binding verdicts, 204 pass.** Not one
 mismatch survives anywhere in the table. Per session the own-binding count is 12 for a `per-binding`
 workspace (`blk1024` + `blk256`) and 24 where an `all-bindings` workspace (`blkall`) is also present:
 
@@ -735,6 +746,9 @@ workspace (`blk1024` + `blk256`) and 24 where an `all-bindings` workspace (`blka
 | `074007` | `per-binding`, `all-bindings` | 24 | 24 pass |
 | `075008` | `per-binding`, `all-bindings` | 24 | 24 pass |
 | `133005` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `144009` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `145006` | `per-binding`, `all-bindings` | 24 | 24 pass |
+| `150004` | `per-binding`, `all-bindings` | 24 | 24 pass |
 
 The `attn` mismatch went because the emitted document now declares its score scale
 (`op: scale, operand: 0.125` at `head_dim == 64`, `0.1767766952966369` at 32 — both exactly
@@ -742,7 +756,7 @@ The `attn` mismatch went because the emitted document now declares its score sca
 not a template default, and a missing `1/sqrt(head_dim)` on every score is what 97.3% wrong at worst
 `|err|` 4.048 looks like. The `head_dim == 32` refusals went because `--all-bindings` gives each
 binding its own document and its own lowered artifact — which is also the only way one workspace can
-carry both scale operands. The 48 `refused` rows that remain are the *other* binding's shapes being
+carry both scale operands. The 72 `refused` rows that remain are the *other* binding's shapes being
 correctly declined by a document that does not claim them, which is the gate working.
 
 **The reason this correction exists is worth more than the correction.** The stale sentence was
@@ -801,10 +815,22 @@ python experiments/latency/block_g5_rows.py gpu/out/<session> [gpu/out/<session>
 **Pass every session you have.** The admission reproduces; **the timing does not**, and one session
 of it cannot be told apart from a property of that session.
 
+**`workspace_kind` is `all-bindings` in every row, and that is a gate outcome rather than a curation
+choice.** A sweep that runs the `blk` stages produces three workspaces — `blk1024`, `blk256`,
+`blkall` — and only the last can appear here. The two `per-binding` workspaces carry one document per
+region, G4 evaluates *every* binding the task declares, so each is `verdict: rejected` at
+`gate: difftest` with **`metrics.timing: null`**; checked on `145006` and again on `150004`, in both
+sessions `blk1024` and `blk256` are `rejected`/`difftest`/4 diagnostics/`timing: null` while `blkall`
+is `admitted`/`timing`/0 diagnostics with 6 timed regions. `block_g5_rows.py` returns `[]` for a
+workspace with no `metrics.timing` and writes a line to stderr saying so. **A per-binding workspace
+is not excluded from this table; it never reached the gate the table reports.** Those workspaces are
+where `block_g4.csv`'s per-binding rows come from, which is why the sibling table carries nine
+sessions where this one carries eight.
+
 **Both `on-gpu/` block tables regenerate byte-identically from the committed tools and the archived
 sessions** — checked 2026-12-15 by writing each to a scratch path and `cmp`-ing against the committed
-copy: `block_g4.csv` from the six `blk*` sessions and `block_g5.csv` from the five `blkall` sessions
-both came back `IDENTICAL` (re-checked 2026-12-15 at 20:10, after `133005` was curated into both).
+copy: `block_g4.csv` from the nine `blk*` sessions and `block_g5.csv` from the eight `blkall`
+sessions both came back `IDENTICAL` (re-checked 2026-12-15 at 21:40, through `150004`).
 So a reader with this repo can rebuild them without the GPU box and
 without trusting the curation step. Worth stating explicitly because §5.1's other rules are all about
 what must **not** be regenerated (a session's reason string, a `gpu/out/` artifact); these two files
@@ -816,31 +842,37 @@ are the opposite case, and the distinction is that they are *derived from* the a
 Reported `geomean_speedup`, with its coverage, and the per-binding geomeans **over the four regions
 timed in every session** (`qkv`, `attn`, `merge`, `out`) so the columns are comparable:
 
-| | `072005` | `073006` | `074007` | `075008` | `133005` |
-|---|---|---|---|---|---|
-| verdict / gate / diagnostics | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 | admitted · timing · 0 |
-| `geomean_speedup` as reported | 1.2746 | 1.1742 | 1.2943 | **1.7427** | **1.6099** |
-| rows counted / total | 8 / 12 | 8 / 12 | 8 / 12 | **10 / 12** | **12 / 12** |
-| D=1024, the common four | **1.0057** | **0.8682** | **0.9751** | **1.0319** | **1.0105** |
-| D=256, the common four | 1.6155 | 1.5880 | 1.7181 | 1.8087 | 1.7615 |
+All eight are `admitted` · `timing` · **0 diagnostics**.
 
-**The reported geomean is not comparable across the last two columns and the rest** — its denominator
-went 8 rows to 10 when `split` began timing, and 10 to **12** when `norm` got a baseline. The two
-"common four" rows are the comparable ones, and over them `133005` is unremarkable: `1.0105` sits
-inside the `0.8682–1.0319` the other four already spanned.
+```text
+                    072005 073006 074007 075008 133005 144009 145006 150004
+geomean as reported 1.2746 1.1742 1.2943 1.7427 1.6099 1.4384 1.6497 1.5894
+rows counted / 12        8      8      8     10     12     12     12     12
+D=1024, common 4    1.0057 0.8682 0.9751 1.0319 1.0105 0.9944 1.0094 0.9965
+D=256,  common 4    1.6155 1.5880 1.7181 1.8087 1.7615 1.4146 1.7662 1.7998
+```
+
+**The reported geomean is not comparable across the three coverage regimes** — its denominator went
+8 rows to 10 when `split` began timing, and 10 to **12** when `norm` got a baseline. The two
+"common four" rows are the comparable ones, and over them the last four sessions are unremarkable:
+`1.0105`, `0.9944`, `1.0094` and `0.9965` all sit inside the `0.8682–1.0319` the first four already
+spanned. **Four sessions at 12 of 12 have not widened the comparable column at all** — which is the
+strongest thing this table can say and is a statement about the *four common regions*, not about the
+reported geomean, whose 1.1742–1.7427 span is mostly its denominator changing.
 
 **`133005` is the session that closes the coverage gap, and it is a genuine advance rather than
 another draw.** Commit `786f8e3` ("G5: the norm region gets a latency baseline, in the activation
 dtype") is an ancestor of that session's head `d90e380` and **not** of `075008`'s `3a11883c`
 (`git merge-base --is-ancestor`), so this is the first and only committed session in which `norm` has
 a `torch` reference at all. It reports `norm` at **0.5395** (D=1024) and **2.4572** (D=256) — and the
-D=1024 figure is now the **lowest** per-region speedup anywhere in this table, below `attn`'s 0.5574
-floor. Two consequences this file has to state rather than leave to be inferred: **no session reports
+D=1024 figure was then the **lowest** per-region speedup anywhere in this table, below `attn`'s 0.5574
+floor; `150004` has since taken that floor lower still, to **0.5029**. Two consequences this file has to state rather than leave to be inferred: **no session reports
 8 or 10 of 12 any more as an invariant** — the honest statement is that coverage went 8 → 10 → 12 as
 two harness gaps closed — and at D=1024 the count of timed regions slower than eager is now **three**
 (`qkv` 0.8437, `attn` 0.7243, `norm` 0.5395), not two. "Two regions are *reproducibly* slower"
-remains true and is the stronger claim: `qkv` and `attn` reproduce across all five sessions, while
-`norm` has been compared exactly once and reproduces nothing yet.
+remains true and is the stronger claim: `qkv` and `attn` reproduce across all eight sessions, while
+`norm` has now been compared four times and reproduces its *sign* in all four (0.5029, 0.5395, 0.5496,
+0.6276) but nothing about its magnitude.
 
 The harness figure was recomputed here from the per-region rows in every session and matched to the
 last digit, so the differences are measurement, not arithmetic. **An earlier version of this section
@@ -861,52 +893,95 @@ tables are different kinds of claim and must not be cited as if they had the sam
 
 ```text
 region binding   min     max    max/min   n
-attn   D=1024  0.5574  0.8012   1.44x     5   <-- below 1.0 in every session
-attn   D=256   1.2755  1.8838   1.48x     5
-merge  D=1024  1.1347  1.7981   1.58x     5
-merge  D=256   1.0268  1.8152   1.77x     5
-norm   D=1024  0.5395  0.5395   1.00x     1   <-- one session only: baseline added at 786f8e3
-norm   D=256   2.4572  2.4572   1.00x     1   <-- one session only: baseline added at 786f8e3
-out    D=1024  1.0484  1.0652   1.02x     5
-out    D=256   1.6185  1.9268   1.19x     5
-qkv    D=1024  0.8432  0.8465   1.00x     5   <-- below 1.0 in every session
-qkv    D=256   1.7659  2.0298   1.15x     5
-split  D=1024  4.7668  4.8145   1.01x     2   <-- two sessions only: fixed at b720aeb
-split  D=256   4.4667  4.7308   1.06x     2   <-- two sessions only: fixed at b720aeb
+attn   D=1024  0.5574  0.8012   1.44x     8   <-- below 1.0 in every session
+attn   D=256   1.2755  1.8838   1.48x     8
+merge  D=1024  1.1347  1.7981   1.58x     8
+merge  D=256   1.0151  1.8152   1.79x     8
+norm   D=1024  0.5029  0.6276   1.25x     4   <-- baseline added at 786f8e3; 4 sessions have one
+norm   D=256   2.3145  2.4572   1.06x     4   <-- baseline added at 786f8e3; 4 sessions have one
+out    D=1024  1.0484  1.0652   1.02x     8   <-- the tightest row in the table
+out    D=256   1.4387  1.9652   1.37x     8
+qkv    D=1024  0.8132  0.8542   1.05x     8   <-- below 1.0 in every session
+qkv    D=256   1.5134  2.0401   1.35x     8
+split  D=1024  3.4201  4.8145   1.41x     5   <-- timed only since b720aeb
+split  D=256   4.4667  5.7941   1.30x     5   <-- timed only since b720aeb
 ```
 
-These are **lower bounds on the spread, not converged ranges** — five sessions, stated as five, with
-an explicit `n` per row because three of the six regions have fewer. Refreshed 2026-12-15 at 20:10
-with `133005`: `merge` at D=256 widened `1.68x` → **`1.77x`**, `split` gained a second observation,
-and `norm` enters the table for the first time. Every other row is unchanged, which is the useful
-part — the two rows the paper leans on (`qkv` and `attn` at D=1024) absorbed a fifth session without
-moving at all.
+These are **lower bounds on the spread, not converged ranges** — eight sessions, stated as eight,
+with an explicit `n` per row because two of the six regions have fewer. Refreshed 2026-12-15 at
+21:40 with `150004`, which is the curation cutoff (see §5.2). **Over the previous refresh six of the
+twelve rows widened and the two the paper leans on split**: `attn` at D=1024 is still exactly
+`0.5574–0.8012` after three more sessions, while `qkv` at D=1024 went `0.8432–0.8465` (1.00x) →
+**`0.8132–0.8542` (1.05x)** — see the correction below, which is the most important paragraph in this
+section. `150004` then widened four more rows (`norm` D=1024 to 1.25x, `out` D=256 to 1.37x, `qkv`
+D=256 to 1.35x, `split` to n=5) and widened **none** of the three the paper actually quotes.
+
+**Correction 2026-12-15: `qkv` at D=1024 was quoted here at a 0.4% spread, and that band was five
+sessions clustering rather than a property of the measurement.** `144009` broke it high (0.8542) and
+`145006` broke it low (0.8132). Decompose the ratio over all eight and the reason is visible:
+
+```text
+             min       max      spread
+ours      0.05406   0.05767     6.67%
+torch     0.04566   0.04867     6.60%
+RATIO     0.8132    0.8542      5.04%        corr(ours, torch) = 0.861, n = 8
+```
+
+**An eighth session (`150004`, 0.8480) landed inside this band and moved none of its four numbers**,
+which is what a band looks like once it is wide enough to be honest rather than lucky.
+
+**Both components vary by about 6.6% session to session and they are strongly correlated, because
+host load moves both.** That correlation is *why* the ratio is tighter than either part — and it is
+nowhere near 0.4%. The 0.4% figure survived five sessions because those five happened to be drawn
+from one load regime; the two that broke it moved in *opposite* directions, which is also why
+neither magnitude alone identifies the mover. **At `144009` it is not that `torch` rose** — `074007`
+has a higher `torch_ms` (0.04867) and sits *in* band because ours rose with it. What moved the ratio
+was the pair decoupling: ours to its minimum while `torch` went up 1.1%. **A ratio band of this kind
+should never have been quoted at two significant figures off five sessions**, and the lesson
+generalises past this row: when a published figure is a ratio, the spread to interrogate is the
+spread of the *components* and their correlation, not the spread of the quotient.
+
+`qkv below 1.0 in EVERY session` survives at **8/8** and is what should be quoted.
 What they support:
 
-* **At D=1024 the two compute-heavy regions are below 1.0 in every session** — but only one of
-  them is reproducible enough to quote as a number. `qkv` is 0.8432–0.8465, agreeing to **0.4%
-  across four independent sessions**: the tightest figure in the table, and a *negative* one.
-  `attn` is 0.5574–0.8012, a **1.44× spread** — its *sign* reproduces and its *magnitude* does not,
-  so it belongs in a claim about direction and not in one about how much slower.
-* **`out` sits just above parity and is reproducible**: 1.0484–1.0652, a 1.02x spread.
-* **`qkv` and `out` are the only two values in this table stable enough to lean on as points.**
-  Everything else is a direction or a range.
-* **`merge` is the volatile region among the four**, 1.58–1.77× spread at both bindings in the same
+* **At D=1024 the two compute-heavy regions are below 1.0 in every one of the eight sessions**, and
+  **neither is now tight enough to quote as a point.** `qkv` is 0.8132–0.8542 (5.04%) and `attn` is
+  0.5574–0.8012 (1.44×). Both belong in a claim about *direction*; neither belongs in one about how
+  much slower. This is a change from what this section said at five sessions, when `qkv` was quoted
+  as a point.
+* **`out` at D=1024 is now the tightest row in the table**: 1.0484–1.0652, a **1.02× spread over all
+  eight sessions**, and it has held through the `split` timing fix, the `norm` baseline landing and
+  the two load excursions (`133005`, `145006`) that moved other rows.
+  It is the only per-region figure here with any claim to being quotable as a number — **and the
+  thing that makes it worth more than `qkv`'s old 0.4% is not that it is tighter but that it has
+  been perturbed and held.** It is also the least interesting result in the table, being parity.
+* **Everything else is a direction or a range.** After the `qkv` correction, no row at D=1024 except
+  `out` is stable enough for two significant figures.
+* **`merge` is the volatile region among the four**, 1.58–1.79× spread at both bindings in the same
   direction, always above 1.0.
-* **At D=256 every timed region is faster in every session** — 1.03 at worst, 4.73 at best. Nothing
-  there is close, and `norm`'s first comparison (2.4572) lands inside that pattern rather than
-  against it.
-* **`split` is the fastest region in the table and has been timed twice.** 4.7668–4.8145 and
-  4.4667–4.7308, from `075008` and `133005`; two sessions agreeing to 1% is suggestive, not settled.
-* **`norm` at D=1024 is the slowest row in the table, on one observation.** 0.5395 — our kernel
-  0.1398 ms against torch's 0.0754 ms, i.e. 1.85x slower. It had no baseline before `786f8e3` and
-  has been compared in exactly one session, so it is a direction at best and not yet a number.
+* **At D=256 every timed region is faster in every session** — 1.02 at worst, 5.79 at best. Nothing
+  there is close, and `norm`'s three comparisons (2.3145–2.4572) land inside that pattern rather
+  than against it.
+* **`norm` at D=1024 is slower in all four sessions that can compare it**: 0.5029, 0.5395, 0.5496,
+  0.6276. Four observations spanning 1.25× — a reproducing *sign*, not yet a magnitude, and the
+  spread is **not ours**: our kernel sits at 0.139837–0.142920 ms (2.2%) across all four while
+  torch's reference moves 0.070472–0.089692 ms (27%). The region's speedup range is its *baseline*
+  moving. Read the same way, `norm` at D=256 is a 1.06× speedup band sitting on a `kernel_ms` that
+  itself spans 0.030618–0.033625 (9.8%) — the band is tighter than its own numerator.
+* **`split` is the fastest region in the table, on five observations, and it is not tight.**
+  3.4201–4.8145 at D=1024 and 4.4667–5.7941 at D=256, a 1.41× and 1.30× spread. At two sessions this
+  row read "agreeing to 1%"; three more sessions took it to 41%. It is a copy against a copy either
+  way (see below), so the magnitude was never the point — but the 1% was another five-session
+  clustering, caught here at n=2 rather than n=5.
+* **`norm` at D=1024 is the slowest row in the table.** 0.5029 at its worst — our kernel 0.1401 ms
+  against torch's 0.0705 ms, i.e. **1.99× slower** — and 0.6276 at its best. No baseline existed
+  before `786f8e3`, so four of the eight sessions can compare it.
 
 **The strongest honest summary is therefore not the geomean at all**: at the binding the block's
 shape table is written over, **two of the six timed regions are reproducibly slower than eager**
-(`qkv`, `attn`) and a third (`norm`) is slower on its single observation, `out` is just above parity,
-`merge` is faster but volatile, `split` is much faster on two measurements, and the aggregate over
-the regions common to every session straddles 1.0. The
+(`qkv`, `attn`) and a third (`norm`) is slower in all four sessions that can compare it, `out` is
+just above parity, `merge` is faster but volatile, `split` is much faster on five measurements that
+span 41%, and the aggregate over the regions common to every session straddles 1.0. The
 gain is real at D=256, where the tensors are small
 enough that torch's own launch overhead dominates — the same launch-overhead effect the fused
 baselines use against us, pointed the other way.
@@ -914,13 +989,14 @@ baselines use against us, pointed the other way.
 #### The two remaining caveats
 
 **The geomean covers 8 of 12 rows in the first three sessions, 10 of 12 in `075008`, and 12 of 12 in
-`133005`** (`contributes_to_geomean`) — it is **not** "8 of 12 in every session so far", which is what
+`133005`, `144009`, `145006` and `150004`** (`contributes_to_geomean`) — it is **not** "8 of 12 in every session so far", which is what
 this paragraph said until the fourth session landed, and **not** "never all 12", which is what it said
-until the fifth. Both `norm` rows carry `torch_ms: null` in the first four and a real baseline in
-`133005` (`786f8e3`); the two `split` rows carried a `TypeError` until `b720aeb` and time from
+until the fifth. Both `norm` rows carry `torch_ms: null` in the first four and a real baseline from
+`133005` on (`786f8e3`); the two `split` rows carried a `TypeError` until `b720aeb` and time from
 `075008` on. **So the coverage gap is now closed, and the honest statement is a trajectory rather than
 an invariant: 8 → 10 → 12 as two independent harness gaps closed, five hours apart.** Note what that
-costs the caveat below — it is now a statement about the first four sessions, not about the table.
+costs the caveat below — it is now a statement about the first four sessions, not about the table,
+and `144009`/`145006`/`150004` have since joined `133005` at 12 of 12.
 **In those four the exclusions were not a random sample and were biased toward us**: `split` and `merge` are the two
 layout regions that do a full round trip through global memory, so they are among the rows most
 likely to be slow — and in the first three sessions `split` was excluded while `merge`, the volatile
@@ -1001,9 +1077,12 @@ earlier session, D=1024 reads 1.0057 · 0.8682 · 0.9751 · **1.0319** — `0750
 the four-region numbers above them**. Any comparison across the fix must fix the region set first.
 
 **What did not change is the part that matters, and it is a stronger kind of evidence than the
-repeats.** `qkv` at D=1024 came back **0.8436**, inside the 0.8432–0.8465 band, and `out` came back
-**1.0631**, inside 1.0484–1.0652 — **through a harness change that moved everything else in the
-table.** The distinction is worth stating in full, because it governs how much any "it reproduced"
+repeats.** `qkv` at D=1024 came back **0.8436** and `out` came back **1.0631**, inside 1.0484–1.0652
+— **through a harness change that moved everything else in the table.** (The `qkv` band this
+sentence originally cited, 0.8432–0.8465, has since been withdrawn: two later sessions took it to
+0.8132–0.8542. `0.8436` was inside the old band and is inside the new one, so the perturbation
+argument here is unaffected — but it is now an argument about `out`, which is still tight, rather
+than about both.) The distinction is worth stating in full, because it governs how much any "it reproduced"
 sentence in this file is worth: *an invariant that survives a perturbation is evidence about the
 quantity; one that survives repetition is mostly evidence about the pipeline.* Four identical runs
 of an unchanged pipeline mainly establish that the pipeline is deterministic. One run in which the
@@ -1249,19 +1328,38 @@ the count has been wrong in this file through two of them, because nothing recom
 routing note in `docs/gpu-findings.md` §1 before regenerating: the refresh moves figures the paper
 pins, so it is not a safe unilateral `cp` the way `compile_sessions.csv` was.
 
-**Caught up 2026-12-15 at 20:10: the table now carries 99 rows / 33 draws per shape over 29
-sessions**, `023650`–`133005`. The struck text above is the third generation of this same count
+**Caught up 2026-12-15 at 21:40: the table now carries 108 rows / 36 draws per shape over 32
+sessions**, `023650`–`150004`. The struck text above is the third generation of this same count
 being wrong in this file; it is struck rather than deleted because the pattern is the point. The
 refresh is still **not** a safe unilateral regeneration — it moved four registered expectations in
 `report/check_numbers.py` and the per-shape draw counts the paper quotes — so it was staged,
 measured against the checker, and handed to the report track to decide the prose before landing.
-Note what moved and what did not: at `1000x1000x3000` only `n` changed (32 → 33; median `1.109` and
-range `1.096–1.127` are untouched and every draw is still above 1.09), while at `1x64x64` the
+Note what moved and what did not: at `1000x1000x3000` only `n` changed across the first refresh
+(32 → 33; range `1.096–1.127` untouched and every draw still above 1.09 — the median has since
+settled from `1.109` to **`1.1084`** at 36 draws, a move in the fourth decimal), while at `1x64x64` the
 **maximum went `2.077` → `4.324`** — and that is the same loaded host as the `compile_sessions.csv`
 excursion above, not a faster kernel: `kernel_ms` is `0.01046` against a `0.01046` median while
 `torch_ms` is `0.04524` against `0.02073`, so the baseline slowed by 2.2x and the kernel did not move
 at all. A ceiling set that way belongs in the table with its cause attached, which is why this file
 records it rather than only the number.
+
+**And the mirror image arrived three sessions later, from the other side of the ratio.** `145006`
+holds the **maximum `kernel_ms`** for two of the three shapes — `1x64x64` at `0.02223` against a
+`0.01095` median (**2.03x**) and `128x1024x3072` at `0.05223` against `0.04758` (**1.10x**) — while
+the compute-bound `1000x1000x3000` is untouched at `0.22307` against `0.22169` (**1.01x**, and its
+maximum belongs to `052008` anyway). Two facts follow, and both are about how to quote this table:
+
+* **The excursion is per *session*, not per row.** One session moved two of three shapes in the same
+  direction at once, which is what host load looks like and is not what measurement noise looks like.
+  So the unit of correlated error here is the session, and a range computed over sessions is not a
+  range over independent draws.
+* **It spares the compute-bound shape.** `133005` (torch 2.16x high at `1x64x64`) and `145006` (ours
+  2.03x high at `1x64x64`) are opposite outliers — one on each side of the quotient — and *both*
+  land on the shape whose absolute times are 10–20 µs, where a scheduling hiccup is the whole
+  measurement. `1000x1000x3000` moved by 1% through both. That is independent support, arrived at
+  from the excursions rather than from the medians, for **quoting `1000x1000x3000` and nothing
+  else**: it is the only shape here where the kernel runs long enough that the host cannot be the
+  result.
 
 ### `on-gpu/agent_g5.csv` — the same gates, on kernels the *agent* wrote
 
@@ -1287,8 +1385,8 @@ difftest on real hardware. Their G5 speedups, across the 5 runs that reached it:
 | `1000x1000x3000` | **0.591** | 1.009 | 1.088 |
 | `1x64x64` | 1.760 | 1.835 | 1.893 |
 
-Read the `1000x1000x3000` row against `qkv_g4_g5.csv`'s median **1.109** for our hand-written kernel
-over **32 draws** (observed range 1.096–1.127): the agent clears correctness and then lands anywhere from 1.7x slower to roughly our
+Read the `1000x1000x3000` row against `qkv_g4_g5.csv`'s median **1.108** for our hand-written kernel
+over **36 draws** (observed range 1.096–1.127, all 36 above 1.09): the agent clears correctness and then lands anywhere from 1.7x slower to roughly our
 own figure. That spread is the argument for G5 being a gate rather than a formality, and it is
 measured rather than asserted.
 
@@ -1433,6 +1531,22 @@ Two honesty notes the file carries rather than hides:
    measure, not another draw of the same measurement. Add a third question to the two above: does a
    new session add rows, or can it also change which rows are *eligible*?
 
+   **And the second extremal pin on this table did not survive — two sessions later, 2026-12-15 at
+   21:15.** `144009` and `145006` took `block_g5.csv`'s `qkv` at D=1024 from `0.8432–0.8465` to
+   **`0.8132–0.8542`**, breaking it high and then low. The note above said the `attn` pin "survived
+   the arrival by luck"; its sibling has now shown what the unlucky case looks like, and the two
+   together make the point better than either alone — **the same pin shape, on the same table, at the
+   same binding, with opposite outcomes from the same arrival process.** Luck is not a pin shape.
+
+   The deeper lesson is about *ratios* specifically and is written up in full beside the table (see
+   the `qkv` correction in §`on-gpu/block_g5.csv`): a speedup is a quotient of two quantities that
+   each vary ~6.6% session-to-session and are correlated at 0.861, and the quotient's apparent
+   tightness is an artifact of that correlation rather than a property of either part. **Before
+   pinning a ratio extremally, decompose it and pin against the spread of the components.** None of
+   the three questions above would have caught this one: the stage was still arriving *and* the rows
+   stayed eligible *and* the pin was correctly shaped for arriving data — it was simply quoted at
+   more precision than five draws of a noisy quotient can carry.
+
 `docs/gpu-findings.md` is the running log of what the GPU box has established, which of our claims
 it strengthened and which it weakened, and what is queued for it in `gpu/TASKS.md`.
 
@@ -1449,6 +1563,28 @@ neither is a measurement problem:
   `experiments/` at all for this reason — its `attention_block` rows describe the gate stack as it
   was at that commit. Only `qkv_proj`'s G4/G5 numbers, which no later commit can have changed, are
   lifted out of it.
+
+**A worked instance of the second bullet, because it looks like a retraction and is not.** In
+`20261215-150004` the `gates.csv` `attention_block` rows read `verdict: rejected`,
+`stopped_at: verify`, `codes: V-EQUIV`, `note: scaffolded=6 deepest_admitted=G1` — every `--upto`
+from G2 to G5 exits 1 on a single diagnostic, so the deepest *admitted* gate is G1. The same session's
+`blkall` workspace was admitted at G5 with 12 of 12 difftest rows. **These are two different
+workspaces, not a contradiction**: the `gates.csv` row is the *default* `attention_block` scaffold at
+`D = 64`, while `blkall` regenerates every region's document per binding. The uncurated row is the
+stale one, which is this bullet's whole point. Two labelling notes so the row is not miscited later:
+`deepest_admitted=G1` is correct as written (G1 passed), but **`V-EQUIV` is a G2 code, not a G1 one**
+— `src/nomad/verifier/equiv.py:1` is titled "G2 symbolic equivalence (`V-EQUIV`)" and G1 carries the
+`S-*` codes — so "G1 `V-EQUIV`" is a phrase to avoid; and a G2 rejection of a stale scaffold is not a
+withdrawal of a G5 result on a regenerated one.
+
+**Curation cutoff.** The `on-gpu/` tables in this file are current as of session
+**`20261215-150004-DESKTOP-B4P9GC3`** at commit **`84fc530`**, and that is a stated boundary rather
+than a live view. The box emits roughly a session an hour; every arrival moves mechanical counts
+(rows, sessions, draws per shape) and nothing else, and the project is long past the `n` at which
+another draw changes a conclusion. Later sessions are therefore **archived in `gpu/out/` and
+deliberately not curated** — they are not lost, they are outside the boundary. Any row count,
+session count or per-shape `n` in this file should be read as "as of `150004`". The ranges and
+quantifiers are the parts intended to survive the next arrival; the counts are not.
 
 ---
 
@@ -2143,3 +2279,90 @@ Two runs, one cell, one mode, one seed each. The mechanism claim — reasoning-o
 whatever ceiling they are given — rests on five saturating calls at 65,536 and does not depend on the
 seed. The outcome claim — doubling the cap changes nothing — is n=2 and is stated as such. Neither
 run is evidence about `kernel` mode at 65,536, which was not measured.
+
+### What `ablation_t10.csv` says — the retry policy as a controlled experiment
+
+**12 runs, curated 2026-12-15** from `gpu/out/20261215-133708-DESKTOP-B4P9GC3/{retries0,retries2}/agent/ablation.csv`
+by concatenation, control arm first. No arithmetic and no derived column: the schema is **the same 59
+columns as `ablation_gen2b.csv`**, byte-for-byte in the same order, so the two files are directly
+comparable where their knobs agree.
+
+```sh
+# curation is a concatenation of the two arms, in control-first order
+#   gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries0/agent/ablation.csv   (max_retries 0)
+#   gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agent/ablation.csv   (max_retries 2)
+# -> experiments/ablation/ablation_t10.csv
+```
+
+**This is the cleanest controlled comparison the agent track has.** Every variable is held except
+one, and the held values are in the file rather than in this prose: `task qkv_proj`, `cell
+graph/tests-only`, `start scratch`, `device sm86`, `model deepseek/deepseek-v4.1-flash-1214`,
+`prompt_arm v2-measured`, `start_sha256 2eed05060129f35e`, `max_steps 6`, `max_tokens 32768`,
+`driver_sha256 c9e85fe119f17ca7` — **all 12 rows, both arms**. The only column that differs is
+**`max_retries`: 6 rows at 0, 6 rows at 2**, seeds 1–6 in each.
+
+**Why a separate file rather than a `max_retries` column on `ablation.csv`.** Same reason as
+`ablation_gen2b.csv` and `ablation_mt65536.csv`: `ablation.csv`'s 96 rows carry
+`a913070cbb60e2fa`, and §"The retry policy, and why it stops new runs pooling with T8/T9" above
+forbids pooling across the digest. Adding a column to the old file would put rows from two drivers
+in one table and make the pooling rule a thing a reader has to remember rather than a thing the
+directory layout enforces. **`max_retries=0` is a control for the retry policy, not a re-run of
+T8/T9** — it is the new driver with the policy disabled, which reproduces the old loop call-for-call
+but is not the old loop.
+
+**What it shows, and the two halves point opposite ways.**
+
+```text
+arm        runs  admitted  max-steps  agent-error  api_calls  retries  retry kinds
+max_retries=0     6     0         1           5          22        0   (5 terminal empty-content)
+max_retries=2     6     0         4           2          40        8   empty-content x8
+total            12     0         5           7          62        8
+```
+
+* **Survival improves: 1/6 → 4/6 reaching `max-steps` instead of dying on an unusable reply.** Fisher
+  two-tailed **p = 0.242** (one-tailed 0.121). **That is unpowered, not corrected away** — it is not
+  significant before any multiplicity correction, so correction does not arise. Worth knowing that
+  the design *can* reach significance at this n: 5/6 vs 0/6 would give p = 0.015 and 6/6 vs 0/6
+  p = 0.002. The sample is the limit, not the instrument. **Do not quote the survival effect as a
+  result.**
+* **Repairs do not improve: 0 of 12.** `admitted` is `False` in all 12 and `loop_admissions` is 0 in
+  all 12. This needs no p-value. An exact one-sided 95% upper bound on the repair rate is **22.1%**.
+* **The agent was genuinely shown mismatches.** Read from the `log.jsonl` ledgers rather than from
+  these rows: **54 in-loop checks carrying 59 `D-MISMATCH` codes across the 12 runs**, with live
+  `metrics.difftest` numbers (e.g. 305,082 of 393,216 elements differing, `max_abs_err: Infinity`).
+  The handful of in-loop checks that exit 0 are all `gate: parse` — `--upto G0` — and are not
+  repairs.
+
+**So this is the session that separates two explanations the project could not previously tell
+apart.** Every earlier 0-of-N could be attributed to the loop dying before the model got a second
+turn. Here the policy was live, fired 8 times, and the loop survived in 4 of 6 — the feedback
+arrived repeatedly and the repair count is still zero. **For those four runs the driver is no longer
+the explanation.**
+
+**A qualitative finding that is cheap to state and is in the ledgers rather than in these columns:
+the trajectories oscillate rather than converge.** Seed 3 of the retry arm runs `L-TEMPLATE,
+L-TEMPLATE, L-TEMPLATE, D-MISMATCH, L-TEMPLATE, D-MISMATCH`; seed 4 runs `D-MISMATCH, L-TEMPLATE,
+D-MISMATCH, D-MISMATCH, L-TEMPLATE, D-MISMATCH`. **Seed 6 ends on `L-TEMPLATE` having twice reached
+`D-MISMATCH`** — it regressed from "lowers but computes wrong numbers" to "does not lower at all",
+which is why its `deepest_gate_admitted` is `G0` while the other five are `G3`. The agent trades one
+rejection class for another instead of refining a near-miss, which is consistent with
+`max_abs_err` being `inf` or `FLT_MAX` throughout. **Why it oscillates is not answered here** and is
+filed as open in `gpu/REQUESTS.md`.
+
+#### One artifact defect, because a reader could use it to discard the whole result
+
+Both arms' `agent/env.json` carry `"gates_unavailable_here": ["G4","G5"]` with an
+`unavailable_reason` that refutes itself — it states `torch.cuda.is_available()=True` for the `cuda`
+backend and then lists the gates as unavailable. **G4 demonstrably ran**: `g4_status: rejected` with
+real `D-MISMATCH` codes in 11 of the 12 rows, and live mismatch counts in the in-loop ledger. That
+field is a stale template string, not a description of this run. **Cite the per-run columns and the
+`log.jsonl`, never that `env.json` field.**
+
+#### Caveats
+
+One cell, one task, one start state, 6 seeds per arm. The survival contrast is n=12 and underpowered;
+the 0-of-12 repair count is the quotable half. Nothing here is evidence about `kernel` mode, about
+`attention_block`, or about `full` gates — and the per-call abort rate measured here, **15 of 62
+(24.2%)**, is a *subgroup* of `ablation.csv`'s `26 of 184` (14.1%) rather than a correction to it:
+`graph/tests-only` burns about 2.5x the reasoning tokens per call of `full`, so a higher rate in this
+cell is the crowding-out mechanism confirming itself. Do not quote 24.2% as the task-wide rate.

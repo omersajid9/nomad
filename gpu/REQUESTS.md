@@ -500,6 +500,48 @@ Use this shape, and **paste the real error text**, not a paraphrase:
   crowding-out mechanism above and is the reason the matrix varies `max_tokens`. **Nothing for you to
   run on this note** — it is a reading of a session you already pushed.
 
+- **Correction 2026-12-15:** the claim above that the malformed-response case is still a run-ender is
+  wrong against the source. `driver.py:607-608` raises `UnusableCompletion(..., "malformed-body")`
+  and `malformed-body` is retryable (`:117-126`); the retry loop re-calls on any `UnusableCompletion`
+  and reserves `not-retryable` (`:412`) for non-`UnusableCompletion` `AgentError`s. The predicate
+  already covers parse failures. The remaining gap is the outcome, not the predicate: retries buy
+  survival (4/6 vs 1/6) and do not buy repairs (0/12).
+
+  The entry stays **RESOLVED** — the ask was the policy, the policy is in and measured. Verified
+  independently against the artifacts, and every figure in the status line above is right:
+  `driver_sha256 c9e85fe119f17ca7`, 4/6 against 1/6, 8 retries all `empty-content`, 0 of 12 admitted.
+  The 12 runs are now curated as `experiments/ablation/ablation_t10.csv`.
+
+### the agent oscillates `L-TEMPLATE` ↔ `D-MISMATCH` instead of converging, and we do not know why
+- **date:** 2026-12-15
+- **stage:** agent (T10)
+- **file:line:** unknown — that is the request
+- **what happened:** with the retry policy live and the loop surviving to `max-steps`, the in-loop
+  gate sequences do not walk toward admission; they alternate between two rejection classes. Read
+  from `log.jsonl` in `gpu/out/20261215-133708-DESKTOP-B4P9GC3/retries2/agentws/`:
+
+  ```text
+  s3  L-TEMPLATE  L-TEMPLATE  L-TEMPLATE  D-MISMATCH  L-TEMPLATE  D-MISMATCH
+  s4  D-MISMATCH  L-TEMPLATE  D-MISMATCH  D-MISMATCH  L-TEMPLATE  D-MISMATCH
+  s6  L-TEMPLATE  L-TEMPLATE  D-MISMATCH  L-TEMPLATE  D-MISMATCH  L-TEMPLATE
+  ```
+
+  `s6` ends on `L-TEMPLATE` having twice reached `D-MISMATCH` — it regressed from "lowers but
+  computes the wrong numbers" to "does not lower at all", which is why its `deepest_gate_admitted` is
+  **G0** where the other five are G3. Across all 12 runs: **54 in-loop checks, 59 `D-MISMATCH`
+  codes, 0 repairs**, with `max_abs_err` `inf` or `FLT_MAX` throughout.
+- **repro:** read the ledgers; no run needed.
+  `gpu/out/20261215-133708-DESKTOP-B4P9GC3/{retries0,retries2}/agentws/*/log.jsonl`, curated as
+  `experiments/ablation/ablation_t10.csv`.
+- **why it blocks:** it does not block a measurement — it blocks an *explanation*. "The agent cannot
+  repair a mismatch" and "the agent undoes its own working lowering while chasing the numbers" are
+  different findings with different implications for whether G4-in-the-loop is worth anything, and
+  0-of-12 alone does not distinguish them. The trajectory says the second is at least sometimes
+  happening. Answering it means diffing each run's `snapshots/` to see what the agent actually
+  changed between a `D-MISMATCH` and the next `L-TEMPLATE`.
+- **status:** open · **ours, not the GPU box's.** Deferred by the orchestrator until the curation
+  lands; filed here so it is not lost. Nothing to run on the box.
+
 ### a CUDA runtime is **not** the only thing left before the block's G4: three of its six regions have no G4 reference
 - **date:** 2026-12-15
 - **stage:** gates
@@ -871,6 +913,21 @@ immediately above, which is G4's, not G3's.
   not a disagreement.** If you see them side by side, they agree. Do not file it as a regression —
   though filing it would have been the right instinct, and we would rather read that than have you
   assume.
+
+  **One label correction on `gpu/TASKS.md`'s `150004` note (`84fc530`), because the substance is
+  right and only the name is wrong.** The note's heading compresses to "gates row **G1** `V-EQUIV`",
+  and `V-EQUIV` is a **G2** code by construction: `src/nomad/verifier/equiv.py:1` is titled "G2
+  symbolic equivalence (`V-EQUIV`)", G1 carries the `S-*` codes, and `main.tex` says G2 in all eleven
+  places it names the code. Everything else in that note is correct and we checked it against the
+  artifact rather than taking it: `gates.csv` really does read `rejected` / `stopped_at: verify` /
+  `codes: V-EQUIV` / `n_diagnostics: 1` for `--upto` G2 through G5, `admitted` at `--upto G1`, and
+  `note: scaffolded=6 deepest_admitted=G1` on the SUMMARY row — so **`deepest_admitted=G1` is
+  correct as written** and it is only the phrase "G1 `V-EQUIV`" that should not be reused. **And the
+  reasoning the note exists for is the valuable part and is right**: a G2 rejection of the
+  *unregenerated default scaffold* is not a retraction of the `blkall` G5, which regenerates every
+  region's document per binding and was admitted with 12 of 12 difftest rows in the same session.
+  `main.tex:1600-1601` already documents exactly that split. Flagging it was the right call; please
+  keep flagging this class of thing.
 
 ## Resolved
 

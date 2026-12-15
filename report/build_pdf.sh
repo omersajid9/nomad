@@ -92,8 +92,15 @@ echo "=== bad boxes, DISTINCT (severity matters, not the count) ==="
 # anchor. Hence the alternation.
 grep -oE '(Overfull|Underfull) \\(hbox|vbox) \((badness [0-9]+|[0-9.]+pt [a-z ]+)\) (in|has occurred|detected)[^\n]*' \
   "$BUILD/build.log" | sort -u | sed -E 's/ \(.*//' | sort | uniq -c || true
-grep -oE 'Overfull \\hbox \([0-9.]+pt too wide\) in [a-z]+ at lines [0-9]+--[0-9]+' \
-  "$BUILD/build.log" | sort -u | grep -oE '\([0-9.]+pt' | tr -d '(pt' | sort -gr |
+# The `|| true` on both greps below is load-bearing under `set -euo pipefail`, and it took a
+# CLEAN render to expose why: grep exits 1 when it matches nothing, so once the paper had zero
+# overfull hboxes this pipeline failed and aborted the script immediately after printing
+# "<5pt (cosmetic): 0" -- the build reported RC=1, with no error on stderr, for a document with
+# nothing wrong with it. A reporting path that only works while defects exist is worse than no
+# reporting path: it turns "the paper is clean" into "the build is broken".
+{ grep -oE 'Overfull \\hbox \([0-9.]+pt too wide\) in [a-z]+ at lines [0-9]+--[0-9]+' \
+  "$BUILD/build.log" || true; } | sort -u | { grep -oE '\([0-9.]+pt' || true; } |
+  tr -d '(pt' | sort -gr |
   awk '{if($1>=10)a++; else if($1>=5)b++; else c++}
        END{printf "  overfull hbox >=10pt (visible): %d\n  5-10pt: %d\n  <5pt (cosmetic): %d\n", a+0, b+0, c+0}'
 # The overfull-hbox figures above are cross-checked against an independent
@@ -102,7 +109,7 @@ grep -oE 'Overfull \\hbox \([0-9.]+pt too wide\) in [a-z]+ at lines [0-9]+--[0-9
 # are indicative only -- they report loose inter-word spacing, which is
 # cosmetic. Do not quote an underfull number as a measurement.
 echo "  worst offenders (source line, pt too wide):"
-grep -oE 'main\.tex:[0-9]+: Overfull \\hbox \([0-9.]+pt' "$BUILD/build.log" |
+{ grep -oE 'main\.tex:[0-9]+: Overfull \\hbox \([0-9.]+pt' "$BUILD/build.log" || true; } |
   sed -E 's/: Overfull.*\(/ /; s/pt$//' | sort -u | sort -k2 -gr | head -5 | sed 's/^/    /'
 echo
 

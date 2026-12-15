@@ -258,11 +258,16 @@ def nomad_candidate(run_dir: str | Path | None) -> tuple[Callable | None, str]:
        `speedup_is_vs` column of the curated table exists to warn about, and the warning was already
        written when the prediction was made.
 
-       **What survives every session is per region, and it is not the geomean.** At D=1024 `qkv` is
-       0.8432-0.8465 -- agreeing to 0.4% across four independent sessions, the tightest figure in
-       the table and a negative one -- and `out` is 1.0484-1.0652. **Both held through the harness
-       fix that moved everything else.** `attn` at D=1024 is below 1.0 in every session but spans
-       0.5574-0.8012, a 1.44x spread: its *sign* is quotable, its magnitude is not. At D=256 every
+       **What survives every session is per region, and it is the SIGN, not the magnitude.** At
+       D=1024 `qkv` is below 1.0 in all seven sessions but spans 0.8132-0.8542, and `out` is above
+       1.0 in all seven at 1.0484-1.0652. An earlier version of this note quoted `qkv` as
+       "0.8432-0.8465 -- agreeing to 0.4% across four independent sessions, the tightest figure in
+       the table". Sessions 144009 and 145006 broke that band in opposite directions within a day
+       (0.8542, then 0.8132). The quote was wrong when it was written, not merely overtaken:
+       `kernel_ms` spans 6.7% and `torch_ms` 6.6% over these sessions, correlated at r=0.86, and a
+       ratio of two quantities that each wander 6.6% is not a 0.4% quantity. `attn` at D=1024 is
+       below 1.0 in every session but spans 0.5574-0.8012, a 1.44x spread: its *sign* is quotable,
+       its magnitude is not -- and that is now true of every region here. At D=256 every
        timed region is faster in every session. So at the binding this block's shape table is
        written over, two of four common regions are reproducibly slower than eager, one is just
        above parity, and the aggregate straddles 1.0. Every speedup is also a region against its own
