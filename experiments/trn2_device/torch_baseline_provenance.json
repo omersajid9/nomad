@@ -1,0 +1,14 @@
+{
+  "execution": "device",
+  "device": "trn2",
+  "timer": "host perf_counter around torch_neuronx.synchronize()",
+  "torch": "2.13.0+cpu",
+  "torch_neuronx": "2.13.3.0.1907+a64e62ea3.dev",
+  "neuronx_cc": "2.27.5334.0+f702b353",
+  "nki": "0.6.0+31049202112.g85070674",
+  "host_driver": "2.32.6.0",
+  "python": "3.12.14",
+  "executable": "/fsx/mosajid/projects/nomad/.conda/nomad-trn-torch/bin/python",
+  "git_head": "969364be0a055bf9fd55801d4dd9a1f23c94ced1",
+  "logical_nc_config": null
+}

@@ -170,7 +170,7 @@ _SESSION_BLOCK_G4_PRE_REPAIR = "20261215-050410-DESKTOP-B4P9GC3"
 #:
 #: The count is now used only to support the n quoted in prose. What guards the numbers is the
 #: containment test below. Raise this floor only to quote a larger n.
-_N_QKV_BASELINE_SESSIONS_FLOOR = 17
+_N_QKV_BASELINE_SESSIONS_FLOOR = 25
 
 #: The ranges Sec.5.4 publishes. The check asserts CONTAINMENT against these -- every session's
 #: value falls inside -- rather than re-deriving them from a fixed session set.
@@ -202,7 +202,7 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 17
 _QKV_PUBLISHED_RANGES = {
     "M128-K1024-N3072": (0.4107, 0.5013),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.3469, 0.5145),
+    "M1-K64-N64": (0.3469, 0.5495),
 }
 _QKV_PUBLISHED_GEOMEAN = (0.5354, 0.6365)
 
@@ -1115,23 +1115,35 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     torch.compile on the binding whose spread is widest. The range says so; the single session
     could not.
 
-    State that carefully, because two different quantities get called the same thing. Over the 24
-    sessions at M1-K64-N64 the spread is 0.3469-0.5145 and 0.453 sits:
+    State that carefully, because two different quantities get called the same thing. Over the 25
+    sessions at M1-K64-N64 the spread is 0.3469-0.5495 and 0.453 sits:
 
-        - at the 92nd PERCENTILE of the distribution -- only 2 of 24 observations are above it;
-        - at 63% of the way along the RANGE, min to max.
+        - at the 88th PERCENTILE of the distribution -- only 3 of 25 observations are above it;
+        - at 52% of the way along the RANGE, min to max.
 
     Those are not the same number and only the first is a percentile. An earlier correction to this
     comment proposed "63rd percentile", which is the range position wearing the distribution's name;
     on the measure the word denotes, the original "near the TOP" was substantially right and the
     proposed fix would have weakened a true statement. What was actually stale was the BOUND: the
-    old 0.468 max predates session 064005's 0.5145.
+    old 0.468 max predates session 064005's 0.5145, which session 133005's 0.5495 has now displaced
+    in turn. Note that BOTH figures above fell when it did, and the range position fell further --
+    0.453 did not move, the ceiling above it did.
 
-    Quote the spread as a FLOOR, not as the extent. It has widened on three successive refreshes --
-    32% -> 45% -> 48% -> and a spread that grows every time it is measured is not converging, so the
-    current figure bounds what we have seen rather than what the quantity does. The GEMM shape, by
-    contrast, has returned a bit-identical 1.000 in all 24 sessions, and the large shape has not
-    moved since session 17; only this binding is still moving.
+    Quote the spread as a FLOOR, not as the extent. It has widened on four successive refreshes --
+    32% -> 45% -> 48% -> 58% -- so the current figure bounds what we have seen rather than what the
+    quantity does.
+
+    Do NOT read the fourth widening as confirming the third. When 0.5495 arrived this comment was
+    briefly rewritten to claim the series had predicted it, which was an overstatement in our own
+    favour and is withdrawn: session 133005's eager at this binding ran 1.98x its cross-sweep median
+    while its compile ran only 1.40x, so the ratio rose because the BASELINE degraded further than
+    the compiled path. The two GEMM bindings in that same session are normal. That is a loaded host,
+    not the quantity drifting, and the paper now attributes it. The honest series is three widenings
+    plus one excursion. Note which way the error went: the tempting story was the one that made our
+    "not converged" caveat look prescient.
+
+    The GEMM shape, by contrast, has returned a bit-identical 1.000 in all 25 sessions, and the
+    large shape has not moved since session 17; only this binding is still moving.
 
     Two sources are read and cross-checked: the session directories, and the curated
     ``latency/on-gpu/compile_sessions.csv`` that transcribes them with per-row provenance. The
@@ -1197,6 +1209,68 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
         "values outside the published per-shape ranges": {k: v for k, v in outside.items() if v},
         "geomeans outside the published range": geo_outside,
         "1000x1000x3000 byte-identical in EVERY session": identical,
+    }
+
+
+def _trn2_torch_baseline() -> dict[str, object]:
+    """Sec.5.3's torch-on-Trainium comparison: the six latencies and the two claims drawn from them.
+
+    The headline is unfavourable to us -- torch eager beats the lowered trn2 kernel by ~69x and
+    ~413x on the two real GEMMs -- so the risk this guard covers is not that we overstate a win but
+    that we quietly stop reporting a loss, or that the loss drifts and the paper keeps the old
+    ratios. Both halves are pinned: the per-arm milliseconds, and the DIRECTION of each comparison.
+
+    `execution: device` is NOT pinned from the provenance file, deliberately. `torch_baseline.py`
+    writes that key as a literal, so asserting it would test our own constant and report the result
+    as hardware verification -- the same defect we found in `oracle_execution` elsewhere. What is
+    pinned instead are the two fields that can only come from the machine: the Neuron host driver
+    version, read out of `/sys/module/neuron/version`, and the `torch-neuronx` build, which is the
+    one the loader actually accepted. A CPU-only run cannot produce either, and a run on a host
+    whose driver changed will say so rather than silently re-baselining.
+
+    The eager/compile ratio is the transferable result and is checked as a strict inequality at
+    every binding, not as three numbers: the claim in the text is that compile is slower than eager
+    *at every binding on Trainium too*, which is a quantifier, and a reader can check a quantifier
+    against this but not against a rounded triple.
+    """
+    rows = _read(ROOT / "experiments/trn2_device/torch_baseline.csv")
+    prov = json.loads(
+        (ROOT / "experiments/trn2_device/torch_baseline_provenance.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    by: dict[str, dict[str, float]] = {}
+    for row in rows:
+        assert row["measured"] == "True", f"{row['shape']} {row['arm']} is not a measurement"
+        by.setdefault(row["shape"], {})[row["arm"]] = float(row["ms"])
+    # The device-only figures Sec.5.3 already quotes, from the row the gate runner wrote. The two
+    # files spell the binding differently -- `g5_timing.csv` writes `128x1024x3072` (M x K x N) and
+    # the baseline writes `M128-K1024-N3072` -- so the join is by parsed extents, not by string. A
+    # name-keyed join silently finds nothing and a KeyError is the lucky outcome; the unlucky one is
+    # an empty intersection that reports every comparison as vacuously fine.
+    ours: dict[str, float] = {}
+    for row in _read(ROOT / "experiments/trn2_device/g5_timing.csv"):
+        if not row["kernel_ms"]:
+            continue
+        extents = row["shape"].split("x")
+        if len(extents) == 3:
+            ours[f"M{extents[0]}-K{extents[1]}-N{extents[2]}"] = float(row["kernel_ms"])
+    missing = set(by) - set(ours)
+    assert not missing, f"no g5_timing row joins these bindings: {sorted(missing)}"
+    gemms = ("M128-K1024-N3072", "M1000-K1000-N3000")
+    return {
+        "eager ms": {s: round(by[s]["eager"], 4) for s in sorted(by)},
+        "compile ms": {s: round(by[s]["compile"], 4) for s in sorted(by)},
+        "compile is SLOWER than eager at every binding": all(
+            v["compile"] > v["eager"] for v in by.values()
+        ),
+        "how much slower we are than eager, the two real GEMMs": {
+            s: int(round(ours[s] / by[s]["eager"])) for s in gemms
+        },
+        "the small shape inverts, which we do not claim": by["M1-K64-N64"]["eager"]
+        > ours["M1-K64-N64"],
+        "host driver, which no CPU-only run can report": prov["host_driver"],
+        "the torch-neuronx build the loader accepted": prov["torch_neuronx"],
     }
 
 
@@ -3541,6 +3615,31 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "1000x1000x3000 byte-identical in EVERY session": True,
         },
         "Sec.5.4",
+    ),
+    (
+        "trn2 torch baseline: compile loses to eager everywhere, and we lose to both on the GEMMs",
+        _trn2_torch_baseline,
+        {
+            "eager ms": {
+                "M1-K64-N64": 0.111,
+                "M1000-K1000-N3000": 0.1827,
+                "M128-K1024-N3072": 0.1313,
+            },
+            "compile ms": {
+                "M1-K64-N64": 0.1443,
+                "M1000-K1000-N3000": 0.2084,
+                "M128-K1024-N3072": 0.1604,
+            },
+            "compile is SLOWER than eager at every binding": True,
+            "how much slower we are than eager, the two real GEMMs": {
+                "M128-K1024-N3072": 69,
+                "M1000-K1000-N3000": 401,
+            },
+            "the small shape inverts, which we do not claim": True,
+            "host driver, which no CPU-only run can report": "2.32.6.0",
+            "the torch-neuronx build the loader accepted": "2.13.3.0.1907+a64e62ea3.dev",
+        },
+        "Sec.5.3",
     ),
     (
         "m12 under tests-only is byte-for-byte the control's record, and G2 catches it",

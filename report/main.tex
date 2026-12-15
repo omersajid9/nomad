@@ -229,7 +229,7 @@ fixed before the study runs and never edited to match the outcome; \textbf{(iii)
 from \code{nomad.harness.check.GATES}, never from a runner; \textbf{(iv)} a GPU-less table and a GPU
 table for the same experiment are never merged --- for E2 their \emph{disagreement} is the result.
 \code{report/check\_numbers.py} re-derives every CSV-backed figure here and exits non-zero on drift
---- \textbf{156 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
+--- \textbf{157 figures, all matching} --- with a further 21 listed in its \code{UNCHECKABLE} table.
 Both counts are printed by the script itself; this is the one sentence in the paper it cannot pin,
 because it is a claim \emph{about} the checker.
 
@@ -723,9 +723,17 @@ environment.json\}}.
 nrtpy-device-benchmark\}}: 9.0936\,ms at $128\times1024\times3072$, 73.2606\,ms at
 $1000\times1000\times3000$ and 0.0243\,ms at $1\times64\times64$, each the mean of 20 iterations
 after 5 warmups, with run-to-run standard deviations of 0.0012, 0.0035 and 0.00037\,ms.
-\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap: there is no
-device-side baseline to divide by --- \code{torch-neuronx} is not installed --- and a host-side
-eager number measured on the CPU is not a Trainium number. The first shape achieves 88.56\,GFLOP/s.
+\textbf{\code{speedup} stays \code{null}}, and that is a decision, not a gap --- but the reason we
+gave for it was wrong, and we replace it here. We previously wrote that there was no device-side
+baseline because \code{torch-neuronx} \emph{is not installed}. It is installed now, torch runs on
+the NeuronCore, and we have measured both of its arms; that clause was a fact about our environment
+which we had promoted into a property of the platform. What survives is the second reason, which
+was never about availability: the two numbers are not measured the same way. \code{kernel\_ms}
+comes from \code{nrtpy}, which times the NEFF \emph{on the device} and therefore excludes host
+dispatch, while any torch number we can take is host wall-clock around a synchronized call and
+therefore includes it. A ratio between them would credit us with exactly the overhead we dropped
+from our own side and left in theirs, so no ratio is written into \code{g5\_timing.csv} and the
+baseline lives in its own file. The first shape achieves 88.56\,GFLOP/s.
 The installed compiler ships its own peak for the part
 (\code{nki/compiler/ncc\_driver.py}: $128\times128\times2\times2.4\times10^{9}$ =
 78.64\,TFLOP/s per NeuronCore, with \code{neuronx-cc~2.29.16866.0}), which is a vendor-shipped
@@ -735,6 +743,60 @@ staged $64\times64\times32$ tiled GEMM written to be \emph{checkable}, not tuned
 a utilization headline would undersell the portability claim and oversell the kernel as an attempt
 at performance. \code{trn2.yaml}'s \code{cost.peak\_flops} remains deliberately empty, so the
 cost model still produces no roofline at all.
+
+\paragraph{Against torch on the same silicon, our Trainium kernel loses by two orders of magnitude.}
+Now that torch runs here we can say what that sentence above costs us, and we would rather state it
+than leave \code{speedup: null} to be read as modesty. Timing \code{x @ w.t()} in f16 --- the same
+arithmetic the PKIR declares --- on the native \code{neuron} device, 20 iterations after 5 warmups,
+synchronizing every iteration:
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+binding $M\times K\times N$ & \textsc{nomad} & eager & \code{compile} & eager\,/ \\
+ & device, ms & host, ms & host, ms & \code{compile} \\
+\midrule
+$128\times1024\times3072$ & 9.0936 & 0.1313 & 0.1604 & 0.819 \\
+$1000\times1000\times3000$ & 73.2606 & 0.1827 & 0.2084 & 0.877 \\
+$1\times64\times64$ & 0.0243 & 0.1110 & 0.1443 & 0.769 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent On the two real GEMMs torch eager is \textbf{69$\times$} and \textbf{401$\times$} faster
+than our kernel. \textbf{The asymmetry described above runs in our favour and the gap survives it
+anyway}: our figure excludes host dispatch and theirs includes it, so the bias can only have shrunk
+the ratio we are reporting --- it cannot have manufactured it. That argument would not hold at a
+margin of tens of percent, where dispatch is the whole story; it holds at this one. At
+$1000\times1000\times3000$ eager reaches 32.85\,TFLOP/s, \textbf{41.8\% of the vendor's
+78.64\,TFLOP/s per-core figure}, against our 88.56\,GFLOP/s --- 0.113\% --- so this is not an
+artifact of measuring overhead on both sides: torch is doing real arithmetic near the part's rated
+rate and we are not. The one binding where we appear to win, $1\times64\times64$ at 4.56$\times$,
+is precisely the one where the bias dominates: at 0.08\,GFLOP/s nothing there is arithmetic, and
+\textbf{we do not claim it}.
+
+This is the number that the ``checkable, not tuned'' sentence was always promising, and we think
+stating it is worth more than withholding it. NOMAD's claim on \code{trn2} is that a device-agnostic
+IR lowered, verified, difftested and \emph{ran} on real Trainium silicon through the same gate stack
+as CUDA --- not that it produced a competitive GEMM. A reader who wants the performance story should
+read the 69$\times$ and 401$\times$ as the size of the gap that tuning would have to close, and \S\ref{sec:limits}
+for why closing it is out of scope here.
+
+One result does transfer, and it is not ours: \textbf{\code{torch.compile} is slower than eager at
+every binding on Trainium too} --- by 1.22$\times$, 1.14$\times$ and 1.30$\times$ --- which is the
+same direction, and nearly the same magnitude, as the 1.6--1.9$\times$ we measure on \code{sm86} in
+\S\ref{sec:e1detail}. Two unrelated backends, two vendors, two compilers, same sign. We report it as
+an observation about these shapes, not a claim about \code{torch.compile} in general: all three are
+single ops, where there is nothing to fuse and a compiled path can only add overhead.
+
+Source: \code{experiments/trn2\_device/torch\_baseline.csv} and its
+\code{\_provenance.json},
+measured with \code{torch~2.13.0+cpu} and \code{torch-neuronx~2.13.3.0.1907} against host driver
+2.32.6.0. \code{docs/trainium-torch-baseline.md} records why that build and not a newer one: the
+version in the vendor's own tested lock needs a runtime library this host does not have, and the
+other public build needs a newer \code{glibc} than this host has, so the pairing is a property of
+the machine rather than a free choice.
 
 
 \subsection{Methodology in full}
@@ -1866,20 +1928,31 @@ be read differently:
 \noindent We deliberately do not report a geomean over the three, because a geomean over parity, a
 real win and a launch-overhead artifact is not a quantity. Eager is the right baseline for this
 GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
-session that ran this comparison (\emph{at least seventeen} committed sessions; the sweep is still
+session that ran this comparison (\emph{at least twenty-five} committed sessions; the sweep is still
 running, so read the quantifier rather than a tally), with a geomean
 in \textbf{0.54--0.64$\times$} --- stated inverted as \textbf{1.6--1.9$\times$ slower}, because a
 ``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
 stays within 0.411--0.501, a spread of at most 22\%, with compile \textbf{2.0--2.4$\times$ slower};
-at $1\times64\times64$ it swings across 0.347--0.514, up to \textbf{48\%} across identical runs,
+at $1\times64\times64$ it swings across 0.347--0.549, up to \textbf{58\%} across identical runs,
 independently confirming that this binding measures launch overhead rather than arithmetic; and at
 $1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
 than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
 22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
 and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
 had all landed inside}, which is exactly the point at which a reader would be tempted to call it
-settled. Treat them as lower bounds, not as converged. The identity is the same cuBLAS kernel with the timer
+settled --- and then from 48\% to \textbf{58\%} when the twenty-fifth landed outside in turn.
+\textbf{That last widening has a mechanical cause, and we attribute it rather than count it as
+evidence}: in that session eager at this binding ran at 1.98$\times$ its own median across the
+sweep while \code{compile} ran at only 1.40$\times$, so the ratio rose because the \emph{baseline}
+degraded further than the compiled path, not because the compiled path improved. Both GEMM bindings
+in the same session are unremarkable, and $1000\times1000\times3000$ is byte-identical there as
+everywhere. We publish the wider range, because containment is what we test and a measurement we
+took is not one we may discard; but we withdraw the inference for this step. Read the series as
+three widenings plus one loaded host, which is weaker than a trend and is the honest reading. Treat
+the bounds as lower bounds, not as converged --- and note that a ceiling set by host load is an
+argument for exactly the launch-overhead thesis above: the only binding that moved is the one where
+nothing is arithmetic. The identity is the same cuBLAS kernel with the timer
 quantizing --- not a binding where compile ties but one with nothing to compare, contributing an
 exact 1.000 that pulls the geomean toward parity for an unrelated reason. Byte-identical repetition
 is evidence for \emph{that mechanism} only: one host, one driver, one \code{torch} build. An earlier
