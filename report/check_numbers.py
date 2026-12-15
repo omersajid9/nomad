@@ -2005,7 +2005,9 @@ UNCHECKABLE: list[tuple[str, str]] = [
         "nomad explain V-OOB ; nomad explain V-EQUIV ; nomad explain V-DEADLOCK",
     ),
     (
-        "26 diagnostic codes: P-* 2, S-* 10, V-* 4, L-* 6, D-* 4",
+        "27 diagnostic codes: P-* 2, S-* 10, V-* 4, L-* 7, D-* 4. V-EQUIV is no longer a "
+        "reserved code: src/nomad/verifier/equiv.py implements it, check.py wires it into "
+        "G2, and tests/unit/test_verifier_equiv.py is 42 passing tests",
         "grep -rhoE '\"[PSVLD]-[A-Z-]+\"' src/nomad --include=*.py | sort -u | wc -l",
     ),
     (

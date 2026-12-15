@@ -83,8 +83,8 @@ mismatches over those runs and repaired none of them. The negatives are stated a
 ablation is a \textbf{null result} for a structural reason we name, the only defensible speedup is
 $1.10\times$ at one shape with parity at another, one agent-authored kernel clears G4 at every
 binding and is 1.6$\times$ \emph{slower} than eager, the whole attention block now lowers but
-\textbf{G4 rejects it}, \code{V-EQUIV} is unimplemented, and Compute Sanitizer is \unavail{} on the
-GPU host for a measured reason.
+\textbf{G4 rejects it}, the symbolic equivalence checker decides one shape rather than all of them,
+and Compute Sanitizer is \unavail{} on the GPU host for a measured reason.
 \end{abstract}
 
 \keywords{kernel compilers, agentic code generation, verification, portability, accelerators}
@@ -124,7 +124,7 @@ facts; template lowerings own the realization; and an ordered gate stack decides
   placement with a reserved \code{default} key, and every CUDA-shaped device constant made
   optional. One byte-identical PKIR document is admitted on \code{sm86} and \code{trn2}
   (\S\ref{sec:portability}).
-\item An \textbf{ordered gate stack} G0--G5 with 26 located diagnostic codes, whose central design
+\item An \textbf{ordered gate stack} G0--G5 with 27 located diagnostic codes, whose central design
   rule is that a gate which cannot execute returns an explicit unavailable verdict
   (\code{D-UNAVAILABLE}) rather than a pass (\S\ref{sec:gates}).
 \item A \textbf{13-mutant study}, run on a GPU-less host and on \code{sm86} silicon, that measures
@@ -237,7 +237,7 @@ Gate & Codes & A (trn2) & B (sm86) \\
 G0 parse    & \code{P-*}  (2) & yes & yes \\
 G1 static   & \code{S-*} (10) & yes & yes \\
 G2 verify   & \code{V-*}  (4) & yes & yes \\
-G3 lower    & \code{L-*}  (6) & yes (NKI $+$ NEFF) & yes (CUDA $+$ PTX) \\
+G3 lower    & \code{L-*}  (7) & yes (NKI $+$ NEFF) & yes (CUDA $+$ PTX) \\
 G4 difftest & \code{D-*}  (4) & yes, on an attached NeuronCore & yes, on the device \\
 G5 timing   & ---             & yes, \code{nrtpy} & yes, CUDA events \\
 \addlinespace
@@ -281,10 +281,24 @@ every report is backed by a concrete trip, so it never flags a clean region. But
 shapes it is a bug finder at those witnesses, not a proof for all shapes. The tool says so itself:
 \code{nomad explain V-OOB} ends ``\emph{tensor indexing is checked against a bounded set of shape
 witnesses, so an absent diagnostic is not a proof of safety}''. The symbolic equivalence core the
-proposal promised (\code{V-EQUIV}) is \textbf{not implemented} --- \code{nomad explain V-EQUIV}
-returns ``\emph{symbolic equivalence is reserved; G4 currently supplies the oracle check}'' ---
-so numeric equivalence remains G4's job. The proposal's own stated fallback --- static plus differential
-checks --- is the one we took.
+proposal promised (\code{V-EQUIV}) \textbf{is now implemented}, and its bound is on the
+\emph{shape} rather than on the arithmetic. It instantiates the region at one small admissible
+shape and interprets the body exactly --- every buffer element holds a symbolic expression over
+symbolic input elements, never a float, with \code{Fraction} coefficients and sums canonicalized as
+multisets of products --- then evaluates the group's reference over the same symbolic inputs and
+compares canonical forms. There is no tolerance anywhere in the decision, which is what stops it
+being a difftest moved earlier, and the multiset canonical form is invariant under exactly the
+reassociations \S\ref{sec:honesty}'s portability contract permits a realization to make, which is
+what stops it rejecting correct kernels. Three incompletenesses are declared rather than discovered:
+it decides \emph{one} shape, so agreement is not a proof for every shape; \code{dtype} and all
+rounding are treated as the identity, because holding a fused region to an oracle's rounding would
+reject a correct kernel and rounding is G4's to judge; and \code{exp}/\code{rsqrt} are
+uninterpreted injective functions, so a product term carrying more than one opaque factor is
+\textbf{skipped rather than reported}. Where both sides are opaque-free --- every \code{linear}
+region --- a difference is exact polynomial disequality over the rationals and carries no caveat at
+all. Reports are sound in every case: \code{V-EQUIV} fires only on a genuine disagreement at the
+probed shape. Numeric equivalence under rounding remains G4's job, so the proposal's stated
+fallback --- static plus differential --- is still what the stack as a whole relies on.
 
 \paragraph{G3--G5.} G3 matches the region against a template and emits backend source: CUDA C++
 plus PTX for \code{sm86}, NKI Python plus a compiled NEFF for \code{trn2}. G4 executes the lowered
@@ -1154,7 +1168,12 @@ measured failure rather than an unrun gate, and anyone repeating this should not
 lowers'' as ``the block works''. Multi-region buffer sharing was deferred by design. The graph
 adapter recognizes one bias-free linear and the reference block structurally, not arbitrary models.
 
-\paragraph{Soundness.} \code{V-EQUIV} is unimplemented. \code{V-OOB} is exact for buffer indexing
+\paragraph{Soundness.} \code{V-EQUIV} is implemented and its reports are sound, but it is
+\emph{complete for nothing}: it decides a single admissible shape, models no \code{dtype} or
+rounding, and silently skips any product term carrying two or more uninterpreted transcendental
+factors. ``Admitted at G2'' therefore means ``computes the reference at one probed shape, in exact
+rational arithmetic'' --- which is strictly more than the slot-discipline claim an earlier draft of
+this paper could make, and strictly less than equivalence. \code{V-OOB} is exact for buffer indexing
 and, for tensor indexing, a bug finder over up to 32 shape witnesses --- 27 for the
 three-parameter QKV region; ``sound for all static shapes'' is not a claim we can make.
 \code{S-UNSUPPORTED} is a conservative refusal, not a proof of inexpressibility. The derived G4
