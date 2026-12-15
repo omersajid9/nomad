@@ -775,17 +775,34 @@ Two things this pass turned up that were not on any list:
   different objects, and only the first can be quoted as a gate** — but the shape of the event
   invites the suspicion regardless, so the paper must phrase it so a sceptic can run that check.
 
-  **One precision fix of my own: the floor is not "0.3466 at K=1024". It is data-dependent.**
-  Recomputing over five operand draws at K=1024 fixed gives 0.3323 / 0.3353 / 0.3443 / 0.3475 /
-  0.3519; the committed 0.34661795 is that run's operands. Quote it as **~0.35 for these bindings**,
-  never as a constant of K — the whole argument is that the bound tracks the operands.
+  **One precision fix: the floor is not "0.3466 at K=1024". It is a function of the operands.**
+  Five draws at K=1024 fixed give 0.3323 / 0.3353 / 0.3443 / 0.3475 / 0.3519, and the committed
+  0.34661795 is that run's operands — so quote it as **~0.35 for these bindings**, never as a
+  constant of K. But resampling is the weak demonstration, because a 1.06x spread can be waved off as
+  noise. **Scaling is the strong one: hold K at 1024 and scale the weight operand.**
+
+  ```text
+  baseline  0.344299   ·   w x2  0.688598 (2.0000)   ·   w x4  1.377195 (4.0000)   ·   w x8  2.754391 (8.0000)
+  ```
+
+  **Exactly linear in operand magnitude.** That shows the bound *tracking*
+  `sum_k |h_ik| |w_jk|` rather than merely failing to be constant — the difference between "the number
+  moves" and "the number moves with the thing the derivation says it moves with." Three points, not
+  one: a single ratio is a coincidence.
 
   (Also corrected: there are **22** gpu-marked tests across five files, not two — three `tests/gpu/*`
   files carry the marker as module-level `pytestmark`, which a grep counts once per file.)
 - **Not every post-`033005` session is clean either, though none of the later failures is this
-  test.** `041005`, `043008`, `044007` and `053008` each had failures — in
-  `test_harness_workspace.py`, `test_cli.py` and `test_rewrites.py`. So "the fused test passes in
-  every sweep since `033005`" is true; "every session since is 0 failed" is not.
+  test.** Over 26 sessions with a `tests.log`: **8 failing sessions, 4 before `033005` (all the fused
+  test — one finding spanning four sessions, not four findings) and 4 at or after** (`041005`,
+  `043008`, `044007`, `053008` — `test_harness_workspace.py`, `test_cli.py`, `test_rewrites.py`),
+  carrying **6 distinct failing tests and 10 test-failures**, with **12 consecutive clean sessions
+  since `053008`**. So "the fused test passes in every sweep since `033005`" is true; "every session
+  since is 0 failed" is not. **I first wrote "six sessions" here, which is the distinct-test count,
+  not the session count** — and "six sessions had failures" reads very differently in a limitations
+  paragraph from "six tests failed across four sessions." Only the second is supported.
+  (Also: `023650` reports **1** skipped where every later session reports 2 — it predates one of the
+  two no-GPU assertions. So "2 skipped every session" would have been another wrong universal.)
 - **The admitted G5 workspace is entirely unfused** — every group in `blkall/plan.yaml` is
   `pattern: single`. The headline block result exercises no fusion at all, which is consistent with
   E4 (the agent never wrote a `plan.yaml`) but should not be glossed over when the two are cited
