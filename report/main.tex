@@ -109,7 +109,7 @@ The negatives are stated as such: the kernel-versus-graph ablation is a \textbf{
 tasks we could run it on; the only defensible speedup is $1.108\times$ at one shape, the median of 36
 draws, with parity at another; one agent-authored kernel clears G4 at every binding and is
 1.6$\times$ \emph{slower} than eager; the attention block is admitted at G5 and timed on silicon, yet
-two of its timed regions are reproducibly slower than eager and there is no whole-block time at all;
+three of its timed regions are reproducibly slower than eager and there is no whole-block time at all;
 the symbolic equivalence checker decides one shape rather than all; and Compute Sanitizer is
 \unavail{} on the GPU host for a measured reason.
 \end{abstract}
@@ -330,16 +330,16 @@ pass at their own binding, 4 refuse the other by name, and 2 pass at the other a
 separation thesis showing up inside a rejection. None is wrong.
 
 \textbf{We quote no block-wide speedup, and the reason is coverage rather than volatility alone.} The
-aggregate's coverage \emph{changes between sessions} --- \textbf{8, 8, 8, 10, 12, 12, 12} --- so two
+aggregate's coverage \emph{changes between sessions} --- \textbf{8, 8, 8, 10, 12, 12, 12, 12} --- so two
 geomeans are comparable only at equal coverage (Appendix~\ref{sec:e1detail}). Held to the four
 regions compared in every session, the \code{D=1024} geomean spans \textbf{0.87--1.03}.
 
 \textbf{What reproduces is one per-region negative --- its sign, not its magnitude.} Across all eight
 block sessions \code{qkv} at \code{D=1024} stays below 1.0, spanning
 \textbf{0.8132--0.8542}, and \code{attn} stays below 1.0 there in all eight too.
-\textbf{At the
-production binding two of the timed regions are reproducibly slower than eager, and they are the two
-compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there wins, in every
+\textbf{At the production binding three of the timed regions are reproducibly slower than eager ---
+the two compute-heavy ones in all eight sessions, and \code{norm}, lowest at both ends of its
+band, in the four that compare it}, while at \code{D=256} \emph{every region that is timed there wins, in every
 session in which it is compared} --- the cost model's launch-overhead prediction measured rather than
 argued (Appendix~\ref{sec:e1detail}).
 
@@ -413,8 +413,7 @@ figure here was affected, which makes our own earlier instruction to discount ev
 cost-model figure wider than the defect deserved.
 
 \textbf{Scope.} The fused block does not exist end to end: as scaffolded it is rejected at \textbf{G2}
-by \code{V-EQUIV} and emits no code; at \code{D=1024} two timed regions are reproducibly slower than
-eager; and there is no \emph{whole-block} time at all (Appendix~\ref{sec:limitsfull}). Read neither
+by \code{V-EQUIV} and emits no code; at \code{D=1024} three timed regions are reproducibly slower than eager; and there is no \emph{whole-block} time at all (Appendix~\ref{sec:limitsfull}). Read neither
 ``the block lowers'' as ``the block works'' nor ``admitted at G5'' as ``faster''.
 
 \textbf{Soundness}~\cite{gimlet-formal-verification}. \code{V-EQUIV}'s reports are sound but it is \emph{complete for nothing}; \code{V-OOB} is a
@@ -1781,7 +1780,7 @@ stays below 1.0 in all eight but ranges over 0.5574--0.8012, so for both of them
 reproduces and the magnitude does not. The reported aggregate reaches all 12
 region$\times$binding rows in four of eight
 sessions, and its coverage
-changes between sessions (8, 8, 8, 10, 12, 12, 12), with the excluded rows biased in our favour
+changes between sessions (8, 8, 8, 10, 12, 12, 12, 12), with the excluded rows biased in our favour
 \emph{in the first four}, where \code{norm} was timed every time and compared none --- the last
 four compare it, at 0.5029--0.6276$\times$, so that bias argument is now scoped to the sessions it
 describes rather than asserted of the set; and there is still no
@@ -2043,8 +2042,10 @@ the mistake in a subtler form. The durable version of this result is the \emph{s
 not moved in any region at either binding; every magnitude in the table should be read as the
 extent observed so far, not as a property of the kernel.
 
-\textbf{At the production binding, two of the timed regions are reproducibly slower than eager, and
-they are the two compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there
+\textbf{At the production binding, three of the timed regions are reproducibly slower than eager:
+the two compute-heavy ones in all eight sessions, and \code{norm} --- lowest at both ends of its
+band, 0.5029--0.6276, though that band \emph{overlaps} \code{attn}'s rather than sitting beneath
+it, so it is not uniformly the worst --- in the four sessions that compare it}, while at \code{D=256} \emph{every region that is timed there
 wins, in every session in which it is timed}: \code{attn} 1.2755--1.8838, \code{merge}
 1.0151--1.8152, \code{out} 1.4387--1.9652 and \code{qkv} 1.5134--2.0401, each eight of eight, with
 \code{norm} compared 8 of 16 rows and \code{split} 10 of 16. That split by binding is the cost model's
@@ -2201,7 +2202,7 @@ be read differently:
   $\approx$0.22\,ms the shape is long enough to swamp the measurement floor.
   \textbf{This is the one defensible speedup claim in this project.}
 \item \emph{Why the block aggregate is not quoted, and what \code{norm} cost it.} The timed
-  aggregate's coverage went \textbf{8, 8, 8, 10, 12, 12, 12}, reaching all 12 rows only from
+  aggregate's coverage went \textbf{8, 8, 8, 10, 12, 12, 12, 12}, reaching all 12 rows only from
   \code{133005}, the first session to carry commit \code{786f8e3}, which gave \code{norm} a baseline.
   \textbf{For four sessions \code{norm} was timed at both bindings and contributed to neither
   geomean}, having no \code{torch} reference to divide by --- a region with a time but no baseline is

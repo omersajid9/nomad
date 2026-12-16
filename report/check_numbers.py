@@ -2498,6 +2498,22 @@ def _gpu_mutant_tests_only_miss() -> list[str]:
     )
 
 
+def _speedups(rows: list[dict[str, str]], region: str, binding: str) -> list[float]:
+    """Every speedup this region actually carries at this binding -- possibly none.
+
+    A row with an empty ``speedup`` is a region that was TIMED and not COMPARED: it has a device
+    ``kernel_ms`` and no ``torch`` reference to divide by. Those rows are skipped rather than read
+    as 0.0, which would invert every comparison that uses this. The empty list is a real answer
+    (``split`` before it was timeable at all), so callers must guard it -- the counts above use a
+    walrus so a region compared in no session simply drops out instead of raising on ``max()``.
+    """
+    return [
+        float(r["speedup"])
+        for r in rows
+        if r["region"] == region and r["binding"] == binding and r["speedup"].strip()
+    ]
+
+
 def _block_g5() -> dict[str, object]:
     """Sec.5.4: the block's first G5. The ADMISSION reproduces; the SPEEDUP does not.
 
@@ -2655,6 +2671,47 @@ def _block_g5() -> dict[str, object]:
         ),
         "qkv below 1.0 in EVERY session": max(qkv_large) < 1.0,
         "regions timed in EVERY session": sorted(common),
+        # THE COUNT ITSELF, because the prose states a count and nothing pinned it. Sec.5.4, Sec.6
+        # and the intro all say how MANY regions are slower than eager at the production binding,
+        # and that sentence was wrong -- it said "two" (qkv, attn) while `norm` is slower than both
+        # and worse than either, in all four sessions that compare it. It read true for as long as
+        # `norm` had no torch baseline and went stale the moment commit 786f8e3 gave it one, which
+        # is exactly the kind of drift a hand-transcribed figure cannot be trusted to track. A
+        # region counts as slower only if it is below 1.0 in EVERY session that compares it, so a
+        # region compared once cannot enter the count on one draw; `norm` qualifies on 4 of 4.
+        "regions BELOW 1.0 at D=1024, each in every session comparing it": tuple(
+            sorted(
+                region
+                for region in {r["region"] for r in rows}
+                if (vals := _speedups(rows, region, "D=1024")) and max(vals) < 1.0
+            )
+        ),
+        "regions ABOVE 1.0 at D=1024, each in every session comparing it": tuple(
+            sorted(
+                region
+                for region in {r["region"] for r in rows}
+                if (vals := _speedups(rows, region, "D=1024")) and min(vals) > 1.0
+            )
+        ),
+        # No region may sit on BOTH sides across sessions: the paper's durable claim is the sign,
+        # so a region whose sign is not stable would falsify the framing, not just the count.
+        "every region's sign at D=1024 is stable across sessions": all(
+            max(vals) < 1.0 or min(vals) > 1.0
+            for region in {r["region"] for r in rows}
+            if (vals := _speedups(rows, region, "D=1024"))
+        ),
+        # `norm` is the lowest of the three at BOTH ends of its band -- but its band OVERLAPS
+        # `attn`'s rather than sitting beneath it, so "uniformly worse" is false and the stronger
+        # ordering must not be re-asserted later. Both halves are returned precisely so the weaker
+        # true claim cannot be rounded up into the stronger false one: this check first went red
+        # against `max(norm) < min(attn)`, which is how the overlap was found at all.
+        "norm at D=1024 is lowest at BOTH ends of its band": (
+            min(_speedups(rows, "norm", "D=1024")) < min(_speedups(rows, "attn", "D=1024"))
+            and max(_speedups(rows, "norm", "D=1024")) < max(_speedups(rows, "attn", "D=1024"))
+        ),
+        "...but norm's band OVERLAPS attn's, so it is not uniformly worse": (
+            max(_speedups(rows, "norm", "D=1024")) > min(_speedups(rows, "attn", "D=1024"))
+        ),
         "D=256 wins in every session": all(s["d256"] > 1.0 for s in per_session.values()),
         "D=1024 over the FIXED set spans 0.87--1.03, straddling 1.0": (
             round(min(s["d1024"] for s in per_session.values()), 2) == 0.87
@@ -3928,6 +3985,19 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "attn at D=1024 spans exactly 0.5574--0.8012": True,
             "qkv below 1.0 in EVERY session": True,
             "regions timed in EVERY session": ["attn", "merge", "out", "qkv"],
+            "regions BELOW 1.0 at D=1024, each in every session comparing it": (
+                "attn",
+                "norm",
+                "qkv",
+            ),
+            "regions ABOVE 1.0 at D=1024, each in every session comparing it": (
+                "merge",
+                "out",
+                "split",
+            ),
+            "every region's sign at D=1024 is stable across sessions": True,
+            "norm at D=1024 is lowest at BOTH ends of its band": True,
+            "...but norm's band OVERLAPS attn's, so it is not uniformly worse": True,
             "D=256 wins in every session": True,
             "D=1024 over the FIXED set spans 0.87--1.03, straddling 1.0": True,
         },

@@ -1,6 +1,41 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-16 00:46 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-16 01:10 · **Deadline:** 2026-12-18
+
+## Latest: the paper undercounted its own worst negative, found at the last pass
+
+The final sweep turned up a real defect in §5.4/§6 and a second one next to it. Both are fixed and
+both are now pinned. **Neither was catchable by any guard we had**, which is the point.
+
+- **"Two of the timed regions are slower than eager" was wrong: it is three.** `qkv` (0.8132--0.8542)
+  and `attn` (0.5574--0.8012) are below 1.0 in all eight sessions, but so is **`norm`, at
+  0.5029--0.6276, in all four sessions that compare it** --- roughly half the speed of eager, the
+  largest per-region slowdown in the project. The sentence was true when written and went stale the
+  moment commit `786f8e3` gave `norm` a torch baseline. It appeared in **four** places (the intro,
+  §5.4, §6 Scope and Appendix A.11), all corrected.
+- **The appendix already disclosed `norm`'s band; the body no longer mentioned it at all.** The
+  6→5 page trim moved `norm`'s coverage detail into the appendix, so a reader of the body alone
+  would have believed exactly two regions were slower. The paper argued elsewhere that a project
+  claiming empirical admission is too weak "must be the last to paper over its own gaps" --- so the
+  body now names the third region and its band.
+- **The coverage sequence printed seven values for eight sessions.** The paper said
+  `8, 8, 8, 10, 12, 12, 12`; the artifact says `8, 8, 8, 10, 12, 12, 12, 12`, and
+  `check_numbers.py` *already held the correct eight-value list*. Fixed in all three places.
+- **Why no guard caught either.** `check_numbers.py` compares artifacts to its own transcription and
+  never parses the paper, so a prose count it does not register is invisible to it; the word "two"
+  was registered nowhere. `trim_guard.py` only reports numbers that *leave* the paper, and `8`, `10`
+  and `12` all remained. **A number guard cannot check a quantifier.**
+- **The new check caught a false claim I introduced while fixing the true one.** Writing `norm` up as
+  "the worst of the three" failed immediately: `max(norm) 0.6276 > min(attn) 0.5574`, so the bands
+  **overlap** --- `attn`'s worst session is slower than `norm`'s best. `norm` is lowest at *both ends*
+  of its band and is *not* uniformly worse. The checker now returns both halves so the weaker true
+  claim cannot be rounded up into the stronger false one.
+- Registered in `_block_g5`: the set of regions below 1.0, the set above, sign stability per region,
+  and both halves of the `norm`/`attn` ordering. Gate: **168/168 both source modes**, body **5
+  pages**, 28 total, 0 undefined refs, 0 unresolved cites, 0 overfull hboxes, ruff clean.
+- Sessions `184010` and `185011` landed and **confirm the durable claim**: every region's sign is
+  unmoved at both bindings. `norm` reads 0.4945 in `184010`, outside the published band --- which is
+  why the paper states magnitudes as "the extent observed so far, not a property of the kernel".
 
 ## Latest: the final pass is done — a fresh clone reproduces all 8 claims, body holds at 5 pages
 
