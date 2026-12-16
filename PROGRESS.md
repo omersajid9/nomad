@@ -1,6 +1,27 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-16 02:20 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-16 00:46 · **Deadline:** 2026-12-18
+
+## Latest: the final pass is done — a fresh clone reproduces all 8 claims, body holds at 5 pages
+
+- **Fresh clone at `b17ad41`, nothing reused from this working tree: `8 passed, 0 failed`.**
+  lint, 562 tests, all 168 numbers, E2 (full 13/13 caught vs tests-only 7/13), E3 byte-identical,
+  the cost model's 7 rows, the whole block, and `qkv` (G3 admitted, `.cu` 6893 B, `.ptx` 23074 B,
+  G4 `D-UNAVAILABLE`). An evaluator with the repo and nothing else gets what the paper claims.
+- **One real regression from my own compression, found by reading the trimmed body rather than
+  trusting the gates.** E1 read "spanning 0.8132--0.8542, and so does `attn`", which can be read as
+  `attn` sharing that band — a claim we do not make. Now: "`attn` stays below 1.0 there in all eight
+  too." **No gate could have caught this**: every number was still present and still correct, so
+  `trim_guard.py` was green, `check_numbers.py` was green, and the sentence was false anyway.
+- **That one-line correction pushed the body back to 6 pages**, with page 6 holding nothing but the
+  17-word acks block. Reclaimed from related work and the conclusion — shorter phrasings only, no
+  claim, number or citation dropped. **Body 5 pages, 28 total, 0 undefined refs, 0 unresolved
+  cites, 0 overfull hboxes.**
+- **Reflowing source lines does nothing.** Two rounds of rewrapping netted −7 characters and did not
+  move the page count; only removing words did. Worth recording because the first instinct on a
+  one-line overflow is to reflow.
+- Gate at `1b4d3ff`: **168/168 numbers in both source modes**, `trim_guard.py` still reporting only
+  the two justified removals, ruff clean on 288 files, **562 passed / 92 deselected**.
 
 ## Latest: the body is 5 pages, the proposal's limit, with every gate still green
 
