@@ -2670,6 +2670,19 @@ def _block_g5() -> dict[str, object]:
             (min(attn_large), max(attn_large)) == (0.5574, 0.8012)
         ),
         "qkv below 1.0 in EVERY session": max(qkv_large) < 1.0,
+        # `norm`'s band, pinned the same way its two siblings above are, and for the same reason:
+        # the paper quotes 0.5029--0.6276 in FOUR places and nothing pinned any of them, while
+        # `qkv`'s and `attn`'s exact bands were both guarded. That asymmetry is how the undercount
+        # survived -- the region the paper was quietest about was also the one no check watched.
+        # Equality rather than containment, so quoting any proper subset of the four comparing
+        # sessions fails here instead of reading as a narrower, more flattering result.
+        "norm at D=1024 spans exactly 0.5029--0.6276": (
+            (
+                round(min(_speedups(rows, "norm", "D=1024")), 4),
+                round(max(_speedups(rows, "norm", "D=1024")), 4),
+            )
+            == (0.5029, 0.6276)
+        ),
         "regions timed in EVERY session": sorted(common),
         # THE COUNT ITSELF, because the prose states a count and nothing pinned it. Sec.5.4, Sec.6
         # and the intro all say how MANY regions are slower than eager at the production binding,
@@ -3984,6 +3997,7 @@ CHECKS: list[tuple[str, object, object, str]] = [
             "attn at D=1024 below 1.0 in EVERY session": True,
             "attn at D=1024 spans exactly 0.5574--0.8012": True,
             "qkv below 1.0 in EVERY session": True,
+            "norm at D=1024 spans exactly 0.5029--0.6276": True,
             "regions timed in EVERY session": ["attn", "merge", "out", "qkv"],
             "regions BELOW 1.0 at D=1024, each in every session comparing it": (
                 "attn",
