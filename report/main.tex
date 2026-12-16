@@ -335,8 +335,8 @@ geomeans are comparable only at equal coverage (Appendix~\ref{sec:e1detail}). He
 regions compared in every session, the \code{D=1024} geomean spans \textbf{0.87--1.03}.
 
 \textbf{What reproduces is one per-region negative --- its sign, not its magnitude.} Across all eight
-block sessions \code{qkv} at \code{D=1024} stays below 1.0, spanning \textbf{0.8132--0.8542}, and so
-does \code{attn}.
+block sessions \code{qkv} at \code{D=1024} stays below 1.0, spanning
+\textbf{0.8132--0.8542}, and \code{attn} stays below 1.0 there in all eight too.
 \textbf{At the
 production binding two of the timed regions are reproducibly slower than eager, and they are the two
 compute-heavy ones}, while at \code{D=256} \emph{every region that is timed there wins, in every
@@ -349,9 +349,8 @@ argued (Appendix~\ref{sec:e1detail}).
 session, is above 1.09 --- read 1.10$\times$ and that quantifier rather than the third place, which
 moved 1.109 to 1.108 on one arriving session (Appendix~\ref{sec:e1detail}). At
 $128\times1024\times3072$ the kernel is at \emph{parity}, and the 0.942--4.324$\times$ at
-$1\times64\times64$ measures launch overhead and nothing else. The regions are timed; the \emph{block} is not. There
-is still no \textbf{end-to-end} whole-block time anywhere, because the runner cannot assemble one
-callable from per-group lowered regions.
+$1\times64\times64$ measures launch overhead and nothing else. The regions are timed; the \emph{block} is not: there is no \textbf{end-to-end} whole-block time,
+because the runner cannot assemble one callable from per-group lowered regions.
 
 \subsection{E4: ablation, and the agent}
 \label{sec:agent}
@@ -369,8 +368,7 @@ construction rather than by measurement} (Appendix~\ref{sec:e4detail}). Only \co
 is evidence, because only that action was reachable. Deciding E4 needs a multi-op task. On
 \code{attention\_block}, whose six ops do give it something to decide, all \textbf{12}
 first-generation runs died \code{agent-error}; a 6-run re-run from a pinned start state with the
-retry policy enabled still wrote \code{plan.yaml} \textbf{0 of 6} times
-(Appendix~\ref{sec:e4detail}). \textbf{E4 is not decided}
+retry policy enabled still wrote \code{plan.yaml} \textbf{0 of 6} times. \textbf{E4 is not decided}
 on either task, and we dress neither the $p = 1.000$ nor the 0 of 12 and 0 of 6 as a finding: at six
 runs the 95\% upper bound on a zero rate is roughly one in two. Nor is the output budget the
 explanation --- at \code{max\_tokens} 65{,}536 neither of the \textbf{two} seeds tried wrote it.
@@ -438,38 +436,29 @@ predicting a G4 catch for it was false.
 
 \section{Related work}
 
-\paragraph{Agentic kernel generation.} KernelBench~\cite{kernelbench} established
-compile/correct/fast as separate criteria and KernelBench-Verified~\cite{kernelbench-verified} showed
-how many admitted kernels are broken --- the observation this gate stack responds to.
+\paragraph{Agentic kernel generation.} KernelBench~\cite{kernelbench} established compile/correct/fast as separate criteria and
+KernelBench-Verified~\cite{kernelbench-verified} showed how many admitted kernels are broken, the
+observation this gate stack responds to.
 CAKE~\cite{cake} co-designs a typed schedule IR with the agent loop and feeds verification back as
 localized diagnostics, the posture PKIR adopts, but is NVIDIA-only. TritorX~\cite{tritorx} and the
-Trainium NKI agent~\cite{nki-agent} show the non-NVIDIA case, each bound to its own target. Systems spanning several
-backends~\cite{multikernelbench,kernelevolve,contour} parameterize the \emph{agent} over targets;
-NOMAD parameterizes the \emph{IR and the checks} over a declarative device description.
-Hardware-feedback loops~\cite{cudaforge,ucutlass} and data-flow invariants~\cite{ave} improve an
-agent's signal without making admission device-independent.
+Trainium NKI agent~\cite{nki-agent} show the non-NVIDIA case, each bound to its own target. Systems spanning several backends~\cite{multikernelbench,kernelevolve,contour} parameterize the
+\emph{agent} over targets; NOMAD parameterizes the \emph{IR and the checks} over a declarative
+device description.
+Hardware-feedback loops~\cite{cudaforge,ucutlass} and data-flow invariants~\cite{ave} sharpen an agent's signal without making admission device-independent.
 
-\paragraph{Tiled IRs and kernel verification.} Triton~\cite{triton}, TileLang~\cite{tilelang},
-TensorIR~\cite{tensorir} and TIRx~\cite{tirx} all argue the tile is the right level for an automated
-producer. PKIR is weaker as a language and stronger as an \emph{object of verification}: explicit
-slot edges, affine slices with declared \code{pad}/\code{mask} predicates, and a closed capability
-vocabulary, so G1 and G2's questions go to the document and a device description alone. GPUVerify~\cite{gpuverify}, ProofWright~\cite{proofwright} and PTX-in-Lean~\cite{ptx-lean}
+\paragraph{Tiled IRs and kernel verification.} Triton~\cite{triton}, TileLang~\cite{tilelang}, TensorIR~\cite{tensorir} and TIRx~\cite{tirx} argue
+the tile is the right level for an automated producer. PKIR is weaker as a language and stronger as an \emph{object of verification}: explicit
+slot edges, affine slices with declared \code{pad}/\code{mask} predicates, and a closed capability vocabulary, so G1 and G2 ask only the document and a device description. GPUVerify~\cite{gpuverify}, ProofWright~\cite{proofwright} and PTX-in-Lean~\cite{ptx-lean}
 push toward formal CUDA guarantees, but operate on the vendor artifact, after the portable decisions
 are compiled away. NOMAD checks earlier and in portable terms, buying backend independence, costing
 expressive power, and --- as \S\ref{sec:limits} records --- not yet buying soundness for all shapes.
 
-\paragraph{The case against having an IR at all.} The sharpest objection is not a system but a
-position: that once a model emits the vendor artifact directly, the layer is scaffolding to be
-retired~\cite{hazy-retire-the-abstractions}. It states its own precondition --- a layer may go once
-there is \emph{an oracle that outlives it} --- which is this paper's thesis in the opposition's
-words, and \S\ref{sec:sepfull} answers it with measurement.
+\paragraph{The case against having an IR at all.} The sharpest objection is a position, not a system: once a model emits the vendor artifact directly, the layer is scaffolding to be retired~\cite{hazy-retire-the-abstractions}. It states its own precondition --- a layer may go once
+there is \emph{an oracle that outlives it} --- which is this paper's thesis in the opposition's words; \S\ref{sec:sepfull} answers with measurement.
 
 \section{Conclusion}
 
-Separating device-independent decisions from device-specific realization is enough to make one
-agent-facing document admissible, and executable, on two unrelated accelerators; enough that a
-tests-only loop \emph{admits} three defects the full stack rejects; and enough that a small model,
-given an empty skeleton and only located diagnostics, authored 64 admissible regions in 96 attempts. The durable finding needs no significance test: \textbf{a numeric mismatch
+Separating device-independent decisions from device-specific realization is enough to make one agent-facing document admissible, and executable, on two unrelated accelerators; enough that a tests-only loop \emph{admits} three defects the full stack rejects; and enough that a small model, given an empty skeleton and located diagnostics alone, authored 64 admissible regions in 96 attempts. The durable finding needs no significance test: \textbf{a numeric mismatch
 corrects the loop 17 times where G4 runs inside it and 0 times where it cannot}.
 
 The matching negative is equally the result, and three parts of it correct figures this project
