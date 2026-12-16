@@ -1356,8 +1356,9 @@ as a geometric mean and got 1.649654 — the number is not just carried through)
 first whole-block number on hardware: all six regions of `block_v0`, at both bindings, passed G4 and
 then G5, in one admitted workspace.
 
-**Read it with the table, not instead of it.** Four of the twelve rows are *slower* than eager —
-`norm` at D=1024 is **0.628×**, `attn` **0.700×**, `qkv` **0.813×** — and the geomean is carried by
+**Read it with the table, not instead of it.** **Three** of the twelve rows are *slower* than eager —
+`norm` at D=1024 is **0.628×**, `attn` **0.700×**, `qkv` **0.813×** — all three at the D=1024 binding,
+while every D=256 row is 1.66× or better — and the geomean is carried by
 `split` at **4.73×/5.79×**, which is a cheap elementwise-shaped region where eager dispatches several
 kernels. So the honest sentence is "admitted end to end at G5 with a per-region geomean of 1.65, driven
 by `split`; three of six regions are currently slower than eager at the D=1024 binding", not "the block
