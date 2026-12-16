@@ -2256,8 +2256,7 @@ be read differently:
     \textbf{2.03$\times$ slow}. The baseline did not get faster; the kernel got slower.
   \end{itemize}
   \textbf{So this shape now has one host excursion from each side, and its sign no longer reproduces
-  either} --- 35 draws above 1.0 and one below. The 133005 excursion is the same loaded host as the
-  0.5495 ceiling in \S\ref{sec:e1detail}, reached through a different instrument, which is itself the
+  either} --- 35 draws above 1.0 and one below. The 133005 excursion is the same loaded host as the 0.5495 excursion in \S\ref{sec:e1detail}, reached through a different instrument, which is itself the
   corroboration that it is the host and not either measurement. Session \code{145006} corroborates
   the mechanism a third way: it holds the maximum \code{kernel\_ms} for \emph{two} of the three
   shapes (this one at 2.03$\times$ its median and $128\times1024\times3072$ at 1.10$\times$) while the
@@ -2272,18 +2271,19 @@ real win and a launch-overhead artifact is not a quantity. Eager is the right ba
 GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
 session that ran this comparison (\emph{at least thirty-two} committed sessions; the sweep is still
 running, so read the quantifier rather than a tally), with a geomean
-in \textbf{0.5017--0.6365$\times$} --- stated inverted as \textbf{1.6--2.0$\times$ slower}, because a
+in \textbf{0.5017--0.6417$\times$} --- stated inverted as \textbf{1.6--2.0$\times$ slower}, because a
 ``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
 stays within 0.3156--0.5013, a spread of at most 59\%, with compile \textbf{2.0--3.2$\times$ slower};
-at $1\times64\times64$ it swings across 0.347--0.549, up to \textbf{58\%} across identical runs,
+at $1\times64\times64$ it swings across 0.347--0.613, up to \textbf{77\%} across identical runs,
 independently confirming that this binding measures launch overhead rather than arithmetic; and at
 $1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
 than close. \emph{These bounds have widened every time we have looked}: the GEMM's went 6\%, 11\%,
 22\% as the thirteenth and seventeenth sessions each landed outside the range published before them,
 and the small shape's from 45\% to 48\% when the twenty-first did --- \emph{after the previous four
 had all landed inside}, which is exactly the point at which a reader would be tempted to call it
-settled --- and then from 48\% to \textbf{58\%} when the twenty-fifth landed outside in turn. The
+settled --- then from 48\% to 58\% when the twenty-fifth landed outside in turn, and from 58\% to
+\textbf{77\%} when \code{200011} did the same --- a \emph{fifth} widening of this one shape. The
 GEMM's has now gone \textbf{22\% to 59\%} as well, on session \code{154008}, and the cause is once
 more one side of a ratio rather than the quantity itself: that session's \code{compile\_ms} ran
 \textbf{1.54$\times$} its 32-session median (0.167072\,ms, the highest of all 32 and well clear of

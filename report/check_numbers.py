@@ -237,9 +237,9 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 32
 _QKV_PUBLISHED_RANGES = {
     "M128-K1024-N3072": (0.3156, 0.5013),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.3469, 0.5495),
+    "M1-K64-N64": (0.3469, 0.6131),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6365)
+_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6417)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -1805,7 +1805,7 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     could not.
 
     State that carefully, because two different quantities get called the same thing. Over the 25
-    sessions at M1-K64-N64 the spread is 0.3469-0.5495 and 0.453 sits:
+    sessions at M1-K64-N64 the spread is 0.3469-0.6131 and 0.453 sits:
 
         - at the 88th PERCENTILE of the distribution -- only 3 of 25 observations are above it;
         - at 52% of the way along the RANGE, min to max.
@@ -1821,6 +1821,10 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     Quote the spread as a FLOOR, not as the extent. It has widened on four successive refreshes --
     32% -> 45% -> 48% -> 58% -- so the current figure bounds what we have seen rather than what the
     quantity does.
+
+        A FIFTH widening landed on session 200011 at 0.6131, taking this shape 58% -> 77% and the
+    geomean ceiling 0.6365 -> 0.6417. It is the second time the band was 'settled' and then was
+    not, which is now the most-repeated finding in this paper rather than an anomaly in it.
 
     Do NOT read the fourth widening as confirming the third. When 0.5495 arrived this comment was
     briefly rewritten to claim the series had predicted it, which was an overstatement in our own
