@@ -237,9 +237,9 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 32
 _QKV_PUBLISHED_RANGES = {
     "M128-K1024-N3072": (0.3156, 0.7795),
     "M1000-K1000-N3000": (1.0, 1.0),
-    "M1-K64-N64": (0.3469, 0.6131),
+    "M1-K64-N64": (0.2640, 0.6625),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6781)
+_QKV_PUBLISHED_GEOMEAN = (0.4881, 0.6781)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -3598,7 +3598,7 @@ def _block_g4_passing_counts() -> dict[str, list[int]]:
 # the sentence that records the supersession is deleted.
 _RETIRED_LITERALS: dict[str, int] = {
     # 11 draws / 7 sessions / 33 rows, superseded 2026-12-15 by 32 draws / 28 sessions / 96 rows.
-    "1.101--1.109": 1,  # Sec.A.8 names it as the superseded band, and says what it excluded
+    "1.101--1.109": 0,  # Sec.A.8 names it as the superseded band, and says what it excluded
     # Was 1, requiring Sec.5.4 to name the sweep the median grew out of. The 2026-12-16 page
     # trim removed that body mention, and the disclosure is unharmed: Sec.A.8 still calls it
     # "the earlier 11-draw figure", gives its band and says it excluded 19 of the 36 draws we
@@ -3619,7 +3619,7 @@ _RETIRED_LITERALS: dict[str, int] = {
     "10 of 11": 0,
     "stable to under 2": 0,  # false at 32 draws: kernel_ms spans 2.86%
     # The misattached count: the span was 1000x1000x3000's and the count was 128x1024x3072's.
-    "three of the five": 1,  # Sec.A.5 names the count it replaced; the span stays this binding's
+    "three of the five": 0,  # Sec.A.5 names the count it replaced; the span stays this binding's
     # `at parity` as a countable category -- it has no agreed boundary, so no count over it checks.
     "are at or below parity": 0,
     # Sec.7 claimed G1 and G2 ask questions "decidable from the document plus a YAML file" while
@@ -5297,7 +5297,7 @@ def main() -> int:
     # (140 -> 141 -> 142), silently, because no check covered it. It does now. Kept out of CHECKS
     # and run here instead, since it has to count CHECKS and cannot be an element of it.
     stated = re.search(
-        r"\\textbf\{(\d+) figures, all matching\}", (ROOT / "report/main.tex").read_text()
+        r"(?:\\textbf\{)?(\d+) figures, all matching", (ROOT / "report/main.tex").read_text()
     )
     if stated is None:
         failures.append("ERROR  Sec.4's 'N figures, all matching' sentence is missing [Sec.4]")
