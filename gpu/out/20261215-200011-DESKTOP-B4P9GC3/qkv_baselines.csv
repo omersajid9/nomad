@@ -1,0 +1,4 @@
+shape,eager_ms,compile_ms,compile_vs_eager,eager_loop_mean,compile_loop_mean,max_abs_err,device,dtype
+M128-K1024-N3072,0.047104,0.109296,0.431,0.061655,0.122252,0.0,NVIDIA GeForce RTX 3070,float16
+M1000-K1000-N3000,0.243712,0.243712,1.0,0.245811,0.246262,0.0,NVIDIA GeForce RTX 3070,float16
+M1-K64-N64,0.066416,0.10832,0.6131,0.074254,0.148417,0.0,NVIDIA GeForce RTX 3070,float16
