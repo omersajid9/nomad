@@ -57,6 +57,21 @@ appendix sections that already carried their experiment. Two were caught by chec
 assumption: the E4 re-run detail and the session id `071008` were cut with a forward reference to an
 appendix that did not yet contain them, and both were written in before the commit landed.
 
+### The follow-up round, and the one thing no gate caught
+
+Reading the *trimmed* body afterwards found a regression none of the gates could see. E1 had been
+compressed to "spanning 0.8132--0.8542, and so does `attn`", which can be read as `attn` sharing
+that band — a claim the paper does not make. Every number in it was present and correct, so
+`trim_guard.py` was green and `check_numbers.py` was green, and the sentence was wrong anyway.
+**A number guard cannot check a predicate.** It now reads "`attn` stays below 1.0 there in all eight
+too".
+
+That fix cost one typeset line and put the body back on 6 pages, with page 6 holding nothing but the
+acks block. It was reclaimed from Related Work and the Conclusion by shortening phrasings only — no
+claim, number or citation was dropped, which is why the two-number table above is still complete.
+Worth recording: **reflowing source lines does not move the page count.** Two rounds of rewrapping
+netted −7 characters and changed nothing; only removing words worked.
+
 ## Rebuilding it
 
 `build_pdf.sh` renders `report/main.tex` by name and copies nothing else, so building this copy
