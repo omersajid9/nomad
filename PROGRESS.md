@@ -1,6 +1,35 @@
 # NOMAD — Progress
 
-**Updated:** 2026-12-16 00:40 · **Deadline:** 2026-12-18
+**Updated:** 2026-12-16 02:20 · **Deadline:** 2026-12-18
+
+## Latest: the body is 5 pages, the proposal's limit, with every gate still green
+
+- **6 pages → 5.** Body source 32,553 → ~27,000 characters, a **17% cut**. `BODY_PAGES 5`,
+  28 pages total, **0 undefined refs, 0 unresolved cites, 0 overfull hboxes**, 168/168 numbers in
+  both source modes, ruff clean, 562 tests passing.
+- **The untrimmed report is backed up and committed** at `report/reference/` — source, rendered PDF,
+  and a README saying how to rebuild it and how to diff any cut paragraph back.
+- **Cuts were moves, not deletions.** Where a paragraph left the body it went into the appendix that
+  already carried its experiment: the `graph.yaml` withdrawal, JAXBench's figures, Host B's session
+  provenance, E1's coverage history and `D=256` detail, E4's re-run account, E2's per-gate
+  attribution history, the retry-policy caveat, and the `m00` control's rationale.
+- **`check_numbers.py` could not guard this and it is worth being exact why.** It verifies 168
+  figures but *deliberately does not parse the paper*, so deleting a number from `main.tex` leaves it
+  green. New `report/trim_guard.py` diffs every numeric literal in the paper instead; it was
+  falsified first (removing `154.875` makes it exit 1 and name the line).
+- **Exactly two numbers left the paper, both deliberate:** `1.11`, a rounding boundary in a sentence
+  about digits rather than a measurement, and `9805`, replaced by the floor **"over 9,800"** because
+  the real count drifted 9805 → 9839 within a day on our own test additions.
+- **Twice the guard caught me cutting content I had claimed was elsewhere.** The E4 6-run re-run
+  detail and the session id `071008` were removed with a forward reference to appendix text that did
+  not yet exist. Both were written into the appendix before committing. A forward reference to
+  content that is not there is worse than the cut itself.
+- **Three contradictions and stale claims found while reading for the trim**, all fixed:
+  **(i)** §4 said "one assertion was *inverted*" while the appendix said two — I had corrected the
+  appendix earlier today and missed the body summary and its heading. **(ii)** §6's Soundness
+  paragraph repeated the same "transcendental" narrowing of the opaque class that §3 had.
+  **(iii)** §5.1 claimed its own sentence was "the one sentence in the paper the checker cannot pin",
+  which stopped being true when the UNCHECKABLE count became guarded.
 
 ## Latest: the paper understated one of its own incompletenesses, and it is now pinned
 

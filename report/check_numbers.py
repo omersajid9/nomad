@@ -3518,7 +3518,13 @@ def _block_g4_passing_counts() -> dict[str, list[int]]:
 _RETIRED_LITERALS: dict[str, int] = {
     # 11 draws / 7 sessions / 33 rows, superseded 2026-12-15 by 32 draws / 28 sessions / 96 rows.
     "1.101--1.109": 1,  # Sec.A.8 names it as the superseded band, and says what it excluded
-    "11 draws": 1,  # Sec.5.4, naming the sweep the median grew out of
+    # Was 1, requiring Sec.5.4 to name the sweep the median grew out of. The 2026-12-16 page
+    # trim removed that body mention, and the disclosure is unharmed: Sec.A.8 still calls it
+    # "the earlier 11-draw figure", gives its band and says it excluded 19 of the 36 draws we
+    # now have. The GUARANTEE that the superseded band is named lives in the "1.101--1.109"
+    # entry above, which is the stronger of the two anyway -- it pins the band itself, not a
+    # phrase about it. At 0 this now also forbids reintroducing the old wording.
+    "11 draws": 0,
     # Was `"seven sessions": 1`, tracking the retired '25% the first seven sessions showed' spread
     # that went with the 1x64x64 rewrite (its ceiling is now attributed to one loaded host, not to a
     # trend). That bare substring has stopped discriminating: the block population REACHED seven
@@ -4987,7 +4993,10 @@ UNCHECKABLE: list[tuple[str, str]] = [
         # (test_harness_workspace.py) and a SECOND inversion of the same block-admission fact for 4
         # more (test_agent_loop.py). A claim of the form "all of X is Y" has to be re-derived when
         # X changes, not carried forward; that is why the grep is in the command below.
-        "21 added test files (9805 insertions, 13 deletions) + 4 extended since e8d9b5c; the 13 "
+        "21 added test files (9839 insertions at a754ab7, 13 deletions) + 4 extended since "
+        "e8d9b5c. THE PAPER SAYS 'over 9,800', a floor, because this drifted 9805 -> 9839 "
+        "within a day on our own test additions, and a floor can only be confirmed by more "
+        "of them; the 13 "
         "deletions are replaced expectations -- TWO block-admission inversions (5 + 4 lines), the "
         "default model id and the rewrite-sequence count -- not a weakening, and no xfail exists",
         "git diff --stat e8d9b5c HEAD -- tests/ ; git diff e8d9b5c HEAD -- tests/ | grep '^-'",
@@ -5208,7 +5217,11 @@ def main() -> int:
     # counts in opposite directions at once. An honesty claim that miscounts its own exceptions is
     # worse than no claim, so the exception count is now covered on the same footing as the first.
     declined = re.search(
-        r"with a further (\d+) listed in its \\code\{UNCHECKABLE\} table",
+        # Tolerant of the surrounding prose on purpose: this pins the COUNT, and a page trim
+        # that rewords the sentence must not read as a missing clause. It did once -- the trim
+        # dropped "listed" and this fired as ERROR rather than DRIFT, which is a confusing way
+        # to report an edit that changed no number at all.
+        r"with a further (\d+)\s+(?:listed\s+)?in its \\code\{UNCHECKABLE\}",
         (ROOT / "report/main.tex").read_text(),
     )
     if declined is None:
