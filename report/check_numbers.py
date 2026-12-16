@@ -235,11 +235,11 @@ _N_QKV_BASELINE_SESSIONS_FLOOR = 32
 #: wrong is re-deriving these endpoints from a fixed session set, which is the mistake the `qkv`
 #: 0.4% band made in prose.
 _QKV_PUBLISHED_RANGES = {
-    "M128-K1024-N3072": (0.3156, 0.5013),
+    "M128-K1024-N3072": (0.3156, 0.7795),
     "M1000-K1000-N3000": (1.0, 1.0),
     "M1-K64-N64": (0.3469, 0.6131),
 }
-_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6417)
+_QKV_PUBLISHED_GEOMEAN = (0.5017, 0.6781)
 
 #: Both hosts' block-latency tables explain the empty NOMAD column with the SAME sentence, and
 #: Table 5 quotes it. It is pinned once and composed, rather than written out twice, because the
@@ -1823,8 +1823,15 @@ def _qkv_baselines_across_sessions() -> dict[str, object]:
     quantity does.
 
         A FIFTH widening landed on session 200011 at 0.6131, taking this shape 58% -> 77% and the
-    geomean ceiling 0.6365 -> 0.6417. It is the second time the band was 'settled' and then was
+        geomean ceiling 0.6365 -> 0.6417. It is the second time the band was 'settled' and then was
     not, which is now the most-repeated finding in this paper rather than an anomaly in it.
+
+    A SIXTH landed one session later, on 201011, and it is the more instructive of the two: the
+    GEMM went 0.5013 -> 0.7795 (59% -> 147%) because `eager_ms` hit 1.77x its median, the highest
+    of every session, while `compile_ms` sat at 1.01x its own. The fifth moved the compile side
+    (154008, 1.54x) and the sixth moved the eager side, so the two excursions point in OPPOSITE
+    directions and neither implicates the kernel. That is why the published floor for 'compile is
+    slower' had to fall from 2.0x to 1.3x: in one session eager was simply having a bad run.
 
     Do NOT read the fourth widening as confirming the third. When 0.5495 arrived this comment was
     briefly rewritten to claim the series had predicted it, which was an overstatement in our own

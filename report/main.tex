@@ -2271,10 +2271,10 @@ real win and a launch-overhead artifact is not a quantity. Eager is the right ba
 GEMM: \code{torch.compile} measures \emph{slower} than eager at every binding in \textbf{every}
 session that ran this comparison (\emph{at least thirty-two} committed sessions; the sweep is still
 running, so read the quantifier rather than a tally), with a geomean
-in \textbf{0.5017--0.6417$\times$} --- stated inverted as \textbf{1.6--2.0$\times$ slower}, because a
+in \textbf{0.5017--0.6781$\times$} --- stated inverted as \textbf{1.5--2.0$\times$ slower}, because a
 ``0.59$\times$ speedup'' reads as a win. We quote ranges rather than one session's triple because
 \emph{the spread is itself the result}: at $128\times1024\times3072$, the one real GEMM, the ratio
-stays within 0.3156--0.5013, a spread of at most 59\%, with compile \textbf{2.0--3.2$\times$ slower};
+stays within 0.3156--0.7795, a spread of at most 147\%, with compile \textbf{1.3--3.2$\times$ slower};
 at $1\times64\times64$ it swings across 0.347--0.613, up to \textbf{77\%} across identical runs,
 independently confirming that this binding measures launch overhead rather than arithmetic; and at
 $1000\times1000\times3000$ both paths return \textbf{0.243712\,ms} in every one, bit-identical rather
@@ -2287,7 +2287,13 @@ settled --- then from 48\% to 58\% when the twenty-fifth landed outside in turn,
 GEMM's has now gone \textbf{22\% to 59\%} as well, on session \code{154008}, and the cause is once
 more one side of a ratio rather than the quantity itself: that session's \code{compile\_ms} ran
 \textbf{1.54$\times$} its 32-session median (0.167072\,ms, the highest of all 32 and well clear of
-the next at 0.114688) while its \code{eager\_ms} rose only 10\%. \textbf{That is the fourth magnitude
+the next at 0.114688) while its \code{eager\_ms} rose only 10\%. \textbf{Session \code{201011} then took the GEMM
+59\% to 147\% by moving the \emph{other} side}: its \code{eager\_ms} is 0.085328\,ms,
+\textbf{1.77$\times$} its median and the highest of every session (the next is 0.056976), while its
+\code{compile\_ms} sat at 1.01$\times$ its own median. Two excursions in opposite directions,
+each explained by one side of the ratio degrading and neither by the kernel, is stronger evidence
+for the host than either was alone --- and it is why \textbf{1.3$\times$} now floors a figure we
+once published as 2.0$\times$. \textbf{That is the fourth magnitude
 band in this paper to be widened by an arriving session, after \code{qkv} at \code{D=1024} (0.4\% to
 5.0\%) and \code{norm} at \code{D=256} (0.1\% to 9.9\%), and in every one of the four the
 \emph{quantifier} was untouched.} We take the pattern, not any one of the four, as the finding: on
