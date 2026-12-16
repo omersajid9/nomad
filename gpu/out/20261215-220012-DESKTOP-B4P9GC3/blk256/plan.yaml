@@ -1,0 +1,35 @@
+plan: 0
+graph: attention_block
+groups:
+- id: norm
+  pattern: single
+  ops:
+  - norm
+  pkir: kernels/norm.pkir.yaml
+- id: qkv
+  pattern: single
+  ops:
+  - qkv
+  pkir: kernels/qkv.pkir.yaml
+- id: split
+  pattern: single
+  ops:
+  - split
+  pkir: kernels/split.pkir.yaml
+- id: attn
+  pattern: single
+  ops:
+  - attn
+  pkir: kernels/attn.pkir.yaml
+- id: merge
+  pattern: single
+  ops:
+  - merge
+  pkir: kernels/merge.pkir.yaml
+- id: out
+  pattern: single
+  ops:
+  - out
+  pkir: kernels/out.pkir.yaml
+layouts: {}
+rewrites: []

@@ -1,0 +1,22 @@
+# 2026-12-15T22:06:58-06:00
+# cmd: run_py experiments/portability/retarget.py --arm portable --out /home/hk/nomad/gpu/out/20261215-220012-DESKTOP-B4P9GC3/portability --workdir /home/hk/nomad/gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget
+
+[portable] baseline-sm86 (placement -> `default`; buffer tiers -> portable role names)  G3 admitted     files=1 pkir=1 
+[portable] retarget-devicespec-only                    G0 admitted     files=1 pkir=0 
+[portable] retarget-devicespec-only                    G1 admitted     files=1 pkir=0 
+[portable] retarget-devicespec-only                    G2 admitted     files=1 pkir=0 
+[portable] retarget-devicespec-only                    G3 admitted     files=1 pkir=0 
+# wrote /home/hk/nomad/gpu/out/20261215-220012-DESKTOP-B4P9GC3/portability/retarget.csv and retarget_summary.csv
+# retarget.csv
+arm,from_device,to_device,phase,gate,verdict,codes,exit,status,files_changed,files_changed_list,pkir_edits,plan_edits,reason,workspace
+portable,sm86,trn2,baseline-sm86 (placement -> `default`; buffer tiers -> portable role names),G3,admitted,,0,admitted,1,kernels/qkv_proj.pkir.yaml,1,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost",gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G0,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G1,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G2,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+portable,sm86,trn2,retarget-devicespec-only,G3,admitted,,0,admitted,1,devicespec.yaml,0,0,,gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget/portable_sm86_to_trn2
+
+# retarget_summary.csv
+arm,from_device,to_device,phase,files_changed,files_changed_list,pkir_edits,deepest_admitted_gate,first_rejecting_gate,first_rejecting_codes,undecided_gates,reason
+portable,sm86,trn2,baseline-sm86 (placement -> `default`; buffer tiers -> portable role names),1,kernels/qkv_proj.pkir.yaml,1,G3,,,,"authoring edits, applied and re-admitted on the source device before the swap; they are not retarget cost"
+portable,sm86,trn2,retarget-devicespec-only,1,devicespec.yaml,0,G3,,,,
+# workspaces: /home/hk/nomad/gpu/out/20261215-220012-DESKTOP-B4P9GC3/work/retarget
