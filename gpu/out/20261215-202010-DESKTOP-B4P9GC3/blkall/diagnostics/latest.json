@@ -1,0 +1,962 @@
+{
+  "contract": 0,
+  "submission": 1,
+  "verdict": "admitted",
+  "gate": "timing",
+  "diagnostics": [],
+  "metrics": {
+    "lowered": {
+      "norm.norm_d1024": {
+        "document": "kernels/norm_d1024.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/norm.norm_d1024.cu",
+        "binary": "lowered/norm.norm_d1024.ptx",
+        "ptx": "lowered/norm.norm_d1024.ptx",
+        "compiled": false,
+        "shared_bytes": 10816,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "norm.norm_d256": {
+        "document": "kernels/norm_d256.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/norm.norm_d256.cu",
+        "binary": "lowered/norm.norm_d256.ptx",
+        "ptx": "lowered/norm.norm_d256.ptx",
+        "compiled": false,
+        "shared_bytes": 10816,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "qkv": {
+        "document": "kernels/qkv.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/qkv.cu",
+        "binary": "lowered/qkv.ptx",
+        "ptx": "lowered/qkv.ptx",
+        "compiled": false,
+        "shared_bytes": 37888,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "split.split_d1024": {
+        "document": "kernels/split_d1024.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/split.split_d1024.cu",
+        "binary": "lowered/split.split_d1024.ptx",
+        "ptx": "lowered/split.split_d1024.ptx",
+        "compiled": false,
+        "shared_bytes": 9216,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "split.split_d256": {
+        "document": "kernels/split_d256.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/split.split_d256.cu",
+        "binary": "lowered/split.split_d256.ptx",
+        "ptx": "lowered/split.split_d256.ptx",
+        "compiled": false,
+        "shared_bytes": 5120,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "attn.attn_d1024": {
+        "document": "kernels/attn_d1024.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/attn.attn_d1024.cu",
+        "binary": "lowered/attn.attn_d1024.ptx",
+        "ptx": "lowered/attn.attn_d1024.ptx",
+        "compiled": false,
+        "shared_bytes": 66304,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "attn.attn_d256": {
+        "document": "kernels/attn_d256.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/attn.attn_d256.cu",
+        "binary": "lowered/attn.attn_d256.ptx",
+        "ptx": "lowered/attn.attn_d256.ptx",
+        "compiled": false,
+        "shared_bytes": 43264,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "merge.merge_d1024": {
+        "document": "kernels/merge_d1024.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/merge.merge_d1024.cu",
+        "binary": "lowered/merge.merge_d1024.ptx",
+        "ptx": "lowered/merge.merge_d1024.ptx",
+        "compiled": false,
+        "shared_bytes": 9216,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "merge.merge_d256": {
+        "document": "kernels/merge_d256.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/merge.merge_d256.cu",
+        "binary": "lowered/merge.merge_d256.ptx",
+        "ptx": "lowered/merge.merge_d256.ptx",
+        "compiled": false,
+        "shared_bytes": 5120,
+        "threads": 32,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      },
+      "out": {
+        "document": "kernels/out.pkir.yaml",
+        "backend": "cuda",
+        "source": "lowered/out.cu",
+        "binary": "lowered/out.ptx",
+        "ptx": "lowered/out.ptx",
+        "compiled": false,
+        "shared_bytes": 37888,
+        "threads": 128,
+        "compile_error": null,
+        "binary_error": null,
+        "ptx_error": null
+      }
+    },
+    "verify": {
+      "norm": {
+        "documents": {
+          "kernels/norm_d1024.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 1024
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "agrees",
+              "reason": "the region computes its rmsnorm reference exactly at sub-tile (outer 8) shape B = 8, D = 1024, H = 8, S = 8; agreement at one instance is not a proof for every shape",
+              "instance": {
+                "B": 8,
+                "S": 8,
+                "D": 1024,
+                "H": 8
+              },
+              "declined": [],
+              "pad_neutral": null,
+              "proves": "the region computes its group's reference at this one instance, which is not a proof for every shape"
+            }
+          },
+          "kernels/norm_d256.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 256
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "agrees",
+              "reason": "the region computes its rmsnorm reference exactly at sub-tile (outer 8) shape B = 8, D = 256, H = 8, S = 8; agreement at one instance is not a proof for every shape",
+              "instance": {
+                "B": 8,
+                "S": 8,
+                "D": 256,
+                "H": 8
+              },
+              "declined": [],
+              "pad_neutral": null,
+              "proves": "the region computes its group's reference at this one instance, which is not a proof for every shape"
+            }
+          }
+        }
+      },
+      "qkv": {
+        "codes": [],
+        "shapes": {
+          "instantiated": true,
+          "witnesses": 18,
+          "params": [
+            "M",
+            "N",
+            "K"
+          ],
+          "pinned": {},
+          "widened": false,
+          "checks": [
+            "V-OOB (tensor extents)",
+            "V-DEADLOCK (slot credits)"
+          ]
+        },
+        "equivalence": {
+          "status": "agrees",
+          "reason": "the region computes its linear reference exactly at sub-tile (outer 3) shape K = 64, M = 3, N = 3; agreement at one instance is not a proof for every shape",
+          "instance": {
+            "M": 3,
+            "N": 3,
+            "K": 64
+          },
+          "declined": [],
+          "pad_neutral": "K = 64, M = 3, N = 3",
+          "proves": "the region computes its group's reference at this one instance, which is not a proof for every shape"
+        }
+      },
+      "split": {
+        "documents": {
+          "kernels/split_d1024.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 1024,
+                "H": 16
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers layout, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear. Its padding *was* decided: at sub-tile (outer 3) shape B = 3, D = 1024, H = 16, S = 3 no `pad: zero` lane reaches an additive accumulation carrying a non-zero value, so no valid output element depends on a source position outside its tensor",
+              "instance": {
+                "B": 3,
+                "S": 3,
+                "D": 1024,
+                "H": 16
+              },
+              "declined": [],
+              "pad_neutral": "B = 3, D = 1024, H = 16, S = 3",
+              "proves": null
+            }
+          },
+          "kernels/split_d256.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 256,
+                "H": 8
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers layout, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear. Its padding *was* decided: at sub-tile (outer 3) shape B = 3, D = 256, H = 8, S = 3 no `pad: zero` lane reaches an additive accumulation carrying a non-zero value, so no valid output element depends on a source position outside its tensor",
+              "instance": {
+                "B": 3,
+                "S": 3,
+                "D": 256,
+                "H": 8
+              },
+              "declined": [],
+              "pad_neutral": "B = 3, D = 256, H = 8, S = 3",
+              "proves": null
+            }
+          }
+        }
+      },
+      "attn": {
+        "documents": {
+          "kernels/attn_d1024.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 1024,
+                "H": 16
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers sdpa, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear. Its padding *was* decided: at sub-tile (outer 3) shape B = 3, D = 1024, H = 16, S = 3 no `pad: zero` lane reaches an additive accumulation carrying a non-zero value, so no valid output element depends on a source position outside its tensor",
+              "instance": {
+                "B": 3,
+                "S": 3,
+                "D": 1024,
+                "H": 16
+              },
+              "declined": [],
+              "pad_neutral": "B = 3, D = 1024, H = 16, S = 3",
+              "proves": null
+            }
+          },
+          "kernels/attn_d256.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 256,
+                "H": 8
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers sdpa, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear. Its padding *was* decided: at sub-tile (outer 3) shape B = 3, D = 256, H = 8, S = 3 no `pad: zero` lane reaches an additive accumulation carrying a non-zero value, so no valid output element depends on a source position outside its tensor",
+              "instance": {
+                "B": 3,
+                "S": 3,
+                "D": 256,
+                "H": 8
+              },
+              "declined": [],
+              "pad_neutral": "B = 3, D = 256, H = 8, S = 3",
+              "proves": null
+            }
+          }
+        }
+      },
+      "merge": {
+        "documents": {
+          "kernels/merge_d1024.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 1024,
+                "H": 16
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers layout, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear",
+              "instance": null,
+              "declined": [
+                "sub-tile (outer 3) shape B = 3, D = 1024, H = 16, S = 3: two blocks write o2[3, 0] with different values, so the result depends on the order the grid runs in",
+                "sub-tile (outer 8) shape B = 8, D = 1024, H = 16, S = 8: two blocks write o2[8, 0] with different values, so the result depends on the order the grid runs in",
+                "tile aligned shape B = 64, D = 1024, H = 16, S = 64: the grid has 1024 blocks at this instance",
+                "shape witness shape B = 128, D = 1024, H = 16, S = 128: the grid has 4096 blocks at this instance",
+                "shape witness shape B = 128, D = 1024, H = 16, S = 136: the grid has 6144 blocks at this instance"
+              ],
+              "pad_neutral": null,
+              "proves": null
+            }
+          },
+          "kernels/merge_d256.pkir.yaml": {
+            "codes": [],
+            "shapes": {
+              "instantiated": true,
+              "witnesses": 9,
+              "params": [
+                "B",
+                "S",
+                "D",
+                "H"
+              ],
+              "pinned": {
+                "D": 256,
+                "H": 8
+              },
+              "widened": false,
+              "checks": [
+                "V-OOB (tensor extents)",
+                "V-DEADLOCK (slot credits)"
+              ]
+            },
+            "equivalence": {
+              "status": "skipped",
+              "reason": "group covers layout, and V-EQUIV decides linear; rmsnorm; rmsnorm -> linear",
+              "instance": null,
+              "declined": [
+                "sub-tile (outer 3) shape B = 3, D = 256, H = 8, S = 3: two blocks write o2[3, 0] with different values, so the result depends on the order the grid runs in",
+                "sub-tile (outer 8) shape B = 8, D = 256, H = 8, S = 8: two blocks write o2[8, 0] with different values, so the result depends on the order the grid runs in",
+                "tile aligned shape B = 64, D = 256, H = 8, S = 64: the grid has 512 blocks at this instance",
+                "shape witness shape B = 128, D = 256, H = 8, S = 128: the grid has 2048 blocks at this instance",
+                "shape witness shape B = 128, D = 256, H = 8, S = 136: the grid has 3072 blocks at this instance"
+              ],
+              "pad_neutral": null,
+              "proves": null
+            }
+          }
+        }
+      },
+      "out": {
+        "codes": [],
+        "shapes": {
+          "instantiated": true,
+          "witnesses": 18,
+          "params": [
+            "M",
+            "N",
+            "K"
+          ],
+          "pinned": {},
+          "widened": false,
+          "checks": [
+            "V-OOB (tensor extents)",
+            "V-DEADLOCK (slot credits)"
+          ]
+        },
+        "equivalence": {
+          "status": "agrees",
+          "reason": "the region computes its linear reference exactly at sub-tile (outer 3) shape K = 64, M = 3, N = 3; agreement at one instance is not a proof for every shape",
+          "instance": {
+            "M": 3,
+            "N": 3,
+            "K": 64
+          },
+          "declined": [],
+          "pad_neutral": "K = 64, M = 3, N = 3",
+          "proves": "the region computes its group's reference at this one instance, which is not a proof for every shape"
+        }
+      }
+    },
+    "selection": {
+      "norm": {
+        "documents": [
+          "kernels/norm_d1024.pkir.yaml",
+          "kernels/norm_d256.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 1
+          }
+        ]
+      },
+      "qkv": {
+        "documents": [
+          "kernels/qkv.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 0
+          }
+        ]
+      },
+      "split": {
+        "documents": [
+          "kernels/split_d1024.pkir.yaml",
+          "kernels/split_d256.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 1
+          }
+        ]
+      },
+      "attn": {
+        "documents": [
+          "kernels/attn_d1024.pkir.yaml",
+          "kernels/attn_d256.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 1
+          }
+        ]
+      },
+      "merge": {
+        "documents": [
+          "kernels/merge_d1024.pkir.yaml",
+          "kernels/merge_d256.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 1
+          }
+        ]
+      },
+      "out": {
+        "documents": [
+          "kernels/out.pkir.yaml"
+        ],
+        "bindings": [
+          {
+            "binding": {
+              "B": 2,
+              "S": 77,
+              "D": 1024,
+              "H": 16
+            },
+            "document_index": 0
+          },
+          {
+            "binding": {
+              "B": 1,
+              "S": 8,
+              "D": 256,
+              "H": 8
+            },
+            "document_index": 0
+          }
+        ]
+      }
+    },
+    "difftest": {
+      "norm": [
+        {
+          "shape": "154x1024x1024",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.00390625,
+          "mismatched": 0,
+          "numel": 157696,
+          "worst_index": [
+            9,
+            213
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/norm_d1024.pkir.yaml"
+        },
+        {
+          "shape": "8x256x256",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 2048,
+          "worst_index": [
+            0,
+            0
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/norm_d256.pkir.yaml"
+        }
+      ],
+      "qkv": [
+        {
+          "shape": "154x1024x3072",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 473088,
+          "worst_index": [
+            2,
+            2823
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "8x256x768",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0078125,
+          "mismatched": 0,
+          "numel": 6144,
+          "worst_index": [
+            5,
+            276
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        }
+      ],
+      "split": [
+        {
+          "shape": "154x3072",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 473088,
+          "worst_index": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/split_d1024.pkir.yaml"
+        },
+        {
+          "shape": "8x768",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 6144,
+          "worst_index": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/split_d256.pkir.yaml"
+        }
+      ],
+      "attn": [
+        {
+          "shape": "2x16x77x64x2x2",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.00048828125,
+          "mismatched": 0,
+          "numel": 157696,
+          "worst_index": [
+            0,
+            1,
+            25,
+            53
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/attn_d1024.pkir.yaml"
+        },
+        {
+          "shape": "1x8x8x32x1x1",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0009765625,
+          "mismatched": 0,
+          "numel": 2048,
+          "worst_index": [
+            0,
+            0,
+            0,
+            25
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/attn_d256.pkir.yaml"
+        }
+      ],
+      "merge": [
+        {
+          "shape": "2x16x77x64",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 157696,
+          "worst_index": [
+            0,
+            0
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/merge_d1024.pkir.yaml"
+        },
+        {
+          "shape": "1x8x8x32",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0,
+          "mismatched": 0,
+          "numel": 2048,
+          "worst_index": [
+            0,
+            0
+          ],
+          "atol": 0.02,
+          "rtol": 0.02,
+          "document": "kernels/merge_d256.pkir.yaml"
+        }
+      ],
+      "out": [
+        {
+          "shape": "154x1024x1024",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.0625,
+          "mismatched": 0,
+          "numel": 157696,
+          "worst_index": [
+            6,
+            792
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        },
+        {
+          "shape": "8x256x256",
+          "ok": true,
+          "error": null,
+          "max_abs_err": 0.000244140625,
+          "mismatched": 0,
+          "numel": 2048,
+          "worst_index": [
+            2,
+            188
+          ],
+          "atol": 0.02,
+          "rtol": 0.02
+        }
+      ]
+    },
+    "oracle": {
+      "backend": "cuda",
+      "runner": "lowered CUDA extension",
+      "execution": "device",
+      "simulated": false
+    },
+    "timing": {
+      "norm": [
+        {
+          "shape": "154x1024x1024",
+          "kernel_ms": 0.13991935729980468,
+          "torch_ms": 0.0734716796875,
+          "speedup": 0.5251001798848497
+        },
+        {
+          "shape": "8x256x256",
+          "kernel_ms": 0.030648319721221923,
+          "torch_ms": 0.0690995216369629,
+          "speedup": 2.2545941267088803
+        }
+      ],
+      "qkv": [
+        {
+          "shape": "154x1024x3072",
+          "kernel_ms": 0.054169597625732424,
+          "torch_ms": 0.04581376075744629,
+          "speedup": 0.8457467429236206
+        },
+        {
+          "shape": "8x256x768",
+          "kernel_ms": 0.013352960348129272,
+          "torch_ms": 0.022846078872680663,
+          "speedup": 1.7109373709689297
+        }
+      ],
+      "split": [
+        {
+          "shape": "154x3072",
+          "kernel_ms": 0.01556480050086975,
+          "torch_ms": 0.07144447803497314,
+          "speedup": 4.590131304990441
+        },
+        {
+          "shape": "8x768",
+          "kernel_ms": 0.014161920547485352,
+          "torch_ms": 0.06988800048828125,
+          "speedup": 4.934923921790456
+        }
+      ],
+      "attn": [
+        {
+          "shape": "2x16x77x64x2x2",
+          "kernel_ms": 0.03650559902191162,
+          "torch_ms": 0.026005759239196777,
+          "speedup": 0.7123772773482621
+        },
+        {
+          "shape": "1x8x8x32x1x1",
+          "kernel_ms": 0.012448320388793946,
+          "torch_ms": 0.020338881015777587,
+          "speedup": 1.633865483899882
+        }
+      ],
+      "merge": [
+        {
+          "shape": "2x16x77x64",
+          "kernel_ms": 0.01082368016242981,
+          "torch_ms": 0.017383999824523926,
+          "speedup": 1.6061080486160069
+        },
+        {
+          "shape": "1x8x8x32",
+          "kernel_ms": 0.010005760192871093,
+          "torch_ms": 0.01793023943901062,
+          "speedup": 1.7919917221067883
+        }
+      ],
+      "out": [
+        {
+          "shape": "154x1024x1024",
+          "kernel_ms": 0.024780800342559816,
+          "torch_ms": 0.02639872074127197,
+          "speedup": 1.0652892713853739
+        },
+        {
+          "shape": "8x256x256",
+          "kernel_ms": 0.011694079637527466,
+          "torch_ms": 0.020615360736846923,
+          "speedup": 1.7628886903326857
+        }
+      ]
+    },
+    "timing_source": {
+      "estimated": false,
+      "measured": true,
+      "source": "cuda-events"
+    },
+    "geomean_speedup": 1.5811327812747422,
+    "geomean_coverage": {
+      "rows_counted": 12,
+      "rows_total": 12,
+      "excluded": {}
+    }
+  },
+  "budget": {
+    "checks_left": 39,
+    "tokens_used": null
+  }
+}
