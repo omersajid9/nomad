@@ -1,0 +1,221 @@
+pkir: 0
+kernel: norm
+params:
+- B
+- S
+- D
+- H
+assume:
+- D == 256
+- D % H == 0
+tensors:
+  x:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+  g:
+    shape:
+    - D
+    dtype: f16
+  h:
+    shape:
+    - B * S
+    - D
+    dtype: f16
+    out: true
+tile:
+  m: 64
+  n: 1
+  k: 32
+grid:
+  bm: ceil_div(B * S, tile.m)
+  bn: '1'
+roles:
+  load:
+    kind: move
+  vec:
+    kind: vector
+buffers:
+  Xs:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f16
+    stages: 2
+    stride:
+    - tile.k + 8
+    - 1
+  Gs:
+    tier: scratch
+    shape:
+    - tile.k
+    dtype: f16
+  Xsq:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+  sqt:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  sq:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  inv:
+    tier: scratch
+    shape:
+    - tile.m
+    dtype: f32
+  rs:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+  gt:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+  st:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+  H:
+    tier: scratch
+    shape:
+    - tile.m
+    - tile.k
+    dtype: f32
+placement:
+  default:
+    workers: 1
+    specialize: false
+body:
+- fill:
+    role: vec
+    dst: sq
+    value: 0.0
+- for:
+    var: ks
+    trips: ceil_div(D, tile.k)
+    body:
+    - copy:
+        role: load
+        src: 'x[bm*tile.m : bm*tile.m + tile.m, ks*tile.k : ks*tile.k + tile.k]'
+        dst: Xs[ks]
+        pad: zero
+        async: true
+        wait:
+        - Xs.free
+        signal:
+        - Xs.full
+    - elementwise:
+        role: vec
+        src: Xs[ks]
+        dst: Xsq
+        op: mul
+        operand: Xs[ks]
+        wait:
+        - Xs.full
+    - reduce:
+        role: vec
+        src: Xsq
+        dst: sqt
+        op: add
+        axis: row
+        init: 0.0
+    - elementwise:
+        role: vec
+        src: sqt
+        dst: sq
+        op: add
+        operand: sq
+        signal:
+        - Xs.free
+- elementwise:
+    role: vec
+    src: sq
+    dst: sq
+    op: div
+    operand: 256.0
+- elementwise:
+    role: vec
+    src: sq
+    dst: sq
+    op: add
+    operand: 1.0e-06
+- elementwise:
+    role: vec
+    src: sq
+    dst: inv
+    op: rsqrt
+    signal:
+    - inv.full
+- for:
+    var: kt
+    trips: ceil_div(D, tile.k)
+    body:
+    - copy:
+        role: load
+        src: 'x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]'
+        dst: Xs[kt]
+        pad: zero
+        async: true
+        wait:
+        - Xs.free
+        signal:
+        - Xs.full
+    - copy:
+        role: load
+        src: 'g[kt*tile.k : kt*tile.k + tile.k]'
+        dst: Gs
+        pad: zero
+        signal:
+        - Gs.full
+    - broadcast:
+        role: vec
+        src: inv
+        dst: rs
+        axis: row
+        wait:
+        - inv.full
+    - broadcast:
+        role: vec
+        src: Gs
+        dst: gt
+        axis: col
+        wait:
+        - Gs.full
+    - elementwise:
+        role: vec
+        src: gt
+        dst: st
+        op: mul
+        operand: rs
+    - elementwise:
+        role: vec
+        src: Xs[kt]
+        dst: H
+        op: mul
+        operand: st
+        wait:
+        - Xs.full
+    - copy:
+        role: load
+        src: H
+        dst: 'h[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]'
+        cast: f16
+        mask: true
+        signal:
+        - Xs.free
