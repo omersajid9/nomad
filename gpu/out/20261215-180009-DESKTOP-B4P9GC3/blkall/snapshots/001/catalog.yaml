@@ -1,0 +1,53 @@
+# Agent-facing catalog v0 (agent-contract §4). Entries are added by PR, never by the agent.
+version: 0
+patterns:
+  - id: single
+    ops: ["*"]
+    supported: true
+    note: >-
+      One op. Expressible for linear (PKIR v0.1), rmsnorm and layout (v0.2's
+      reduce/broadcast/elementwise/layout) and sdpa (v0.3's carry/rescale/mask).
+      Any other op kind is S-UNSUPPORTED.
+  - id: norm_gemm
+    ops: [rmsnorm, linear]
+    supported: true
+    note: >-
+      Fused RMSNorm epilogue into the GEMM prologue. Expressible since PKIR v0.2
+      added reduce/broadcast/elementwise. Whether a given backend has a template
+      for it is a G3 question, not a G1 one.
+  - id: attention
+    ops: [layout, sdpa, layout]
+    supported: true
+    note: >-
+      Head split and merge folded into the attention region's index maps, with the
+      online softmax carried across K-trips. Expressible since PKIR v0.3 added
+      carry/rescale/mask (portability-contract §10); examples/sdpa.pkir.yaml is the
+      normative region. Whether a given backend has a template for it is a G3
+      question, not a G1 one.
+  - id: attn_out
+    ops: [layout, sdpa, layout, linear]
+    supported: false
+    note: Stretch pattern; attention plus out-projection.
+rewrites:
+  - id: fold_norm_gain
+    description: linear(rmsnorm(x; g), W) -> linear(rmsnorm(x; 1), W * diag(g))
+  - id: norm_as_row_scale
+    description: linear(rmsnorm(x; 1), W) -> rowscale(linear(x, W), rsqrt(mean(x^2) + eps))
+  # WITHDRAWN 2026-12-15: `fold_attn_scale` (scale q by 1/sqrt(D/H) -> scale the q rows of w_qkv
+  # once). The rule was in the agent's action space and performed NO transform: `graph/rewrites.py`
+  # set `Facts.attn_scale_folded` and nothing ever read it. A plan that applied it still scored
+  # Q.K^T unscaled, which cost 153,435 of 157,696 elements at the attention block's first G4. A
+  # rule that claims a numerical transform and performs none is the "admitted but not correct"
+  # failure this project exists to criticise, so it is withdrawn rather than left looking effective.
+  #
+  # Do not re-add it without a consumer, and if one is written it must simultaneously remove the
+  # score-scale step from `harness/templates.py::_sdpa_doc` -- the scaffold applies 1/sqrt(tile.k)
+  # to the scores explicitly now, and a second fold into w_qkv would scale twice. See
+  # docs/blockers.md and the comment on `Facts.attn_scale_folded`.
+layouts:
+  qkv:
+    - "(b s) (t h d)"
+    - "t b h s d"
+  o:
+    - "b h s d"
+    - "b s h d"
