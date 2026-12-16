@@ -1,0 +1,107 @@
+# 2026-12-15T22:45:04-06:00
+# cmd: run_study.py --out /home/hk/nomad/gpu/out/20261215-224006-DESKTOP-B4P9GC3/mutants --workdir /home/hk/nomad/gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants
+{
+  "generated": "2026-12-16T04:45:05.369914+00:00",
+  "host": "DESKTOP-B4P9GC3",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.11.18",
+  "torch": "2.15.0+cu132",
+  "cuda_runtime_available": true,
+  "nvcc": "/usr/local/cuda-13.2/bin/nvcc",
+  "gates_executable_here": [
+    "G0",
+    "G1",
+    "G2",
+    "G3",
+    "G4",
+    "G5"
+  ],
+  "gates_unavailable_here": [],
+  "unavailable_reason": null
+}
+[full] control -> admitted lowered=e45f3f1dceddc91a
+[full] m01-unknown-key               G0 P-UNKNOWN-KEY            caught       lowered=absent    match
+[full] m02-acc-dtype-f16             G1 S-CAPABILITY|S-CAPABILITY caught       lowered=absent    match
+[full] m03-capacity-overflow         G1 S-CAPACITY               caught       lowered=absent    match
+[full] m04-plan-pattern              G1 S-PATTERN                caught       lowered=absent    match
+[full] m05-dropped-barrier           G2 V-RACE|V-RACE            caught       lowered=absent    match
+[full] m06-missing-store-wait        G2 V-RACE                   caught       lowered=absent    match
+[full] m07-stages-mismatch           G1 S-CAPABILITY             caught       lowered=absent    match
+[full] m08-bad-stride                G1 S-CAPABILITY             caught       lowered=absent    match
+[full] m09-no-transpose              G2 V-EQUIV                  caught       lowered=absent    caught EARLIER than predicted (G2 < G3)
+[full] m10-oob-tile                  G1 S-SLICE                  caught       lowered=absent    match
+[full] m11-skipped-k-tile            G2 V-EQUIV                  caught       lowered=absent    caught EARLIER than predicted (G2 < G4)
+[full] m12-missing-pad               G2 V-OOB                    caught       lowered=absent    caught EARLIER than predicted (G2 < G4)
+[full] m13-missing-mask              G2 V-OOB                    caught       lowered=absent    caught EARLIER than predicted (G2 < G4)
+[tests-only] control -> admitted lowered=e45f3f1dceddc91a
+[tests-only] m01-unknown-key               G0 P-UNKNOWN-KEY            caught       lowered=absent    match
+[tests-only] m02-acc-dtype-f16             G3 L-TEMPLATE               caught       lowered=absent    caught LATER than predicted (G3 > G1)
+[tests-only] m03-capacity-overflow         G3 L-RESOURCE               caught       lowered=absent    caught LATER than predicted (G3 > G1)
+[tests-only] m04-plan-pattern              G5 -                        admitted     lowered=identical n/a: G1 is disabled by gates: tests-only
+[tests-only] m05-dropped-barrier           G4 D-MISMATCH|D-MISMATCH|D-MISMATCH caught       lowered=differs   caught LATER than predicted (G4 > G2)
+[tests-only] m06-missing-store-wait        G5 -                        admitted     lowered=differs   n/a: G2 is disabled by gates: tests-only
+[tests-only] m07-stages-mismatch           G3 L-TEMPLATE               caught       lowered=absent    caught LATER than predicted (G3 > G1)
+[tests-only] m08-bad-stride                G3 L-TEMPLATE               caught       lowered=absent    caught LATER than predicted (G3 > G1)
+[tests-only] m09-no-transpose              G3 L-TEMPLATE               caught       lowered=absent    match
+[tests-only] m10-oob-tile                  G3 L-TEMPLATE               caught       lowered=absent    caught LATER than predicted (G3 > G1)
+[tests-only] m11-skipped-k-tile            G4 D-MISMATCH|D-MISMATCH|D-MISMATCH caught       lowered=differs   match
+[tests-only] m12-missing-pad               G5 -                        admitted     lowered=differs   MISS: admitted
+[tests-only] m13-missing-mask              G4 D-MISMATCH               caught       lowered=differs   match
+# mutants.csv
+mutant_id,class,named_class,gates,upto,device,target_field,expected_first_gate,expected_code,observed_gate,observed_gate_name,observed_codes,exit_code,status,agreement,reason,baseline_gate,baseline_status,lowered_vs_control,lowered_sha256,workspace
+m00-control-no-mutation,control,no defect injected,full,G5,sm86,{group}.pkir.yaml//,G5,,G5,timing,,0,admitted,control,,G5,admitted,identical,e45f3f1dceddc91a,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m00-control-no-mutation
+m01-unknown-key,structural,unknown key (schema closure),full,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/pad,G0,P-UNKNOWN-KEY,G0,parse,P-UNKNOWN-KEY,1,caught,match,unknown key 'padding',G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m01-unknown-key
+m02-acc-dtype-f16,structural,wrong accumulator dtype,full,G5,sm86,{group}.pkir.yaml/buffers/acc/dtype,G1,S-CAPABILITY,G1,static,S-CAPABILITY|S-CAPABILITY,1,caught,match,matmul accumulator 'acc' must be f32 (capabilities.matmul.acc),G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m02-acc-dtype-f16
+m03-capacity-overflow,structural,capacity overflow,full,G5,sm86,{group}.pkir.yaml/tile/m,G1,S-CAPACITY,G1,static,S-CAPACITY,1,caught,match,shared footprint 120832 B exceeds memory_tiers.shared.max_per_block_bytes 101376 B,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m03-capacity-overflow
+m04-plan-pattern,structural,illegal fusion plan,full,G5,sm86,plan.yaml/groups/0/pattern,G1,S-PATTERN,G1,static,S-PATTERN,1,caught,match,group 'qkv_proj' has ops ['linear'] but pattern 'norm_gemm' expects rmsnorm -> linear,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m04-plan-pattern
+m05-dropped-barrier,semantic,dropped barrier,full,G5,sm86,{group}.pkir.yaml/body/1/for/body/2/matmul/wait,G2,V-RACE,G2,verify,V-RACE|V-RACE,1,caught,match,matmul must wait for A.full,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m05-dropped-barrier
+m06-missing-store-wait,semantic,missing store wait,full,G5,sm86,{group}.pkir.yaml/body/3/copy/wait,G2,V-RACE,G2,verify,V-RACE,1,caught,match,store from 'C' must wait for 'C.full',G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m06-missing-store-wait
+m07-stages-mismatch,structural,bad stages count,full,G5,sm86,{group}.pkir.yaml/buffers/B/stages,G1,S-CAPABILITY,G1,static,S-CAPABILITY,1,caught,match,"matmul at /body/1/for/body/2 consumes staged buffers 'A' and 'B' in the same trip, but they declare 2 and 3 stages",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m07-stages-mismatch
+m08-bad-stride,structural,wrong buffer stride,full,G5,sm86,{group}.pkir.yaml/buffers/A/stride/0,G1,S-CAPABILITY,G1,static,S-CAPABILITY,1,caught,match,"buffer 'A' row stride 'tile.k + 4' is 36 element(s) = 72 B, not a multiple of copy_engines.chunk_bytes 16 B",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m08-bad-stride
+m09-no-transpose,semantic,non-transposed weight,full,G5,sm86,{group}.pkir.yaml/body/1/for/body/2/matmul/transpose_b,G3,L-TEMPLATE,G2,verify,V-EQUIV,1,caught,caught EARLIER than predicted (G2 < G3),"matmul reads 'B[kt]' as [k, n] because transpose_b is false, but its extents [64, 32] are [n, k] against acc [64, 64] and a [64, 32]: the operand layout is the other way round, so the step contracts the wrong axis; declare transpose_b: true here, or stage 'B[kt]' in [n, k] order",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m09-no-transpose
+m10-oob-tile,semantic,out-of-bounds tile,full,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/src,G1,S-SLICE,G1,static,S-SLICE,1,caught,match,"copy moves a [64, 64] rectangle from 'x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + 2*tile.k]' into 'A[kt]', whose extents are [64, 32]; they disagree on axis 1",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m10-oob-tile
+m11-skipped-k-tile,semantic,skipped K-tile,full,G5,sm86,{group}.pkir.yaml/body/1/for/trips,G4,D-MISMATCH,G2,verify,V-EQUIV,1,caught,caught EARLIER than predicted (G2 < G4),"y[0, 0] at shape K = 64, M = 3, N = 3 is not what its linear reference computes: they differ by -1*w[0,32]*x[0,32] + -1*w[0,33]*x[0,33] +... (32 terms); the region accumulates 32 of the reference's 64 products and omits 32: a trip or a tile of the contracted axis is never accumulated",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m11-skipped-k-tile
+m12-missing-pad,semantic,missing pad: zero,full,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/pad,G4,D-MISMATCH,G2,verify,V-OOB,1,caught,caught EARLIER than predicted (G2 < G4),"copy src slice 'x[bm*tile.m : bm*tile.m + tile.m, kt*tile.k : kt*tile.k + tile.k]' leaves the tensor extent of 'x': axis 0 upper bound 'bm*tile.m + tile.m' reaches 192 against extent 136 at bm = 2, M = 136",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m12-missing-pad
+m13-missing-mask,semantic,missing output mask,full,G5,sm86,{group}.pkir.yaml/body/3/copy/mask,G4,D-MISMATCH,G2,verify,V-OOB,1,caught,caught EARLIER than predicted (G2 < G4),"copy dst slice 'y[bm*tile.m : bm*tile.m + tile.m, bn*tile.n : bn*tile.n + tile.n]' leaves the tensor extent of 'y': axis 0 upper bound 'bm*tile.m + tile.m' reaches 192 against extent 136 at bm = 2, M = 136",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/full_m13-missing-mask
+m00-control-no-mutation,control,no defect injected,tests-only,G5,sm86,{group}.pkir.yaml//,G5,,G5,timing,,0,admitted,control,,G5,admitted,identical,e45f3f1dceddc91a,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m00-control-no-mutation
+m01-unknown-key,structural,unknown key (schema closure),tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/pad,G0,P-UNKNOWN-KEY,G0,parse,P-UNKNOWN-KEY,1,caught,match,unknown key 'padding',G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m01-unknown-key
+m02-acc-dtype-f16,structural,wrong accumulator dtype,tests-only,G5,sm86,{group}.pkir.yaml/buffers/acc/dtype,G1,S-CAPABILITY,G3,lower,L-TEMPLATE,1,caught,caught LATER than predicted (G3 > G1),register f32,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m02-acc-dtype-f16
+m03-capacity-overflow,structural,capacity overflow,tests-only,G5,sm86,{group}.pkir.yaml/tile/m,G1,S-CAPACITY,G3,lower,L-RESOURCE,1,caught,caught LATER than predicted (G3 > G1),120832 B of shared memory exceeds the 101376 B per-block ceiling (memory_tiers.shared.max_per_block_bytes),G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m03-capacity-overflow
+m04-plan-pattern,structural,illegal fusion plan,tests-only,G5,sm86,plan.yaml/groups/0/pattern,G1,S-PATTERN,G5,timing,,0,admitted,n/a: G1 is disabled by gates: tests-only,,G3,admitted,identical,e45f3f1dceddc91a,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m04-plan-pattern
+m05-dropped-barrier,semantic,dropped barrier,tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/body/2/matmul/wait,G2,V-RACE,G4,difftest,D-MISMATCH|D-MISMATCH|D-MISMATCH,1,caught,caught LATER than predicted (G4 > G2),"128x1024x3072: 382325 of 393216 elements differ; worst |err| inf at (0, 15)",G3,admitted,differs,a9ebdf91bb2b2e2e,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m05-dropped-barrier
+m06-missing-store-wait,semantic,missing store wait,tests-only,G5,sm86,{group}.pkir.yaml/body/3/copy/wait,G2,V-RACE,G5,timing,,0,admitted,n/a: G2 is disabled by gates: tests-only,,G3,admitted,differs,91249e2495804e05,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m06-missing-store-wait
+m07-stages-mismatch,structural,bad stages count,tests-only,G5,sm86,{group}.pkir.yaml/buffers/B/stages,G1,S-CAPABILITY,G3,lower,L-TEMPLATE,1,caught,caught LATER than predicted (G3 > G1),must equal A.stages,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m07-stages-mismatch
+m08-bad-stride,structural,wrong buffer stride,tests-only,G5,sm86,{group}.pkir.yaml/buffers/A/stride/0,G1,S-CAPABILITY,G3,lower,L-TEMPLATE,1,caught,caught LATER than predicted (G3 > G1),row stride must be >= 32 and a multiple of 8,G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m08-bad-stride
+m09-no-transpose,semantic,non-transposed weight,tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/body/2/matmul/transpose_b,G3,L-TEMPLATE,G3,lower,L-TEMPLATE,1,caught,match,"only W[N, K] operands",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m09-no-transpose
+m10-oob-tile,semantic,out-of-bounds tile,tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/src,G1,S-SLICE,G3,lower,L-TEMPLATE,1,caught,caught LATER than predicted (G3 > G1),"expected x[bm*tile.m:bm*tile.m+tile.m,kt*tile.k:kt*tile.k+tile.k]",G3,admitted,absent,,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m10-oob-tile
+m11-skipped-k-tile,semantic,skipped K-tile,tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/trips,G4,D-MISMATCH,G4,difftest,D-MISMATCH|D-MISMATCH|D-MISMATCH,1,caught,match,"128x1024x3072: 363626 of 393216 elements differ; worst |err| 30.25 at (53, 453)",G3,admitted,differs,be455994c2980016,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m11-skipped-k-tile
+m12-missing-pad,semantic,missing pad: zero,tests-only,G5,sm86,{group}.pkir.yaml/body/1/for/body/0/copy/pad,G4,D-MISMATCH,G5,timing,,0,admitted,MISS: admitted,,G3,admitted,differs,4c6909f7be0abb5a,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m12-missing-pad
+m13-missing-mask,semantic,missing output mask,tests-only,G5,sm86,{group}.pkir.yaml/body/3/copy/mask,G4,D-MISMATCH,G4,difftest,D-MISMATCH,1,caught,match,"1000x1000x3000: 6349 of 3000000 elements differ; worst |err| 135.2 at (44, 2)",G3,admitted,differs,1caa6a166063dfc5,gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants/tests-only_m13-missing-mask
+
+# summary.csv
+gates,class,mutants,caught,undecided,admitted,error,caught_pct
+full,structural,6,6,0,0,0,100.0
+full,semantic,7,7,0,0,0,100.0
+full,all,13,13,0,0,0,100.0
+tests-only,structural,6,5,0,1,0,83.3
+tests-only,semantic,7,5,0,2,0,71.4
+tests-only,all,13,10,0,3,0,76.9
+
+# gate_delta.csv
+mutant_id,class,named_class,full_gate,full_codes,full_status,tests_only_gate,tests_only_codes,tests_only_status,delta,visible_to_execution
+m01-unknown-key,structural,unknown key (schema closure),G0,P-UNKNOWN-KEY,caught,G0,P-UNKNOWN-KEY,caught,same,unknown (no lowered artifact: rejected before G3)
+m02-acc-dtype-f16,structural,wrong accumulator dtype,G1,S-CAPABILITY|S-CAPABILITY,caught,G3,L-TEMPLATE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m03-capacity-overflow,structural,capacity overflow,G1,S-CAPACITY,caught,G3,L-RESOURCE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m04-plan-pattern,structural,illegal fusion plan,G1,S-PATTERN,caught,G5,,admitted,caught only with gates,no (lowered artifact identical to control)
+m05-dropped-barrier,semantic,dropped barrier,G2,V-RACE|V-RACE,caught,G4,D-MISMATCH|D-MISMATCH|D-MISMATCH,caught,gates catch it earlier,yes (lowered artifact differs from control)
+m06-missing-store-wait,semantic,missing store wait,G2,V-RACE,caught,G5,,admitted,caught only with gates,yes (lowered artifact differs from control)
+m07-stages-mismatch,structural,bad stages count,G1,S-CAPABILITY,caught,G3,L-TEMPLATE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m08-bad-stride,structural,wrong buffer stride,G1,S-CAPABILITY,caught,G3,L-TEMPLATE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m09-no-transpose,semantic,non-transposed weight,G2,V-EQUIV,caught,G3,L-TEMPLATE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m10-oob-tile,semantic,out-of-bounds tile,G1,S-SLICE,caught,G3,L-TEMPLATE,caught,gates catch it earlier,unknown (no lowered artifact: rejected before G3)
+m11-skipped-k-tile,semantic,skipped K-tile,G2,V-EQUIV,caught,G4,D-MISMATCH|D-MISMATCH|D-MISMATCH,caught,gates catch it earlier,yes (lowered artifact differs from control)
+m12-missing-pad,semantic,missing pad: zero,G2,V-OOB,caught,G5,,admitted,caught only with gates,yes (lowered artifact differs from control)
+m13-missing-mask,semantic,missing output mask,G2,V-OOB,caught,G4,D-MISMATCH,caught,gates catch it earlier,yes (lowered artifact differs from control)
+
+# wrote /home/hk/nomad/gpu/out/20261215-224006-DESKTOP-B4P9GC3/mutants/mutants.csv, summary.csv, gate_delta.csv, host.json
+# workspaces: /home/hk/nomad/gpu/out/20261215-224006-DESKTOP-B4P9GC3/work/mutants
