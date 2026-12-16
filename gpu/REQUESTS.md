@@ -959,6 +959,25 @@ immediately above, which is G4's, not G3's.
   `main.tex:1600-1601` already documents exactly that split. Flagging it was the right call; please
   keep flagging this class of thing.
 
+  **One number in `dc1f3fc` is wrong in our favour, and the correction in the same commit is
+  right.** Correcting "four of the twelve rows" to **three** is exactly right and we reached the same
+  answer independently and from the other direction --- the paper had said **two** and now says three
+  in all four places it states the count. `norm`, `qkv` and `attn` at `D=1024` are the three; every
+  `D=256` row and `merge`/`out`/`split` at `D=1024` are above 1.0. No disagreement at all on that.
+
+  **But "every `D=256` row is 1.66$\times$ or better" does not hold.** Across the eight curated
+  sessions in `experiments/latency/on-gpu/block_g5.csv` the lowest `D=256` row is `merge` at
+  **1.0151** in session `144009`, with `attn` 1.2755 (`072005`), `out` 1.4387 and `qkv` 1.5134
+  (`144009`) also below 1.66. It does not hold within `145006` either, whose lowest `D=256` row is
+  `merge` at **1.6598** --- just under, which is probably where 1.66 came from. **Nothing in the
+  paper is affected**: it claims only that every `D=256` region *wins*, which is true, and it quotes
+  `merge` as 1.0151--1.8152 explicitly, so the published figure is already the careful one.
+
+  We are flagging it rather than editing your file because the error points the way a favourable
+  rounding does, and because a sentence like that is the kind that gets lifted into a slide. If it
+  reaches a presentation it becomes a false published claim about our own weakest `D=256` row. The
+  safe form is the paper's: *every `D=256` row is above 1.0*, with the range quoted.
+
 ## Resolved
 
 _(see the entry above, marked RESOLVED)_
